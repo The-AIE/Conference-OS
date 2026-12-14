@@ -11,18 +11,19 @@ import type {
   PaymentLifecycleResult,
 } from "@/lib/registration-payment-state";
 import { prisma } from "@/lib/db";
+import { stripe } from "@/lib/stripe";
 import { createLogger } from "@/lib/logger";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
-import { readCapture } from "./invoice-capture-evidence";
+import { captureOwnerId, readCapture, type CaptureOwner } from "./invoice-capture-evidence";
 
 const log = createLogger("invoice-capture-refund");
 type Transitions = PaymentLifecycleResult["transitions"];
 export type CaptureRefundResult =
   | { kind: "not_invoice" }
-  | { kind: "manual_review" }
-  | { kind: "applied"; transitions: Transitions };
+  | { kind: "manual_review" | "pending" | "non_success" }
+  | { kind: "applied" | "compatibility_handled"; transitions: Transitions };
 const objectId = (value: string | { id: string } | null | undefined) =>
   typeof value === "string" ? value : value?.id;
 
@@ -55,19 +56,16 @@ export async function retainCaptureRefund(
       (charge.refunded && charge.amount_refunded !== charge.amount))) ||
     (prior?.stripeChargeId && (charge?.id ?? objectId(refund?.charge)) &&
       prior.stripeChargeId !== (charge?.id ?? objectId(refund?.charge)))) return { kind: "invalid" } as const;
-  const fullCharge = charge?.refunded === true && charge.amount > 0 && charge.amount_refunded === charge.amount;
-  const refundedAmount = charge?.amount_refunded ?? 0;
-  const canonicalAmount = Math.max(refund?.status === "succeeded" ? refund.amount : 0, refundedAmount);
+  if (!refund && (!charge?.amount_refunded || (prior?.stripeRefundId && prior.refundStatus !== "succeeded")))
+    return { kind: "valid", state: prior } as const;
   const candidate = refundEvidence.safeParse({
     paymentIntentId: paymentId,
-    stripeRefundId: refund?.status === "succeeded" || !refundedAmount ? refund?.id ?? null : null,
+    stripeRefundId: refund?.id ?? null,
     stripeChargeId: charge?.id ?? objectId(refund?.charge) ?? null,
-    amountCents: canonicalAmount || refund?.amount || 0,
-    currency: charge?.currency ?? refund?.currency ?? null,
-    refundStatus: fullCharge || (refundedAmount > 0 && refundedAmount < charge!.amount)
-      ? "succeeded" : refundedAmount > 0 && refund?.status !== "succeeded" ? "pending" : refund?.status ?? "pending",
+    amountCents: refund?.amount ?? charge?.amount_refunded ?? 0,
+    currency: refund?.currency ?? charge?.currency ?? null,
+    refundStatus: refund?.status ?? (charge?.refunded || (charge && charge.amount_refunded < charge.amount) ? "succeeded" : "pending"),
   });
-  if (!refund && !charge?.amount_refunded) return { kind: "valid", state: prior } as const;
   if (!candidate.success) return { kind: "invalid" } as const;
   let state = candidate.data;
   if (prior?.refundStatus === "succeeded" &&
@@ -92,8 +90,61 @@ export async function applyInvoiceCaptureRefund(
   event: StripeEventLike,
 ): Promise<CaptureRefundResult> {
   if (!invoiceDueDateHoldsEnabled()) return { kind: "not_invoice" };
+  const refundPaymentId = objectId(refund?.payment_intent);
+  if (refundPaymentId && refundPaymentId !== paymentId) {
+    const alternate = await applyInvoiceCaptureRefund(refundPaymentId, refund, charge, event);
+    if (alternate.kind !== "not_invoice") return alternate;
+  }
+  // Classify by exact keys before opening an inventory transaction or retaining evidence.
+  const classified = await prisma.auditLog.findUnique({ where: { id: captureOwnerId(paymentId) }, select: { id: true } });
+  let historical: { owner: CaptureOwner;
+    receipt: { amountCents: number; currency: string; stripeChargeId: string } } | null = null;
+  let invalid = false;
+  try {
+    if (!classified) {
+      let orders = await prisma.ticketOrder.findMany({ where: {
+        stripeInvoiceId: { not: null }, registrations: { some: { stripePaymentId: paymentId } },
+      }, include: { invoice: true }, take: 2 });
+      if (!orders.length) {
+        if (await prisma.registration.findFirst({ where: { stripePaymentId: paymentId }, select: { id: true } }))
+          return { kind: "not_invoice" };
+        const payments = await stripe.invoicePayments.list({ payment: { type: "payment_intent", payment_intent: paymentId }, limit: 2 });
+        if (!payments.data.length && !payments.has_more) return { kind: "not_invoice" };
+        invalid = payments.has_more || payments.data.length !== 1 ||
+          objectId(payments.data[0]?.payment.payment_intent) !== paymentId;
+        const invoiceId = objectId(payments.data[0]?.invoice);
+        if (!invalid && invoiceId) orders = await prisma.ticketOrder.findMany({
+          where: { stripeInvoiceId: invoiceId }, include: { invoice: true }, take: 2,
+        });
+      }
+      const local = orders.length === 1 ? orders[0] : null;
+      invalid ||= !local?.invoice || !local.stripeInvoiceId;
+      if (!invalid && local?.invoice && local.stripeInvoiceId) {
+        const invoice = await stripe.invoices.retrieve(local.stripeInvoiceId, { expand: ["payments"] });
+        const intent = await stripe.paymentIntents.retrieve(paymentId);
+        const payment = invoice.payments?.data[0];
+        const chargeId = objectId(intent.latest_charge);
+        invalid = invoice.id !== local.stripeInvoiceId || invoice.status !== "paid" ||
+          (invoice.metadata?.ticketInvoiceId !== undefined && invoice.metadata.ticketInvoiceId !== local.invoice.id) ||
+          (invoice.metadata?.ticketOrderId !== undefined && invoice.metadata.ticketOrderId !== local.id) ||
+          (invoice.metadata?.eventId !== undefined && invoice.metadata.eventId !== local.eventId) || invoice.payments?.has_more !== false || invoice.payments.data.length !== 1 ||
+          payment?.status !== "paid" || payment.payment.type !== "payment_intent" || objectId(payment.payment.payment_intent) !== paymentId ||
+          payment.amount_paid !== local.amountCents || payment.currency !== local.currency ||
+          invoice.amount_paid !== local.amountCents || invoice.amount_due !== local.amountCents || invoice.currency !== local.currency ||
+          intent.id !== paymentId || intent.status !== "succeeded" || intent.amount !== local.amountCents ||
+          intent.amount_received !== local.amountCents || intent.currency !== local.currency || !chargeId;
+        if (!invalid && chargeId) historical = {
+          owner: { invoiceId: local.stripeInvoiceId, ticketInvoiceId: local.invoice.id, orderId: local.id, eventId: local.eventId },
+          receipt: { amountCents: local.amountCents, currency: local.currency, stripeChargeId: chargeId },
+        };
+      }
+    }
+  } catch {
+    throw new Error("Invoice refund verification unavailable");
+  }
   return runInventoryTransactionWithClient(prisma, async (tx) => {
-    const capture = await readCapture(tx, paymentId);
+    const current = await readCapture(tx, paymentId);
+    const capture = current.kind === "absent" && historical ? { kind: "historical" as const, ...historical } : current;
     const signal = async (
       reason: string,
       invoiceId?: string,
@@ -115,30 +166,20 @@ export async function applyInvoiceCaptureRefund(
       log.warn("Invoice capture refund requires manual review", { reason });
       return { kind: "manual_review" };
     };
-    if ((capture.kind === "applied" || capture.kind === "review") &&
+    if (invalid) return signal("capture_owner_invalid");
+    if ((capture.kind === "applied" || capture.kind === "review" || capture.kind === "historical") &&
       ((charge && (charge.amount !== capture.receipt.amountCents ||
         (capture.receipt.stripeChargeId && charge.id !== capture.receipt.stripeChargeId) ||
         (charge.currency !== undefined && charge.currency !== capture.receipt.currency))) ||
+        (refund?.charge && objectId(refund.charge) !== capture.receipt.stripeChargeId) ||
         (refund?.currency !== undefined && refund.currency !== capture.receipt.currency)))
       return signal("capture_provider_mismatch", capture.owner.invoiceId);
     const canonical = await retainCaptureRefund(tx, paymentId, refund, charge);
     if (canonical.kind === "invalid") return signal("capture_provider_mismatch");
-    if (capture.kind === "absent") {
-      // Keep ordinary checkout's indexed PaymentIntent lookup. Never search audit suffixes.
-      const seat = await tx.registration.findFirst({
-        where: {
-          stripePaymentId: paymentId,
-          ticketOrder: { stripeInvoiceId: { not: null } },
-        },
-        select: { ticketOrder: { select: { stripeInvoiceId: true } } },
-      });
-      return seat
-        ? signal("capture_owner_missing", seat.ticketOrder!.stripeInvoiceId!)
-        : { kind: "not_invoice" };
-    }
+    if (capture.kind === "absent") return signal("capture_owner_missing");
     if (capture.kind === "corrupt") return signal("capture_owner_invalid");
     const { owner } = capture;
-    if (capture.kind !== "applied")
+    if (capture.kind !== "applied" && capture.kind !== "historical")
       return signal("capture_receipt_invalid", owner.invoiceId);
     const order = await tx.ticketOrder.findFirst({
       where: {
@@ -146,7 +187,7 @@ export async function applyInvoiceCaptureRefund(
         eventId: owner.eventId,
         stripeInvoiceId: owner.invoiceId,
         paymentStatus: "PAID",
-        invoice: { id: owner.ticketInvoiceId, status: "PAID" },
+        invoice: { id: owner.ticketInvoiceId, status: "PAID", amountCents: capture.receipt.amountCents, currency: capture.receipt.currency },
       },
       include: { registrations: true },
     });
@@ -159,7 +200,7 @@ export async function applyInvoiceCaptureRefund(
       order.registrations.some(
         (row) =>
           row.eventId !== owner.eventId ||
-          (row.stripePaymentId !== null && row.stripePaymentId !== paymentId),
+          (row.stripePaymentId !== paymentId && (capture.kind === "historical" || row.stripePaymentId !== null)),
       )
     ) {
       return signal("capture_order_unavailable", owner.invoiceId);
@@ -173,19 +214,15 @@ export async function applyInvoiceCaptureRefund(
       return signal("capture_refund_tracked", owner.invoiceId);
     }
     const amount = capture.receipt.amountCents;
-    if (
-      (refund && objectId(refund.payment_intent) !== paymentId) ||
-      (charge &&
-        (objectId(charge.payment_intent) !== paymentId ||
-          charge.amount !== amount ||
-          (charge.currency !== undefined && charge.currency !== capture.receipt.currency) ||
-          (capture.receipt.stripeChargeId && charge.id !== capture.receipt.stripeChargeId) ||
-          (refund?.charge && objectId(refund.charge) !== charge.id)))
-    )
-      return signal("capture_provider_mismatch", owner.invoiceId);
     const state = canonical.state;
+    if (charge && charge.amount_refunded > 0 &&
+      (charge.amount_refunded !== amount || !charge.refunded) && state?.refundStatus !== "succeeded")
+      return signal("capture_refund_requires_allocation", owner.invoiceId);
     if (!state || state.amountCents !== amount || state.refundStatus !== "succeeded") {
-      if (state?.refundStatus === "failed" || state?.refundStatus === "canceled") return { kind: "applied", transitions: [] };
+      if (state && state.amountCents === amount) {
+        if (["failed", "canceled"].includes(state.refundStatus)) return { kind: "non_success" };
+        if (["pending", "requires_action"].includes(state.refundStatus)) return { kind: "pending" };
+      }
       return signal("capture_refund_requires_allocation", owner.invoiceId);
     }
     const diff = state;
@@ -221,6 +258,6 @@ export async function applyInvoiceCaptureRefund(
         to: "CANCELLED",
       });
     }
-    return { kind: "applied", transitions };
+    return { kind: capture.kind === "historical" ? "compatibility_handled" : "applied", transitions };
   });
 }

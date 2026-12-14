@@ -270,7 +270,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
     const refund = await retainCaptureRefund(tx, intent.id, latestRefund ? {
       ...latestRefund, status: latestRefund.status ?? 'unknown',
     } : null, charge);
-    if (refund.kind === 'invalid' || (refund.state &&
+    if (refund.kind === 'invalid' || (charge && charge.amount_refunded > 0) || (refund.state &&
       (!['failed', 'canceled'].includes(refund.state.refundStatus) ||
         (refund.state.stripeChargeId && refund.state.stripeChargeId !== chargeId) ||
         (refund.state.currency && refund.state.currency !== intent.currency)))) {

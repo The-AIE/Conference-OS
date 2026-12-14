@@ -149,7 +149,7 @@
   },
   {
     "path": "src/app/api/webhooks/stripe/route.ts",
-    "lines": 977
+    "lines": 976
   },
   {
     "path": "src/app/setup/setup-client.tsx",

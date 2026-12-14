@@ -590,11 +590,10 @@ export async function POST(request: NextRequest) {
         if (lifecycle.transitions.length > 0) {
           invalidatePublicTicketRemainingCounts();
         }
-      } catch (error) {
-        log.error('Failed to apply Stripe payment lifecycle event', error, {
+      } catch {
+        log.error('Failed to apply Stripe payment lifecycle event', undefined, {
           code: 'ERR_API_004',
           eventType: event.type,
-          eventId: event.id,
         });
         return errorResponse('ERR_API_004', {
           message: 'Failed to apply payment lifecycle event',

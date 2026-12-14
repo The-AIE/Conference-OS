@@ -813,7 +813,7 @@ async function applyRefundState(
 
   const invoice: CaptureRefundResult | undefined = await ctx.store.applyInvoiceRefund?.(paymentIntentId, refund, charge, ctx.event);
   if (invoice && invoice.kind !== 'not_invoice') {
-    if (invoice.kind === 'applied') ctx.transitions.push(...invoice.transitions);
+    if (invoice.kind === 'applied' || invoice.kind === 'compatibility_handled') ctx.transitions.push(...invoice.transitions);
     return;
   }
   const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
