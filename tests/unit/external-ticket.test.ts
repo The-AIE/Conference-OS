@@ -12,6 +12,7 @@ import {
   normalizeExternalTicketUrl,
   publicTicketCtaLabel,
   readExternalTicketUrl,
+  readPublicCtaHref,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
 import { HttpUrlValidationError } from '@/lib/url-validation';
@@ -46,6 +47,18 @@ describe('normalizeExternalTicketUrl', () => {
     expect(() => normalizeExternalTicketUrl('javascript:alert(1)')).toThrow(
       HttpUrlValidationError
     );
+  });
+});
+
+describe('primary CTA public read contract', () => {
+  it.each([
+    ['http', 'http://tickets.example.org/event', null],
+    ['https', 'https://tickets.example.org/event', 'https://tickets.example.org/event'],
+    ['site-relative', '/events/demo/register', '/events/demo/register'],
+    ['malformed', 'not a URL', null],
+    ['unsafe scheme', 'javascript:alert(1)', null],
+  ])('handles %s values consistently', (_case, value, expected) => {
+    expect(readPublicCtaHref(value)).toBe(expected);
   });
 });
 

@@ -189,9 +189,11 @@ describeWithPostgres(
         ],
       });
       const html = await render();
-      expect(html.indexOf('id="explore-heading"')).toBeLessThan(
-        html.indexOf('id="event-hero-heading"'),
-      );
+      const exploreIndex = html.indexOf('id="explore-heading"');
+      const heroIndex = html.indexOf('id="event-hero-heading"');
+      expect(exploreIndex).toBeGreaterThanOrEqual(0);
+      expect(heroIndex).toBeGreaterThanOrEqual(0);
+      expect(exploreIndex).toBeLessThan(heroIndex);
       await db.eventPageSection.updateMany({
         where: { sectionKey: "explore" },
         data: { isVisible: false },
@@ -449,9 +451,11 @@ describeWithPostgres(
         added.configUpdatedAt,
       );
       const html = await render();
-      expect(html.indexOf('id="explore-heading"')).toBeLessThan(
-        html.indexOf('id="event-hero-heading"'),
-      );
+      const exploreIndex = html.indexOf('id="explore-heading"');
+      const heroIndex = html.indexOf('id="event-hero-heading"');
+      expect(exploreIndex).toBeGreaterThanOrEqual(0);
+      expect(heroIndex).toBeGreaterThanOrEqual(0);
+      expect(exploreIndex).toBeLessThan(heroIndex);
       await setEventPageSectionVisibility(
         event.id,
         "explore",
@@ -466,6 +470,16 @@ describeWithPostgres(
           },
         }),
       ).toMatchObject({ isVisible: false, position: 0 });
+    });
+    it('mutation: a missing Explore heading fails the order presence guard', () => {
+      const html = '<h1 id="event-hero-heading">Example event</h1>';
+      const exploreIndex = html.indexOf('id="explore-heading"');
+      const heroIndex = html.indexOf('id="event-hero-heading"');
+      expect(() => {
+        expect(exploreIndex).toBeGreaterThanOrEqual(0);
+        expect(heroIndex).toBeGreaterThanOrEqual(0);
+        expect(exploreIndex).toBeLessThan(heroIndex);
+      }).toThrow();
     });
     it("pins all six destinations, complete product copy, and SQL/returned-row budgets", async () => {
       const { db, event } = await fixture();

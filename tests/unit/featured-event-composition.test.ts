@@ -105,6 +105,40 @@ describe('resolveComposedHeroCta (#1973)', () => {
     ).toEqual({ href: 'https://list.example/example-conf', external: true, label: 'Join the list' });
   });
 
+  it.each([
+    ['canonical native event route', '/events/example-conf-2027/register', null],
+    ['canonical native event subpath', '/events/example-conf-2027/register/confirm', null],
+    ['custom-domain root route', '/register', null],
+    ['custom-domain root query', '/register?source=hero', null],
+    ['custom-domain root fragment', '/register#tickets', null],
+    ['custom-domain root subpath', '/register/confirm', null],
+    [
+      'same-site absolute native event route',
+      'https://events.example.org/events/example-conf-2027/register',
+      null,
+    ],
+    [
+      'external provider with native event pathname',
+      'https://tickets.example.org/events/example-conf-2027/register',
+      'https://tickets.example.org/events/example-conf-2027/register',
+    ],
+    [
+      'external provider root route',
+      'https://tickets.example.org/register',
+      'https://tickets.example.org/register',
+    ],
+  ])('suppresses only native registration fallback: %s', (_case, heroCtaHref, expectedHref) => {
+    const result = resolveComposedHeroCta({
+      showRegister: false,
+      ticketCta: { kind: 'hidden' },
+      heroCtaLabel: 'Saved action',
+      heroCtaHref,
+      nativeOrigins: ['https://events.example.org/'],
+    });
+    expect(result?.href ?? null).toBe(expectedHref);
+    if (expectedHref) expect(result?.label).toBe('Saved action');
+  });
+
   it('returns no button without a registration destination or a complete CTA', () => {
     for (const pageCta of [
       { heroCtaLabel: null, heroCtaHref: null },

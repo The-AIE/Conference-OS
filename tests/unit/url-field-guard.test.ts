@@ -197,6 +197,22 @@ describe('urlFieldError (#1209 shared guard)', () => {
     ).toBeUndefined();
   });
 
+  it.each([
+    ['http', 'http://tickets.example.org/event', true],
+    ['https', 'https://tickets.example.org/event', false],
+    ['site-relative', '/events/demo/register', false],
+    ['malformed', 'not a URL', true],
+    ['unsafe scheme', 'javascript:alert(1)', true],
+  ])('enforces the primary CTA HTTPS-or-site-relative editor contract for %s', (_case, value, hasError) => {
+    const error = urlFieldError(value, {
+      label: 'Primary CTA link',
+      allowSiteRelativePath: true,
+      requireHttps: true,
+    });
+    expect(Boolean(error)).toBe(hasError);
+    if (hasError) expect(error).toMatch(/HTTPS|https:\/\//i);
+  });
+
   it('rejects non-http schemes when site-relative paths are disallowed', () => {
     const error = urlFieldError('ftp://files.example.com/x', {
       label: 'Website URL',
