@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import "server-only";
-import { Prisma, type PrismaClient } from "@prisma/client";
-import { CRM_COLLISION_SNAPSHOT_SELECT } from "./collision-snapshot";
+import { Prisma, type CrmContactCollision, type PrismaClient } from "@prisma/client";
+import { CRM_COLLISION_SNAPSHOT_SELECT, type CrmCollisionSnapshot } from "./collision-snapshot";
 
 export const CRM_COLLISION_QUEUE_CEILING = 5_000;
 
@@ -18,12 +18,18 @@ const usableSnapshot = Prisma.join(["incomingTags", "incomingRoleHints"].map(nam
     AND NOT EXISTS (SELECT 1 FROM unnest(${field}) AS item WHERE item IS NULL))`;
 }), " AND ");
 
-/** Read only validity, so malformed arrays never reach Prisma's row decoder. */
-export async function collisionStorageValidity(db: PrismaClient, collisionId: string, organizationId: string) {
-  const [row] = await db.$queryRaw<{ usable: boolean }[]>(Prisma.sql`
-    SELECT (${usableSnapshot}) AS usable FROM "CrmContactCollision"
-    WHERE "id" = ${collisionId} AND "organizationId" = ${organizationId}`);
-  return row?.usable;
+type CollisionDecisionRow = Pick<CrmContactCollision, keyof CrmCollisionSnapshot |
+  "id" | "organizationId" | "status" | "incomingSubjectKind" | "incomingSubjectKindKey" | "incomingSubjectId">;
+
+/** Classify and load in one statement/snapshot; never send malformed arrays to the decoder.
+ * JSON carries only usable rows. The decision consumes scalar/list fields, not serialized dates.
+ * undefined means missing/out of scope; null means present but needing repair.
+ */
+export async function readCrmCollisionDecision(db: PrismaClient, collisionId: string, organizationId: string) {
+  const [found] = await db.$queryRaw<{ row: CollisionDecisionRow | null }[]>(Prisma.sql`
+    SELECT CASE WHEN (${usableSnapshot}) THEN to_jsonb(c) ELSE NULL END AS row
+    FROM "CrmContactCollision" c WHERE "id" = ${collisionId} AND "organizationId" = ${organizationId}`);
+  return found?.row;
 }
 
 export async function readCrmCollisionQueue(db: PrismaClient, organizationId: string) {

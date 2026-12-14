@@ -82,29 +82,19 @@ lawful basis. An imported contact is not marketing consent.
 Collision decisions affect future relationship composition. Do not accept a
 collision merely to remove it from the queue.
 
-If the stored collision details change while you review them, refresh the queue
-before deciding again. The review screen sends an opaque freshness fingerprint;
-the stored incoming event ID is kept on the server.
-If a collision review was loaded before the freshness-token update, reload the
-queue before accepting, rejecting, or skipping. Older review tokens are refused
-even when the collision details have not changed. The v2 prefix versions the
-review token on the wire; it does not change the existing JSON digest's
-preservation of exact scalar values, null versus empty strings, list order, and
-duplicate list values. Deployment intentionally invalidates in-flight reviews
-using old or unversioned tokens.
+If a collision decision is refused, reload the queue and compare the details
+again before accepting, rejecting, or skipping. Collision review covers the
+site organization shown in the queue.
 
-Malformed stored snapshots are excluded in the database before the active
-queue's 5,000-row limit. A separate read-only **Needs repair** count includes
-malformed open and skipped rows in the site organization. These rows have no
-decision token and cannot be accepted, rejected, or skipped; their status is
-unchanged. Repair requires correcting the stored data outside this review
-screen. Other collisions remain reviewable. An unexpected malformed result
-from the data reader is also withheld, with a reload warning.
+The read-only **Needs repair** count shows stored collisions whose details need
+repair before they can be reviewed. These rows cannot be accepted, rejected,
+or skipped through the normal queue until repaired. The count does not change
+their status, and other collisions remain reviewable.
 
-Collision decisions are limited to the site organization shown in the queue.
-A missing collision and a collision belonging to another organization both
-return “Collision not found.” Malformed review tokens must be replaced by
-reloading the queue.
+For repeated refusals or rows needing repair, route the issue to your
+operational support team through **Outreach → Support**, using the appropriate
+queue. Follow [Triage and resolve a support case](#triage-and-resolve-a-support-case)
+to track the investigation and resolution.
 
 ## Add notes, tasks, and tags
 

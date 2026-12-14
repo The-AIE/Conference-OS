@@ -30,7 +30,7 @@ it("keeps snapshot selection and predicates compiler checked without dictionary 
 });
 
 const helpers = new Set([
-  "CRM_COLLISION_SNAPSHOT_SELECT", "crmCollisionSnapshotFingerprint", "crmCollisionSnapshotWhere",
+  "safeParseCrmCollisionSnapshot", "CRM_COLLISION_SNAPSHOT_SELECT", "crmCollisionSnapshotFingerprint", "crmCollisionSnapshotWhere",
   "checkCrmCollisionSnapshotFreshness", "validateCrmCollisionReviewToken", "CrmCollisionSnapshot", "CrmCollisionReviewToken", "SNAPSHOT_VERSION", "CRM_COLLISION_UNUSABLE",
 ]);
 function scanAuthorities(sources: Map<string, string>) {
@@ -181,12 +181,12 @@ it("rejects re-exports and alternate imports from nested CRM and app modules", (
   }
 });
 const guidanceRequirements = [
-  /stored collision details change[^.]*refresh the queue before deciding again/i,
-  /opaque freshness fingerprint/i,
-  /stored incoming event ID is kept on the server/i,
-  /before the freshness-token update[^.]*reload the queue before accepting, rejecting, or skipping/i,
-  /older review tokens are refused even when the collision details have not changed/i,
-  /v2 prefix versions the review token on the wire; it does not change the existing JSON digest's preservation of exact scalar values[^.]*null[^.]*empty strings[^.]*list order[^.]*duplicate list values/i,
+  /collision decision is refused, reload the queue/i,
+  /compare the details again before accepting, rejecting, or skipping/i,
+  /read-only \*\*Needs repair\*\* count shows stored collisions whose details need repair/i,
+  /cannot be accepted, rejected, or skipped through the normal queue until repaired/i,
+  /count does not change their status, and other collisions remain reviewable/i,
+  /operational support team through \*\*Outreach → Support\*\*, using the appropriate queue/i,
 ];
 function missingGuidance(text: string) {
   const normalized = text.replace(/\s+/g, " ");
@@ -197,7 +197,7 @@ it("pins the complete collision reload guidance", () => {
   expect(missingGuidance(guide)).toEqual([]);
   expect(missingGuidance(guide.replace(/\s+/g, "\n"))).toEqual([]);
   expect(missingGuidance("Unrelated editorial introduction. " + guide)).toEqual([]);
-  for (const phrase of ["Older review tokens are refused", "exact scalar values", "duplicate list values"]) {
+  for (const phrase of ["collision decision is refused", "read-only **Needs repair**", "normal queue", "Outreach → Support"]) {
     expect(missingGuidance(guide.replace(phrase, "removed")).length).toBeGreaterThan(0);
   }
 });
@@ -343,4 +343,9 @@ it("parses the snapshot schema once without codec round trips", () => {
   expect(schemaCalls(source)).toEqual(["snapshotSchema.safeParse"]);
   expect(schemaCalls(source + "snapshotSchema.parse(snapshot);")).not.toEqual(["snapshotSchema.safeParse"]);
   expect(schemaCalls(source + "z.encode(snapshotSchema, snapshot);")).not.toEqual(["snapshotSchema.safeParse"]);
+});
+
+it("rejects alternate safe snapshot parser authorities", () => {
+  expect(authorityProblems("src/lib/crm/nested/parser.ts", 'export { safeParseCrmCollisionSnapshot as parse } from "@/lib/crm/collision-snapshot";')).toContain("helper re-export");
+  expect(authorityProblems("src/lib/crm/nested/parser.ts", 'import { safeParseCrmCollisionSnapshot } from "./other";')).toContain("alternate import");
 });

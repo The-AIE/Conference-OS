@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotFingerprint, CRM_COLLISION_SNAPSHOT_SELECT, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken } from "@/lib/crm/collision-snapshot";
 
+import * as snapshotModule from "@/lib/crm/collision-snapshot";
 import { crmCollisionReviewRow } from "@/lib/crm/collision-review-row";
 
 const snapshot = {
@@ -209,6 +210,33 @@ it("logs each rejected review row by collision ID without sentinel contents", ()
       const line = String(warn.mock.calls[0][0]);
       expect(JSON.parse(line).context).toEqual({ collisionId: "repair-collision" });
       for (const sentinel of ["sentinel@example.test", "sentinel-tag", "sentinel-payload", "incomingEmail", "incomingTags"]) {
+        expect(line).not.toContain(sentinel);
+      }
+    }
+  } finally { vi.unstubAllEnvs(); warn.mockRestore(); }
+});
+
+it("shares one safe parser and bounded warning across snapshot consumers", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    const row = { ...snapshot, id: "private-parse-collision", status: "open", createdAt: new Date(0),
+      incomingEmail: "sentinel@example.test", incomingTags: ["sentinel-tag"],
+      get sourceLabel(): string { throw new Error("sentinel-thrown-parser-text"); } };
+    for (const [consume, expected] of [
+      [() => snapshotModule.safeParseCrmCollisionSnapshot(row, row.id), null],
+      [() => crmCollisionReviewRow(row), null],
+      [() => checkCrmCollisionSnapshotFreshness(row, crmCollisionSnapshotFingerprint(snapshot)),
+        { ok: false, error: "Stored collision details are unusable. Reload the queue; if this persists, contact an organizer." }],
+    ] as const) {
+      warn.mockClear();
+      expect(consume()).toEqual(expected);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0][0]);
+      expect(JSON.parse(line)).toMatchObject({ scope: "crm-collision-snapshot", code: "CRM_COLLISION_SNAPSHOT_INVALID",
+        context: { collisionId: row.id } });
+      expect(JSON.parse(line).context).toEqual({ collisionId: row.id });
+      for (const sentinel of ["sentinel@example.test", "sentinel-tag", "sentinel-thrown-parser-text", "incomingEmail", "incomingTags", JSON.stringify(snapshot)]) {
         expect(line).not.toContain(sentinel);
       }
     }

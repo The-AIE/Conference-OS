@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import "server-only";
-import { createLogger } from "@/lib/logger";
-import { crmCollisionSnapshotFingerprint, type CrmCollisionSnapshot } from "./collision-snapshot";
-
-const log = createLogger("crm-collision-review-row");
+import { crmCollisionSnapshotFingerprint, safeParseCrmCollisionSnapshot, type CrmCollisionSnapshot } from "./collision-snapshot";
 
 export type CrmCollisionReviewRow = {
   id: string;
@@ -36,14 +33,9 @@ export type CrmCollisionReviewRow = {
 export function crmCollisionReviewRow(
   row: CrmCollisionSnapshot & { id: string; status: string; createdAt: Date },
 ): CrmCollisionReviewRow | null {
-  let snapshotFingerprint: string;
-  try {
-    snapshotFingerprint = crmCollisionSnapshotFingerprint(row);
-  } catch {
-    // A malformed stored snapshot must not hide valid rows or reach the browser.
-    log.warn("Invalid collision snapshot", { collisionId: row.id, code: "CRM_COLLISION_SNAPSHOT_INVALID" });
-    return null;
-  }
+  const snapshot = safeParseCrmCollisionSnapshot(row, row.id);
+  if (!snapshot) return null;
+  const snapshotFingerprint = crmCollisionSnapshotFingerprint(snapshot);
   return {
     id: row.id,
     status: row.status,

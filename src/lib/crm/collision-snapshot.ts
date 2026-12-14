@@ -43,6 +43,17 @@ function parseSnapshot(input: unknown): CrmCollisionSnapshot {
   return parsed.data;
 }
 
+/** One privacy boundary for stored snapshots, including exceptions raised while reading them. */
+export function safeParseCrmCollisionSnapshot(input: unknown, collisionId: string): CrmCollisionSnapshot | null {
+  try {
+    return parseSnapshot(input);
+  } catch {
+    // Never include exception text, validation details, snapshots or tokens in this signal.
+    log.warn("Invalid collision snapshot", { collisionId, code: "CRM_COLLISION_SNAPSHOT_INVALID" });
+    return null;
+  }
+}
+
 // v2 versions the wire token, not the JSON preimage. Deployment intentionally
 // invalidates unversioned/v1 in-flight reviews, including unchanged exact-JSON digests.
 const SNAPSHOT_VERSION = "v2";
@@ -95,14 +106,8 @@ export function checkCrmCollisionSnapshotFreshness(
   expectedSnapshotFingerprint: CrmCollisionReviewToken,
 ): { ok: true; snapshot: CrmCollisionSnapshot } | { ok: false; error: string } {
   const stale = { ok: false, error: "This collision's details changed since you loaded it — refresh and try again." } satisfies { ok: false; error: string };
-  let snapshot: CrmCollisionSnapshot;
-  try {
-    snapshot = parseSnapshot(row);
-  } catch {
-    // No exception, validation detail, snapshot, or token may enter this bounded signal.
-    log.warn("Invalid collision snapshot", { collisionId: row.id, code: "CRM_COLLISION_SNAPSHOT_INVALID" });
-    return { ok: false, error: CRM_COLLISION_UNUSABLE };
-  }
+  const snapshot = safeParseCrmCollisionSnapshot(row, row.id);
+  if (!snapshot) return { ok: false, error: CRM_COLLISION_UNUSABLE };
   if (snapshotToken(snapshot) !== expectedSnapshotFingerprint) return stale;
   return { ok: true, snapshot };
 }

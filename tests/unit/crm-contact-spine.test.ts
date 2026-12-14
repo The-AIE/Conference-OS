@@ -77,7 +77,10 @@ vi.mock('@/lib/crm/enrichment', () => ({
 
 vi.mock('@/lib/db', () => {
   const prismaMock = {
-      $queryRaw: vi.fn(async () => [{ usable: true }]),
+      $queryRaw: vi.fn(async ({ values }: { values: unknown[] }) => {
+        const row = store.collisions.find(c => c.id === values[0] && c.organizationId === values[1]);
+        return row ? [{ row }] : [];
+      }),
       organization: {
         findFirst: vi.fn(async () => ({ id: store.orgId })),
       },
@@ -648,6 +651,37 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   it('accept requires an explicit matching organization', () => serviceOrganization(acceptCrmContactCollision));
   it('reject requires an explicit matching organization', () => serviceOrganization(rejectCrmContactCollision));
   it('skip requires an explicit matching organization', () => serviceOrganization(skipCrmContactCollision));
+
+  for (const [name, decide] of [["accept", acceptCrmContactCollision], ["reject", rejectCrmContactCollision], ["skip", skipCrmContactCollision]] as const) {
+    it(`${name} uses the shared private warning for invalid storage and thrown snapshot reads`, async () => {
+      const { collisionId, fingerprint } = await seedOpenCollision();
+      const { prisma } = await import("@/lib/db");
+      const before = structuredClone({ contacts: store.contacts, links: store.links });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.stubEnv("NODE_ENV", "production");
+      try {
+        for (const invalidStorage of [true, false]) {
+          vi.clearAllMocks();
+          if (invalidStorage) vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ row: null }]);
+          else {
+            Object.assign(store.collisions[0], { incomingEmail: "sentinel@example.test", incomingTags: ["sentinel-tag"] });
+            Object.defineProperty(store.collisions[0], "sourceLabel", { configurable: true,
+              get() { throw new Error("sentinel-thrown-parser-text"); } });
+          }
+          expect(await decide({ organizationId: "org-1", collisionId, resolvedByUserId: "user-1", expectedSnapshotFingerprint: fingerprint }))
+            .toEqual({ ok: false, error: "Stored collision details are unusable. Reload the queue; if this persists, contact an organizer." });
+          expect(warn).toHaveBeenCalledTimes(1);
+          const line = String(warn.mock.calls[0][0]);
+          expect(JSON.parse(line)).toMatchObject({ scope: "crm-collision-snapshot", code: "CRM_COLLISION_SNAPSHOT_INVALID" });
+          expect(JSON.parse(line).context).toEqual({ collisionId });
+          for (const sentinel of ["sentinel@example.test", "sentinel-tag", "sentinel-thrown-parser-text", "incomingEmail", "incomingTags", fingerprint]) expect(line).not.toContain(sentinel);
+          expect(prisma.crmContactCollision.updateMany).not.toHaveBeenCalled();
+          expect(prisma.$transaction).not.toHaveBeenCalled();
+          expect({ contacts: store.contacts, links: store.links }).toEqual(before);
+        }
+      } finally { vi.unstubAllEnvs(); warn.mockRestore(); }
+    });
+  }
 
   it('never merges or links on skip — only stamps who deferred and when', async () => {
     const { collisionId, fingerprint } = await seedOpenCollision();

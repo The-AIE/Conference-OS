@@ -21,8 +21,8 @@ import {
   subjectKindWriteFields,
   toLegacySubjectKind,
 } from "@/lib/crm/registry";
-import { collisionStorageValidity } from "./collision-storage";
-import { CRM_COLLISION_UNUSABLE, checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken, type CrmCollisionSnapshot } from "@/lib/crm/collision-snapshot";
+import { readCrmCollisionDecision } from "./collision-storage";
+import { CRM_COLLISION_UNUSABLE, safeParseCrmCollisionSnapshot, checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken, type CrmCollisionSnapshot } from "@/lib/crm/collision-snapshot";
 import { enrichCrmContactSafe } from "@/lib/crm/enrichment";
 
 const log = createLogger("crm-contact-spine");
@@ -602,16 +602,12 @@ async function loadCollisionDecision(input: CollisionDecisionInput) {
   if (!input.organizationId) return { ok: false, error: "Collision not found" } as const;
   const token = validateCrmCollisionReviewToken(input.expectedSnapshotFingerprint);
   if (!token.ok) return token;
-  const usable = await collisionStorageValidity(prisma, input.collisionId, input.organizationId);
-  if (usable === undefined) return { ok: false, error: "Collision not found" } as const;
-  if (!usable) {
-    log.warn("Invalid collision snapshot", { collisionId: input.collisionId, code: "CRM_COLLISION_SNAPSHOT_INVALID" });
+  const row = await readCrmCollisionDecision(prisma, input.collisionId, input.organizationId);
+  if (row === undefined) return { ok: false, error: "Collision not found" } as const;
+  if (row === null) {
+    safeParseCrmCollisionSnapshot(null, input.collisionId);
     return { ok: false, error: CRM_COLLISION_UNUSABLE } as const;
   }
-  const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId, organizationId: input.organizationId },
-  });
-  if (!row) return { ok: false, error: "Collision not found" } as const;
   // Skip is a deferral; only accept and reject are terminal.
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` } as const;
