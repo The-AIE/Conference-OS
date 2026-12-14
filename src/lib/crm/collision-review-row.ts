@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import "server-only";
-import { crmCollisionSnapshotFingerprint, type CrmCollisionSnapshot } from "./collision-snapshot";
+import { crmCollisionSnapshotFingerprint, safeParseCrmCollisionSnapshot, type CrmCollisionSnapshot } from "./collision-snapshot";
 
 export type CrmCollisionReviewRow = {
   id: string;
@@ -32,7 +32,10 @@ export type CrmCollisionReviewRow = {
 /** Explicit browser allowlist: never spread a database row or the private snapshot here. */
 export function crmCollisionReviewRow(
   row: CrmCollisionSnapshot & { id: string; status: string; createdAt: Date },
-): CrmCollisionReviewRow {
+): CrmCollisionReviewRow | null {
+  const snapshot = safeParseCrmCollisionSnapshot(row, row.id);
+  if (!snapshot) return null;
+  const snapshotFingerprint = crmCollisionSnapshotFingerprint(snapshot);
   return {
     id: row.id,
     status: row.status,
@@ -49,6 +52,6 @@ export function crmCollisionReviewRow(
     existingFirstName: row.existingFirstName,
     existingLastName: row.existingLastName,
     createdAt: row.createdAt.toISOString(),
-    snapshotFingerprint: crmCollisionSnapshotFingerprint(row),
+    snapshotFingerprint,
   };
 }

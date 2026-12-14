@@ -4,12 +4,16 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as ContactSpine from '@/lib/crm/contact-spine';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(async () => 'user-1'),
   getSiteOrganizationId: vi.fn(async () => 'org-1'),
   eventFindUnique: vi.fn(),
   crmContactFindMany: vi.fn(),
+  collisionFindUnique: vi.fn(),
+  collisionUpdateMany: vi.fn(),
+  transaction: vi.fn(),
   ensureCrmContact: vi.fn(),
   ensureCrmContactLink: vi.fn(),
   recordCrmContactCollision: vi.fn(),
@@ -51,6 +55,8 @@ vi.mock('@/lib/db', () => ({
     event: {
       findUnique: (...args: unknown[]) => mocks.eventFindUnique(...args),
     },
+    crmContactCollision: { findUnique: mocks.collisionFindUnique, updateMany: mocks.collisionUpdateMany },
+    $transaction: mocks.transaction,
     crmContact: {
       findMany: (...args: unknown[]) => mocks.crmContactFindMany(...args),
     },
@@ -157,19 +163,26 @@ describe('acceptCrmContactCollisionAction (#1313)', () => {
   it('accept creates the link rather than only flipping status', async () => {
     // #1598 review round 3: the Server Action now requires a snapshot
     // fingerprint at this boundary (the review modal always has one).
-    const result = await acceptCrmContactCollisionAction('example-conf', 'col-1', 'fp-1');
+    const fingerprint = `v2:${'a'.repeat(64)}`;
+    const result = await acceptCrmContactCollisionAction('example-conf', 'col-1', fingerprint);
     expect(result.success).toBe(true);
     expect(mocks.acceptCrmContactCollision).toHaveBeenCalledWith({
-      collisionId: 'col-1',
+      collisionId: 'col-1', organizationId: 'org-1',
       resolvedByUserId: 'user-1',
-      expectedSnapshotFingerprint: 'fp-1',
+      expectedSnapshotFingerprint: fingerprint,
     });
     expect(result.message).toMatch(/contact linked/i);
   });
 
   it('refuses to call through when no snapshot fingerprint is supplied (#1598 review round 3)', async () => {
+    // Exercise the real service boundary; mocking it successful would bypass token validation.
+    const service = await vi.importActual<typeof ContactSpine>('@/lib/crm/contact-spine');
+    mocks.acceptCrmContactCollision.mockImplementationOnce(service.acceptCrmContactCollision);
     const result = await acceptCrmContactCollisionAction('example-conf', 'col-1');
     expect(result.success).toBe(false);
-    expect(mocks.acceptCrmContactCollision).not.toHaveBeenCalled();
+    expect(result).toEqual({ success: false, error: 'Missing snapshot fingerprint — refresh and try again.' });
+    expect(mocks.collisionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.collisionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });
