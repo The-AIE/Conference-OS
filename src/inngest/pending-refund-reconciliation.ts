@@ -9,6 +9,7 @@
  * missing deliveries and never changes their status.
  */
 
+import { retryDueInvoiceRefunds } from '@/lib/payments/rejected-payment-refund';
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
@@ -106,4 +107,11 @@ export const pendingRefundDailyReconcile = inngest.createFunction(
     });
     return { stuckCount: stuck.length, stuck };
   },
+);
+
+
+/** Retry only durable rejected captures; this never enables invoice issuance or changes seats. */
+export const invoiceRefundRetries = inngest.createFunction(
+  { id: 'invoice-refund-retries', triggers: { cron: '*/5 * * * *' }, retries: 2 },
+  async ({ step }) => step.run('retry-due-invoice-refunds', retryDueInvoiceRefunds),
 );

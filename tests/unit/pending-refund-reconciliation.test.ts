@@ -6,11 +6,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const sweepMocks = vi.hoisted(() => ({
+  retry: vi.fn(),
   findMany: vi.fn(),
   logError: vi.fn(),
   createFunction: vi.fn(
     (config: unknown, handler: unknown) => ({ config, handler })
   ),
+}));
+
+vi.mock('@/lib/payments/rejected-payment-refund', async original => ({
+  ...await original<typeof import('@/lib/payments/rejected-payment-refund')>(),
+  retryDueInvoiceRefunds: sweepMocks.retry,
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -34,12 +40,23 @@ vi.mock('@/inngest/client', () => ({
 
 import {
   findStuckPendingRefunds,
+  invoiceRefundRetries,
   PENDING_REFUND_STUCK_THRESHOLD_MS,
 } from '@/inngest/pending-refund-reconciliation';
 
 describe('#1584 pending-refund reconciliation sweep', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('the five-minute timer invokes durable invoice retries through a retryable step', async () => {
+    sweepMocks.retry.mockResolvedValue({ attempted: 2 });
+    const job = invoiceRefundRetries as unknown as { config: unknown; handler: (ctx: unknown) => Promise<unknown> };
+    expect(job.config).toEqual({ id: 'invoice-refund-retries', triggers: { cron: '*/5 * * * *' }, retries: 2 });
+    const run = vi.fn(async (_name, work) => work());
+    await expect(job.handler({ step: { run } })).resolves.toEqual({ attempted: 2 });
+    expect(sweepMocks.retry).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith('retry-due-invoice-refunds', sweepMocks.retry);
   });
 
   it('queries only PENDING rows older than 48 hours and reports them oldest first', async () => {

@@ -398,6 +398,7 @@ beforeEach(() => {
   mocks.transaction.mockImplementation(
     async (operation: (tx: unknown) => Promise<unknown>) =>
       operation({
+        $executeRaw: vi.fn(async () => 1),
         registration: {
           findUnique: mocks.registrationFindUnique,
           count: mocks.registrationCount,

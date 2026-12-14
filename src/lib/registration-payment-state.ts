@@ -18,7 +18,7 @@ import {
   buildActivityPayload,
   capturedPaymentRejectedSummary,
 } from '@/lib/activity-write';
-import { reconcileActivityRow } from '@/lib/activity-write-server';
+import { resolveRefundActivity, findDisputedInvoiceRegistrations } from '@/lib/payments/invoice-lifecycle';
 import { prisma } from '@/lib/db';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
@@ -130,6 +130,7 @@ export type PaymentAuditRecord = {
 };
 
 export type PaymentStateStore = {
+  findByDisputedPaymentIntent?(paymentIntentId: string): Promise<LiveRegistration[]>;
   findByPaymentIntent(paymentIntentId: string): Promise<LiveRegistration[]>;
   updateStatus(id: string, status: RegistrationStatus): Promise<void>;
   createAudit(entry: PaymentAuditRecord): Promise<void>;
@@ -429,50 +430,9 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       return row;
     },
     async resolvePendingRefund({ stripeRefundId, status, lastError }) {
-      const resolvedAt = new Date();
-      return prisma.$transaction(async (tx) => {
-        const pending = await tx.pendingRefund.findUnique({
-          where: { stripeRefundId },
-          select: {
-            stripeRefundId: true,
-            subjectKind: true,
-            subjectId: true,
-            eventId: true,
-            status: true,
-          },
-        });
-        if (!pending || pending.status !== 'PENDING') return false;
-
-        // The status transition and feed activity are one durable unit. The
-        // guarded update elects exactly one concurrent webhook delivery to
-        // perform the terminal activity write.
-        const advanced = await tx.pendingRefund.updateMany({
-          where: { stripeRefundId, status: 'PENDING' },
-          data: {
-            status,
-            lastError: lastError ?? null,
-            resolvedAt,
-          },
-        });
-        if (advanced.count !== 1) return false;
-
-        const terminal = buildPendingRefundTerminalActivity(
-          pending,
-          status,
-          lastError ?? null,
-          resolvedAt
-        );
-        await reconcileActivityRow(
-          {
-            ...terminal,
-            actorType: 'SYSTEM',
-            dispatchedAt: resolvedAt,
-          },
-          tx
-        );
-        return true;
-      });
+      return resolveRefundActivity({ stripeRefundId, status, lastError }, buildPendingRefundTerminalActivity);
     },
+    findByDisputedPaymentIntent: findDisputedInvoiceRegistrations,
     async findByPaymentIntent(paymentIntentId) {
       return prisma.registration.findMany({
         where: { stripePaymentId: paymentIntentId },
@@ -992,7 +952,7 @@ async function applyDisputeState(
     return;
   }
 
-  const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
+  const registrations = await (ctx.store.findByDisputedPaymentIntent ?? ctx.store.findByPaymentIntent)(paymentIntentId);
   if (registrations.length === 0) {
     log.warn('No registrations for disputed payment intent', {
       code: 'PAY_DISPUTE',

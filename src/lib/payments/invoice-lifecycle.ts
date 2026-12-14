@@ -1,0 +1,52 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { prisma } from '@/lib/db';
+import { ACTIVITY_EVENT_NAMES, activityRowId, capturedPaymentRejectedSummary } from '@/lib/activity-write';
+import { reconcileActivityRow } from '@/lib/activity-write-server';
+import type { PendingRefundRecord, PendingRefundActivityRecord } from '@/lib/registration-payment-state';
+
+export const INVOICE_REFUND_DELAYS = [3600_000, 6 * 3600_000, 24 * 3600_000];
+
+/** The existing subject + PaymentIntent activity identity is the durable capture link. */
+export async function resolveRefundActivity(
+  input: { stripeRefundId: string; status: 'SUCCEEDED' | 'FAILED'; lastError?: string | null },
+  legacy: (pending: PendingRefundRecord, status: 'SUCCEEDED' | 'FAILED', error: string | null, at: Date) => PendingRefundActivityRecord,
+) {
+  const { stripeRefundId, status, lastError } = input, resolvedAt = new Date();
+  return prisma.$transaction(async tx => {
+    const pending = await tx.pendingRefund.findUnique({ where: { stripeRefundId } });
+    if (!pending || pending.status !== 'PENDING') return false;
+    const name = ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected;
+    const key = `${name}:${pending.subjectKind === 'GROUP_ORDER' ? 'group:' : ''}${pending.subjectId}:${pending.paymentIntentId}`;
+    const id = activityRowId(pending.eventId, name, key);
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
+    const advanced = await tx.pendingRefund.updateMany({ where: { stripeRefundId, status: 'PENDING' }, data: { status, lastError: lastError ?? null, resolvedAt } });
+    if (advanced.count !== 1) return false;
+    const activity = await tx.domainEvent.findUnique({ where: { id } });
+    if (!activity) {
+      await reconcileActivityRow({ ...legacy(pending, status, lastError ?? null, resolvedAt), actorType: 'SYSTEM', dispatchedAt: resolvedAt }, tx);
+      return true;
+    }
+    const state = activity.payload as Record<string, unknown>;
+    // Old attempts may close their own tracking row, but cannot overwrite a newer capture attempt.
+    if (state.stripeRefundId !== stripeRefundId || state.refundStatus === 'succeeded') return true;
+    const attempt = typeof state.refundAttempt === 'number' ? state.refundAttempt : 0;
+    const refundStatus = status === 'SUCCEEDED' ? 'succeeded' : 'failed';
+    await reconcileActivityRow({ id, eventId: pending.eventId, name, actorType: 'SYSTEM', dispatchedAt: resolvedAt, payload: {
+      ...activity.payload as object, refundStatus,
+      ...(status === 'FAILED' ? { retryAt: Date.now() + (INVOICE_REFUND_DELAYS[attempt] ?? 0), ...(attempt >= 3 ? { disposition: 'manual_review' } : {}) } : {}),
+      code: status === 'FAILED' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+      summary: capturedPaymentRejectedSummary(pending.subjectKind === 'GROUP_ORDER' ? 'group order' : 'registration', refundStatus),
+    } }, tx);
+    return true;
+  });
+}
+
+/** A multi-capture receipt plus its still-bound order identifies every seat funded by that capture. */
+export async function findDisputedInvoiceRegistrations(paymentIntentId: string) {
+  const receipts = await prisma.auditLog.findMany({ where: { action: 'invoice.payment_applied', entityType: 'StripeInvoice', id: { endsWith: `:${paymentIntentId}` } }, select: { id: true, entityId: true } });
+  const invoices = receipts.filter(row => row.id === `stripe-invoice-reconciliation:${row.entityId}:${paymentIntentId}`).map(row => row.entityId);
+  return prisma.registration.findMany({ where: { OR: [{ stripePaymentId: paymentIntentId }, { ticketOrder: { stripeInvoiceId: { in: invoices }, paymentStatus: 'PAID' } }] }, select: { id: true, eventId: true, status: true, stripePaymentId: true, paidAmountCents: true } });
+}

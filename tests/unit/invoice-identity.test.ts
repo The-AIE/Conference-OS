@@ -18,8 +18,13 @@ it.each([null, {}, { id: '' }, { id: 'in_private@example.com' }, { id: 'in_ok', 
 it('bound legacy metadata may be absent; recovery needs complete matching metadata on both objects', () => {
   vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic');
   expect(validateInvoiceIdentity({ id: delivered.id }, { ...provider, metadata: undefined }, local)).toBeNull();
+  expect(validateInvoiceIdentity({ id: delivered.id }, { ...provider, metadata: null }, local)).toBeNull();
   const unbound = { ...local, ticketOrder: { ...local.ticketOrder, stripeInvoiceId: null } };
   expect(validateInvoiceIdentity(delivered, provider, unbound)).toBeNull();
+  for (const missing of [null, undefined]) {
+    expect(validateInvoiceIdentity(delivered, { ...provider, metadata: missing }, unbound)).toBe('metadata_mismatch');
+  }
+  expect(validateInvoiceIdentity({ id: delivered.id }, provider, unbound)).toBe('metadata_mismatch');
   for (const key of Object.keys(metadata)) {
     const partial = { ...metadata }; Reflect.deleteProperty(partial, key);
     expect(validateInvoiceIdentity({ ...delivered, metadata: partial }, provider, unbound)).toBe('metadata_mismatch');

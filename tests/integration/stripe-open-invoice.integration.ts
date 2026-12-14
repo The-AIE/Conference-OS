@@ -42,7 +42,7 @@ import * as activityWriter from '@/lib/activity-write-server';
 
 describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   const now = new Date('2026-12-06T12:00:00Z');
-  let invoice: Pick<Stripe.Invoice, 'id' | 'status' | 'currency' | 'amount_paid' | 'amount_due' | 'collection_method' | 'livemode'> & { lines: { data: { amount: number }[] } } & { metadata: Stripe.Metadata; payments: { has_more: boolean; data: Pick<Stripe.InvoicePayment, 'status' | 'amount_paid' | 'currency' | 'payment'>[] } };
+  let invoice: Pick<Stripe.Invoice, 'id' | 'status' | 'currency' | 'amount_paid' | 'amount_due' | 'collection_method' | 'livemode'> & { lines: { data: { amount: number }[] } } & { metadata: Stripe.Metadata; payments: { has_more: boolean; data: (Pick<Stripe.InvoicePayment, 'status' | 'amount_paid' | 'currency' | 'payment'> & { status_transitions?: Stripe.InvoicePayment.StatusTransitions })[] } };
   let intent: Stripe.PaymentIntent;
   const keys = new Set<string>();
   const itemsByKey = new Map<string, { amount: number }>();
@@ -78,7 +78,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       purchaserFirstName: 'Test', purchaserLastName: 'Buyer', purchaserEmail: 'test@example.com', billingCompany: 'Test', billingContactName: 'Test Buyer', billingEmail: 'test@example.com', billingAddress: 'Test', amountCents: 2000, dueAt: now,
       invoice: { create: { number: randomUUID(), amountCents: 2000, dueAt: now } },
       registrations: { create: [0, 1].map(() => ({ eventId: event.id, ticketTypeId: event.ticketTypes[0].id, firstName: 'Test', lastName: 'Buyer', email: 'test@example.com', status: 'PENDING' as const, createdAt: now, inventoryExpiresAt: new Date(now.getTime() + 3600_000) })) } }, include: { invoice: true, registrations: true } });
-    invoice = { id: `in_${order.id}`, status: 'draft', collection_method: 'send_invoice', livemode: false, currency: 'usd', amount_paid: 2000, amount_due: 2000, lines: { data: [] }, metadata: { ticketInvoiceId: order.invoice!.id, ticketOrderId: order.id, eventId: event.id }, payments: { has_more: false, data: [{ status: 'paid', amount_paid: 2000, currency: 'usd', payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } }] } };
+    invoice = { id: `in_${order.id}`, status: 'draft', collection_method: 'send_invoice', livemode: false, currency: 'usd', amount_paid: 2000, amount_due: 2000, lines: { data: [] }, metadata: { ticketInvoiceId: order.invoice!.id, ticketOrderId: order.id, eventId: event.id }, payments: { has_more: false, data: [{ status: 'paid', status_transitions: { paid_at: now.getTime() / 1000, canceled_at: null }, amount_paid: 2000, currency: 'usd', payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } }] } };
     intent = { id: 'pi_fixture', status: 'succeeded', created: now.getTime() / 1000, amount: 2000, amount_received: 2000, currency: 'usd' } as Stripe.PaymentIntent;
     const send = () => sendInvoiceWithStripe(order.invoice!.id, event.id);
     const deliver = (type: string, delivered: unknown = invoice) => POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ id: `evt_${type}_${order.id}`, type, data: { object: delivered } }) }));
@@ -380,12 +380,14 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(state.occupied).toBe(2); expect(state.audit).toHaveLength(1);
     expect((await f.deliver('invoice.paid')).status).toBe(200); expect(await f.snapshot()).toEqual(state); expect(refund).not.toHaveBeenCalled();
   });
-  it.each(['invoice.voided', 'invoice.marked_uncollectible'])('%s releases a bound unpaid invoice and replays', async type => {
-    const f = await fixture(); await f.send(); invoice.status = type === 'invoice.voided' ? 'void' : 'uncollectible';
+  it.each(['invoice.voided', 'invoice.marked_uncollectible'])('%s preserves or releases bound holds according to provider state and replays', async type => {
+    const f = await fixture(); await f.send(); const before = await f.snapshot(); invoice.status = type === 'invoice.voided' ? 'void' : 'uncollectible';
     expect((await f.deliver(type)).status).toBe(200); const state = await f.snapshot();
-    expect(state.order).toMatchObject({ paymentStatus: 'CANCELLED' }); expect(state.invoice).toMatchObject({ status: 'VOID' });
-    for (const seat of state.seats) expect(seat).toMatchObject({ status: 'CANCELLED', inventoryExpiresAt: null, stripePaymentId: null });
-    expect(state.occupied).toBe(0); expect(state.audit).toHaveLength(1);
+    if (type === 'invoice.voided') {
+      expect(state.order).toMatchObject({ paymentStatus: 'CANCELLED' }); expect(state.invoice).toMatchObject({ status: 'VOID' });
+      for (const seat of state.seats) expect(seat).toMatchObject({ status: 'CANCELLED', inventoryExpiresAt: null, stripePaymentId: null });
+      expect(state.occupied).toBe(0); expect(state.audit).toHaveLength(1);
+    } else { expect(state).toEqual(before); expect(state.occupied).toBe(2); }
     expect((await f.deliver(type)).status).toBe(200); expect(await f.snapshot()).toEqual(state); expect(voidInvoice).not.toHaveBeenCalled();
   });
   it.each(['amount', 'currency'])('wrong draft %s is never finalized or deleted', async kind => {

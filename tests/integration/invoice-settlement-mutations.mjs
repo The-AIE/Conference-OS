@@ -19,15 +19,15 @@ const cases = [
   ['metadata identity', identity, "&& metadata?.[key] !== value", '&& false', 'identity authority'],
   ['environment', identity, "current.data.livemode !== undefined &&", 'false &&', 'identity authority'],
   ['paid history', invoice, "!['open', 'canceled'].includes(payment.status)", 'true', 'selects a covering'],
-  ['uncollectible release', invoice, "invoice.status !== 'void' && invoice.status !== 'uncollectible'", "invoice.status !== 'void'", 'bound .* cancels'],
-  ['terminal binding', invoice, "order.stripeInvoiceId !== invoice.id", 'false', 'bound .* cancels'],
+  ['uncollectible release', invoice, "invoice.status !== 'void'", "invoice.status !== 'void' && invoice.status !== 'uncollectible'", 'uncollectible then paid'],
+  ['terminal binding', invoice, "order.stripeInvoiceId !== invoice.id", 'false', 'bound .* follows'],
   ['legacy receipt', invoice, '!payload.refundIdempotencyScope ||', 'false ||', 'historical successful audit'],
   ['manual mismatch', invoice, "return reconcile('invoice_amount_or_currency');", 'return;', 'durable manual review'],
   ['retry boundary', refund, 'Date.now() < state.retryAt', 'false', 'durable failed refunds'],
   ['retry exhaustion', refund, 'const retryLimit = 3', 'const retryLimit = 30', 'durable failed refunds'],
   ['capture deadline', refund, '(capturedAt + 7 * 86400)', '(capturedAt + 70 * 86400)', 'retry capture age'],
   ['capture key', refund, 'ticket-invoice-${session.id}-${paymentIntent}', 'ticket-invoice-${session.id}', 'distinct captures never'],
-  ['pending read failure', refund, '!refund && !manual && state.stripeRefundId', 'false', 'a read failure'],
+  ['pending read failure', refund, '!refund && state.stripeRefundId', 'false', 'a read failure|stale post-deadline'],
 ];
 
 function run(pattern) {
@@ -40,8 +40,10 @@ function run(pattern) {
   return { code: result.status, failed: data.testResults.flatMap(row => row.assertionResults).filter(row => row.status === 'failed') };
 }
 
+const selected = process.argv[2] === undefined ? cases : cases.filter(row => row[0] === process.argv[2]);
+if (!selected.length) throw new Error('Unknown settlement mutation');
 if (run('.*').code !== 0) throw new Error('Mutation baseline failed');
-for (const [name, path, before, after, pattern] of cases.filter(row => !process.argv[2] || row[0] === process.argv[2])) {
+for (const [name, path, before, after, pattern] of selected) {
   const original = readFileSync(`${root}${path}`, 'utf8');
   if (!original.includes(before)) throw new Error(`Mutation location is not unique: ${name}`);
   let result;

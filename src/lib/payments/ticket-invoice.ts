@@ -225,8 +225,8 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   if (identityFailure) { rejectEvidence(identityFailure); return; }
   if (invoice.status !== 'paid') {
     if (event.type === 'invoice.paid') return rejectEvidence('invoice_not_paid');
-    if (invoice.status !== 'void' && invoice.status !== 'uncollectible') {
-      if (unbound) throw new Error('Stripe invoice issuance is not yet bound');
+    if (invoice.status !== 'void') {
+      if (unbound && invoice.status !== 'uncollectible') throw new Error('Stripe invoice issuance is not yet bound');
       return;
     }
     // Metadata alone never authorizes releasing a local reservation.
@@ -252,6 +252,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   if (local.ticketOrder.currency !== local.currency || local.ticketOrder.amountCents !== local.amountCents || invoice.currency !== local.currency || invoice.amount_due !== local.amountCents ||
     (invoice.amount_paid !== local.amountCents && invoice.amount_paid !== payments.data.reduce((sum, row) => sum + (row.amount_paid ?? 0), 0))) return reconcile('invoice_amount_or_currency');
   const captures: Stripe.PaymentIntent[] = [];
+  const capturedAt = new Map<string, number>();
   for (const payment of payments.data) {
     if (payment.status !== 'paid' || !Number.isSafeInteger(payment.amount_paid) || (payment.amount_paid == null || payment.amount_paid <= 0) || payment.currency !== local.currency ||
       (payment.invoice && (typeof payment.invoice === 'string' ? payment.invoice : payment.invoice.id) !== invoice.id) || payment.payment?.type !== 'payment_intent' || !payment.payment.payment_intent) return reconcile('payment_evidence');
@@ -265,6 +266,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
       intent.amount_received !== payment.amount_paid || intent.currency !== local.currency ||
       (payments.data.length === 1 && intent.amount_received !== local.amountCents)) return reconcile('intent_evidence');
     captures.push(intent);
+    capturedAt.set(intent.id, payment.status_transitions?.paid_at ?? 0);
   }
   const partial = captures.length > 1 && captures.every(capture => capture.amount_received < local.amountCents);
   if (partial && (reconciled.size > 0 || captures.reduce((sum, capture) => sum + capture.amount_received, 0) !== local.amountCents)) return reconcile('capture_aggregate');
@@ -323,7 +325,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
       const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };
       const refundScope = `ticket-invoice-${invoice.id}-${intent.id}`;
       const refundStatus = await refundCapturedPayment({ id: invoice.id, payment_intent: intent.id, amount_total: intent.amount_received } as Stripe.Checkout.Session,
-        refundScope, { ...subject, eventId: order.eventId, reason: 'rejectionReason' in result ? result.rejectionReason : 'invoice_seats_not_pending' }, { capturedAt: intent.created });
+        refundScope, { ...subject, eventId: order.eventId, reason: 'rejectionReason' in result ? result.rejectionReason : 'invoice_seats_not_pending' }, { capturedAt: capturedAt.get(intent.id)! });
       const auditId = rejectedIds.get(intent.id)!;
       await prisma.auditLog.upsert({ where: { id: auditId }, update: refundStatus === 'succeeded' ? { diff: { refundStatus } } : {}, create: {
         id: auditId, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_rejected', entityType: 'TicketInvoice', entityId: result.rejected.id,

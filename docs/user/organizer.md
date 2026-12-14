@@ -347,7 +347,11 @@ Before Stripe invoicing begins, the organizer's **Mark paid** action rechecks ca
 
 If a previously issued card Checkout Session is paid for an invoice registration, ConferenceOS requires its ID to match the stored session and requests a refund through payment reconciliation. The invoice and its seats remain unchanged. A pending or failed refund still needs reconciliation; replaying a successful refund does not refund twice. For an invoice-owned group, both the stored Checkout Session and payment identity must match, together with the group amount and currency; missing or mismatched evidence is refused without changing seats or requesting a refund.
 
-Stripe invoice settlement divides the validated invoice total equally among its seats in whole cents, assigning any remainder one cent at a time by ascending registration ID. These amounts are stored with the shared PaymentIntent and remain unchanged on replay. Bulk refunds use each selected seat's stored amount; a seat allocated zero cents is refused without a provider refund.
+Stripe invoice settlement divides the validated invoice total equally among its seats in whole cents, assigning any remainder one cent at a time by ascending registration ID. These amounts remain unchanged on replay. Single-capture payments also store the shared PaymentIntent on each seat. Bulk refunds use each selected seat's stored amount; a seat allocated zero cents is refused without a provider refund.
+
+For an invoice paid by several captures, each applied capture remains linked to the order. A dispute on any capture freezes the funded seats, blocking check-in, transfers, and workshop access. An uncollectible invoice keeps its seat holds until payment or a verified void.
+
+Rejected invoice captures use the provider's payment-success timestamp for the seven-day automatic-refund window. Missing capture time requires manual review. Confirmed failed refunds retry after 1 hour, 6 hours, and 24 hours through the existing Inngest scheduler, checked every five minutes when Inngest is running and Stripe is configured. Three retries or seven days ends new refund creation and records manual review without changing seats. Already-created refunds can still be reconciled after seven days. No invoice-issuance feature is enabled by this reconciliation.
 
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
 

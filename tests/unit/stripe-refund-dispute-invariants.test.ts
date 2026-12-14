@@ -1165,12 +1165,13 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
       refundStatus: 'pending',
     };
     const tx = {
+      $executeRaw: vi.fn(async () => 1),
       pendingRefund: {
         findUnique: vi.fn(async () => pendingRefundFixture()),
         updateMany: vi.fn(async () => ({ count: 1 })),
       },
       domainEvent: {
-        findUnique: vi.fn(async () => ({ payload: existingPayload })),
+        findUnique: vi.fn(async () => ({ payload: existingPayload })).mockResolvedValueOnce(null as never),
         update: vi.fn(async () => ({ id: 'activity_1' })),
         createMany: vi.fn(),
       },
@@ -1215,6 +1216,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
 
   it('creates a terminal feed row when the initial fail-soft activity write is absent', async () => {
     const tx = {
+      $executeRaw: vi.fn(async () => 1),
       pendingRefund: {
         findUnique: vi.fn(async () =>
           pendingRefundFixture({
@@ -1270,6 +1272,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
 
   it('does not write activity when another delivery wins the guarded transition', async () => {
     const tx = {
+      $executeRaw: vi.fn(async () => 1),
       pendingRefund: {
         findUnique: vi.fn(async () => pendingRefundFixture()),
         updateMany: vi.fn(async () => ({ count: 0 })),

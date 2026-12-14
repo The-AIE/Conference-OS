@@ -29,6 +29,7 @@ import {
 import { mcpSyntheticCheck } from "./mcp-synthetic-check";
 import { meetupMemberDailySync } from "./meetup-member-sync";
 import {
+  invoiceRefundRetries,
   pendingRefundDailyReconcile,
   pendingRefundReconcile,
 } from "./pending-refund-reconciliation";
@@ -97,6 +98,7 @@ export const functions = [
   webinarRegistrantDailyReconcile,
   // Reconcile refunds through the durable pending-refund sweep.
   pendingRefundReconcile,
+  invoiceRefundRetries,
   pendingRefundDailyReconcile,
   outboundLinkCheckWeekly,
   notFoundSpikeHourly,

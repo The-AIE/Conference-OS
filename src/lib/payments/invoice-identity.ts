@@ -17,7 +17,7 @@ export function validateInvoiceIdentity(
   local: { id: string; ticketOrderId: string; ticketOrder: { eventId: string; stripeInvoiceId: string | null } },
 ): 'provider_identity' | 'collection_method' | 'metadata_mismatch' | 'wrong_environment' | null {
   const incoming = identity.safeParse(delivered);
-  const current = identity.extend({ collection_method: z.string(), livemode: z.boolean().optional() }).safeParse(provider);
+  const current = identity.extend({ metadata: z.preprocess(value => value === null ? undefined : value, identity.shape.metadata), collection_method: z.string(), livemode: z.boolean().optional() }).safeParse(provider);
   if (!incoming.success || !current.success) return 'provider_identity';
   if (current.data.id !== incoming.data.id) return 'provider_identity';
   if (current.data.collection_method !== 'send_invoice') return 'collection_method';
