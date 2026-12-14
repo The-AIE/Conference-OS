@@ -36,6 +36,7 @@ const {
 }));
 
 vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique } } }));
+vi.mock('@/lib/event-explore', async (original) => ({ ...await original<object>(), loadEventExplore: async () => [] }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));

@@ -123,6 +123,15 @@ policies._
 order. Hiding a section removes its landing-page presentation; it does not
 delete the underlying records.
 
+The **Explore the event** section is a tour of published content: the schedule,
+speakers, sponsors, venue, FAQ, and available registration. It appears only when
+at least three destinations have content. Default conference pages place it after
+the speaker section. Existing saved layouts keep Explore hidden until you enable
+it in **Public page**; use the same visibility and reorder controls as other
+sections. An adopted organization homepage plan keeps its own sections.
+External ticket links use “Registration open. View ticket options.” without
+inferring prices or availability from native ticket types.
+
 ## Configure header and footer navigation
 
 Use **Operations → Navigation** when the event needs links beyond the standard

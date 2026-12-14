@@ -1,0 +1,110 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import "server-only";
+import type { Event } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import { getCapacityAvailabilityMessage } from "@/lib/public-availability-messaging";
+import {
+  hasExternalTicketConfigured,
+  isEventRegistrationClosed,
+  resolvePublicTicketCta,
+} from "@/lib/external-ticket";
+import {
+  annotatePublicTicketsWithLadders,
+  type PublicPurchasableTicketFields,
+} from "@/lib/public-tickets";
+import {
+  getTicketInventoryCounts,
+  occupyingInventoryWhere,
+} from "./register/inventory";
+
+type TicketEvent = Pick<
+  Event,
+  | "id"
+  | "ticketSaleOpen"
+  | "externalTicketUrl"
+  | "status"
+  | "endDate"
+  | "totalCapacity"
+> & {
+  ticketTypes: PublicPurchasableTicketFields[];
+  _count: { registrations: number };
+};
+
+/** Shared landing/composed ticket state. Inventory stays lazy for the recording-only path. */
+export async function loadEventTicketPresentation(
+  event: TicketEvent,
+  eventSlug: string,
+  now: Date,
+) {
+  // Resolve the common public ticket CTA before inventory loading. Hidden and external CTAs can then
+  // skip registration aggregates whose results they do not use.
+  const ticketCta = resolvePublicTicketCta({
+    eventSlug,
+    ticketSaleOpen: event.ticketSaleOpen,
+    externalTicketUrl: event.externalTicketUrl,
+    status: event.status,
+    endDate: event.endDate,
+  });
+
+  // Share one registration-closed predicate across capacity copy, ticket actions, and hero sharing.
+  const registrationClosed = isEventRegistrationClosed({
+    status: event.status,
+    endDate: event.endDate,
+  });
+  // Always surface capacity copy when closed (including uncapped), so past
+  // events never omit the closed state or fall through to "Registration open".
+  const capacityOccupied =
+    ticketCta.kind === "native" && (event.totalCapacity ?? 0) > 0
+      ? await prisma.registration.count({
+          where: occupyingInventoryWhere({ eventId: event.id }, now),
+        })
+      : event._count.registrations;
+  const capacityAvailability =
+    (!hasExternalTicketConfigured(event.externalTicketUrl) &&
+      event.totalCapacity) ||
+    registrationClosed
+      ? getCapacityAvailabilityMessage({
+          capacity: event.totalCapacity,
+          occupied: capacityOccupied,
+          registrationClosed,
+        })
+      : null;
+  // Share /register's purchasable-inventory gate across both render paths so sold-out or
+  // out-of-window tickets never expose a purchase action.
+  const loadHasPurchasableTicketTypes = async (): Promise<boolean> => {
+    if (
+      ticketCta.kind !== "native" ||
+      capacityAvailability?.state === "sold-out"
+    ) {
+      return false;
+    }
+    const ticketInventory = await getTicketInventoryCounts(
+      event.ticketTypes,
+      { eventId: event.id },
+      now,
+    );
+    return annotatePublicTicketsWithLadders(
+      event.ticketTypes.map((ticket) => ({
+        ...ticket,
+        remaining: ticketInventory.get(ticket.id)?.remaining ?? ticket.quantity,
+      })),
+      new Map(
+        [...ticketInventory.entries()].map(([id, count]) => [
+          id,
+          { occupied: count.occupied, remaining: count.remaining },
+        ]),
+      ),
+      now,
+    ).some((ticket) => ticket.purchasable);
+  };
+
+  return {
+    ticketCta,
+    registrationClosed,
+    capacityAvailability,
+    loadHasPurchasableTicketTypes,
+  };
+}

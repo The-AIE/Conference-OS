@@ -124,10 +124,6 @@
     "lines": 604
   },
   {
-    "path": "src/app/(public)/events/[eventSlug]/page.tsx",
-    "lines": 603
-  },
-  {
     "path": "src/app/(public)/events/[eventSlug]/register/actions.ts",
     "lines": 805
   },

@@ -8,6 +8,8 @@
  * section-registry adoption and without a demo-role projection. The zero-row default is not an
  * adopted plan, and demo views retain standard allowlisted sections.
  */
+import { readPublicCtaHref } from '@/lib/external-ticket';
+
 export interface FeaturedEventCompositionInput {
   readonly adopted: boolean;
   readonly featuredEventId: string | null;
@@ -40,7 +42,11 @@ export function resolveComposedHeroCta(input: {
     };
   }
   const label = input.heroCtaLabel?.trim();
-  const href = input.heroCtaHref?.trim();
+  const href = readPublicCtaHref(input.heroCtaHref);
+  // A saved register URL must not bypass the availability result that just hid registration.
+  if (href && /\/events\/[^/]+\/register(?:\/|$)/.test(
+    new URL(href, 'https://site.example').pathname
+  )) return null;
   if (label && href) {
     return { href, external: /^https?:\/\//i.test(href), label };
   }

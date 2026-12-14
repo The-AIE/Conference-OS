@@ -8,6 +8,7 @@
  * Administrative comped paths continue to use native Registration rows.
  */
 
+import { isValidUrlOrPath } from '@/lib/url-field-guard';
 import {
   HttpUrlValidationError,
   normalizeOptionalHttpUrl,
@@ -184,3 +185,13 @@ export function nativePaidCheckoutBlockedReason(
   if (!hasExternalTicketConfigured(externalTicketUrl)) return null;
   return 'Ticket sales for this event are handled on an external page. Native checkout is disabled.';
 }
+
+/** Read saved action destinations using the same public HTTPS policy as external tickets. */
+export function readPublicCtaHref(value: string | null | undefined): string | null {
+  const href = value?.trim();
+  if (!href || href.length > 2048 || !isValidUrlOrPath(href)) return null;
+  if (href.startsWith('/')) return href;
+  return readExternalTicketUrl(href);
+}
+
+export const EXTERNAL_TICKET_REGISTRATION_COPY = 'Registration open. View ticket options.';
