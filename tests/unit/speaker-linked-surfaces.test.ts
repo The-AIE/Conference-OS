@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  queryRaw: vi.fn(),
   eventFindUnique: vi.fn(),
   eventFindMany: vi.fn(),
   sessionFindFirst: vi.fn(),
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     event: { findUnique: mocks.eventFindUnique, findMany: mocks.eventFindMany },
     session: { findFirst: mocks.sessionFindFirst, findMany: mocks.sessionFindMany },
     userProfile: { findMany: mocks.userProfileFindMany },
@@ -468,6 +470,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
 
     beforeEach(() => {
       mocks.eventFindUnique.mockResolvedValue(event);
+      mocks.queryRaw.mockResolvedValue([a1, b1, unlinked].map(({ id }) => ({ id })));
     });
 
     it('by name: two linked accounts show the snapshot only', async () => {

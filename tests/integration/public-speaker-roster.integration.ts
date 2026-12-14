@@ -205,11 +205,19 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
       await db.session.createMany({ data: names.map((name, i) => session(event.id, name, { id: `case-${i}` })) });
       const actual = await preview(input);
       expect(actual.map((person) => publicSpeakerNameKey(person.name))).toEqual([...new Set(names.map(publicSpeakerNameKey))]);
+      for (let i = 0; i < names.length; i++) {
+        const profile = await findPublicEventSpeaker(event.slug, `case-${i}`);
+        expect(profile?.sessions.map((row) => row.id)).toEqual([`case-${i - i % 2}`, `case-${i - i % 2 + 1}`]);
+      }
     }
     await db.session.deleteMany();
     const names = [...SPEAKER_WHITESPACE].map((space) => `${space}Ada${space}Lovelace${space}`);
     await db.session.createMany({ data: names.map((name, i) => session(event.id, name, { id: `space-${i}` })) });
     expect(await preview(input)).toHaveLength(1);
+    const expected = names.map((_, i) => `space-${i}`).sort();
+    for (const id of [expected[0], expected.at(-1)!]) {
+      expect((await findPublicEventSpeaker(event.slug, id))?.sessions.map((row) => row.id)).toEqual(expected);
+    }
   });
 
   it("uses a linked account only as a field fallback and rejects CFP material owned by another person", async () => {
@@ -258,6 +266,82 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     expect(people.find((person) => person.name === "Hopper, Grace")?.title).toBe("Shared title");
     await db.session.update({ where: { id: row.id }, data: { speakerName: null } });
     expect((await preview(input)).map((person) => person.title)).toEqual(["Shared title", "Shared title"]);
+  });
+
+  it("resolves every canonical flat-name peer from either session ID without crossing identity or eligibility boundaries", async () => {
+    const { db, event, input } = await fixture();
+    const names = ["Ada Lovelace", "  ada   Lovelace ", "\u00a0ADA\tLOVELACE\ufeff"];
+    const ids = names.map((_, i) => `canonical-${i}`);
+    await db.session.createMany({ data: names.map((name, i) => session(event.id, name, {
+      id: ids[i], title: `Eligible appearance ${i}`, speakerTitle: `Owned title ${i}`,
+    })) });
+    await db.session.createMany({ data: [
+      session(event.id, "Ada Lovelace Jr", { id: "different-name" }),
+      session(event.id, names[1], { id: "unpublished", isPublished: false }),
+      ...(["BREAK", "LUNCH", "NETWORKING"] satisfies Array<Prisma.SessionCreateManyInput["sessionType"]>)
+        .map((sessionType) => session(event.id, names[1], { id: sessionType, sessionType })),
+      session(event.id, names[1], { id: "before-window", startTime: new Date(start.getTime() - 1) }),
+      session(event.id, names[1], { id: "after-window", endTime: new Date(end.getTime() + 1) }),
+      session(event.id, names[1], { id: "zero-duration", endTime: start }),
+      session(event.id, names[1], { id: "negative-duration", endTime: new Date(start.getTime() - 1) }),
+    ] });
+    // A stale flat label must never select an unrelated named panel member.
+    await db.session.create({ data: { ...session(event.id, names[0], { id: "row-backed" }),
+      speakers: { create: { name: "Grace Hopper", title: "Row-owned title" } },
+    } });
+    const foreign = await fixture("foreign-flat-peer");
+    await db.session.create({ data: session(foreign.event.id, names[1], { id: "foreign-peer" }) });
+    const roster = await preview(input);
+    expect(roster.filter((person) => publicSpeakerNameKey(person.name) === "ada lovelace")).toEqual([
+      { name: names[0], title: "Owned title 0", photo: null, company: null },
+    ]);
+    const html = renderToStaticMarkup(await SpeakersPage({ params: Promise.resolve({ eventSlug: event.slug }) }));
+    for (let i = 0; i < ids.length; i++) {
+      expect(html).toContain(`Eligible appearance ${i}`);
+      reads.length = 0;
+      const profile = await findPublicEventSpeaker(event.slug, ids[i]);
+      expect(profile?.sessions.map((row) => row.id)).toEqual(ids);
+      expect(profile?.display.jobTitle).toBe(`Owned title ${i}`);
+      expect(reads).toEqual([{ operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 3 }, { operation: "findMany", rows: 3 }]);
+    }
+    expect((await findPublicEventSpeaker(event.slug, "ada-lovelace"))?.sessions.map((row) => row.id)).toEqual(ids);
+    expect((await findPublicEventSpeaker(event.slug, "row-backed"))?.speakerName).toBe("Grace Hopper");
+    for (const data of [{ visibility: "PRIVATE" }, { status: "DRAFT" }, { status: "CANCELLED" }, { scheduleStatus: "DRAFT" }] satisfies Prisma.EventUpdateInput[]) {
+      await db.event.update({ where: { id: event.id }, data });
+      for (const id of ids) expect(await findPublicEventSpeaker(event.slug, id)).toBeNull();
+      await db.event.update({ where: { id: event.id }, data: { visibility: "PUBLIC", status: "PUBLISHED", scheduleStatus: "PUBLISHED" } });
+    }
+  });
+
+  it("pages canonical flat peers with bounded SQL and hydration while returning the complete ordered profile", async () => {
+    const { db, event } = await fixture();
+    const ids = Array.from({ length: 105 }, (_, i) => `peer-${String(i).padStart(3, "0")}`);
+    await db.session.createMany({ data: ids.map((id, i) => session(event.id, i % 2 ? "  ada\t LOVELACE " : "Ada Lovelace", {
+      id, startTime: new Date(start.getTime() + (104 - i) * 1000),
+    })) });
+    await db.session.createMany({ data: Array.from({ length: 200 }, (_, i) => session(event.id, "Someone Else", { id: `other-${i}` })) });
+    for (const id of [ids[0], ids[104]]) {
+      reads.length = 0; sql.length = 0; argumentsSize.length = 0;
+      const profile = await findPublicEventSpeaker(event.slug, id);
+      expect(profile?.sessions.map((row) => row.id)).toEqual([...ids].reverse());
+      expect(reads).toEqual([
+        { operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 100 },
+        { operation: "findMany", rows: 100 }, { operation: "$queryRaw", rows: 5 },
+        { operation: "findMany", rows: 5 },
+      ]);
+      const peerQueries = sql.map((query, index) => ({ query, args: argumentsSize[index] }))
+        .filter(({ query }) => query.includes('SELECT s.id FROM "Session" s'));
+      expect(peerQueries).toHaveLength(2);
+      for (const { query, args } of peerQueries) {
+        expect(query).toMatch(/LIMIT \$\d+/);
+        expect(query).toContain('NOT EXISTS (SELECT 1 FROM "SessionSpeaker"');
+        expect(Buffer.byteLength(query)).toBeLessThan(2000);
+        expect(args.limit).toBe(100);
+        expect(args.bytes).toBeLessThan(600);
+      }
+      expect(peerQueries.map(({ args }) => args.count)).toEqual([7, 8]);
+      expect(peerQueries[1].query).toMatch(/s.id COLLATE "C" > \$\d+/);
+    }
   });
 
 }, { runChild: createSetsidPostgresRunner(), createClient: (databaseUrl) => {

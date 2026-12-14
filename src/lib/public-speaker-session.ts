@@ -7,7 +7,7 @@ import 'server-only';
 import { cache } from 'react';
 import type { NextRequest } from 'next/server';
 import { resolvePublicEventAccess } from '@/lib/public-event-access';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
@@ -26,6 +26,9 @@ import {
   soleLinkedAccount,
   speakerSnapshot,
   publicSpeakerNameKey,
+  SPEAKER_KEY_UPPER,
+  SPEAKER_KEY_LOWER,
+  SPEAKER_WHITESPACE,
   type SpeakerDisplay,
 } from '@/lib/speaker-display';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
@@ -226,6 +229,44 @@ async function resolvePersonDisplay(
   return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
 }
 
+/** Match flat identities in PostgreSQL; hydrate at most 100 eligible peers per read. */
+async function findFlatSpeakerPeers(eventId: string, name: string | null) {
+  const batchSize = 100;
+  const nameKey = publicSpeakerNameKey(name);
+  const sessions: Array<Prisma.SessionGetPayload<{ select: typeof publicSpeakerSessionSelect }>> = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const ids = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+SELECT s.id FROM "Session" s JOIN "Event" e ON e.id = s."eventId"
+WHERE s."eventId" = ${eventId} AND s."isPublished" = true
+ AND e.status IN ('PUBLISHED', 'COMPLETED') AND (e.visibility IS NULL OR e.visibility = 'PUBLIC')
+ AND (e."scheduleStatus" IS NULL OR e."scheduleStatus" = 'PUBLISHED')
+ AND s."sessionType" NOT IN ('BREAK', 'LUNCH', 'NETWORKING')
+ AND s."startTime" >= e."startDate" AND s."endTime" <= e."endDate" AND s."endTime" > s."startTime"
+ AND NOT EXISTS (SELECT 1 FROM "SessionSpeaker" p WHERE p."sessionId" = s.id AND p.name COLLATE "C" ~ '[A-Za-z0-9]')
+ AND translate(regexp_replace(btrim(coalesce(s."speakerName", ''), ${SPEAKER_WHITESPACE}),
+   ${`[${SPEAKER_WHITESPACE}]+`}, ' ', 'g'), ${SPEAKER_KEY_UPPER}, ${SPEAKER_KEY_LOWER}) COLLATE "C" = ${nameKey}
+ ${cursor === undefined ? Prisma.empty : Prisma.sql`AND s.id COLLATE "C" > ${cursor}`}
+ORDER BY s.id COLLATE "C" LIMIT ${batchSize}`);
+    if (!ids.length) break;
+    const peers = await prisma.session.findMany({
+      where: { eventId, id: { in: ids.map(({ id }) => id) }, isPublished: true,
+        sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] } },
+      select: publicSpeakerSessionSelect,
+      orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
+      take: batchSize,
+    });
+    // Recheck after hydration: publication or speaker rows may have changed since the ID read.
+    sessions.push(...peers.filter((session) => publicSpeakerEvent(session.event) &&
+      sessionInEventWindow(session, session.event) && !sessionHasSpeakerRows(session) &&
+      publicSpeakerNameKey(session.speakerName) === nameKey));
+    if (ids.length < batchSize) break;
+    cursor = ids[ids.length - 1]!.id;
+  }
+  return sessions.sort((a, b) => a.startTime.getTime() - b.startTime.getTime() ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 /**
  * Resolve a public speaker profile by Session.id or by slugify(name).
  *
@@ -245,21 +286,7 @@ async function findPublicEventSpeakerUncached(
   const bySession = await findPublicSpeakerSessionUncached(eventSlug, speakerKey);
   if (bySession) {
     if (!sessionHasSpeakerRows(bySession)) {
-      const peers = await prisma.session.findMany({
-        where: {
-          event: { slug: eventSlug },
-          isPublished: true,
-          sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
-          speakerName: bySession.speakerName,
-        },
-        select: publicSpeakerSessionSelect,
-        orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
-      });
-      const published = peers.filter(
-        (session) =>
-          publicSpeakerEvent(session.event) &&
-          sessionInEventWindow(session, bySession.event),
-      );
+      const published = await findFlatSpeakerPeers(bySession.eventId, bySession.speakerName);
       return published.length > 0
         ? {
             speakerName: bySession.speakerName!,

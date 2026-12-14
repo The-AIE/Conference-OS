@@ -30,6 +30,7 @@ import {
   updateSession,
 } from '../../src/app/(admin)/organizer/events/[slug]/schedule/actions';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
+import { publicSpeakerNameKey } from '@/lib/speaker-display';
 import {
   selectUserIdsWithVerifiedEmail,
   type ClerkUserLike,
@@ -130,6 +131,11 @@ const EMAIL_SOURCES: Array<[string, string, string]> = [
  * (`lower(btrim(col, $trim)) = ANY($emails::text[])`) and the Session row lock.
  */
 async function queryRaw(query: { sql: string; values: unknown[] }) {
+  if (query.sql.includes('SELECT s.id FROM "Session" s')) {
+    return tables.session!.filter((row) => row.eventId === query.values[0] &&
+      typeof row.speakerName === 'string' && publicSpeakerNameKey(row.speakerName) === query.values[5])
+      .map(({ id }) => ({ id }));
+  }
   if (query.sql.includes('FROM "Session"')) {
     expect(query.sql).toMatch(/FOR UPDATE$/);
     const sessionId = query.values[0] as string;

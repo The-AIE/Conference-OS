@@ -101,6 +101,11 @@ keys collapse whitespace and fold ASCII and Latin-1 uppercase letters; other
 Unicode characters and accents remain distinct. Private, draft, and cancelled
 events do not contribute to public speaker previews or profiles.
 
+For sessions without named speaker rows, case and whitespace variants of the
+same name share the complete eligible session list on the speaker profile.
+Opening that profile through a session link still uses that session's own
+snapshot fields.
+
 For a private event, unlock the event before opening a session's speaker share
 kit or downloading its card. The unlock applies only to that event. Cards and
 share kits require a published session on a published schedule within the event
