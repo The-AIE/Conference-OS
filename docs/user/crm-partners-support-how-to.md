@@ -82,6 +82,10 @@ lawful basis. An imported contact is not marketing consent.
 Collision decisions affect future relationship composition. Do not accept a
 collision merely to remove it from the queue.
 
+If the stored collision details change while you review them, refresh the queue
+before deciding again. The review screen sends an opaque freshness fingerprint;
+the stored incoming event ID is kept on the server.
+
 ## Add notes, tasks, and tags
 
 1. Open the correct CRM subject detail.

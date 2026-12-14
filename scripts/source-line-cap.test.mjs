@@ -198,3 +198,24 @@ test("#105 schedule track extraction retains its exact lower line cap", async ()
   assert.equal(messages.length, 1);
   assert.equal(messages[0].severity, 2);
 });
+
+for (const relativePath of [
+  "src/app/(admin)/organizer/events/[slug]/crm/actions.ts",
+  "src/lib/crm/contact-spine.ts",
+]) {
+  test(`collision snapshot extraction keeps the exact line cap for ${relativePath} (#471)`, async () => {
+    const entry = entries.find(({ path: entryPath }) => entryPath === relativePath);
+    assert.ok(entry);
+    const source = readFileSync(path.join(repoRoot, relativePath), "utf8");
+    assert.equal(countEffectiveLines(source, relativePath), entry.lines);
+    const messages = await maxLinesMessages(`${source}\nvoid 0;`, relativePath);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].severity, 2);
+    const raised = entries.map(row => row.path === relativePath ? { ...row, lines: row.lines + 1 } : row);
+    assert.deepEqual(baselineRatchetProblems(raised, entries), [
+      `${relativePath}: baseline count grew from ${entry.lines} to ${entry.lines + 1}`,
+    ]);
+    assert.ok(auditSourceLineBaseline({ root: repoRoot, entries: raised,
+      inventory: auditCurrentBaseline().inventory }).problems.some(problem => problem.includes(relativePath)));
+  });
+}
