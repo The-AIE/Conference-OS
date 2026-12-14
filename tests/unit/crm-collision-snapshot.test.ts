@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { createHash } from "node:crypto";
-import { expect, it } from "vitest";
-import { crmCollisionSnapshotFingerprint } from "@/lib/crm/local-core";
+import { expect, it, vi } from "vitest";
+import { checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotFingerprint } from "@/lib/crm/collision-snapshot";
 
 import { CRM_COLLISION_SNAPSHOT_SELECT, crmCollisionSnapshotWhere } from "@/lib/crm/collision-snapshot";
 
@@ -51,7 +51,7 @@ it("pins the full listing and atomic projection independently of the production 
     existingFirstName: "Previous", existingLastName: "Person", source: "csv_import", sourceLabel: null,
   });
   expect(crmCollisionSnapshotFingerprint({ ...snapshot, unselected: "ignored" }) ===
-    createHash("sha256").update(JSON.stringify(snapshot)).digest("hex")).toBe(true);
+    `v2:${createHash("sha256").update(JSON.stringify(snapshot)).digest("hex")}`).toBe(true);
 });
 
 it("hashes the exact canonical JSON preimage used by every atomic predicate", () => {
@@ -70,10 +70,10 @@ it("hashes the exact canonical JSON preimage used by every atomic predicate", ()
   for (const change of changes) {
     const expected = { ...snapshot, ...change };
     const fingerprint = crmCollisionSnapshotFingerprint(expected);
-    expect(/^[a-f0-9]{64}$/.test(fingerprint)).toBe(true);
+    expect(/^v2:[a-f0-9]{64}$/.test(fingerprint)).toBe(true);
     // Fixed independent fixture, never enumerate the production schema to build the oracle.
     const preimage = JSON.stringify(expected);
-    expect(fingerprint === createHash("sha256").update(preimage).digest("hex")).toBe(true);
+    expect(fingerprint === `v2:${createHash("sha256").update(preimage).digest("hex")}`).toBe(true);
     const where = crmCollisionSnapshotWhere(expected);
     expect(JSON.stringify(Object.fromEntries(Object.entries(where).map(([field, value]) => [
       field, value && typeof value === "object" && "equals" in value ? value.equals : value,
@@ -87,4 +87,50 @@ it("hashes the exact canonical JSON preimage used by every atomic predicate", ()
   // Object insertion order is not a snapshot change; array order is.
   expect(crmCollisionSnapshotFingerprint(Object.fromEntries(Object.entries(snapshot).reverse())))
     .toBe(crmCollisionSnapshotFingerprint(snapshot));
+});
+
+it("emits exactly one bounded production log for malformed data and keeps the client error private", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    const token = crmCollisionSnapshotFingerprint(snapshot);
+    for (const field of Object.keys(snapshot)) {
+      warn.mockClear();
+      const row = { ...snapshot, id: "collision-fixture", [field]: { private: "provider-private-payload" } };
+      expect(checkCrmCollisionSnapshotFreshness(row, token)).toEqual({
+        ok: false, error: "This collision's details changed since you loaded it — refresh and try again.",
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]).toHaveLength(1);
+      const line = warn.mock.calls[0][0];
+      expect(JSON.parse(line)).toEqual({
+        level: "warn", message: "Invalid collision snapshot", time: expect.any(String),
+        service: "conference-os", env: "production", scope: "crm-collision-snapshot",
+        code: "CRM_COLLISION_SNAPSHOT_INVALID", context: { collisionId: "collision-fixture" },
+      });
+      for (const privateValue of [token, snapshot.incomingEmail, "provider-private-payload", "incomingEventId", "stack", "fingerprint"]) {
+        expect(line.includes(privateValue)).toBe(false);
+      }
+    }
+    expect(error).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    warn.mockRestore();
+    error.mockRestore();
+    info.mockRestore();
+  }
+});
+
+it("refuses every legacy token and compares unchanged v2 snapshots exactly", () => {
+  const row = { ...snapshot, id: "collision-fixture" };
+  const token = crmCollisionSnapshotFingerprint(snapshot);
+  expect(checkCrmCollisionSnapshotFreshness(row, token)).toEqual({ ok: true, snapshot });
+  for (const legacy of [token.slice(3), "legacy", `v1:${token.slice(3)}`]) {
+    expect(checkCrmCollisionSnapshotFreshness(row, legacy)).toEqual({
+      ok: false, error: "This collision's details changed since you loaded it — refresh and try again.",
+    });
+  }
 });

@@ -171,7 +171,6 @@ export function crmCollisionSourceFingerprint(input: {
   return `${input.source}:${input.subjectKind}:${input.subjectId}`;
 }
 
-export { crmCollisionSnapshotFingerprint } from "./collision-snapshot";
 
 /**
  * PARTNER self-link identity. Encodes eventId so the same prospect can

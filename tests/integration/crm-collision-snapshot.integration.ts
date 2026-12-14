@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 import * as actions from "@/app/(admin)/organizer/events/[slug]/crm/actions";
@@ -104,7 +104,7 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
         "incomingTags", "incomingRoleHints", "existingFirstName", "existingLastName",
         "createdAt", "snapshotFingerprint",
       ].sort());
-      expect(/^[a-f0-9]{64}$/.test(row.snapshotFingerprint)).toBe(true);
+      expect(/^v2:[a-f0-9]{64}$/.test(row.snapshotFingerprint)).toBe(true);
       expect(row.snapshotFingerprint.includes(row.incomingEmail)).toBe(false);
       expect(row.snapshotFingerprint.includes(row.incomingPhone!)).toBe(false);
       if (incomingEventId !== null) {
@@ -118,6 +118,75 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
   }
 
   for (const decision of decisions) {
+    it(`${decision.name} refuses every unversioned token even for an unchanged row`, async () => {
+      const { db, event, collision } = await fixture();
+      const row = await listed(event.slug, collision.id);
+      const stored = await db.crmContactCollision.findUniqueOrThrow({ where: { id: row.id } });
+      // Independent deployed sorted/joined legacy preimage, with its lossy null/list encoding.
+      const legacy = createHash("sha256").update([
+        stored.incomingEmail, stored.incomingFirstName ?? "", stored.incomingLastName ?? "",
+        stored.incomingCompanyName ?? "", stored.incomingJobTitle ?? "", stored.incomingPhone ?? "",
+        stored.incomingEventId ?? "", [...stored.incomingTags].sort().join(","),
+        [...stored.incomingRoleHints].sort().join(","), stored.existingFirstName ?? "",
+        stored.existingLastName ?? "", stored.source, stored.sourceLabel ?? "",
+      ].join("\u241f")).digest("hex");
+      const before = await snapshot();
+      vi.mocked(enrichCrmContactSafe).mockClear();
+      vi.mocked(revalidatePath).mockClear();
+      // Also reject the unprefixed exact-JSON token deployed by #766.
+      for (const token of [legacy, row.snapshotFingerprint.replace(/^v2:/, "")]) {
+        expect(await decision.action(event.slug, row.id, token)).toEqual(stale);
+        expect(await snapshot()).toEqual(before);
+      }
+      expect(state.log).not.toHaveBeenCalled();
+      expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it(`${decision.name} validates the selected snapshot once before its atomic claim`, async () => {
+      const { db, event, collision } = await fixture();
+      const row = await listed(event.slug, collision.id);
+      let reads = 0;
+      state.client = db.$extends({ query: { crmContactCollision: {
+        async findUnique({ args, query }) {
+          const selected = await query(args);
+          return Object.defineProperty({ ...selected }, "sourceLabel", {
+            enumerable: true, get() { reads++; return selected!.sourceLabel; },
+          });
+        },
+      } } });
+      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toMatchObject({ success: true });
+      expect(reads).toBe(1);
+      expect(await db.crmContactCollision.findUnique({ where: { id: row.id } }))
+        .toMatchObject({ status: decision.status, resolvedByUserId: "test-organizer" });
+    });
+
+    it(`${decision.name} refuses a concurrent terminal claim without side effects`, async () => {
+      const { db, event, collision } = await fixture();
+      const row = await listed(event.slug, collision.id);
+      vi.mocked(enrichCrmContactSafe).mockClear();
+      vi.mocked(revalidatePath).mockClear();
+      let before: Awaited<ReturnType<typeof snapshot>> | undefined;
+      state.client = db.$extends({ query: { crmContactCollision: {
+        async findUnique({ args, query }) {
+          const selected = await query(args);
+          await db.crmContactCollision.update({ where: { id: row.id }, data: {
+            status: "rejected", resolvedByUserId: "competing-organizer", resolvedAt: new Date(),
+          } });
+          before = await snapshot();
+          return selected;
+        },
+      } } });
+      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({
+        success: false, error: "Collision was resolved or changed by someone else just now — refresh and try again.",
+      });
+      expect(before).toBeDefined();
+      expect(await snapshot()).toEqual(before);
+      expect(state.log).not.toHaveBeenCalled();
+      expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
     it(`${decision.name} succeeds for an unchanged CSV snapshot returned by the real listing`, async () => {
       const { db, event, contact, collision } = await fixture();
       const row = await listed(event.slug, collision.id);
@@ -221,9 +290,15 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
         state.client = db.$extends({ query: { crmContactCollision: {
           async findUnique({ args, query }) { return { ...await query(args), incomingEventId: bad } as never; },
         } } });
+        vi.mocked(enrichCrmContactSafe).mockClear();
+        vi.mocked(revalidatePath).mockClear();
         expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual(stale);
         expect(await snapshot()).toEqual(before);
-        expect(state.log).not.toHaveBeenCalled();
+        expect(state.log.mock.calls).toEqual([["Invalid collision snapshot", {
+          collisionId: row.id, code: "CRM_COLLISION_SNAPSHOT_INVALID",
+        }]]);
+        expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+        expect(revalidatePath).not.toHaveBeenCalled();
       });
     }
   }

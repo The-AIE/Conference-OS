@@ -366,7 +366,7 @@ import {
   rejectCrmContactCollision,
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
-import { crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
+import { crmCollisionSnapshotFingerprint } from '@/lib/crm/collision-snapshot';
 
 describe('ensureCrmContact concurrency (#1313 Step A)', () => {
   beforeEach(() => {

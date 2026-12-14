@@ -85,6 +85,9 @@ collision merely to remove it from the queue.
 If the stored collision details change while you review them, refresh the queue
 before deciding again. The review screen sends an opaque freshness fingerprint;
 the stored incoming event ID is kept on the server.
+If a collision review was loaded before the freshness-token update, reload the
+queue before accepting, rejecting, or skipping. Older review tokens are refused
+even when the collision details have not changed.
 
 ## Add notes, tasks, and tags
 
