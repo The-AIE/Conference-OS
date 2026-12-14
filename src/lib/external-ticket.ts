@@ -8,7 +8,7 @@
  * Administrative comped paths continue to use native Registration rows.
  */
 
-import { isValidUrlOrPath } from '@/lib/url-field-guard';
+import { isValidUrlOrPath, urlFieldError } from '@/lib/url-field-guard';
 import {
   HttpUrlValidationError,
   normalizeOptionalHttpUrl,
@@ -193,6 +193,19 @@ export function readPublicCtaHref(value: string | null | undefined): string | nu
   } catch {
     return null;
   }
+}
+
+/** Browser-safe validation for the organizer's public primary action field. */
+export function publicCtaHrefError(value: string): string | undefined {
+  const error = urlFieldError(value, {
+    label: 'Primary CTA link',
+    allowSiteRelativePath: true,
+  });
+  if (error) return error;
+  if (/^\s*http:\/\//i.test(value)) {
+    return 'Primary CTA link must use HTTPS or a site path starting with /.';
+  }
+  return undefined;
 }
 
 /** Normalize saved public actions to the same HTTPS-or-site-relative contract used at read time. */

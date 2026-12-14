@@ -10,6 +10,7 @@ import {
   nativePaidCheckoutBlockedReason,
   nativeRegisterPath,
   normalizeExternalTicketUrl,
+  publicCtaHrefError,
   publicTicketCtaLabel,
   readExternalTicketUrl,
   readPublicCtaHref,
@@ -59,6 +60,20 @@ describe('primary CTA public read contract', () => {
     ['unsafe scheme', 'javascript:alert(1)', null],
   ])('handles %s values consistently', (_case, value, expected) => {
     expect(readPublicCtaHref(value)).toBe(expected);
+  });
+});
+
+describe('primary CTA organizer editor contract', () => {
+  it.each([
+    ['http', 'http://tickets.example.org/event', true],
+    ['https', 'https://tickets.example.org/event', false],
+    ['site-relative', '/events/demo/register', false],
+    ['malformed', 'not a URL', true],
+    ['unsafe scheme', 'javascript:alert(1)', true],
+  ])('enforces HTTPS-or-site-relative for %s', (_case, value, hasError) => {
+    const error = publicCtaHrefError(value);
+    expect(Boolean(error)).toBe(hasError);
+    if (hasError) expect(error).toMatch(/HTTPS|https:\/\//i);
   });
 });
 

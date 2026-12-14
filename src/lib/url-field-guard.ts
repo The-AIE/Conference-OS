@@ -22,8 +22,6 @@ export type UrlFieldGuardOptions = {
    * Default: true.
    */
   allowSiteRelativePath?: boolean;
-  /** When true, reject absolute HTTP while retaining HTTPS and allowed site-relative paths. */
-  requireHttps?: boolean;
   /**
    * Human field name for messages, e.g. "Banner URL". Defaults to "This field".
    */
@@ -166,14 +164,6 @@ export function urlFieldError(
     return allowSiteRelativePath
       ? 'Enter a full URL (https://…) or a site path starting with /.'
       : `${label} must be a full URL (https://…).`;
-  }
-
-  if (
-    options.requireHttps &&
-    !trimmed.startsWith('/') &&
-    /^http:\/\//i.test(trimmed)
-  ) {
-    return `${label} must use HTTPS or a site path starting with /.`;
   }
 
   return undefined;
