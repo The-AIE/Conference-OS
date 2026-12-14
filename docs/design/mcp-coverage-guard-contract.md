@@ -24,11 +24,14 @@ these inputs and no others:
 | Reviewed bindings | Raw bytes of future `docs/mcp-coverage-bindings.json` | MCP/route reviewers |
 | Issue evidence | Raw bytes of future `docs/mcp-coverage-issue-evidence.json` | issue-evidence reviewers |
 | Descriptor/ACL authority | Raw bytes of future `src/lib/mcp-tools/coverage-descriptors.ts` and current `src/lib/mcp-acl.ts` | MCP registry/ACL owners |
+| MCP consumer authority | Raw bytes of current `src/lib/mcp-server.ts` and `src/lib/mcp-tools/registry.ts` | MCP registry/server owners |
 
 The guard reads bytes and filesystem metadata only. It must not import or call
 `next/dist/server/config`, `loadConfig`, `next.config.ts`, either config wrapper,
-any route module, `src/lib/page-extensions.ts`, `src/lib/mcp-acl.ts`, any MCP
-module, or a future evidence file. It must not run Git, consult environment
+any route module, `src/lib/page-extensions.ts`, `src/lib/mcp-acl.ts`, either
+MCP consumer module, any other MCP module, or a future evidence file. It may
+AST-parse the four exact MCP authority/consumer files above as raw bytes, but
+must not import or execute them. It must not run Git, consult environment
 variables (including `__NEXT_PRIVATE_STANDALONE_CONFIG`), load plugins, call the
 network, or evaluate JavaScript or TypeScript. It parses TypeScript with the
 public compiler API already used by the repository.
@@ -38,8 +41,12 @@ stable authority-specific prefix and exit nonzero:
 
 - `unreadable extension authority: src/lib/page-extensions.ts: <reason>`;
 - `unreadable Next config authority: next.config.ts: <reason>`;
+- `unreadable root package authority: package.json: <reason>`;
+- `unreadable root lock authority: package-lock.json: <reason>`;
 - `unreadable descriptor authority: src/lib/mcp-tools/coverage-descriptors.ts: <reason>`;
 - `unreadable ACL authority: src/lib/mcp-acl.ts: <reason>`;
+- `unreadable MCP server consumer authority: src/lib/mcp-server.ts: <reason>`;
+- `unreadable MCP registry consumer authority: src/lib/mcp-tools/registry.ts: <reason>`;
 - `unreadable coverage manifest: docs/mcp-coverage.json: <reason>`;
 - `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: <reason>`;
 - `unreadable issue evidence: docs/mcp-coverage-issue-evidence.json: <reason>`;
@@ -102,24 +109,44 @@ same base identifier. A third local `const` is initialized by
 `withBotId(sentryIdentifier)`, and the default export is exactly that third
 identifier.
 
-Within this traced export composition, any other callee or call, reversed or
-repeated wrapper, skipped prior identifier, Promise input, spread, `await`,
-clone, reconstruction, later property write, alternate export, or unresolved
-flow fails `unreadable Next config authority`. In particular, a local helper
-such as `drop(baseIdentifier)` is not a wrapper authority. The guard proves
-only the exact AST chain and bound import identities without calling either
-wrapper; it makes no general claim that arbitrary calls or either wrapper
-preserve object, function, or Promise inputs. Unrelated base-config expressions,
-comments, plugin output, and environment-sensitive settings are not extension
-authorities and are never executed.
+Authority tracing is limited to syntax capable of supplying, overriding, or
+mutating `pageExtensions`. In the base object, the one direct authority property
+may be followed by ordinary named properties such as the repository's `env`,
+`images`, `redirects`, and `headers`. Calls, conditionals, and spreads nested
+inside those unrelated property values are ignored consistently because they
+cannot write the base object's `pageExtensions` property. A direct
+`pageExtensions` method/getter/setter, computed property whose name is not
+statically disjoint, or base-object spread whose source is not a directly
+inspectable object literal proven to contain no `pageExtensions` authority is
+capable of supplying or overriding the authority and fails. A direct base-level
+spread with `pageExtensions`, any later assignment or mutating alias write to
+that property, `Object.assign` into the base or a wrapper result, clone or
+reconstruction of a traced chain value, and a spread of a wrapper result fail.
 
-The first implementation supports exactly Next `16.5.0`. The dependency in
-`package.json`, `package-lock.json`'s
+Only the three values on the export dataflow are traced as composition. On that
+dataflow, any other callee, reversed or repeated wrapper, skipped prior
+identifier, Promise input, `await`, alternate export, or unresolved flow fails
+`unreadable Next config authority`. Unrelated declarations and calls are not
+part of that flow. In particular, a local helper such as
+`drop(baseIdentifier)` is not a wrapper authority. The guard proves only the
+exact AST chain and bound import identities without calling either wrapper; it
+makes no general claim that arbitrary calls or either wrapper preserve object,
+function, or Promise inputs. Comments, plugin output, and environment-sensitive
+settings are not extension authorities and are never executed.
+
+The first implementation supports exactly Next `16.5.0`. The root-package
+dependency version in `package.json`, `package-lock.json`'s
 `packages[""].dependencies.next`, the
 `packages["node_modules/next"].version`, and framework evidence `nextVersion`
 must all equal `16.5.0`. Missing, ranged, different, or later values fail:
 
-`unsupported Next pageExtensions contract: <manifest-version>/<root-lock-version>/<resolved-lock-version>/<evidence-version>`
+`unsupported Next pageExtensions contract: <root-package-dependency-version>/<root-lock-dependency-version>/<resolved-lock-package-version>/<evidence-version>`
+
+Framework evidence `packageIntegrity` must equal the exact nonempty string at
+`package-lock.json`'s `packages["node_modules/next"].integrity`, the resolved
+Next package entry, independent of version equality. A missing or different
+value fails
+`unsupported Next package integrity: <resolved-lock-package-integrity>/<evidence-package-integrity>`.
 
 ## Checked-in Next framework evidence
 
@@ -136,7 +163,6 @@ implementation must add
     {
       "id": "<closed ID listed below>",
       "sourcePath": "<path inside the Next package>",
-      "sourceSha256": "<lowercase SHA-256 of the complete source file>",
       "excerptSha256": "<lowercase SHA-256 of excerpt UTF-8 bytes>",
       "excerpt": "<exact pinned text>"
     }
@@ -145,7 +171,7 @@ implementation must add
     "uppercaseUnderscoreEscape": "%5F -> _; %5f remains literal",
     "privateDirectoryOrder": "prune a raw leading-underscore directory before decoding",
     "interceptionMarkerOrder": ["(..)(..)", "(.)", "(..)", "(...)"] ,
-    "interceptionSplit": "select and validate the first marker on the raw app path by segment/order, split the complete raw path on that marker substring with limit 2, then strip groups and slots only from the intercepting side"
+    "interceptionSplit": "select and validate the first marker on the raw app path by segment/order, split the complete raw path on that marker substring with limit 2, resolve the target, then app-path-normalize groups and slots across the entire resolved target"
   }
 }
 ```
@@ -167,13 +193,16 @@ and contains exactly these IDs and package paths:
 The fixture is review evidence and a test oracle, not executable code. The
 implementation test suite must pin its literal `cases` values and exercise each
 excerpt-backed behavior through the public command. The guard validates the
-closed schema, exact version/integrity binding, IDs, hashes, and literal cases;
-it does not read package files at runtime.
+closed schema, exact version/integrity binding, IDs, package paths, recomputed
+`excerptSha256` values, and literal cases; it does not read package files at
+runtime. Full-source provenance is an independent upgrade-review checkpoint,
+not a fixture field or a claim made by the offline guard.
 
 To support a Next upgrade, dependency owners must obtain the exact reviewed
 package artifact identified by the new lock integrity, copy only the required
-excerpts into a new version-named fixture, record full-source and excerpt
-hashes, preserve upstream license notices and add/update `NOTICE` as required,
+excerpts into a new version-named fixture, record excerpt hashes, independently
+compare every excerpt with that exact artifact, preserve upstream license
+notices and add/update `NOTICE` as required,
 then update this contract and red-first cases in the same reviewed change.
 Reviewers compare the new checked-in excerpts to that exact artifact and
 approve any discovery, underscore, slot/group, dynamic-route, or interception
@@ -240,10 +269,16 @@ default scope set includes `checkin:write`.
 
 Effective denial is descriptor `denied: true` OR exact name membership in raw
 `MCP_TOOL_DENYLIST`. Descriptor `denied: false` cannot override the denylist.
-The static consumer proof establishes that `tools/list` and `tools/call` still
-consult `isDeniedMcpTool`, enforce the parsed tier/scope/targeting policy, and
-attach shared descriptors. Drift fails without importing a server, registry,
-handler, ACL, database, or environment-reading module.
+The static consumer proof AST-parses only the raw bytes of
+`src/lib/mcp-server.ts` and `src/lib/mcp-tools/registry.ts` named in the closed
+input table. It establishes that `tools/list` and `tools/call` still consult the
+`isDeniedMcpTool` symbol imported from `src/lib/mcp-acl.ts`, enforce the parsed
+tier/scope/targeting policy, and attach the exact shared descriptor objects by
+bound import identity. A copied descriptor literal, locally shadowed denial
+helper, missing list or call check, or registry-only attachment fails with the
+affected consumer's authority-specific diagnostic. The proof does not inspect
+any handler file or unrelated MCP module and does not import the server,
+registry, handler, ACL, database, or environment-reading module.
 
 The intended principal is one event-scoped API key with role `event_admin`, an
 `eventId`, principal type `API_KEY`, and scopes exactly equal to parsed
@@ -266,20 +301,22 @@ callable compatible tool remains a reviewed gap.
 ## Manifest, reviewed bindings, and issue evidence
 
 All JSON parsers preserve source keys long enough to reject duplicates before
-ordinary object semantics can discard them. Unknown fields, wrapper keys,
-arrays where objects are required, null, mixed discriminators, empty tool sets,
-duplicate tools, padded rationales, and nonpositive/noninteger issues fail.
-Manifest route keys are canonical and code-unit sorted. Inventory and manifest
-keys must be equal; missing, stale, duplicate, or colliding keys fail.
+ordinary object semantics can discard them. Unknown fields or wrapper keys,
+wrong container types, null, mixed discriminators, empty tool sets, duplicate
+tools, padded rationales, and nonpositive/noninteger issues fail.
 
-Each manifest value has exactly one closed shape:
+`docs/mcp-coverage.json` is only the route inventory manifest and has the exact
+closed shape `{ "schemaVersion": 1, "routes": [<canonical-key>...] }`. Its
+`routes` array is nonempty, unique, and code-unit sorted; it contains no
+coverage discriminator or value. Inventory canonical keys and manifest route
+keys must be equal after route normalization. A missing, stale, duplicate,
+noncanonical, or colliding key fails with all available source provenance.
 
-- `{ "tools": [<name>...] }`;
-- `{ "exempt": <rationale> }`;
-- `{ "redirect": { "destination": <canonical-key>, "rationale": <rationale> } }`;
-- `{ "gap": <positive-issue-number> }`.
-
-Each route in `docs/mcp-coverage-bindings.json` has exactly one closed record:
+`docs/mcp-coverage-bindings.json` is the sole authoritative representation of
+coverage policy and has the exact closed shape
+`{ "schemaVersion": 1, "bindings": { <canonical-key>: <record> } }`.
+Binding keys are nonempty and code-unit sorted. Each route has exactly one
+closed record:
 
 - `tools`: a discriminator, nonempty operations with stable operation ID,
   `read`/`write` mode, and exact tool assignments;
@@ -291,8 +328,12 @@ Each route in `docs/mcp-coverage-bindings.json` has exactly one closed record:
   rationale, and a different canonical inventory `destination`.
 
 Redirect fields in another discriminator, or operation/tool/issue/revision
-fields in a redirect, are unknown and fail. Manifest discriminator and value
-must exactly match the independently reviewed route record.
+fields in a redirect, are unknown and fail. The deterministic join is by exact
+canonical key only: reject duplicate manifest routes or binding keys before
+joining, then require exactly one binding for every manifest key and no extra
+binding key. Case, Unicode, decoded, or redirect-destination aliases never join.
+This catches missing, extra, duplicate, and normalization-collision state
+without manually copying a discriminator or value into the manifest.
 
 `docs/mcp-coverage-issue-evidence.json` is independent of both files and has
 exactly this closed shape:
@@ -339,11 +380,22 @@ must fail that checkpoint.
 Thus exemptions cannot replace reviewed tools/gaps, gaps cannot move between
 routes, and tool sets cannot change without changing reviewed policy.
 
+Redirect bindings form a directed graph over exact binding keys. Starting from
+every redirect, follow `destination` for at most the number of binding records.
+Every path must reach a non-redirect terminal record whose discriminator is
+`tools`, reviewed `exempt`, or open `gap`. A self-link, missing target, repeated
+key (including A -> B -> A and any longer cycle), or exhaustion without a
+terminal fails with the full traversed path. Redirect rationale and zero-
+operation requirements apply at every hop; terminal policy is validated
+normally, so a chain cannot erase an uncallable tool or invalid gap.
+
 Two redirect-only pages have pinned canonical destinations: `.` redirects to
 `events`, and `events/[slug]` redirects to `events/[slug]/analytics`. Each uses
-a distinct redirect record with no operations. Changing either destination,
-combining a redirect with operation coverage, substituting its rationale into
-another discriminator, or using an ordinary exemption fails. Human review
+a distinct redirect record with no operations and its graph path must terminate
+under the rule above. Changing either destination, combining a redirect with
+operation coverage, substituting its rationale into another discriminator,
+using an ordinary exemption at the redirecting route, or creating a
+nonterminal chain fails. Human review
 still verifies that route source performs the pinned redirect.
 
 ## Rationale normalization and placeholder rejection
@@ -374,11 +426,24 @@ empty result. Unicode 16.0.0 `NFKC_CF` instead maps compatibility symbols
 U+2122 TRADE MARK SIGN `™` to `tm` and U+2120 SERVICE MARK `℠` to `sm` before
 the symbol-removal step; those letter images survive the complete pipeline.
 
-Then reject only an exact full-string member of this closed normalized deny
-set: `n a`, `na`, `todo`, `tbd`, `later`, `future`, `pending`, `none`,
-`coming soon`, `not yet`, `not currently exposed`, `n a add later`,
-`not currently exposed waiting`, `tm`, and `sm`. There is no prefix or
-substring rejection. The exact `tm` and `sm` entries reject trademark-only and
+Then reject an exact full-string member of this closed normalized deny set:
+`n a`, `na`, `todo`, `tbd`, `later`, `future`, `pending`, `none`, `coming soon`,
+`not yet`, `not currently exposed`, `n a add later`,
+`not currently exposed waiting`, `tm`, and `sm`. Also reject these two bounded
+normalized placeholder families:
+
+- a result of at most five tokens whose first token is `todo` or `tbd` and
+  whose remaining tokens, if any, are all in the closed filler set `add`,
+  `fix`, `future`, `here`, `implement`, `later`, `pending`, `soon`, `this`,
+  `up`, `wire`;
+- `n a` or `na` followed by exactly one of `add later`, `for now`, `later`,
+  `not yet`, or `pending`.
+
+No other prefix or substring rejection is permitted. Thus `TBD - later`,
+`TODO: wire up`, and `n/a for now` normalize to `tbd later`, `todo wire up`,
+and `n a for now` and fail, while a substantive explanation containing a token
+outside the closed filler grammar does not match merely because it begins with
+`todo` or `tbd`. The exact `tm` and `sm` entries reject trademark-only and
 service-mark-only rationales after their nonempty compatibility mappings.
 
 Full-pipeline outputs are pinned: `n/a` -> `n a`; `n/a - add later` ->
@@ -392,8 +457,11 @@ Longer explanations such as `None of this page's controls mutate state; renders
 static help panel`, `Future-dated events only display read-only countdown`,
 `Pending invoices are displayed read-only`, `Later sessions remain visible in
 draft schedule`, `Not yet finalized sessions visibly labelled draft`, and
-`Navigation is handled by event index` pass placeholder screening. Exact raw
-binding and every other exemption rule still apply.
+`Navigation is handled by event index` pass placeholder screening. So does
+`TODO label is shown because provider status is unavailable`: after
+normalization it contains tokens outside the bounded filler set and is a
+substantive rationale, not a placeholder-family match. Exact raw binding and
+every other exemption rule still apply.
 
 ## Next.js 16 route normalization
 
@@ -429,16 +497,24 @@ removable route group only when it does not start with any interception-marker
 prefix. A raw segment that is both a route-group candidate and starts with a
 marker, including bare `(.)`, `(..)`, `(..)(..)`, or `(...)`, fails
 `invalid-interception`; it is never silently stripped as a group. For an
-interception path, remove route groups and named parallel slots only from the
-intercepting side after marker selection and splitting. For a marker-free path,
-remove them from the ordinary URL path. Neither consumes an interception climb.
-Preserve full source provenance, including group and slot lineage, before the
-organizer filter.
+interception path, preserve raw split boundaries, remove route groups and named
+parallel slots from the intercepting base before counting climbs, resolve the
+target, and then normalize the entire resolved target as Next's app-path
+normalization does. That final normalization removes route-group and named-slot
+segments on the intercepted side too; neither side's groups or slots consume an
+interception climb. For a marker-free path, apply the same app-path
+normalization to the ordinary URL path. If marker splitting leaves a target
+whose segment/group boundaries cannot be modeled uniquely, fail
+`invalid-interception` rather than dropping it. Preserve full source provenance,
+including group and slot lineage on both sides, before the organizer filter.
 4. `(.)` starts from the intercepting route, `(..)` climbs one URL segment,
    `(..)(..)` climbs two, and `(...)` starts at the `src/app` URL root. Groups
-   and slots consume no climb. Resolve the full target before filtering for
-   `/organizer`. Over-climb, absent target, repeated/overlapping marker, or an
-   unmodeled construct produces an invalid-interception diagnostic.
+   and slots consume no climb. Resolve and app-path-normalize the full target
+   before filtering for `/organizer`. Thus
+   `@modal/(...)(admin)/organizer/x/page.tsx` inventories `/organizer/x`, key
+   `x`, because `(admin)` is a group on the resolved target. Over-climb, absent
+   target, repeated/overlapping marker, ambiguous boundary, or another unmodeled
+   construct produces an invalid-interception diagnostic.
 5. A canonical page and valid intercepting or named-slot companion may share a
    key. Two canonical sources, two sources in the same slot, a page/handler
    conflict, implicit `children` plus `@children`, or another unmodeled alias
@@ -474,13 +550,13 @@ is a diagnostic, never a skipped subtree. Bounds are constants, not flags.
 
 | Condition | Required result |
 |---|---|
-| Package/lock/evidence versions are absent, ranged, mismatched, or unsupported; config/authority/evidence is unreadable; wrapper flow or literal binding is ambiguous | Fail without executing config or using defaults |
-| Descriptor or selected ACL authority is missing, unreadable, unsupported, nonliteral, or not statically shared/enforced by list and call consumers | Fail without importing a consumer, handler, ACL, database, or environment-reading module |
+| Package/lock/evidence versions or resolved-package integrity are absent, ranged, mismatched, or unsupported; config/authority/evidence is unreadable; wrapper flow or literal binding is ambiguous | Fail with the stable authority or compatibility diagnostic, without executing config or using defaults |
+| Descriptor, selected ACL, or exact consumer authority is missing, unreadable, unsupported, nonliteral, or not statically shared/enforced by list and call consumers | Fail without importing a consumer, handler, ACL, database, or environment-reading module |
 | Manifest, bindings, or issue evidence cannot be read or parsed under its closed schema | Fail with its authority-specific diagnostic, never partial coverage |
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
-| Route/manifest keys are duplicate, missing, stale, noncanonical, or colliding | Fail with deterministic key diagnostics and all provenance |
+| Inventory/manifest/binding keys are duplicate, missing, extra, stale, noncanonical, or colliding | Fail the exact-key join with deterministic diagnostics and all provenance |
 | Tool is unknown, effectively denied, unattached, above event-admin, wrong minimum role, missing a parsed default scope, wrong principal/target, or read-only for a write | Fail that route and operation |
-| Exemption is padded, empty after normalization, an exact placeholder, or differs from reviewed rationale; redirect has operations or changed/noncanonical destination | Fail; exemptions and redirects never erase tools/gaps |
+| Exemption is padded, empty after normalization, an exact or bounded-family placeholder, or differs from reviewed rationale; redirect has operations, changed/noncanonical/missing destination, or a cyclic/nonterminal chain | Fail; exemptions and redirects never erase tools/gaps |
 | Gap evidence is missing, non-open, substituted, unbound, unused, or revision-mismatched | Fail offline; history/title/live-state confirmation remains a checkpoint |
 | Symlink escapes on any hop, breaks, cannot be inspected, or cycles | Fail before visiting target |
 | Route construct cannot be normalized exactly | Fail; do not guess, drop, or map to nearby route |
@@ -491,8 +567,8 @@ The implementation keeps I/O at the edge:
 
 - `readExtensionAuthority(...)` parses package, lock, evidence, config, and
   extension bytes and proves version, literal symbol, and wrapper dataflow;
-- `readToolAuthority(...)` parses descriptor and selected ACL bytes and proves
-  consumer bindings without importing them;
+- `readToolAuthority(...)` parses descriptor, selected ACL, and the two exact
+  consumer byte inputs and proves list/call bindings without importing them;
 - `walkAppRoutes(fs, appRoot, extensions)` performs complete traversal;
 - `normalizeRoute(candidate, appRoot, organizerPrefix)` is pure;
 - `parseCoverage(rawManifest, rawBindings, rawEvidence)` is duplicate-aware and
@@ -507,15 +583,17 @@ not merely a helper or call-site string. All route paths below are relative to
 | Red-first acceptance or mutation | Required proof |
 |---|---|
 | Public command runs with `DATABASE_URL` unset and production-shaped, a failing Git executable, and throwing wrapper/server modules | Byte-identical inventory/diagnostics; no forbidden code executes |
-| Syntax errors are introduced separately in extension, config, descriptor, ACL, manifest, bindings, issue evidence, framework evidence, and checked-in Unicode evidence | Each fails with only its authority-specific stable prefix; descriptor failure never says extension |
+| Unreadable bytes and syntax errors are introduced separately in root `package.json`, root `package-lock.json`, extension, config, descriptor, ACL, both exact MCP consumers, manifest, bindings, issue evidence, framework evidence, and checked-in Unicode evidence | Each fails with only its authority-specific stable prefix; package/lock failures never fall through to the page-extension compatibility diagnostic, and descriptor failure never says extension |
 | Exact repository chain has a direct literal `PAGE_EXTENSIONS` declaration, one base object literal with `pageExtensions: PAGE_EXTENSIONS`, imported Sentry receives base conditionally, imported BotID receives Sentry result, and final export is the exact BotID-result identifier | Passes static composition proof without wrapper execution |
 | Compile the accepted declaration and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.0 `NextConfig`, and installed `withBotId` input type | `PAGE_EXTENSIONS: string[]` and the unannotated literal form assign directly to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId`; the test fails if the required form does not typecheck |
 | Extension array is empty, contains a nonliteral, duplicate, empty string, or leading-dot value, or uses `as const`, an assertion, identifier, computed value, or untrusted spread | Each fails `unreadable extension authority`; no inferred or asserted readonly tuple is accepted authority |
 | Extension binding or an alias is reassigned, indexed, or mutated by a method; the value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails its authority-specific diagnostic; only the literal declaration and exact repository chain are supported |
-| Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, or a property/spread follows authority | Static config binding fails |
+| Real-shaped base config places `pageExtensions: PAGE_EXTENSIONS` before later `env`, `images`, `redirects`, and `headers` properties whose values contain the repository's nested conditional/array spreads | Static config binding passes; proven unrelated properties and their nested expressions are ignored regardless of position |
+| Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, or a direct/computed/spread/assignment/`Object.assign` flow can supply, override, or mutate `pageExtensions` | Static config binding fails, while a later proven-unrelated named property does not |
 | Run the static authority checks against readonly `as const`, empty, nonliteral, duplicate, leading-dot, aliased, computed, dynamically mutated, untrusted-spread, and wrong-import fixtures; separately compile the readonly direct-assignment fixture | Every fixture is rejected by the static checks; TypeScript also rejects the readonly direct assignment, so it is not an accepted workaround |
-| Manifest, root-lock, resolved-lock, and framework evidence versions/integrity match `16.5.0`; each changes independently | Exact tuple passes; every mutation fails compatibility/evidence binding |
-| Framework fixture omits/duplicates an excerpt ID, changes literal case or excerpt/hash, or claims upgrade with only installed/network docs | Closed evidence check fails; checked-in evidence is sufficient offline |
+| Root-package dependency, root-lock dependency, resolved-lock package, and framework-evidence versions all match `16.5.0`; each changes independently | Exact tuple passes; every mutation fails the version diagnostic naming those four sources unambiguously |
+| Resolved `packages["node_modules/next"].integrity` and evidence `packageIntegrity` match; then only evidence integrity changes to a different artifact with the same `16.5.0` version | First passes; second fails `unsupported Next package integrity` independently of version equality |
+| Framework fixture omits/duplicates an excerpt ID, changes a literal case or excerpt/`excerptSha256`, adds the removed `sourceSha256` field, or claims upgrade with only installed/network docs | Closed evidence or recomputed excerpt-hash check fails; a fixture with no full-source hash passes because full-source comparison is an independent review checkpoint |
 | Configured `jsx`, `tsx`, and `mdx` with `organizer/a/page.*` and `organizer/b/route.*` | Exact keys enter inventory for each extension; omission fails |
 | `(admin)/organizer/_private/page.tsx` and child | Raw directory subtree is traversed to the organizer branch then pruned; no keys |
 | `(admin)/organizer/%5Fprivate/page.tsx` and `%5fprivate/page.tsx`, alone and together | Exact keys `_private` and `%5fprivate`; coexist without collision |
@@ -523,6 +601,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | `(admin)/organizer/events/%5fagenda/page.tsx` | Exact key `events/%5fagenda` passes |
 | `(ops)/organizer/payouts/page.tsx` outside physical admin subtree | Root traversal yields exact key `payouts`; omission fails |
 | `@modal/(...)organizer/x/page.tsx` outside physical organizer subtree | Root interception yields exact key `x` with slot/interceptor provenance |
+| `@modal/(...)(admin)/organizer/x/page.tsx` | Entire resolved target is app-path-normalized; `(admin)` is removed and exact organizer key `x` is inventoried, while an ambiguous target boundary fails closed |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
 | Canonical page plus distinct named-slot companions; then two sources in one slot and implicit/explicit children | First shares one key; latter cases collide and fail |
 | `@modal/(...)organizer/(..)secret/page.tsx` | Exact key `(..)secret`; later text is literal because it lacks selected `(...)` substring |
@@ -542,16 +621,18 @@ not merely a helper or call-site string. All route paths below are relative to
 | Event-tier write with only parsed default scopes; then mark read-only or add `expenses:write` | First passes; each mutation fails mode/scope compatibility |
 | Tool requires `noEventTarget` or content-only principal | Fails event-scoped API-key targeting/principal proof |
 | Unknown, denied, misspelled, unattached, or wrong assigned tool | Exact route/operation diagnostic |
-| Substitute tool, gap, exempt, and redirect records between reviewed routes | Every substitution fails despite otherwise valid values |
+| Remove or shadow `isDeniedMcpTool` at list or call, attach a copied/restated descriptor instead of the shared object, or remove either consumer attachment | Exact raw consumer mutation fails the affected consumer authority; no unrelated MCP input is read |
+| Manifest route is missing/extra/duplicated, binding key is missing/extra/duplicated, or two inventory sources normalize to a forbidden collision | Deterministic exact-key join fails before policy validation; manifest contains no duplicated discriminator/value state |
 | Gap issue key/number/state/revision/coverage changes independently | Missing, closed, substituted, unused, and revision mismatch each fail offline |
 | Add `title` or `url` to issue evidence; derive canonical URL for issue 190 | Unknown fields fail; derivation is exactly `https://github.com/The-AIE/Conference-OS/issues/190` |
 | Lower/reuse revision while changing binding to same value | Offline positive/equality check is transparent; mandatory independent history checkpoint rejects it |
-| Redirect gains operation, `.` destination changes from `events`, or `events/[slug]` changes from `events/[slug]/analytics` | Each fails through public command |
+| Redirect gains operation, has a missing target or self-link, forms A -> B -> A or A -> B -> C -> A, or the walk otherwise exhausts without a non-redirect terminal | Each fails through the public command with the traversed path |
+| Redirect A -> B -> C where C is a valid tools, reviewed exemption, or open-gap terminal; then `.` destination changes from `events` or `events/[slug]` changes from `events/[slug]/analytics` | The finite chain passes normal terminal validation; either pinned-destination mutation fails |
 | Checked-in Unicode 16 evidence normalizes `™`, `℠`, and `☃` | Exact full-pipeline outputs are `tm`, `sm`, and `""`; `tm` and `sm` are exact deny members, while `☃` is rejected by the empty-output rule |
 | `—`, `...`, `\u200b`, `﹣`, `~`, `+`, `|`, `^`, `=`, `$`, `☃`, and `-->` | Every exact normalized output is `""` and is rejected by the empty-output rule |
 | `n/a`, `n/a - add later`, `not currently exposed: waiting`, and `ᴺ/ₐ` | Exact outputs are `n a`, `n a add later`, `not currently exposed waiting`, `n a`; each is an exact deny member |
 | U+00DF, U+0130, U+01F0 | Exact full-pipeline outputs are `ss`, U+0069 U+0307, U+01F0; NFKC+lowercase counterexample is pinned |
-| Longer `None...`, `Future-dated...`, `Pending invoices...`, `Later sessions...`, `Not yet finalized...`, and navigation rationale | Pass because denial is exact full-string only |
+| `TBD - later`, `TODO: wire up`, and `n/a for now`; then longer `None...`, `Future-dated...`, `Pending invoices...`, `Later sessions...`, `Not yet finalized...`, navigation, and substantive `TODO label...` rationales | The three bounded placeholder variants fail; substantive cases pass because they match neither the exact set nor closed bounded grammar |
 | Walker returns zero | Empty traversal fails; no manifest can make it green |
 
 ## One later implementation PR
