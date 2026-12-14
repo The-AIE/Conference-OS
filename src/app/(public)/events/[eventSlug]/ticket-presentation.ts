@@ -39,25 +39,29 @@ export async function loadEventTicketPresentation(
   eventSlug: string,
   now: Date,
 ) {
-  // Resolve the common public ticket CTA before inventory loading. Hidden and external CTAs can then
-  // skip registration aggregates whose results they do not use.
+  // Resolve the common public ticket CTA before inventory loading. External and closed-event CTAs
+  // can skip aggregates; paused native sales still need authoritative live capacity copy.
   const ticketCta = resolvePublicTicketCta({
     eventSlug,
     ticketSaleOpen: event.ticketSaleOpen,
     externalTicketUrl: event.externalTicketUrl,
     status: event.status,
     endDate: event.endDate,
+    now,
   });
 
   // Share one registration-closed predicate across capacity copy, ticket actions, and hero sharing.
   const registrationClosed = isEventRegistrationClosed({
     status: event.status,
     endDate: event.endDate,
+    now,
   });
   // Always surface capacity copy when closed (including uncapped), so past
   // events never omit the closed state or fall through to "Registration open".
   const capacityOccupied =
-    ticketCta.kind === "native" && (event.totalCapacity ?? 0) > 0
+    !hasExternalTicketConfigured(event.externalTicketUrl) &&
+    !registrationClosed &&
+    (event.totalCapacity ?? 0) > 0
       ? await prisma.registration.count({
           where: occupyingInventoryWhere({ eventId: event.id }, now),
         })

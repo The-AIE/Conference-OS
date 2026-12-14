@@ -406,6 +406,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       'about',
       'schedule',
       'speakers',
+      'explore',
       'tickets',
       'cfp',
       'sponsors',

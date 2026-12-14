@@ -188,10 +188,36 @@ export function nativePaidCheckoutBlockedReason(
 
 /** Read saved action destinations using the same public HTTPS policy as external tickets. */
 export function readPublicCtaHref(value: string | null | undefined): string | null {
-  const href = value?.trim();
-  if (!href || href.length > 2048 || !isValidUrlOrPath(href)) return null;
+  try {
+    return normalizePublicCtaHref(value);
+  } catch {
+    return null;
+  }
+}
+
+/** Normalize saved public actions to the same HTTPS-or-site-relative contract used at read time. */
+export function normalizePublicCtaHref(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value !== 'string') {
+    throw new HttpUrlValidationError(
+      'Hero CTA URL must be an HTTPS URL or site-relative path.'
+    );
+  }
+  const href = value.trim();
+  if (!href) return null;
+  if (href.length > 2048 || !isValidUrlOrPath(href)) {
+    throw new HttpUrlValidationError(
+      'Hero CTA URL must be an HTTPS URL or site-relative path.'
+    );
+  }
   if (href.startsWith('/')) return href;
-  return readExternalTicketUrl(href);
+  const normalized = normalizeOptionalHttpUrl(href, { label: 'Hero CTA URL' });
+  if (!normalized?.startsWith('https://')) {
+    throw new HttpUrlValidationError(
+      'Hero CTA URL must use HTTPS or a site-relative path.'
+    );
+  }
+  return normalized;
 }
 
 export const EXTERNAL_TICKET_REGISTRATION_COPY = 'Registration open. View ticket options.';

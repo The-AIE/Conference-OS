@@ -279,6 +279,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       ticketCta,
       heroCtaLabel: event.pageConfig?.heroCtaLabel,
       heroCtaHref: event.pageConfig?.heroCtaHref,
+      nativeOrigins: [origin, new URL(canonical || origin).origin],
     });
     const attendeeOrgsPage = await loadEventAttendeeOrganizationsPage({
       eventId: event.id,

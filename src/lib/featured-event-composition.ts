@@ -34,6 +34,7 @@ export function resolveComposedHeroCta(input: {
   readonly ticketCta: { readonly kind: 'hidden' } | { readonly kind: 'native' | 'external'; readonly href: string };
   readonly heroCtaLabel: string | null | undefined;
   readonly heroCtaHref: string | null | undefined;
+  readonly nativeOrigins?: readonly string[];
 }): ComposedHeroCta | null {
   if (input.showRegister && input.ticketCta.kind !== 'hidden') {
     return {
@@ -44,9 +45,24 @@ export function resolveComposedHeroCta(input: {
   const label = input.heroCtaLabel?.trim();
   const href = readPublicCtaHref(input.heroCtaHref);
   // A saved register URL must not bypass the availability result that just hid registration.
-  if (href && /\/events\/[^/]+\/register(?:\/|$)/.test(
-    new URL(href, 'https://site.example').pathname
-  )) return null;
+  if (href) {
+    const isSiteRelative = href.startsWith('/');
+    const parsed = new URL(href, 'https://site.example');
+    const nativeOrigins = new Set(
+      (input.nativeOrigins ?? []).flatMap((candidate) => {
+        try {
+          return [new URL(candidate).origin];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    const targetsNativeOrigin = isSiteRelative || nativeOrigins.has(parsed.origin);
+    const targetsNativeRegistration =
+      /^\/register(?:\/|$)/.test(parsed.pathname) ||
+      /\/events\/[^/]+\/register(?:\/|$)/.test(parsed.pathname);
+    if (targetsNativeOrigin && targetsNativeRegistration) return null;
+  }
   if (label && href) {
     return { href, external: /^https?:\/\//i.test(href), label };
   }

@@ -11,6 +11,7 @@
 import { prisma } from './db';
 import type { Prisma } from '@prisma/client';
 import { normalizeOptionalHttpUrl } from './url-validation';
+import { normalizePublicCtaHref } from './external-ticket';
 import {
   sanitizeTravelContent,
   type EventTravelContent,
@@ -171,13 +172,7 @@ export function normalizeEventPageConfigFields(
     throw new Error('Accent color must be a hex value like #ef8b39');
   }
 
-  // Relative paths (e.g. /events/slug/register) are valid CTA targets.
-  let heroCtaHref = emptyToNull(data.heroCtaHref);
-  if (heroCtaHref && !heroCtaHref.startsWith('/')) {
-    heroCtaHref = normalizeOptionalHttpUrl(heroCtaHref, {
-      label: 'Hero CTA URL',
-    });
-  }
+  const heroCtaHref = normalizePublicCtaHref(data.heroCtaHref);
 
   const logoUrl = normalizeOptionalHttpUrl(emptyToNull(data.logoUrl), {
     label: 'Public page logo URL',

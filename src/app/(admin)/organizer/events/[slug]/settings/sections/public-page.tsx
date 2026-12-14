@@ -419,7 +419,7 @@ export default function PublicPageSection({
     // CTA accepts site-relative paths (`/events/…/register`) as well as https.
     const ctaError = urlFieldError(heroCtaHref, {
       label: 'Primary CTA link',
-      allowSiteRelativePath: true,
+      allowSiteRelativePath: true, requireHttps: true,
     });
     if (ctaError) {
       toast.error(ctaError);
