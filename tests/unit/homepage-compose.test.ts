@@ -40,7 +40,15 @@ function asElement(node: ReactNode): ReactElement<{ children?: ReactNode }> {
 describe("RENDERABLE_SECTION_TYPES", () => {
   it("include the default order plus MANIFESTO and TRACKS, and every member is a known homepage type", () => {
     expect([...RENDERABLE_SECTION_TYPES]).toEqual([
-      ...DEFAULT_SECTION_ORDER,
+      "HERO",
+      "EVENTS_DIRECTORY",
+      "SIZZLE_REEL",
+      "SPONSOR_MARQUEE",
+      "SPEAKERS",
+      "NEWS",
+      "NEWSLETTER",
+      "CONTACT",
+      "SITE_DIRECTORY",
       "MANIFESTO",
       "TRACKS",
       "PROGRAM_DAYS",
@@ -123,6 +131,7 @@ describe("planHomepage", () => {
     for (let i = 0; i < plan.length; i += 1) {
       expect(plan[i]?.key).toBe(sections[i]?.key);
       expect(plan[i]?.config).toBe(sections[i]?.config);
+      expect(plan[i]?.isDefault).toBe(true);
     }
   });
 

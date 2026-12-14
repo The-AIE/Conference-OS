@@ -281,6 +281,7 @@ function databaseErrorCode(error: unknown): string | null {
 
 export const loadProgramDaysData: SectionDataLoader = async ({
   featuredEventId,
+  isDefault = false,
 }) => {
   if (!featuredEventId) return {};
 
@@ -296,6 +297,7 @@ export const loadProgramDaysData: SectionDataLoader = async ({
         timezone: true,
         eventDays: {
           orderBy: [{ orderIndex: 'asc' }, { key: 'asc' }],
+          take: isDefault ? 12 : 100,
           select: {
             id: true,
             key: true,

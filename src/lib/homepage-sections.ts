@@ -25,27 +25,38 @@ export {
 
 const log = createLogger('lib-homepage-sections');
 
-/**
- * The page as it renders today, in source order, per the section-order comment
- * at the top of `src/app/(public)/page.tsx`:
- *
- *   hero -> events directory -> sizzle reel -> sponsor marquee ->
- *   past speakers -> news -> newsletter -> contact -> site directory
- *
- * Keep this list and that comment in step. Every zero-row tenant renders this,
- * so a wrong entry here silently changes every unadopted homepage.
- */
+/** Marketing-first fallback for an unadopted site or an unavailable section registry. */
 export const DEFAULT_SECTION_ORDER: readonly HomepageSectionType[] = [
   'HERO',
-  'EVENTS_DIRECTORY',
-  'SIZZLE_REEL',
   'SPONSOR_MARQUEE',
+  'SIZZLE_REEL',
+  'TRACKS',
+  'PROGRAM_DAYS',
   'SPEAKERS',
+  'TESTIMONIALS',
+  'EVENTS_DIRECTORY',
   'NEWS',
   'NEWSLETTER',
   'CONTACT',
   'SITE_DIRECTORY',
 ];
+
+// Existing renderer defaults include event-specific copy. Only synthetic rows
+// receive neutral copy; adopted configs and their renderer fallbacks stay intact.
+const DEFAULT_SECTION_CONFIG: Partial<Record<HomepageSectionType, Record<string, unknown>>> = {
+  TRACKS: {
+    eyebrow: 'Tracks',
+    title: 'Find your track',
+    intro: null,
+    outroEyebrow: null,
+    outroTitle: null,
+    outroBody: null,
+  },
+  PROGRAM_DAYS: {
+    eyebrow: 'Program',
+    title: 'Program at a glance',
+  },
+};
 
 /** Defensive cap. A homepage with more blocks than this is a data error, not a design. */
 const MAX_SECTIONS = 100;
@@ -97,7 +108,7 @@ function defaultCandidates(): readonly HomepageSectionCandidate[] {
         key: `default:${type}`,
         type,
         orderIndex: index,
-        config: readConfig(null),
+        config: readConfig(DEFAULT_SECTION_CONFIG[type]),
         isDefault: true,
         isVisible: true,
       }),

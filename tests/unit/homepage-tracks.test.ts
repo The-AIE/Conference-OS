@@ -208,6 +208,7 @@ describe('loadTracksData', () => {
     expect(FIND_MANY).toHaveBeenCalledTimes(1);
     expect(FIND_MANY).toHaveBeenCalledWith({
       where: { eventId: 'featured-event', event: publicEventListingWhere(), listed: true },
+      take: 100,
       orderBy: [
         { orderIndex: 'asc' },
         { name: 'asc' },
