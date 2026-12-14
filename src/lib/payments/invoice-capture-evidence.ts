@@ -33,6 +33,7 @@ const receiptData = identity.extend({
   amountCents: z.number().int().positive().safe(),
   currency: z.string().length(3),
   capturedAt: z.number().refine(validCaptureTime),
+  stripeChargeId: z.string().min(1).nullable().optional(),
 });
 type Db = Pick<Prisma.TransactionClient, "auditLog">;
 
@@ -99,13 +100,14 @@ export async function readCapture(db: Db, paymentId: string) {
     receipt.entityType !== "StripeInvoice" ||
     receipt.entityId !== owner.invoiceId ||
     !data.success ||
-    (receipt.diff as Prisma.JsonObject)?.disposition === "manual_review" ||
     Object.entries(owner).some(
       ([key, value]) => data.data[key as keyof CaptureOwner] !== value,
     )
   ) {
     return { kind: "unapplied", owner } as const;
   }
+  if ((receipt.diff as Prisma.JsonObject)?.disposition === "manual_review")
+    return { kind: "review", owner, receipt: data.data } as const;
   return { kind: "applied", owner, receipt: data.data } as const;
 }
 
@@ -147,6 +149,7 @@ export async function recordCapture(
   amountCents: number,
   currency: string,
   capturedAt: number,
+  stripeChargeId: string | null = null,
 ) {
   const id = captureReceiptId(owner.invoiceId, paymentId);
   const previous = await db.auditLog.findUnique({ where: { id } });
@@ -156,6 +159,7 @@ export async function recordCapture(
     amountCents,
     currency,
     capturedAt,
+    stripeChargeId,
     ...(typeof priorReason === "string"
       ? { reconciledReason: priorReason }
       : {}),

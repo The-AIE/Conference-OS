@@ -301,7 +301,7 @@
   },
   {
     "path": "src/lib/registration-payment-state.ts",
-    "lines": 1024
+    "lines": 1022
   },
   {
     "path": "src/lib/services/sponsorship.ts",

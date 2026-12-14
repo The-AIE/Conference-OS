@@ -985,6 +985,22 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     };
   }
 
+  it.each(['succeeded', 'failed', 'canceled', 'pending'])('tracked %s resolves before invoice dispatch and never cancels seats', async (status) => {
+    const store = createMemoryPaymentStateStore([], [pendingRefundFixture()]);
+    store.applyInvoiceRefund = vi.fn(async () => ({ kind: 'manual_review' as const }));
+    const input = {
+      event: eventFixture('refund.updated', { id: 're_1' }), store,
+      stripe: reader({ refunds: { re_1: refundFixture({ status, charge: null }) } }),
+      idempotencyStore: createMemoryIdempotencyStore(),
+    };
+    await handlePaymentLifecycleEvent(input);
+    await handlePaymentLifecycleEvent({ ...input, event: { ...input.event, id: 'evt_replay_tracked' } });
+    expect(store.pendingRefunds[0].status).toBe(status === 'succeeded' ? 'SUCCEEDED' : status === 'pending' ? 'PENDING' : 'FAILED');
+    expect(store.refundActivities).toHaveLength(status === 'pending' ? 0 : 1);
+    expect(store.applyInvoiceRefund).not.toHaveBeenCalled();
+    expect(store.audits).toEqual([]);
+  });
+
   it('preserves refund tracking without provider payment identity when the invoice flag is unset', async () => {
     vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', undefined);
     try {
@@ -998,7 +1014,7 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
         [],
         reader({ refunds: { re_1: refund } }),
         createMemoryIdempotencyStore(),
-        [pendingRefundFixture()]
+        [pendingRefundFixture({ paymentIntentId: 'pi_solo' })]
       );
       expect((await store.findPendingRefund('re_1'))?.status).toBe('SUCCEEDED');
       expect(store.refundActivities).toHaveLength(1);

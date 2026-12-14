@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import type {
   CanonicalCharge,
@@ -24,6 +25,64 @@ export type CaptureRefundResult =
   | { kind: "applied"; transitions: Transitions };
 const objectId = (value: string | { id: string } | null | undefined) =>
   typeof value === "string" ? value : value?.id;
+
+const refundEvidence = z.object({
+  paymentIntentId: z.string().min(1),
+  stripeRefundId: z.string().min(1).nullable(),
+  stripeChargeId: z.string().min(1).nullable(),
+  amountCents: z.number().int().nonnegative().safe(),
+  currency: z.string().length(3).nullable(),
+  refundStatus: z.enum(["succeeded", "failed", "canceled", "pending", "requires_action"]),
+});
+
+/** One bounded canonical record per capture, including deliveries before invoice settlement. */
+export async function retainCaptureRefund(
+  tx: Prisma.TransactionClient, paymentId: string,
+  refund: CanonicalRefund | null, charge: Omit<CanonicalCharge, "refunds"> | null,
+) {
+  const id = `invoice-capture-refund:${paymentId}`;
+  const previous = await tx.auditLog.findUnique({ where: { id } });
+  const parsed = refundEvidence.safeParse(previous?.diff);
+  if (previous && (!parsed.success || previous.action !== "invoice.capture_refund" ||
+    previous.entityType !== "StripeCapture" || previous.entityId !== paymentId ||
+    parsed.data.paymentIntentId !== paymentId)) return { kind: "invalid" } as const;
+  const prior = parsed.success ? parsed.data : null;
+  if ((refund && (objectId(refund.payment_intent) !== paymentId ||
+    (charge && objectId(refund.charge) !== charge.id))) ||
+    (charge && (objectId(charge.payment_intent) !== paymentId ||
+      !Number.isSafeInteger(charge.amount_refunded) || charge.amount_refunded < 0 ||
+      charge.amount_refunded > charge.amount ||
+      (charge.refunded && charge.amount_refunded !== charge.amount))) ||
+    (prior?.stripeChargeId && (charge?.id ?? objectId(refund?.charge)) &&
+      prior.stripeChargeId !== (charge?.id ?? objectId(refund?.charge)))) return { kind: "invalid" } as const;
+  const fullCharge = charge?.refunded === true && charge.amount > 0 && charge.amount_refunded === charge.amount;
+  const refundedAmount = charge?.amount_refunded ?? 0;
+  const canonicalAmount = Math.max(refund?.status === "succeeded" ? refund.amount : 0, refundedAmount);
+  const candidate = refundEvidence.safeParse({
+    paymentIntentId: paymentId,
+    stripeRefundId: refund?.status === "succeeded" || !refundedAmount ? refund?.id ?? null : null,
+    stripeChargeId: charge?.id ?? objectId(refund?.charge) ?? null,
+    amountCents: canonicalAmount || refund?.amount || 0,
+    currency: charge?.currency ?? refund?.currency ?? null,
+    refundStatus: fullCharge || (refundedAmount > 0 && refundedAmount < charge!.amount)
+      ? "succeeded" : refundedAmount > 0 && refund?.status !== "succeeded" ? "pending" : refund?.status ?? "pending",
+  });
+  if (!refund && !charge?.amount_refunded) return { kind: "valid", state: prior } as const;
+  if (!candidate.success) return { kind: "invalid" } as const;
+  let state = candidate.data;
+  if (prior?.refundStatus === "succeeded" &&
+    (state.refundStatus !== "succeeded" || state.amountCents <= prior.amountCents)) {
+    state = prior.stripeRefundId === null && refund?.status === "succeeded" && refund.amount === prior.amountCents &&
+      (!prior.stripeChargeId || objectId(refund.charge) === prior.stripeChargeId)
+      ? { ...prior, stripeRefundId: refund.id } : prior;
+  }
+  if (JSON.stringify(state) !== JSON.stringify(prior)) await tx.auditLog.upsert({
+    where: { id }, update: { diff: state },
+    create: { id, actorType: "SYSTEM", actorId: "stripe", action: "invoice.capture_refund",
+      entityType: "StripeCapture", entityId: paymentId, diff: state },
+  });
+  return { kind: "valid", state } as const;
+}
 
 /** Refund consumers must distinguish an ordinary checkout from unsafe invoice evidence. */
 export async function applyInvoiceCaptureRefund(
@@ -56,6 +115,14 @@ export async function applyInvoiceCaptureRefund(
       log.warn("Invoice capture refund requires manual review", { reason });
       return { kind: "manual_review" };
     };
+    if ((capture.kind === "applied" || capture.kind === "review") &&
+      ((charge && (charge.amount !== capture.receipt.amountCents ||
+        (capture.receipt.stripeChargeId && charge.id !== capture.receipt.stripeChargeId) ||
+        (charge.currency !== undefined && charge.currency !== capture.receipt.currency))) ||
+        (refund?.currency !== undefined && refund.currency !== capture.receipt.currency)))
+      return signal("capture_provider_mismatch", capture.owner.invoiceId);
+    const canonical = await retainCaptureRefund(tx, paymentId, refund, charge);
+    if (canonical.kind === "invalid") return signal("capture_provider_mismatch");
     if (capture.kind === "absent") {
       // Keep ordinary checkout's indexed PaymentIntent lookup. Never search audit suffixes.
       const seat = await tx.registration.findFirst({
@@ -83,8 +150,9 @@ export async function applyInvoiceCaptureRefund(
       },
       include: { registrations: true },
     });
+    const bindings = await tx.ticketOrder.findMany({ where: { stripeInvoiceId: owner.invoiceId }, select: { id: true }, take: 2 });
     if (
-      !order ||
+      bindings.length !== 1 || !order ||
       !order.registrations.length ||
       order.currency !== capture.receipt.currency ||
       order.amountCents !== capture.receipt.amountCents ||
@@ -110,53 +178,17 @@ export async function applyInvoiceCaptureRefund(
       (charge &&
         (objectId(charge.payment_intent) !== paymentId ||
           charge.amount !== amount ||
+          (charge.currency !== undefined && charge.currency !== capture.receipt.currency) ||
+          (capture.receipt.stripeChargeId && charge.id !== capture.receipt.stripeChargeId) ||
           (refund?.charge && objectId(refund.charge) !== charge.id)))
     )
       return signal("capture_provider_mismatch", owner.invoiceId);
-    const id = `invoice-capture-refund:${owner.invoiceId}:${paymentId}`;
-    const previous = await tx.auditLog.findUnique({ where: { id } });
-    const state = previous?.diff as Prisma.JsonObject | null;
-    const succeeded =
-      refund?.status === "succeeded" && refund.amount === amount;
-    const fullCharge =
-      !!charge && charge.amount_refunded === amount && charge.refunded;
-    const failed = refund?.status === "failed" || refund?.status === "canceled";
-    // A success is durable. An unrelated failed/cancelled refund cannot own or undo it.
-    if (state?.refundStatus === "succeeded") {
-      if (
-        state.stripeRefundId === null &&
-        succeeded &&
-        (!state.stripeChargeId ||
-          objectId(refund!.charge) === state.stripeChargeId)
-      ) {
-        await tx.auditLog.update({
-          where: { id },
-          data: { diff: { ...state, stripeRefundId: refund!.id } },
-        });
-      }
-      return { kind: "applied", transitions: [] };
-    }
-    if (failed) return { kind: "applied", transitions: [] };
-    if (!succeeded && !fullCharge)
+    const state = canonical.state;
+    if (!state || state.amountCents !== amount || state.refundStatus !== "succeeded") {
+      if (state?.refundStatus === "failed" || state?.refundStatus === "canceled") return { kind: "applied", transitions: [] };
       return signal("capture_refund_requires_allocation", owner.invoiceId);
-    const diff = {
-      refundStatus: "succeeded",
-      stripeRefundId: succeeded ? refund!.id : null,
-      stripeChargeId: charge?.id ?? null,
-    };
-    await tx.auditLog.upsert({
-      where: { id },
-      update: { diff },
-      create: {
-        id,
-        actorType: "SYSTEM",
-        actorId: "stripe",
-        action: "invoice.capture_refund",
-        entityType: "StripeInvoice",
-        entityId: owner.invoiceId,
-        diff,
-      },
-    });
+    }
+    const diff = state;
     const transitions: Transitions = [];
     for (const seat of order.registrations) {
       // Checked-in attendees and disputed seats require an organizer decision.

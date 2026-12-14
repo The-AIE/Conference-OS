@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { retainCaptureRefund } from './invoice-capture-refund';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 import { captureReview, claimCapture, readCapture, recordCapture, validCaptureTime } from './invoice-capture-evidence';
 import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
@@ -211,6 +212,15 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   const intent = await stripe.paymentIntents.retrieve(paymentId);
   if (intent.id !== paymentId || intent.status !== 'succeeded' || intent.amount !== local.amountCents ||
     intent.amount_received !== local.amountCents || intent.currency !== local.currency) return review('intent_evidence');
+  const chargeId = typeof intent.latest_charge === 'string' ? intent.latest_charge : intent.latest_charge?.id;
+  let charge: Stripe.Charge | null = null;
+  try { if (enabled && chargeId) charge = await stripe.charges.retrieve(chargeId); }
+  catch { throw new Error('Invoice charge verification unavailable'); }
+  if (enabled && (!charge || charge.id !== chargeId ||
+    (typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id) !== paymentId ||
+    charge.amount !== local.amountCents || charge.currency !== local.currency ||
+    !Number.isSafeInteger(charge.amount_refunded) || charge.amount_refunded < 0 || charge.amount_refunded > charge.amount ||
+    (charge.refunded && charge.amount_refunded !== charge.amount) || charge.refunds?.has_more)) return review('charge_evidence');
   const owner = { invoiceId: invoice.id, ticketInvoiceId: local.id, orderId: local.ticketOrderId, eventId: local.ticketOrder.eventId };
   const result = await runInventoryTransaction(async tx => {
     const current = await tx.ticketInvoice.findUnique({ where: { id: local.id }, include: { ticketOrder: { include: { registrations: true } } } });
@@ -240,15 +250,36 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
       return null;
     }
     const evidence = await readCapture(tx, intent.id);
+    if ((evidence.kind === 'applied' || evidence.kind === 'review') &&
+      evidence.receipt.stripeChargeId && evidence.receipt.stripeChargeId !== chargeId) {
+      await captureReview(tx, invoice.id, intent.id, 'capture_charge_changed');
+      return null;
+    }
     const paidAt = [payment.status_transitions?.paid_at, invoice.status_transitions?.paid_at].find(validCaptureTime);
-    const capturedAt = validCaptureTime(paidAt) ? paidAt : evidence.kind === 'applied' ? evidence.receipt.capturedAt : null;
+    const capturedAt = validCaptureTime(paidAt) ? paidAt :
+      (evidence.kind === 'applied' || evidence.kind === 'review') && evidence.receipt.amountCents === intent.amount_received &&
+      evidence.receipt.currency === intent.currency ? evidence.receipt.capturedAt : null;
     if (!capturedAt) {
       await captureReview(tx, invoice.id, intent.id, 'invoice_capture_time_missing');
       return null;
     }
+    // Clean authoritative evidence alone may clear a drift marker on an already settled capture.
+    if (current.status === 'PAID' && evidence.kind === 'review')
+      await recordCapture(tx, intent.id, owner, intent.amount_received, intent.currency, capturedAt, chargeId ?? null);
+    const latestRefund = charge?.refunds?.data[0];
+    const refund = await retainCaptureRefund(tx, intent.id, latestRefund ? {
+      ...latestRefund, status: latestRefund.status ?? 'unknown',
+    } : null, charge);
+    if (refund.kind === 'invalid' || (refund.state &&
+      (!['failed', 'canceled'].includes(refund.state.refundStatus) ||
+        (refund.state.stripeChargeId && refund.state.stripeChargeId !== chargeId) ||
+        (refund.state.currency && refund.state.currency !== intent.currency)))) {
+      if (current.status !== 'PAID') await captureReview(tx, invoice.id, intent.id, 'capture_refund_before_settlement');
+      return null;
+    }
     const settled = await markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
     if (!('rejected' in settled) && !('error' in settled) && evidence.kind !== 'applied') {
-      await recordCapture(tx, intent.id, owner, intent.amount_received, intent.currency, capturedAt);
+      await recordCapture(tx, intent.id, owner, intent.amount_received, intent.currency, capturedAt, chargeId ?? null);
     }
     return settled;
   });

@@ -177,8 +177,10 @@ describeWithPostgres(
         status: "succeeded",
         amount: 2000,
         amount_received: 2000,
+        latest_charge: "ch_exact",
         currency: "usd",
       });
+      seam.charge.mockResolvedValue({ id: "ch_exact", payment_intent: paymentId, amount: 2000, currency: "usd", amount_refunded: 0, refunded: false });
       const deliver = () =>
         POST(
           new NextRequest("http://localhost/api/webhooks/stripe", {
@@ -265,7 +267,7 @@ describeWithPostgres(
         charge: charge?.id ?? null,
       };
       seam.readRefund.mockResolvedValue(refund);
-      seam.charge.mockResolvedValue(charge);
+      if (charge) seam.charge.mockResolvedValueOnce(charge);
       return POST(
         new NextRequest("http://localhost/api/webhooks/stripe", {
           method: "POST",
@@ -382,6 +384,7 @@ describeWithPostgres(
             status: "succeeded",
             amount: 2000,
             amount_received: 2000,
+            latest_charge: "ch_exact",
             currency: "usd",
           });
           await f.deliver();
@@ -436,7 +439,11 @@ describeWithPostgres(
               entityId: f.invoice.id,
             },
           }),
-        ).toBe(1);
+        ).toBe(mode === "tracked" ? 0 : 1);
+        if (mode === "tracked") {
+          expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: "re_tracked" } })).toMatchObject({ status: "SUCCEEDED" });
+          expect(await f.db.domainEvent.count({ where: { eventId: f.order.eventId } })).toBe(1);
+        }
       },
     );
     it.each(
@@ -480,7 +487,7 @@ describeWithPostgres(
           "CANCELLED",
           "CANCELLED",
         ]);
-        const id = `invoice-capture-refund:${f.invoice.id}:${f.paymentId}`;
+        const id = `invoice-capture-refund:${f.paymentId}`;
         const saved = await f.db.auditLog.findUnique({ where: { id } });
         expect(saved).toMatchObject({
           diff: { stripeRefundId: "re_exact", refundStatus: "succeeded" },
@@ -551,7 +558,7 @@ describeWithPostgres(
           before = await f.snapshot();
         const charge = withCharge
           ? {
-              id: "ch_partial",
+              id: "ch_exact",
               payment_intent: f.paymentId,
               amount: 2000,
               amount_refunded: 1000,
@@ -583,7 +590,7 @@ describeWithPostgres(
     it("full charge without a refund ID converges only on its canonical capture and charge", async () => {
       const f = await paidFixture();
       const charge = {
-        id: "ch_full",
+        id: "ch_exact",
         payment_intent: f.paymentId,
         amount: 2000,
         amount_refunded: 2000,
@@ -604,12 +611,13 @@ describeWithPostgres(
         );
       await send();
       await send();
-      const id = `invoice-capture-refund:${f.invoice.id}:${f.paymentId}`;
+      const id = `invoice-capture-refund:${f.paymentId}`;
       expect(await f.db.auditLog.findUnique({ where: { id } })).toMatchObject({
         diff: { stripeRefundId: null, refundStatus: "succeeded" },
       });
       const cancelled = await f.snapshot();
       await refundEvent(f, "failed", 2000, "re_unrelated", charge);
+      await refundEvent(f, "succeeded", 2000, "re_missing_charge");
       await refundEvent(f, "succeeded", 2000, "re_foreign_charge", {
         ...charge,
         id: "ch_foreign",
@@ -866,11 +874,17 @@ describeWithPostgres(
           status: "succeeded",
           amount: 2000,
           amount_received: 2000,
+          latest_charge: "ch_exact",
           currency: "usd",
         };
       });
+      seam.charge.mockImplementation(async () => {
+        expect(inTransaction).toBe(false);
+        return { id: "ch_exact", payment_intent: f.paymentId, amount: 2000, currency: "usd", amount_refunded: 0, refunded: false };
+      });
       await f.deliver();
       await f.deliver();
+      expect(seam.charge).toHaveBeenCalledTimes(2);
       expect(seam.invoice).toHaveBeenCalledTimes(2);
       expect(seam.intent).toHaveBeenCalledTimes(2);
       expect((await f.snapshot()).seats.map((row) => row.status)).toEqual([
@@ -912,6 +926,7 @@ describeWithPostgres(
             status: "succeeded",
             amount: 2000,
             amount_received: 2000,
+            latest_charge: "ch_exact",
             currency: "usd",
           };
         });
@@ -938,6 +953,126 @@ describeWithPostgres(
         expect(seam.refund).not.toHaveBeenCalled();
       },
     );
+    it.each([
+      ["full-first", false, 2000], ["full-after-missing-time", true, 2000],
+      ["partial-first", false, 1000], ["partial-after-missing-time", true, 1000],
+    ] as const)("refund ordering %s blocks settlement and is isolated", async (_mode, missingTime, amount) => {
+      const other = await paidFixture(), unrelated = await other.snapshot();
+      const f = await fixture();
+      if (missingTime) await f.deliver();
+      const before = await f.snapshot();
+      await refundEvent(f, "succeeded", amount);
+      await refundEvent(f, "succeeded", amount);
+      Object.assign(f.invoice.payments.data[0], { status_transitions: { paid_at: now.getTime() / 1000 } });
+      await f.deliver();
+      const blocked = await f.snapshot();
+      expect(blocked).toEqual(before);
+      await f.deliver();
+      expect(await f.snapshot()).toEqual(blocked);
+      expect(await other.snapshot()).toEqual(unrelated);
+      const rows = await f.db.auditLog.findMany({ where: { id: `invoice-capture-refund:${f.paymentId}` } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].diff).toMatchObject({ stripeRefundId: "re_exact", amountCents: amount, paymentIntentId: f.paymentId, refundStatus: "succeeded" });
+      expect(JSON.stringify(rows)).not.toContain("buyer@example.com");
+      expect(seam.refund).not.toHaveBeenCalled();
+    });
+    it.each(["succeeded", "failed", "canceled", "pending", "foreign"])("rejected invoice tracked refund %s completes once without seat changes", async (status) => {
+      const f = await fixture();
+      Object.assign(f.invoice.payments.data[0], { status_transitions: { paid_at: now.getTime() / 1000 } });
+      await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: "CANCELLED" } });
+      const trackedId = `re_tracked_${randomUUID()}`;
+      seam.refund.mockResolvedValue({ id: trackedId, status: "pending" });
+      seam.readRefund.mockResolvedValue({ id: trackedId, status: "pending" });
+      await f.deliver();
+      const before = await f.snapshot();
+      const where = { stripeRefundId: trackedId };
+      expect(await f.db.pendingRefund.findUnique({ where })).toMatchObject({ status: "PENDING", paymentIntentId: f.paymentId });
+      const target = status === "foreign" ? { ...f, paymentId: "pi_foreign" } : f;
+      await refundEvent(target, status === "foreign" ? "succeeded" : status, 2000, where.stripeRefundId);
+      const terminal = await f.db.pendingRefund.findUnique({ where });
+      expect(terminal?.status).toBe(status === "succeeded" ? "SUCCEEDED" : ["failed", "canceled"].includes(status) ? "FAILED" : "PENDING");
+      const feed = await f.db.domainEvent.findMany({ where: { eventId: f.order.eventId } });
+      expect(feed.filter(row => (row.payload as Record<string, unknown>).stripeRefundId === where.stripeRefundId)).toHaveLength(["pending", "foreign"].includes(status) ? 0 : 1);
+      await refundEvent(target, status === "foreign" ? "succeeded" : status, 2000, where.stripeRefundId);
+      expect(await f.db.pendingRefund.findUnique({ where })).toEqual(terminal);
+      expect(await f.db.domainEvent.findMany({ where: { eventId: f.order.eventId } })).toEqual(feed);
+      expect(await f.snapshot()).toEqual(before);
+      expect(before.seats.every(row => row.status === "CANCELLED")).toBe(true);
+      expect(seam.refund).toHaveBeenCalledTimes(1);
+    });
+    it.each(["failed", "canceled"])("authoritative full charge wins over newest %s refund", async (status) => {
+      const f = await paidFixture();
+      const charge = { id: "ch_exact", payment_intent: f.paymentId, amount: 2000, currency: "usd", amount_refunded: 2000, refunded: true,
+        refunds: { data: [{ id: "re_failed_newest", payment_intent: f.paymentId, charge: "ch_exact", amount: 2000, status }] } };
+      seam.charge.mockResolvedValue(charge);
+      const send = () => POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", headers: { "stripe-signature": "synthetic" },
+        body: JSON.stringify({ id: `evt_${randomUUID()}`, type: "charge.refunded", data: { object: { id: charge.id } } }) }));
+      expect((await send()).status).toBe(200);
+      const saved = await f.snapshot();
+      expect(saved.seats.map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+      const where = { id: `invoice-capture-refund:${f.paymentId}` };
+      const receipt = await f.db.auditLog.findUnique({ where });
+      expect(receipt).toMatchObject({ diff: { refundStatus: "succeeded", stripeRefundId: null, stripeChargeId: charge.id } });
+      await refundEvent(f, status, 2000, "re_failed_newest", charge);
+      await send();
+      expect(await f.snapshot()).toEqual(saved);
+      expect(await f.db.auditLog.findUnique({ where })).toEqual(receipt);
+      expect(seam.refund).not.toHaveBeenCalled();
+    });
+    it.each(["owner", "amount", "currency", "missing-time", "corrupt-time", "foreign-receipt"])(
+      "stored timestamp cannot reconcile invalid %s evidence", async (mode) => {
+        const f = await paidFixture(), before = await f.snapshot();
+        f.invoice.amount_paid = 1999;
+        await f.deliver();
+        f.invoice.amount_paid = 2000;
+        Object.assign(f.invoice.payments.data[0], { status_transitions: { paid_at: null } });
+        const id = `stripe-invoice-reconciliation:${f.invoice.id}:${f.paymentId}`;
+        const row = await f.db.auditLog.findUniqueOrThrow({ where: { id } });
+        const diff = { ...(row.diff as Record<string, string | number>) };
+        if (mode === "owner") diff.orderId = "foreign";
+        if (mode === "amount") diff.amountCents = 1999;
+        if (mode === "currency") diff.currency = "eur";
+        if (mode === "missing-time") delete diff.capturedAt;
+        if (mode === "corrupt-time") diff.capturedAt = "invalid";
+        await f.db.auditLog.update({ where: { id }, data: { diff, ...(mode === "foreign-receipt" ? { entityId: "foreign" } : {}) } });
+        await f.deliver();
+        await refundEvent(f);
+        await f.deliver();
+        expect(await f.snapshot()).toEqual(before);
+        expect(await f.db.auditLog.findUnique({ where: { id } })).toMatchObject({ diff: { disposition: "manual_review" } });
+        expect(seam.refund).not.toHaveBeenCalled();
+      },
+    );
+    it.each(["provider-full", "provider-partial", "provider-pending", "corrupt-record", "foreign-charge", "currency", "amount", "refunded-false", "failed-partial", "cancelled", "checked-in"])(
+      "production charge state %s preserves settlement boundaries", async (mode) => {
+        const beforeSettlement = mode.startsWith("provider") || mode === "corrupt-record";
+        const f = beforeSettlement ? await fixture() : await paidFixture();
+        Object.assign(f.invoice.payments.data[0], { status_transitions: { paid_at: now.getTime() / 1000 } });
+        if (["cancelled", "checked-in"].includes(mode)) await f.db.registration.updateMany({
+          where: { ticketOrderId: f.order.id }, data: { status: mode === "cancelled" ? "CANCELLED" : "CHECKED_IN" },
+        });
+        if (mode === "corrupt-record") {
+          await refundEvent(f);
+          await f.db.auditLog.update({ where: { id: `invoice-capture-refund:${f.paymentId}` }, data: { diff: { refundStatus: "succeeded" } } });
+        }
+        const before = await f.snapshot();
+        const charge = { id: mode === "foreign-charge" ? "ch_foreign" : "ch_exact", payment_intent: f.paymentId,
+          currency: mode === "currency" ? "eur" : "usd", amount: mode === "amount" ? 1999 : 2000,
+          amount_refunded: ["provider-partial", "failed-partial"].includes(mode) ? 1000 : mode === "provider-pending" ? 0 : 2000,
+          refunded: !["provider-partial", "provider-pending", "refunded-false", "failed-partial"].includes(mode),
+          refunds: { data: [{ id: "re_control", payment_intent: f.paymentId, charge: "ch_exact", amount: 2000,
+            status: mode === "provider-pending" ? "pending" : "failed" }] } };
+        seam.charge.mockResolvedValue(charge);
+        const deliver = () => beforeSettlement ? f.deliver() : refundEvent(f, "failed", 2000, "re_control", charge);
+        expect((await deliver()).status).toBe(200);
+        await deliver();
+        if (["failed-partial", "refunded-false"].includes(mode)) expect(await f.db.auditLog.count({
+          where: { action: "invoice.capture_refund_reconciliation", entityId: f.invoice.id },
+        })).toBe(1);
+        expect(await f.snapshot()).toEqual(before);
+        expect(seam.refund).not.toHaveBeenCalled();
+      },
+    );
     it("post-settlement drift requires review before refunds can use a receipt", async () => {
       const f = await paidFixture(),
         before = await f.snapshot();
@@ -947,6 +1082,7 @@ describeWithPostgres(
       await refundEvent(f);
       expect(await f.snapshot()).toEqual(before);
       f.invoice.amount_paid = 2000;
+      Object.assign(f.invoice.payments.data[0], { status_transitions: { paid_at: null } });
       await f.deliver();
       await refundEvent(f);
       expect((await f.snapshot()).seats.map((row) => row.status)).toEqual([

@@ -11,6 +11,7 @@
  * with its Stripe event ID.
  */
 
+import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 import { applyInvoiceCaptureRefund, type CaptureRefundResult } from '@/lib/payments/invoice-capture-refund';
 import type { Prisma, RegistrationStatus } from '@prisma/client';
 import {
@@ -75,6 +76,7 @@ const OPEN_DISPUTE_STATUSES = new Set([
 const WON_DISPUTE_STATUSES = new Set(['won', 'warning_closed']);
 
 export type CanonicalRefund = {
+  currency?: string;
   id: string;
   amount: number;
   status: string;
@@ -86,6 +88,7 @@ export type CanonicalRefund = {
 };
 
 export type CanonicalCharge = {
+  currency?: string;
   id: string;
   amount: number;
   amount_refunded: number;
@@ -170,6 +173,7 @@ export type PaymentStateStore = {
 
 /** Mirror the PendingRefund database shape without importing Prisma. */
 export type PendingRefundRecord = {
+  paymentIntentId?: string;
   stripeRefundId: string;
   subjectKind: 'REGISTRATION' | 'GROUP_ORDER';
   subjectId: string;
@@ -385,6 +389,7 @@ export function createMemoryPaymentStateStore(
 }
 
 function asCanonicalRefund(refund: {
+  currency?: string;
   id: string;
   amount: number;
   status?: string | null;
@@ -395,6 +400,7 @@ function asCanonicalRefund(refund: {
 }): CanonicalRefund {
   return {
     id: refund.id,
+    currency: refund.currency,
     amount: refund.amount,
     status: refund.status ?? 'unknown',
     payment_intent: refund.payment_intent ?? null,
@@ -423,6 +429,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
         where: { stripeRefundId },
         select: {
           stripeRefundId: true,
+          paymentIntentId: true,
           subjectKind: true,
           subjectId: true,
           eventId: true,
@@ -571,6 +578,7 @@ export function createStripeCanonicalReader(): StripeCanonicalReader {
       const charge = await stripe.charges.retrieve(id);
       return {
         id: charge.id,
+        currency: charge.currency,
         amount: charge.amount,
         amount_refunded: charge.amount_refunded,
         refunded: charge.refunded,
@@ -740,10 +748,16 @@ async function restoreIfThisRefundCancelled(
  */
 async function resolvePendingRefundIfNeeded(
   ctx: ApplyContext,
-  refund: CanonicalRefund
+  refund: CanonicalRefund,
+  charge: CanonicalCharge | null
 ): Promise<boolean> {
   const pending = await ctx.store.findPendingRefund(refund.id);
   if (!pending) return false;
+  if (invoiceDueDateHoldsEnabled() && pending.paymentIntentId && (stripeObjectId(refund.payment_intent) !== pending.paymentIntentId ||
+    (charge && (stripeObjectId(charge.payment_intent) !== pending.paymentIntentId || stripeObjectId(refund.charge) !== charge.id)))) {
+    log.warn("Tracked refund ownership mismatch", { code: "PAY_REFUND_OWNER_MISMATCH" });
+    return true;
+  }
   if (pending.status !== 'PENDING') {
     // Already resolved by an earlier delivery of this or another event --
     // redelivery-safe no-op, on top of the outer withIdempotency(event.id).
@@ -757,11 +771,6 @@ async function resolvePendingRefundIfNeeded(
     if (!resolved) return true;
     log.info('Pending refund resolved: succeeded', {
       code: 'PAY_PENDING_REFUND_RESOLVED',
-      stripeEventId: ctx.event.id,
-      stripeRefundId: refund.id,
-      subjectKind: pending.subjectKind,
-      subjectId: pending.subjectId,
-      eventId: pending.eventId,
     });
     return true;
   }
@@ -777,12 +786,6 @@ async function resolvePendingRefundIfNeeded(
       undefined,
       {
         code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
-        stripeEventId: ctx.event.id,
-        stripeRefundId: refund.id,
-        subjectKind: pending.subjectKind,
-        subjectId: pending.subjectId,
-        eventId: pending.eventId,
-        failureReason: refund.failure_reason ?? undefined,
       }
     );
     return true;
@@ -797,15 +800,13 @@ async function applyRefundState(
   charge: CanonicalCharge | null,
   refund: CanonicalRefund | null
 ): Promise<void> {
+  if (refund && (await resolvePendingRefundIfNeeded(ctx, refund, charge))) return;
   const paymentIntentId =
     stripeObjectId(charge?.payment_intent) ??
     stripeObjectId(refund?.payment_intent);
   if (!paymentIntentId) {
-    if (refund && (await resolvePendingRefundIfNeeded(ctx, refund))) return;
     log.warn('Refund/charge event missing payment_intent', {
-      stripeEventId: ctx.event.id,
-      chargeId: charge?.id,
-      refundId: refund?.id,
+      code: 'PAY_REFUND_IDENTITY_MISSING',
     });
     return;
   }
@@ -815,14 +816,10 @@ async function applyRefundState(
     if (invoice.kind === 'applied') ctx.transitions.push(...invoice.transitions);
     return;
   }
-  if (refund && (await resolvePendingRefundIfNeeded(ctx, refund))) return;
-
   const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
   if (registrations.length === 0) {
     log.warn('No registrations for Stripe payment intent', {
       code: 'PAY_EXTERNAL_REFUND',
-      stripeEventId: ctx.event.id,
-      paymentIntentId,
     });
     return;
   }
