@@ -9,13 +9,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as Logger from "@/lib/logger";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 
-const seam = vi.hoisted(() => ({ log: vi.fn() }));
+const seam = vi.hoisted(() => ({ log: vi.fn(), error: vi.fn() }));
 // Any accidental global-store fallback fails even before a query can be issued.
 vi.mock("@/lib/db", () => ({ get prisma(): never { throw new Error("Global store forbidden"); } }));
 vi.mock("@/lib/stripe", () => ({ get stripe(): never { throw new Error("Global reader forbidden"); } }));
 vi.mock("@/lib/logger", async original => ({
   ...await original<typeof Logger>(),
-  createLogger: () => ({ info: seam.log, warn: seam.log, error: seam.log, debug: seam.log }),
+  createLogger: () => ({ info: seam.log, warn: seam.log, error: (...args: unknown[]) => { seam.error(...args); seam.log(...args); }, debug: seam.log }),
 }));
 import { handlePaymentLifecycleEvent } from "@/lib/payments/payment-lifecycle";
 import { createInvoiceRefundStore } from "@/lib/payments/invoice-refund-store";
@@ -117,9 +117,12 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     expect((await f.rows("invoice.refund_total"))[0].diff).toMatchObject({ succeededCents: 2000, fullyRefunded: true });
   });
   it.each(["failed", "canceled"])("makes %s authoritative over stale success and retains safe tracked errors", async status => {
-    const f = await fixture(); await f.pending();
+    const f = await fixture(); await f.pending(); const before = await f.snapshot();
     await f.deliver(`evt_success${f.order.id}`, f.a, "refund.updated");
     f.a.status = status; await f.deliver(`evt_failed${f.order.id}`, f.a, "refund.updated");
+    expect(seam.error).toHaveBeenCalledWith("Invoice refund requires reconciliation", undefined, {
+      code: "PAY_INVOICE_REFUND_FAILED", reason: `refund_${status}`, ticketInvoiceId: f.capture.ticketInvoiceId,
+    });
     const outcomes = await f.rows("invoice.refund_outcome"); expect(outcomes).toHaveLength(2);
     const tracked = await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } });
     expect(tracked).toMatchObject({ status: "FAILED", lastError: `refund_${status}` });
@@ -128,10 +131,11 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     expect(await f.rows("invoice.refund_outcome")).toEqual(outcomes);
     expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } })).toEqual(tracked);
     expect((await f.rows("invoice.refund_state"))[0].diff).toMatchObject({ status, lastError: `refund_${status}` });
+    expect(await f.snapshot()).toEqual(before);
   });
   it.each(["pending", "requires_action"])("keeps an unrelated durable review for %s", async status => {
     const f = await fixture(); f.a.status = status;
-    const review = await f.db.auditLog.create({ data: { actorType: "SYSTEM", action: "invoice.capture_review", entityType: "TicketInvoice",
+    const review = await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "stripe", action: "invoice.capture_review", entityType: "TicketInvoice",
       entityId: f.capture.ticketInvoiceId, diff: { reason: "capture_drift", disposition: "manual_review" } } });
     await f.deliver(); expect(await f.db.auditLog.findUnique({ where: { id: review.id } })).toEqual(review);
   });
@@ -148,7 +152,7 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     expect((await f.rows("invoice.refund_total"))[0].diff).toMatchObject({ fullyRefunded: true });
   });
   it.each(["malformed", "unmapped", "missing", "unchanged"])("does not skip a later valid item after a first %s item", async kind => {
-    const f = await fixture(); f.b.amount = 2000;
+    const f = await fixture(); f.b.amount = 2000; f.a.status = "pending";
     if (kind === "unchanged") await f.deliver(`evt_first${f.order.id}`, f.a, "refund.updated");
     if (kind === "malformed") f.charge.refunds.data.unshift({ id: "private@example.com ProviderSecret" });
     if (kind === "unmapped") f.a.payment_intent = "pi_other";
@@ -196,12 +200,87 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     expect(await f.rows("invoice.refund_outcome")).toHaveLength(2);
     expect((await f.rows("invoice.refund_total"))[0].diff).toMatchObject({ succeededCents: 2000 });
   });
+  it("does not reapply the same event after another event changed the refund", async () => {
+    const f = await fixture(); f.a.status = "pending";
+    const id = `evt_original${f.order.id}`;
+    await f.deliver(id, f.a, "refund.updated");
+    f.a.status = "requires_action"; await f.deliver(`evt_next${f.order.id}`, f.a, "refund.updated");
+    const outcomes = await f.rows("invoice.refund_outcome");
+    f.a.status = "pending"; await f.deliver(id, f.a, "refund.updated");
+    expect(await f.rows("invoice.refund_outcome")).toEqual(outcomes);
+  });
+  it("refuses an exact refund marker belonging to another invoice", async () => {
+    const f = await fixture(), other = await fixture();
+    await other.deliver(`evt_other${other.order.id}`, other.a, "refund.updated");
+    const state = (await other.rows("invoice.refund_state"))[0];
+    await other.db.auditLog.update({ where: { id: state.id }, data: {
+      id: `invoice-refund-state:${f.a.id}`, diff: { ...(state.diff as object), refundId: f.a.id },
+    } });
+    await expect(f.deliver(`evt_collision${f.order.id}`, f.a, "refund.updated")).rejects.toThrow("Invoice refund processing failed");
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+    expect((await other.rows("invoice.refund_state"))[0].diff).toMatchObject({ paymentId: other.capture.paymentId });
+  });
+  it("remembers an unchanged observation before a later transition", async () => {
+    const f = await fixture(); f.a.status = "pending";
+    await f.deliver(`evt_seed${f.order.id}`, f.a, "refund.updated");
+    const id = `evt_unchanged${f.order.id}`;
+    await f.deliver(id, f.a, "refund.updated");
+    f.a.status = "requires_action"; await f.deliver(`evt_change${f.order.id}`, f.a, "refund.updated");
+    const outcomes = await f.rows("invoice.refund_outcome");
+    f.a.status = "pending"; await f.deliver(id, f.a, "refund.updated");
+    expect(await f.rows("invoice.refund_outcome")).toEqual(outcomes);
+  });
+  it("keeps capture-missing delivery retryable until ownership exists", async () => {
+    const f = await fixture();
+    const where = { id: `stripe-invoice-capture:${f.capture.paymentId}` };
+    const capture = await f.db.auditLog.findUniqueOrThrow({ where });
+    await f.db.auditLog.delete({ where });
+    await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+    await f.db.auditLog.create({ data: { ...capture, diff: capture.diff as Prisma.InputJsonObject } });
+    await f.deliver(); expect(await f.rows("invoice.refund_outcome")).toHaveLength(2);
+    const review = await f.db.auditLog.findFirstOrThrow({ where: { action: "invoice.refund_review", diff: { path: ["candidateRegistrationIds"], array_contains: f.order.registrations[0].id } } });
+    expect(review.diff).toEqual({ reason: "refund_capture_missing", disposition: "manual_review", candidateRegistrationIds: f.order.registrations.map(row => row.id).sort() });
+    expect(seam.log).toHaveBeenCalledWith("Invoice refund requires review", undefined, {
+      code: "PAY_REFUND_UNMAPPED", reason: "refund_capture_missing", candidateRegistrationIds: f.order.registrations.map(row => row.id).sort(),
+    });
+  });
+  it("retrieves every page and exact object in deterministic order", async () => {
+    const f = await fixture(); f.charge.refunds.has_more = true;
+    f.reader.listRefunds.mockResolvedValueOnce({ data: [{ id: f.b.id }], has_more: true });
+    f.reader.listRefunds.mockResolvedValueOnce({ data: [{ id: f.a.id }], has_more: false });
+    await f.deliver();
+    expect(f.reader.listRefunds.mock.calls).toEqual([[f.capture.chargeId, undefined], [f.capture.chargeId, f.b.id]]);
+    expect(f.reader.retrieveRefund.mock.calls).toEqual([[f.a.id], [f.b.id]]);
+    expect(await f.rows("invoice.refund_outcome")).toHaveLength(2);
+  });
+  it.each(["invoiceId", "paymentId", "chargeId"])("refuses malformed stored capture %s", async field => {
+    const f = await fixture();
+    await f.db.auditLog.update({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` },
+      data: { diff: { ...f.capture, [field]: "private@example.com ProviderSecret" } } });
+    await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+    expect(JSON.stringify(seam.log.mock.calls)).not.toMatch(/ProviderSecret|private@example.com/);
+  });
+  it.each(["id", "payment_intent", "charge"])("rejects malformed provider refund %s before applying it", async field => {
+    const f = await fixture();
+    f.reader.retrieveRefund.mockResolvedValue({ ...f.a, [field]: "private@example.com ProviderSecret" });
+    await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+    expect(JSON.stringify(seam.log.mock.calls)).not.toMatch(/ProviderSecret|private@example.com/);
+  });
+  it("never substitutes a root store when injected ownership routes to the historical door", async () => {
+    const f = await fixture();
+    vi.spyOn(f.store, "findCapture").mockResolvedValue({ capture: null, historical: true, candidateRegistrationIds: [f.order.registrations[0].id] });
+    await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+  });
   it.each([undefined, "false", "TRUE"])("keeps flag-off legacy bytes and historical full-charge handling for %s", async flag => {
     if (flag === undefined) delete process.env.STRIPE_INVOICE_DUE_DATE_HOLDS; else vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", flag);
     const f = await fixture(); f.a.status = "pending"; f.charge.refunded = true;
     const legacyStore = () => createMemoryPaymentStateStore([{ id: "seat", eventId: "event", status: "CONFIRMED", stripePaymentId: f.capture.paymentId, paidAmountCents: 2000 }]);
     const actual = legacyStore(), expected = legacyStore();
-    const input = { event: { id: "evt_legacy", type: "refund.updated", data: { object: f.a } }, stripe: f.reader };
+    const input = { event: { id: "evt_legacy", type: "refund.updated", data: { object: f.a } }, stripe: { ...f.reader, retrieveCharge: async () => ({ ...f.charge, refunds: { data: f.refunds } }) } };
     const legacy = await import("@/lib/registration-payment-state");
     const result = await handlePaymentLifecycleEvent({ ...input, store: actual, idempotencyStore: createMemoryIdempotencyStore() });
     const old = await legacy.handlePaymentLifecycleEvent({ ...input, store: expected, idempotencyStore: createMemoryIdempotencyStore() });
