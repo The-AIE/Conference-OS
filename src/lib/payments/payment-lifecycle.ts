@@ -22,6 +22,7 @@ type Reader = {
 type Input = Omit<Parameters<typeof legacy>[0], "stripe"> & {
   stripe?: Reader & Partial<Pick<NonNullable<Parameters<typeof legacy>[0]["stripe"]>, "retrieveDispute">>;
   invoiceRefundStore?: InvoiceRefundStore;
+  onTransitionsCommitted?: (transitions: PaymentLifecycleResult["transitions"]) => void | Promise<void>;
 };
 const log = createLogger("invoice-refund");
 const chargeSchema = z.object({
@@ -165,19 +166,19 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
         charge.data.amount !== capture.amountCents || charge.data.amount_captured !== capture.amountCents ||
         charge.data.currency !== capture.currency) problem("refund_identity_invalid");
       const disputed = (rawCharge as { disputed?: unknown }).disputed === true;
-      let refundIds: string[] | undefined;
-      if (refund.status === "failed" || refund.status === "canceled") {
-        try {
-          const discovered = (isCharge ? ids : await discover(chargeId)).map(id => stripeObjectId(id, "re"));
-          if (discovered.every((id): id is string => id !== null)) refundIds = [...new Set(discovered)];
-        } catch {
-          // Exact ledger observations can persist, but restoration cannot consume an incomplete inventory.
-        }
-      }
-      const evidence = { ...(disputed ? { disputed: true as const } : {}), ...(refundIds ? { refundIds } : {}) };
+      // Stripe snapshots cannot prove a closed inventory at claim time: a successful
+      // sibling can appear after any read and before its webhook reaches our ledger.
+      // Until an owner-approved closure protocol exists, persist observations and
+      // dispute vetoes but never pass a snapshot as restoration authorization (#665).
+      const evidence = disputed ? { disputed: true as const } : {};
       const applied = Object.keys(evidence).length ? await store.apply(capture, refund, input.event.id, evidence) :
         await store.apply(capture, refund, input.event.id);
-      if (applied) {
+      if (applied.transitions.length) {
+        result.transitions.push(...applied.transitions);
+        // apply resolves only after commit. Publish before any later batch member can fail.
+        await input.onTransitionsCommitted?.(applied.transitions);
+      }
+      if (applied.applied) {
         result.audits++;
         if (refund.status === "failed" || refund.status === "canceled") log.error("Invoice refund requires reconciliation", undefined, {
           code: "PAY_INVOICE_REFUND_FAILED", reason: `refund_${refund.status}`, ticketInvoiceId: capture.ticketInvoiceId,
@@ -193,6 +194,6 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
   }
   if (failed || (historical && captured)) problem("refund_application_failed");
   if (historical) return legacy(input as Parameters<typeof legacy>[0]);
-  result.replayed = result.audits === 0 && !trackedResolved;
+  result.replayed = result.audits === 0 && result.transitions.length === 0 && !trackedResolved;
   return result;
 }

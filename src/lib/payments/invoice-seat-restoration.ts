@@ -8,6 +8,7 @@ import { occupyingInventoryWhere } from "@/app/(public)/events/[eventSlug]/regis
 import { assertDiscountUsable, DiscountNotUsableError } from "@/lib/discount-usage";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
 import { captureSchema, type InvoiceCapture } from "./invoice-capture-evidence";
+import type { PaymentLifecycleResult } from "@/lib/registration-payment-state";
 import { refundStateId, refundStateSchema, sameCapture } from "./invoice-refund-outcome";
 
 const invalid = () => new Error("Invoice restoration evidence invalid");
@@ -19,7 +20,7 @@ const cancellationSchema = z.object({
 type Review = "restoration_evidence" | "restoration_capacity" | "restoration_dispute" | "restoration_refund_remaining";
 
 /** Consumes immutable outcomes, never rewrites them. All effects use the caller's transaction. */
-export async function restoreInvoiceSeats(tx: Prisma.TransactionClient, capture: InvoiceCapture, outcomeId: string | null, observedStatus: string, refundIds?: readonly string[]) {
+export async function restoreInvoiceSeats(tx: Prisma.TransactionClient, capture: InvoiceCapture, outcomeId: string | null, observedStatus: string, refundIds?: readonly string[]): Promise<PaymentLifecycleResult["transitions"] | undefined> {
   if (!invoiceDueDateHoldsEnabled() || !outcomeId || !["succeeded", "failed", "canceled"].includes(observedStatus)) return;
   const rows = await tx.auditLog.findMany({ where: { entityType: "TicketInvoice", entityId: capture.ticketInvoiceId, OR: [
     { action: { in: ["invoice.refund_state", "invoice.refund_total", "invoice.refund_dispute_veto"] } },
@@ -125,7 +126,7 @@ export async function restoreInvoiceSeats(tx: Prisma.TransactionClient, capture:
   if (!parsedTotal.success || !sameCapture(total as InvoiceCapture, capture) || parsedTotal.data.succeededCents !== succeededCents ||
     parsedTotal.data.fullyRefunded !== (succeededCents === capture.amountCents)) throw invalid();
   if (succeededCents > 0) { await review("restoration_refund_remaining"); return; }
-  // The complete canonical identity inventory fences a sibling not yet delivered to this store.
+  // The caller must guarantee a closed identity inventory through commit; provider snapshots cannot.
   // Current terminal states, not charge aggregates or provider snapshots, establish held money.
   if (!refundIds?.length || refundIds.some(id => !states.some(state => state.refundId === id)) ||
     states.some(state => !refundIds.includes(state.refundId))) { await review("restoration_evidence"); return; }
@@ -169,7 +170,7 @@ export async function restoreInvoiceSeats(tx: Prisma.TransactionClient, capture:
   for (const discountCodeId of discountIds) {
     await tx.$queryRaw`SELECT "id" FROM "DiscountCode" WHERE "id" = ${discountCodeId} FOR UPDATE`;
     try {
-      await assertDiscountUsable(tx, { eventId: capture.eventId, discountCodeId, now,
+      await assertDiscountUsable(tx, { eventId: capture.eventId, discountCodeId, now: new Date(),
         seats: candidates.filter(({ row }) => row.discountCodeId === discountCodeId).length });
     } catch (error) {
       if (!(error instanceof DiscountNotUsableError)) throw error;
@@ -197,4 +198,5 @@ export async function restoreInvoiceSeats(tx: Prisma.TransactionClient, capture:
     entityType: "TicketInvoice", entityId: capture.ticketInvoiceId,
     diff: { ...exact, outcomeId, seatEffect: "restored", registrationIds: candidates.map(({ row }) => row.id) },
   } });
+  return candidates.map(({ row, cancellation }) => ({ registrationId: row.id, from: "CANCELLED", to: cancellation.previousStatus }));
 }

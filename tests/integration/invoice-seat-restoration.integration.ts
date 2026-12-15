@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
+import { createSetsidPostgresRunner, describeWithPostgres, waitForPostgresCondition } from "../helpers/postgres-harness";
 vi.mock("@/lib/db", () => ({ get prisma(): never { throw new Error("Root store forbidden"); } }));
 vi.mock("@/lib/stripe", () => ({ get stripe(): never { throw new Error("Root reader forbidden"); } }));
 import { handlePaymentLifecycleEvent } from "@/lib/payments/payment-lifecycle";
@@ -173,6 +173,44 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       expect(reviews[0].diff).toEqual({ reason: "restoration_capacity", disposition: "manual_review", ticketInvoiceId: f.capture.ticketInvoiceId,
         orderId: f.order.id, eventId: f.event.id });
     });
+  it.each([true, false])("checks discount expiry after a real lock wait; expires=%s", async expires => {
+    const f = await fixture(true); await f.seed();
+    const start = new Date("2026-12-15T12:00:00Z");
+    const discount = await f.db.discountCode.create({ data: { eventId: f.event.id, code: randomUUID(),
+      expiresAt: new Date(start.getTime() + (expires ? 1000 : 60_000)) } });
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { discountCodeId: discount.id } });
+    const before = await f.snapshot();
+    let locked!: () => void, release!: () => void;
+    const ready = new Promise<void>(resolve => { locked = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    const blocker = f.db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "DiscountCode" WHERE "id" = ${discount.id} FOR UPDATE`;
+      locked(); await resume;
+    });
+    await ready;
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(start);
+    const work = f.apply();
+    try {
+      await waitForPostgresCondition("restoration waits on discount row", async () => {
+        const [row] = await f.db.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND query LIKE '%FROM "DiscountCode"%FOR UPDATE%') AS waiting`;
+        return row.waiting;
+      });
+      vi.setSystemTime(new Date(start.getTime() + 2000));
+    } finally { release(); await blocker; }
+    try {
+      await work;
+      expect((await f.seats())[0].status).toBe(expires ? "CANCELLED" : "GROUP_RESERVED");
+      expect(await f.rows("invoice.refund_restoration")).toHaveLength(expires ? 0 : 1);
+      if (expires) {
+        expect(await f.snapshot()).toBe(before);
+        await f.apply(); expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
+        await f.db.discountCode.update({ where: { id: discount.id }, data: { expiresAt: null } });
+        await f.apply(); expect((await f.seats())[0].status).toBe("GROUP_RESERVED");
+      }
+    } finally { vi.useRealTimers(); }
+  });
   it.each([true, false])("owned open dispute veto=%s", async owned => {
     const f = await fixture(); await f.seed();
     await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "stripe", action: "registration.dispute_opened", entityType: "Registration",
@@ -191,16 +229,46 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     expect((await f.seats())[0].status).toBe("CANCELLED");
     expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
   });
+  it.each(["charge.refunded", "refund.updated"])("fences a successful sibling created after the %s inventory read", async type => {
+    const f = await fixture(); await f.seed();
+    let siblingExists = false;
+    const charge = { id: f.capture.chargeId, payment_intent: f.capture.paymentId, invoice: f.capture.invoiceId,
+      amount: f.capture.amountCents, amount_captured: f.capture.amountCents, currency: "usd", paid: true, captured: true };
+    const snapshot = await f.snapshot();
+    const deliver = () => handlePaymentLifecycleEvent({ event: { id: `evt_window${f.order.id}`, type,
+      data: { object: type === "charge.refunded" ? charge : f.a } },
+      invoiceRefundStore: { ...f.store, apply: async (...args) => {
+        // The provider now owns a successful sibling, but its webhook has not reached the ledger.
+        siblingExists = true;
+        return f.store.apply(...args);
+      } }, stripe: {
+        retrieveCharge: async () => ({ ...charge, refunds: { data: [{ id: f.a.id }, ...(siblingExists ? [{ id: f.b.id }] : [])], has_more: false } }),
+        retrieveRefund: async id => id === f.a.id ? f.a : f.b,
+      } });
+    await deliver();
+    expect(siblingExists).toBe(true);
+    expect(await f.snapshot()).toBe(snapshot);
+    expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
+    expect(await f.rows("invoice.refund_state")).toHaveLength(1);
+    await deliver();
+    expect(await f.snapshot()).toBe(snapshot);
+    expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
+    expect(await f.rows("invoice.refund_restoration_review")).toHaveLength(1);
+  });
   it("vetoes an exact canonical open dispute and retains the unresolved veto", async () => {
     const f = await fixture(); await f.seed();
     let disputed = true;
     const deliver = () => handlePaymentLifecycleEvent({ event: { id: `evt_dispute${f.order.id}`, type: "refund.updated", data: { object: f.a } },
-      invoiceRefundStore: f.store, stripe: {
+      invoiceRefundStore: { ...f.store, apply: (capture, refund, eventId, evidence) =>
+        f.store.apply(capture, refund, eventId, { ...evidence, refundIds: [f.a.id] }) }, stripe: {
         retrieveRefund: async () => f.a,
         retrieveCharge: async () => ({ id: f.capture.chargeId, payment_intent: f.capture.paymentId, invoice: f.capture.invoiceId,
-          amount: f.capture.amountCents, amount_captured: f.capture.amountCents, currency: "usd", paid: true, captured: true, disputed }),
+          amount: f.capture.amountCents, amount_captured: f.capture.amountCents, currency: "usd", paid: true, captured: true, disputed, refunds: { data: [{ id: f.a.id }], has_more: false } }),
       } });
-    await deliver(); disputed = false; await deliver();
+    await deliver();
+    const veto = await f.rows("invoice.refund_dispute_veto"); expect(veto).toHaveLength(1);
+    disputed = false; await deliver();
+    expect(await f.rows("invoice.refund_dispute_veto")).toEqual(veto);
     expect((await f.seats())[0].status).toBe("CANCELLED");
     expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
     expect((await f.rows("invoice.refund_restoration_review"))[0].diff).toMatchObject({ reason: "restoration_dispute" });
@@ -246,9 +314,67 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       amount: f.capture.amountCents, amount_captured: f.capture.amountCents, currency: "usd", paid: true, captured: true,
       refunds: { data: [{ id: f.a.id }, { id: f.b.id }], has_more: false } };
     await handlePaymentLifecycleEvent({ event: { id: `evt_terminal${f.order.id}`, type: "charge.refunded", data: { object: charge } },
-      invoiceRefundStore: f.store, stripe: { retrieveCharge: async () => charge, retrieveRefund: async id => id === f.a.id ? f.a : f.b } });
+      // This isolated provider is closed: its two immutable identities cannot gain a sibling.
+      invoiceRefundStore: { ...f.store, apply: (capture, refund, eventId, evidence) =>
+        f.store.apply(capture, refund, eventId, { ...evidence, refundIds: [f.a.id, f.b.id] }) },
+      stripe: { retrieveCharge: async () => charge, retrieveRefund: async id => id === f.a.id ? f.a : f.b } });
     expect((await f.seats())[0].status).toBe("CONFIRMED");
     expect((await f.rows("invoice.refund_restoration"))[0].diff).toMatchObject({ refundId: f.b.id });
+  });
+  it.each(["new", "same", "replay"].flatMap(path => [true, false].map(laterFailure => ({ path, laterFailure }))))(
+    "publishes committed transitions through $path before later failure=$laterFailure", async ({ path, laterFailure }) => {
+      const f = await fixture(); await f.seed();
+      const eventId = `evt_transition${f.order.id}`;
+      if (path !== "new") {
+        await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 0 } });
+        await f.apply(f.a, path === "replay" ? eventId : `evt_prior${f.order.id}`);
+        await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 1 } });
+      }
+      const expected = [{ registrationId: f.order.registrations[0].id, from: "CANCELLED", to: "CONFIRMED" }];
+      const published: unknown[] = [];
+      const charge = { id: f.capture.chargeId, payment_intent: f.capture.paymentId, invoice: f.capture.invoiceId,
+        amount: f.capture.amountCents, amount_captured: f.capture.amountCents, currency: "usd", paid: true, captured: true,
+        refunds: { data: [{ id: f.a.id }, ...(laterFailure ? [{ id: "re_Zunmapped" }] : [])], has_more: false } };
+      const deliver = () => handlePaymentLifecycleEvent({ event: { id: eventId, type: "charge.refunded", data: { object: charge } },
+        // The isolated provider has one fixed capture-owned refund. The later item is unreadable.
+        invoiceRefundStore: { ...f.store, apply: (capture, refund, id, evidence) =>
+          f.store.apply(capture, refund, id, { ...evidence, refundIds: [f.a.id] }) },
+        onTransitionsCommitted: async transitions => {
+          expect(inside.getStore()).toBeUndefined();
+          expect((await f.seats())[0].status).toBe("CONFIRMED");
+          expect(await f.rows("invoice.refund_restoration")).toHaveLength(1);
+          published.push(...transitions);
+        }, stripe: { retrieveCharge: async () => charge, retrieveRefund: async id => {
+          if (id === f.a.id) return f.a;
+          expect(published).toEqual(expected);
+          throw new Error("unavailable");
+        } } });
+      if (laterFailure) await expect(deliver()).rejects.toThrow("Invoice refund processing failed");
+      else expect((await deliver()).transitions).toEqual(expected);
+      expect(published).toEqual(expected);
+      expect((await f.seats())[0].status).toBe("CONFIRMED");
+      expect(await f.rows("invoice.refund_restoration")).toHaveLength(1);
+      if (!laterFailure) { expect((await deliver()).transitions).toEqual([]); expect(published).toEqual(expected); }
+    });
+  it.each(["dispute", "pending", "ambiguous", "rollback"])("publishes no transition for %s", async guard => {
+    const f = await fixture(); await f.seed();
+    if (guard === "pending") f.a.status = "pending";
+    if (guard === "rollback") f.fault("claim");
+    const onTransitionsCommitted = vi.fn();
+    const charge = { id: f.capture.chargeId, payment_intent: f.capture.paymentId, invoice: f.capture.invoiceId,
+      amount: f.capture.amountCents, amount_captured: f.capture.amountCents, currency: "usd", paid: true, captured: true,
+      disputed: guard === "dispute", refunds: { data: [{ id: f.a.id }], has_more: false } };
+    const before = await f.snapshot();
+    const work = handlePaymentLifecycleEvent({ event: { id: `evt_quiet${f.order.id}`, type: "refund.updated", data: { object: f.a } },
+      onTransitionsCommitted,
+      invoiceRefundStore: guard === "ambiguous" ? f.store : { ...f.store, apply: (capture, refund, id, evidence) =>
+        f.store.apply(capture, refund, id, { ...evidence, refundIds: [f.a.id] }) },
+      stripe: { retrieveCharge: async () => charge, retrieveRefund: async () => f.a } });
+    if (guard === "rollback") await expect(work).rejects.toThrow();
+    else expect((await work).transitions).toEqual([]);
+    expect(onTransitionsCommitted).not.toHaveBeenCalled();
+    expect(await f.snapshot()).toBe(before);
+    expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
   });
   it("serializes two workers racing to consume the same failed revision", async () => {
     const f = await fixture(true, 2); await f.seed();

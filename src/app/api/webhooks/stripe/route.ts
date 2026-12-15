@@ -586,7 +586,7 @@ export async function POST(request: NextRequest) {
 
     if (isPaymentLifecycleEventType(event.type)) {
       try {
-        const lifecycle = await handlePaymentLifecycleEvent({ event });
+        const lifecycle = await handlePaymentLifecycleEvent({ event, onTransitionsCommitted: invalidatePublicTicketRemainingCounts });
         if (lifecycle.transitions.length > 0) {
           invalidatePublicTicketRemainingCounts();
         }
