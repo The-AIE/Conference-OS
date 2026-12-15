@@ -5,12 +5,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import type * as Logger from "@/lib/logger";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 const seam = vi.hoisted(() => ({ db: null as unknown, log: vi.fn() }));
 vi.mock("@/lib/db", () => ({ get prisma() { return seam.db; } }));
 vi.mock("@/lib/stripe", () => ({ get stripe(): never { throw new Error("Provider forbidden"); } }));
-vi.mock("@/lib/logger", async original => ({ ...await original<typeof import("@/lib/logger")>(),
+vi.mock("@/lib/logger", async original => ({ ...await original<typeof Logger>(),
   createLogger: () => ({ info: seam.log, warn: seam.log, error: seam.log }) }));
 import { handlePaymentLifecycleEvent } from "@/lib/payments/payment-lifecycle";
 import { recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
@@ -110,6 +111,7 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect(await f.history()).toHaveLength(2);
     const revoked = (await f.groups()).seats.map(row => row.revokedAt);
     first.status = "won"; await f.deliver(first);
+    expect(await f.db.auditLog.count({ where: { action: "invoice.dispute_review", entityId: f.capture.ticketInvoiceId } })).toBe(0);
     expect((await f.seats()).map(row => row.status)).toEqual(["DISPUTED", "DISPUTED"]);
     expect((await f.groups()).seats.map(row => row.revokedAt)).toEqual(revoked);
     await denied(f);
@@ -188,6 +190,10 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     f.a.status = "won"; await f.deliver();
     const first = (await f.seats()).find(row => row.id === f.order.registrations[0].id)!;
     expect(first.status).toBe("DISPUTED"); expect(await f.history()).toHaveLength(2);
+    expect((await f.db.auditLog.findFirstOrThrow({ where: { action: "invoice.dispute_review", entityId: f.capture.ticketInvoiceId } })).diff)
+      .toEqual({ ticketInvoiceId: f.capture.ticketInvoiceId, orderId: f.order.id, eventId: f.event.id,
+        disposition: "manual_review", reason: "dispute_restoration_blocked", registrationIds: (await f.seats()).map(row => row.id),
+        historyId: `invoice-dispute-delivery:evt_${f.a.id}won` });
   });
   it("keeps a durable won close while another capture blocks, without reclaiming refund inventory", async () => {
     const f = await fixture();

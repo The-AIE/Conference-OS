@@ -109,6 +109,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         const trackedRefunds = await tx.pendingRefund.count({ where: { paymentIntentId: { in: captures.map(value => value.paymentId) } } });
         const histories = await latestRegistrationTransitions(tx, seats.map(row => row.id));
         const transitions: PaymentLifecycleResult["transitions"] = [];
+        const clear = current.every(value => won(value.status));
         for (const seat of seats) {
           const latest = histories.find(row => row.entityId === seat.id);
           const prior = latest?.diff as Prisma.JsonObject | null;
@@ -116,7 +117,6 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
             prior.eventId === capture.eventId && prior.captureId === prior.stripePaymentId &&
             captures.some(value => value.paymentId === prior.stripePaymentId);
           const safePredecessor = prior?.previousStatus === "CONFIRMED" || prior?.previousStatus === "GROUP_RESERVED";
-          const clear = current.every(value => won(value.status));
           let target: RegistrationStatus = seat.status;
           if (current.some(value => value.status === "lost")) {
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN", "DISPUTED"].includes(seat.status)) target = "CANCELLED";
@@ -144,9 +144,10 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
               previousStatus: seat.status, status: target, ...groupEvidence } } });
           transitions.push({ registrationId: seat.id, from: seat.status, to: target });
         }
-        if (won(next.status) && seats.some(seat => ["CANCELLED", "DISPUTED"].includes(seat.status) && !transitions.some(row => row.registrationId === seat.id))) {
+        if (clear && seats.some(seat => ["CANCELLED", "DISPUTED"].includes(seat.status) && !transitions.some(row => row.registrationId === seat.id))) {
           const id = `invoice-dispute-review:${historyId}`;
-          await tx.auditLog.create({ data: data(id, "invoice.dispute_review", capture, { ...observed, disposition: "manual_review",
+          await tx.auditLog.create({ data: data(id, "invoice.dispute_review", capture, { ticketInvoiceId: capture.ticketInvoiceId,
+            orderId: capture.orderId, eventId: capture.eventId, disposition: "manual_review",
             reason: "dispute_restoration_blocked", registrationIds: seats.map(row => row.id), historyId }) });
         }
         return { handled: true, replayed: false, transitions, audits: 1 };
