@@ -43,10 +43,10 @@ it('uses one canonical key for either flat entry while preserving each owned sna
     const query: Prisma.Sql = mocks.raw.mock.lastCall![0];
     expect(query.values[4]).toBe('event-flat');
     expect(query.values[5]).toBe('ada lovelace');
-    expect(query.values.at(-1)).toBe(100);
+    expect(query.values).toHaveLength(6);
     expect(mocks.many).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { eventId: 'event-flat', id: { in: ['first', 'second'] }, isPublished: true,
-        sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING', 'KEYNOTE'] } }, take: 100,
+        sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING', 'KEYNOTE'] } }, take: 2,
     }));
   }
   expect(mocks.profile).not.toHaveBeenCalled();
@@ -145,19 +145,19 @@ it('uses the same clean canonical heading, slug, metadata and pull-quote alt for
     for (const peer of peers) expect(html).toContain(`Appearance ${peer.id}`);
   }
 });
-it('advances the cursor after a full page and stops after the partial page', async () => {
-  const peers = Array.from({ length: 105 }, (_, i) => session(`peer-${String(i).padStart(3, '0')}`));
+it('loads 1,005 matching peers with one ID query and one hydration query', async () => {
+  const peers = Array.from({ length: 1005 }, (_, i) => session(`peer-${String(i).padStart(4, '0')}`));
   mocks.first.mockResolvedValue(peers[0]);
-  mocks.raw.mockImplementation(async (query: Prisma.Sql) => {
-    expect(mocks.raw.mock.calls.length).toBeLessThanOrEqual(2);
-    const cursor = query.values.length === 8 ? query.values.at(-2) as string : undefined;
-    return peers.filter(({ id }) => !cursor || id > cursor).slice(0, Number(query.values.at(-1))).map(({ id }) => ({ id }));
+  mocks.raw.mockImplementation(async () => {
+    if (mocks.raw.mock.calls.length > 1) throw new Error('Repeated peer ID scan');
+    return peers.map(({ id }) => ({ id }));
   });
   mocks.many.mockImplementation(async ({ where }) => peers.filter(({ id }) => where.id.in.includes(id)));
   const result = await findPublicEventSpeaker(event.slug, peers[0].id);
   expect(result?.sessions.map(({ id }) => id)).toEqual(peers.map(({ id }) => id));
-  expect(mocks.raw).toHaveBeenCalledTimes(2);
-  expect(mocks.raw.mock.calls[1][0].values.at(-2)).toBe(peers[99].id);
+  expect(mocks.raw).toHaveBeenCalledTimes(1);
+  expect(mocks.many).toHaveBeenCalledTimes(1);
+  expect(mocks.many.mock.lastCall![0].take).toBe(peers.length);
 });
 
 it('orders all entrypoints by time and C byte order before choosing the canonical appearance', async () => {
@@ -172,5 +172,30 @@ it('orders all entrypoints by time and C byte order before choosing the canonica
     const result = await findPublicEventSpeaker(event.slug, own?.id ?? 'ada-lovelace');
     expect(result?.sessions.map(({ id }) => id)).toEqual(['B', 'a', '\ue000', '𐀀']);
     expect(result).toMatchObject({ speakerName: 'Ada Lovelace', speakerSlug: 'ada-lovelace' });
+  }
+});
+
+it('encodes each sortable session ID at most once, never once per comparison', async () => {
+  const peers = Array.from({ length: 100 }, (_, i) => session(`peer-${(i * 37) % 100}`));
+  mocks.first.mockResolvedValue(null);
+  mocks.event.mockResolvedValue(event);
+  mocks.many.mockResolvedValue(peers);
+  const encode = vi.spyOn(Buffer, 'from');
+  let count: number;
+  try {
+    const result = await findPublicEventSpeaker(event.slug, 'ada-lovelace');
+    count = encode.mock.calls.filter(([value]) => typeof value === 'string' && value.startsWith('peer-')).length;
+    expect(result?.sessions.map(({ id }) => id)).toEqual(peers.map(({ id }) => id).sort());
+  } finally { encode.mockRestore(); }
+  expect(count).toBeLessThanOrEqual(peers.length);
+});
+it('returns null safely when hydration is empty or the source has no usable identity', async () => {
+  mocks.raw.mockResolvedValue([]);
+  mocks.many.mockResolvedValue([]);
+  mocks.event.mockResolvedValue(event);
+  for (const own of [session('empty'), session('punctuation', '---'),
+    { ...session('cfp', ''), cfpSubmission: { firstName: 'Ada', lastName: 'Lovelace', eventId: 'event-flat' } }]) {
+    mocks.first.mockResolvedValue(own);
+    await expect(findPublicEventSpeaker(event.slug, own.id)).resolves.toBeNull();
   }
 });

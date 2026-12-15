@@ -391,6 +391,24 @@ describe('organizer panel lineup actions', () => {
     expect(speakersFor('sess_panel').map((r) => r.id)).toEqual(['r_grace']);
   });
 
+  it('renames an unlinked primary without coSpeakers and preserves the other row and account', async () => {
+    seedSession();
+    state.sessions[0]!.speakerClerkUserId = null;
+    const other = { id: 'r_grace', sessionId: 'sess_panel', name: 'Grace Hopper', title: 'Admiral', company: null,
+      imageUrl: null, linkedinUrl: null, bio: 'Owned biography', displayOrder: 1, clerkUserId: 'user_grace', seedBatch: null };
+    state.speakers.push({ ...other, id: 'r_ada', name: 'Ada Lovelace', title: 'Old title', bio: 'Old biography',
+      displayOrder: 0, clerkUserId: null }, { ...other });
+    await updateSession('evt_1', 'sess_panel', { speakerName: 'Jordan Chen', speakerTitle: 'Host',
+      speakerBio: 'Current biography', speakerPhoto: null });
+    expect(speakersFor('sess_panel')).toEqual([
+      expect.objectContaining({ id: 'r_ada', name: 'Jordan Chen', title: 'Host', bio: 'Current biography', clerkUserId: null }),
+      other,
+    ]);
+    await updateSession('evt_1', 'sess_panel', { speakerName: null });
+    expect(speakersFor('sess_panel').map(({ name, clerkUserId }) => ({ name, clerkUserId })))
+      .toEqual([{ name: 'Grace Hopper', clerkUserId: 'user_grace' }]);
+  });
+
   it('a panelist who repeats the primary rolls the whole save back', async () => {
     seedSession();
     db.$transaction.mockImplementationOnce(async (callback: (tx: unknown) => Promise<unknown>) => {

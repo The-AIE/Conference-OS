@@ -558,7 +558,7 @@ export async function updateSession(
     // Read under the lock, before the write: the planner finds the primary's
     // row by the name it had, so a rename updates that row in place, and tells
     // a field the organizer cleared from one that was already blank.
-    const before = coSpeakers
+    const before = coSpeakers !== undefined || data.speakerName !== undefined
       ? await tx.session.findFirst({
           where: { id: parsedSessionId, eventId: parsedEventId },
           select: SESSION_PRIMARY_BEFORE_SELECT,
@@ -571,7 +571,7 @@ export async function updateSession(
     if (updated.count !== 1) {
       throw new Error('Session not found for this event.');
     }
-    if (coSpeakers) {
+    if (coSpeakers !== undefined || data.speakerName !== undefined) {
       await syncSessionSpeakerRows(tx, parsedSessionId, coSpeakers, before);
     }
   };

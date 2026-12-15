@@ -119,3 +119,8 @@ trimmed display name from the earliest eligible appearance. Session IDs break
 equal-time ties in byte order. The requested session still owns its snapshot
 fields. A combined flat label such as “Ada & Grace” remains distinct from the
 individual named rows “Ada” and “Grace”.
+
+When an organizer changes the primary speaker name without sending a co-speaker
+list, the existing primary row follows the new name and snapshot in the same
+save. Other co-speakers remain in the lineup; the replacement does not inherit
+the previous person's account link or row profile fields.

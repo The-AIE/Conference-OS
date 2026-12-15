@@ -227,43 +227,39 @@ async function resolvePersonDisplay(
   return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
 }
 
-/** Match PostgreSQL COLLATE "C" even for non-ASCII IDs, independent of database default collation. */
-function compareSpeakerSessions(a: { startTime: Date; id: string }, b: { startTime: Date; id: string }) {
-  return a.startTime.getTime() - b.startTime.getTime() || Buffer.compare(Buffer.from(a.id), Buffer.from(b.id));
+/** Encode each ID once to preserve PostgreSQL COLLATE "C", including non-ASCII imports. */
+function orderSpeakerSessions<T extends { startTime: Date; id: string }>(sessions: T[]): T[] {
+  const keys = new Map(sessions.map(({ id }) => [id, Buffer.from(id)]));
+  return sessions.sort((a, b) => a.startTime.getTime() - b.startTime.getTime() ||
+    Buffer.compare(keys.get(a.id)!, keys.get(b.id)!));
 }
 
-/** Match a flat entry's identity against named rows or the flat fallback; hydrate at most 100 peers per read. */
-async function findFlatSpeakerPeers(eventId: string, name: string | null) {
-  const batchSize = 100;
+/**
+ * Select exact identities in one scan, then hydrate only those IDs once. A combined flat label
+ * is its own identity: it never aliases the individual rows on a panel with that same flat label.
+ */
+async function findSpeakerPeers(eventId: string, name: string | null) {
   const nameKey = publicSpeakerNameKey(name);
-  const sessions: Array<Prisma.SessionGetPayload<{ select: typeof publicSpeakerSessionSelect }>> = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const ids = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+  const ids = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
 WITH rules AS (${speakerSqlRules()})
 SELECT s.id FROM "Session" s JOIN "Event" e ON e.id = s."eventId" CROSS JOIN rules
 WHERE ${publicSpeakerEligibilitySql(eventId)}
  AND EXISTS (SELECT 1 FROM (SELECT 1) seed
    LEFT JOIN "SessionSpeaker" p ON p."sessionId" = s.id AND ${usableSpeakerNameSql(Prisma.sql`p.name`)}
    WHERE ${usableSpeakerNameSql(Prisma.sql`coalesce(p.name, s."speakerName")`)}
-   AND ${speakerNameKeySql(Prisma.sql`coalesce(p.name, s."speakerName")`)} = ${nameKey})
- ${cursor === undefined ? Prisma.empty : Prisma.sql`AND s.id COLLATE "C" > ${cursor}`}
-ORDER BY s.id COLLATE "C" LIMIT ${batchSize}`);
-    if (!ids.length) break;
-    const peers = await prisma.session.findMany({
-      where: { eventId, id: { in: ids.map(({ id }) => id) }, isPublished: true,
-        sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] } },
-      select: publicSpeakerSessionSelect,
-      orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
-      take: batchSize,
-    });
-    // Recheck after hydration: publication or speaker rows may have changed since the ID read.
-    sessions.push(...peers.filter((session) => publicSpeakerEvent(session.event) &&
-      sessionInEventWindow(session, session.event) && personOnSession(session, nameKey)));
-    if (ids.length < batchSize) break;
-    cursor = ids[ids.length - 1]!.id;
-  }
-  return sessions.sort(compareSpeakerSessions);
+   AND ${speakerNameKeySql(Prisma.sql`coalesce(p.name, s."speakerName")`)} = /* speaker:identity */ ${nameKey})
+ORDER BY s."startTime", s.id COLLATE "C"`);
+  if (!ids.length) return [];
+  const peers = await prisma.session.findMany({
+    where: { eventId, id: { in: ids.map(({ id }) => id) }, isPublished: true,
+      sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] } },
+    select: publicSpeakerSessionSelect,
+    orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
+    take: ids.length,
+  });
+  // Recheck after hydration: publication or speaker rows may have changed since the ID read.
+  return orderSpeakerSessions(peers.filter((session) => publicSpeakerEvent(session.event) &&
+    sessionInEventWindow(session, session.event) && personOnSession(session, nameKey)));
 }
 
 /**
@@ -285,17 +281,17 @@ async function findPublicEventSpeakerUncached(
   const bySession = await findPublicSpeakerSessionUncached(eventSlug, speakerKey);
   if (bySession) {
     if (!sessionHasSpeakerRows(bySession)) {
-      const published = await findFlatSpeakerPeers(bySession.eventId, bySession.speakerName);
-      const name = personOnSession(published[0] ?? bySession, publicSpeakerNameKey(bySession.speakerName))!.name;
-      return published.length > 0
-        ? {
-            speakerName: name,
-            speakerSlug: slugify(name),
-            sessions: published,
-            event: bySession.event,
-            display: await resolvePublicSpeakerDisplay(published, bySession),
-          }
-        : null;
+      const published = await findSpeakerPeers(bySession.eventId, bySession.speakerName);
+      if (!published.length) return null;
+      const displayPerson = personOnSession(published[0]!, publicSpeakerNameKey(bySession.speakerName));
+      if (!displayPerson) return null;
+      return {
+        speakerName: displayPerson.name,
+        speakerSlug: slugify(displayPerson.name),
+        sessions: published,
+        event: bySession.event,
+        display: await resolvePublicSpeakerDisplay(published, bySession),
+      };
     }
 
     const anchor = peopleOnSession(bySession)[0];
@@ -311,16 +307,18 @@ async function findPublicEventSpeakerUncached(
       select: publicSpeakerSessionSelect,
       orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
     });
-    const published = peers.filter(
+    const published = orderSpeakerSessions(peers.filter(
       (session) =>
         publicSpeakerEvent(session.event) &&
         sessionInEventWindow(session, bySession.event) &&
         personOnSession(session, strictKey),
-    ).sort(compareSpeakerSessions);
+    ));
     if (published.length === 0) return null;
+    const displayPerson = personOnSession(published[0]!, strictKey);
+    if (!displayPerson) return null;
     return {
-      speakerName: personOnSession(published[0]!, strictKey)!.name,
-      speakerSlug: slugify(personOnSession(published[0]!, strictKey)!.name),
+      speakerName: displayPerson.name,
+      speakerSlug: slugify(displayPerson.name),
       sessions: published,
       event: bySession.event,
       display: await resolvePersonDisplay(published, strictKey, bySession.id),
@@ -355,11 +353,11 @@ async function findPublicEventSpeakerUncached(
     orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
   });
 
-  const visible = candidates.filter(
+  const visible = orderSpeakerSessions(candidates.filter(
     (session) =>
       publicSpeakerEvent(session.event) &&
       sessionInEventWindow(session, event),
-  ).sort(compareSpeakerSessions);
+  ));
   const slugHit = visible.find((session) =>
     peopleOnSession(session).some((person) => slugify(person.name) === speakerKey),
   );

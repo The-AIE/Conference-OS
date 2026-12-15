@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describeWithPostgres, createSetsidPostgresRunner } from "../helpers/postgres-harness";
 import { loadEventFeaturedSpeakers } from "@/lib/public-preview-queries";
 import { publicSpeakerNameKey, SPEAKER_KEY_UPPER, SPEAKER_KEY_LOWER, SPEAKER_WHITESPACE } from "@/lib/speaker-display";
+import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
 import { directorySpeakerIdentities } from "@/lib/public-speaker-people";
 import { loadEventExplore } from "@/lib/event-explore";
 import ProfilePage, { generateMetadata } from "@/app/(public)/events/[eventSlug]/speakers/[speakerId]/page";
@@ -349,6 +350,14 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
       expect(profile?.display.jobTitle).toBe(title);
       expect(profile).toMatchObject({ speakerName: "Ada Lovelace", speakerSlug: "ada-lovelace" });
       if (key === flat.id) {
+        // Compare the real SQL result with the fake using the very same persisted stale rows.
+        const sources = await db.session.findMany({ where: { eventId: event.id }, include: { speakers: true } });
+        const stale = sources.find((row) => row.id === 'stale-flat')!;
+        expect(stale.speakers.map((row) => row.name)).toEqual(['Grace Hopper']);
+        expect(directorySpeakerIdentities(stale).map((person) => person.name)).toEqual(['Grace Hopper']);
+        const query = sql.find((query) => query.includes('SELECT s.id FROM "Session" s'))!;
+        expect(publicSpeakerPeerFake({ sql: query.replace(/\$\d+/g, '?'), values: peerArguments[0] }, sources, [event]))
+          .toEqual([{ id: flat.id }, { id: mixed.id }]);
         // SQL must include the matching row and exclude both stale labels before hydration.
         expect(reads).toEqual([
           { operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 2 },
@@ -358,40 +367,39 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     }
   });
 
-  it("pages canonical flat peers with bounded SQL and hydration while returning the complete ordered profile", async () => {
+  it("reads canonical peers once with match-bounded transfer while returning the complete ordered profile", async () => {
     const { db, event } = await fixture();
-    const ids = Array.from({ length: 105 }, (_, i) => `peer-${String(i).padStart(3, "0")}`);
+    const ids = Array.from({ length: 1005 }, (_, i) => `peer-${String(i).padStart(4, "0")}`);
     await db.session.createMany({ data: ids.map((id, i) => session(event.id, i % 2 ? "  ada\t LOVELACE " : "Ada Lovelace", {
-      id, startTime: new Date(start.getTime() + (104 - i) * 1000),
+      id, startTime: new Date(start.getTime() + (1004 - i) * 1000),
     })) });
-    await db.session.createMany({ data: Array.from({ length: 200 }, (_, i) => session(event.id, "Someone Else", { id: `other-${i}` })) });
-    for (const id of [ids[0], ids[104]]) {
+    await db.session.createMany({ data: Array.from({ length: 2000 }, (_, i) => session(event.id, "Someone Else", { id: `other-${i}` })) });
+    for (const id of [ids[0], ids[1004]]) {
       reads.length = 0; sql.length = 0; argumentsSize.length = 0;
-      peerReadCount = 0; peerReadLimit = 2; peerArguments.length = 0;
+      peerReadCount = 0; peerReadLimit = 1; peerArguments.length = 0;
       const profile = await findPublicEventSpeaker(event.slug, id);
       expect(profile?.sessions.map((row) => row.id)).toEqual([...ids].reverse());
       expect(reads).toEqual([
-        { operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 100 },
-        { operation: "findMany", rows: 100 }, { operation: "$queryRaw", rows: 5 },
-        { operation: "findMany", rows: 5 },
+        { operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 1005 },
+        { operation: "findMany", rows: 1005 },
       ]);
       const peerQueries = sql.map((query, index) => ({ query, args: argumentsSize[index] }))
         .filter(({ query }) => query.includes('SELECT s.id FROM "Session" s'));
-      expect(peerQueries).toHaveLength(2);
-      expect(peerArguments[0]).toHaveLength(7);
-      expect(peerArguments[1]).toHaveLength(8);
-      expect(peerArguments[1].at(-2)).toBe(ids[99]);
-      expect(new Set(profile?.sessions.map((row) => row.id)).size).toBe(105);
+      expect(peerQueries).toHaveLength(1);
+      expect(peerArguments[0]).toHaveLength(6);
+      expect(new Set(profile?.sessions.map((row) => row.id)).size).toBe(1005);
       for (const { query, args } of peerQueries) {
-        expect(query).toMatch(/LIMIT \$\d+/);
+        expect(query).not.toContain('LIMIT');
         expect(query).toContain('LEFT JOIN "SessionSpeaker"');
         expect(query.match(/"SessionSpeaker"/g)).toHaveLength(1);
         expect(Buffer.byteLength(query)).toBeLessThan(2000);
-        expect(args.limit).toBe(100);
         expect(args.bytes).toBeLessThan(600);
       }
-      expect(peerQueries.map(({ args }) => args.count)).toEqual([7, 8]);
-      expect(peerQueries[1].query).toMatch(/s.id COLLATE "C" > \$\d+/);
+      expect(peerQueries.map(({ args }) => args.count)).toEqual([6]);
+      await mkdir('.audit/778f3', { recursive: true });
+      await writeFile('.audit/778f3/peer-query-receipt.json', JSON.stringify({ matches: ids.length,
+        unrelated: 2000, reads, queryCount: peerQueries.length, sqlBytes: Buffer.byteLength(peerQueries[0].query),
+        parameterCount: peerQueries[0].args.count, parameterBytes: peerQueries[0].args.bytes }, null, 2));
     }
   });
 
@@ -428,10 +436,11 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
   });
 
   it("keeps combined flat labels distinct from individual named rows", async () => {
-    const { db, event } = await fixture();
+    const { db, event, input } = await fixture();
     const flat = await db.session.create({ data: session(event.id, "Ada & Grace", { id: "combined-flat" }) });
     const panel = await db.session.create({ data: { ...session(event.id, "Ada & Grace", { id: "combined-panel" }),
       speakers: { create: [{ name: "Ada", displayOrder: 0 }, { name: "Grace", displayOrder: 1 }] } } });
+    expect((await preview(input)).map((person) => person.name)).toEqual(['Ada & Grace', 'Ada', 'Grace']);
     for (const key of [flat.id, "ada-grace"]) {
       expect((await findPublicEventSpeaker(event.slug, key))?.sessions.map((row) => row.id)).toEqual([flat.id]);
     }

@@ -2,11 +2,24 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
 import { PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES } from '@/lib/public-speaker-people';
 
-it('makes fixture delegates honor named rows, eligibility, cursor and limit', () => {
+import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
+import { Prisma } from '@prisma/client';
+import { speakerSqlRules } from '@/lib/public-speaker-sql';
+const mocks = vi.hoisted(() => ({ first: vi.fn(), raw: vi.fn() }));
+vi.mock('@/lib/db', () => ({ prisma: { session: { findFirst: mocks.first }, $queryRaw: mocks.raw } }));
+async function peerQuery() {
+  mocks.first.mockResolvedValue({ id: 'fixture-session', eventId: 'fixture', speakerName: 'Ada Lovelace',
+    startTime: new Date(0), endTime: new Date(1), event: {} });
+  mocks.raw.mockResolvedValue([]);
+  await findPublicEventSpeaker('fixture', 'fixture-session');
+  return mocks.raw.mock.lastCall![0] as Prisma.Sql;
+}
+
+it('makes fixture delegates honor named rows and eligibility in one complete read', async () => {
   const start = new Date('2099-06-01T10:00:00Z');
   const end = new Date('2099-06-01T11:00:00Z');
   const event = { id: 'fixture', status: 'PUBLISHED', visibility: 'PUBLIC', scheduleStatus: 'PUBLISHED', startDate: start, endDate: end };
@@ -23,15 +36,24 @@ it('makes fixture delegates honor named rows, eligibility, cursor and limit', ()
     { ...base, id: 'zero', endTime: start },
     ...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES.map((sessionType) => ({ ...base, id: sessionType, sessionType })),
   ];
-  const query = (cursor?: string) => ({ sql: 'SELECT s.id FROM "Session" s',
-    values: [null, null, null, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES, event.id, 'ada lovelace', ...(cursor ? [cursor] : []), 100] });
-  expect(publicSpeakerPeerFake(query(), candidates, [event])).toEqual(sessions.slice(0, 100).map(({ id }) => ({ id })));
-  expect(publicSpeakerPeerFake(query(sessions[99].id), candidates, [event])).toEqual([
-    ...sessions.slice(100).map(({ id }) => ({ id })), { id: 'row-match' },
+  const query = await peerQuery();
+  expect(publicSpeakerPeerFake(query, candidates, [event])).toEqual([
+    ...sessions.map(({ id }) => ({ id })), { id: 'row-match' },
   ]);
-  expect(publicSpeakerPeerFake(query('row-match'), candidates, [event])).toEqual([]);
   for (const change of [{ status: 'DRAFT' }, { status: 'CANCELLED' }, { visibility: 'PRIVATE' }, { scheduleStatus: 'DRAFT' }]) {
-    expect(publicSpeakerPeerFake(query(), candidates, [{ ...event, ...change }])).toEqual([]);
+    expect(publicSpeakerPeerFake(query, candidates, [{ ...event, ...change }])).toEqual([]);
   }
-  expect(publicSpeakerPeerFake(query(), sessions.slice(0, 1), [event], [{ sessionId: base.id, name: 'Grace Hopper' }])).toEqual([]);
+  expect(publicSpeakerPeerFake(query, sessions.slice(0, 1), [event], [{ sessionId: base.id, name: 'Grace Hopper' }])).toEqual([]);
+});
+
+it('fails clearly when a rules parameter is inserted or reordered instead of returning an empty result', async () => {
+  const query = await peerQuery();
+  const rules = speakerSqlRules();
+  const reordered = Prisma.sql`SELECT ${rules.values[1]}::text upper, ${rules.values[0]}::text w,
+ ${rules.values[2]}::text lower, ${rules.values[3]}::text[] excluded`;
+  for (const replacement of [Prisma.sql`${rules}, ${'extra'}::text extra`, reordered]) {
+    const mutated = { sql: query.sql.replace(rules.sql, replacement.sql),
+      values: [...replacement.values, ...query.values.slice(rules.values.length)] };
+    expect(() => publicSpeakerPeerFake(mutated, [], [])).toThrow('Unexpected fixture peer SQL contract');
+  }
 });

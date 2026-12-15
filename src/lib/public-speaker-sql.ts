@@ -25,7 +25,7 @@ export function usableSpeakerNameSql(value: Prisma.Sql) {
 
 /** Public appearance eligibility for Session s joined to Event e and the rules CTE. */
 export function publicSpeakerEligibilitySql(eventId: string) {
-  return Prisma.sql`s."eventId" = ${eventId} AND s."isPublished" = true
+  return Prisma.sql`s."eventId" = /* speaker:event */ ${eventId} AND s."isPublished" = true
  AND e.status IN ('PUBLISHED', 'COMPLETED') AND (e.visibility IS NULL OR e.visibility = 'PUBLIC')
  AND (e."scheduleStatus" IS NULL OR e."scheduleStatus" = 'PUBLISHED')
  AND s."sessionType"::text <> ALL(excluded)
