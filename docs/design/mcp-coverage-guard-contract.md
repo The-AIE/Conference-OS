@@ -756,7 +756,7 @@ referenced after initialization by mutation syntax. Before insertion, every
 lookup-reachable value must already be immutable: the attachment is frozen;
 the attachment retains the canonical frozen descriptor reference; every
 descriptor-derived authorization object or array field, including attachment
-`requiredScopes`, is the corresponding canonical frozen value rather than a copy; and `def`, its input
+`requiredScopes` but excluding the presentation-only `def.acl.requiredScopes` copy below, is the corresponding canonical frozen value rather than a copy; and `def`, its input
 schema, and every other nested array or object are recursively frozen.
 
 Recursive immutability has a closed static proof grammar. A data leaf is a
