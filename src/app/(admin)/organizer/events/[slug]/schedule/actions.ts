@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { ActionResult } from "@/lib/errors";
 import { createLogger } from "@/lib/logger";
 import { requireEventPermission, eventPermissionRefFromInput, UNPARSED_EVENT_REF } from '@/lib/event-permission';
 import { createTrackRecord, updateTrackRecord } from "@/lib/track-write-service";
@@ -29,23 +30,16 @@ import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
 import {
   linkSessionSpeakerByEmail,
-  lockSessionForSpeakerLinkSql,
   unlinkSessionSpeaker,
-  writeSessionWithSpeakerLinkGuard,
 } from '@/lib/speaker-account-link';
 import {
   normalizeCoSpeakers,
-  ORGANIZER_SESSION_SPEAKER_SELECT,
-  SESSION_PRIMARY_BEFORE_SELECT,
+  ORGANIZER_SESSION_SPEAKERS_INCLUDE as SESSION_SPEAKERS_INCLUDE,
   syncSessionSpeakerRows,
   type CoSpeakerInput,
 } from '@/lib/session-speakers';
 
-/** Speaker rows returned with a saved session so the schedule can refresh them. */
-const SESSION_SPEAKERS_INCLUDE = {
-  select: ORGANIZER_SESSION_SPEAKER_SELECT,
-  orderBy: [{ displayOrder: 'asc' as const }, { id: 'asc' as const }],
-};
+import { sessionSpeakerActionError, touchesSessionSpeakerFields, writeSessionPrimaryWithLineupSync } from '@/lib/session-speaker-service';
 
 const log = createLogger("slug-schedule-actions");
 
@@ -428,7 +422,8 @@ export async function updateSession(
     tags: string[];
     /**
      * Panelists or co-presenters after the primary speaker, in order. Omit to
-     * leave the lineup alone; an empty list removes every co-speaker.
+     * preserve lineup order while speaker metadata still refreshes the primary row.
+     * An empty list removes every co-speaker.
      */
     coSpeakers: CoSpeakerInput[];
   }>
@@ -551,53 +546,28 @@ export async function updateSession(
     throw error;
   }
 
-  const writeSession = async (
-    tx: Prisma.TransactionClient,
-    clearLink: { speakerClerkUserId?: null }
-  ) => {
-    // Read under the lock, before the write: the planner finds the primary's
-    // row by the name it had, so a rename updates that row in place, and tells
-    // a field the organizer cleared from one that was already blank.
-    const before = coSpeakers
-      ? await tx.session.findFirst({
-          where: { id: parsedSessionId, eventId: parsedEventId },
-          select: SESSION_PRIMARY_BEFORE_SELECT,
-        })
-      : null;
-    const updated = await tx.session.updateMany({
-      where: { id: parsedSessionId, eventId: parsedEventId },
-      data: { ...updateData, ...clearLink },
-    });
-    if (updated.count !== 1) {
-      throw new Error('Session not found for this event.');
-    }
-    if (coSpeakers) {
-      await syncSessionSpeakerRows(tx, parsedSessionId, coSpeakers, before);
-    }
-  };
-
-  // Clear the account link atomically when replacing the speaker, retaining it for casing or spacing
-  // edits. Lock the Session for lineup changes even without a name write so they serialize with
-  // account linking.
-  if (coSpeakers && data.speakerName === undefined) {
-    await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw(lockSessionForSpeakerLinkSql(parsedSessionId));
-      await writeSession(tx, {});
-    });
-  } else {
-    await writeSessionWithSpeakerLinkGuard(
-      parsedSessionId,
-      data.speakerName,
-      writeSession
-    );
-  }
+  const failure = await writeSessionPrimaryWithLineupSync(
+    parsedSessionId,
+    data.speakerName,
+    updateData,
+    async (tx, clearLink) => {
+      const updated = await tx.session.updateMany({
+        where: { id: parsedSessionId, eventId: parsedEventId },
+        data: { ...updateData, ...clearLink },
+      });
+      if (updated.count !== 1) throw new Error('Session not found for this event.');
+    },
+    coSpeakers,
+  ).catch(sessionSpeakerActionError);
+  if (failure) return failure;
+  const synchronizeLineup = coSpeakers !== undefined || touchesSessionSpeakerFields(updateData);
 
   const session = await prisma.session.findFirstOrThrow({
     where: { id: parsedSessionId, eventId: parsedEventId },
     include: {
       track: true,
       room: true,
-      ...(coSpeakers ? { speakers: SESSION_SPEAKERS_INCLUDE } : {}),
+      ...(synchronizeLineup ? { speakers: SESSION_SPEAKERS_INCLUDE } : {}),
     },
   });
 
@@ -610,7 +580,7 @@ export async function updateSession(
     revalidateScheduleSurfaces(event.slug);
   }
 
-  return session;
+  return { success: true, ...session } satisfies ActionResult<typeof session>;
 }
 
 export async function deleteSession(sessionId: string) {

@@ -57,7 +57,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/actions.ts",
-    "lines": 999
+    "lines": 976
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/components/session-modal.tsx",
@@ -65,7 +65,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/schedule-builder.tsx",
-    "lines": 942
+    "lines": 938
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/scholarships/scholarships-client.tsx",

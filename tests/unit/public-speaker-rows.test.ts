@@ -3,19 +3,26 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  access: vi.fn(),
   eventFindUnique: vi.fn(),
+  queryRaw: vi.fn(),
   sessionFindFirst: vi.fn(),
   sessionFindMany: vi.fn(),
   userProfileFindMany: vi.fn(),
 }));
 
+vi.mock('@/lib/public-event-access', async (original) => ({
+  ...await original<typeof PublicAccess>(), resolvePublicEventAccess: mocks.access,
+}));
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     event: { findUnique: mocks.eventFindUnique },
     session: { findFirst: mocks.sessionFindFirst, findMany: mocks.sessionFindMany },
     userProfile: { findMany: mocks.userProfileFindMany },
@@ -41,10 +48,12 @@ vi.mock('@/components/speaker-card', () => ({
 }));
 
 import EventSpeakersPage from '../../src/app/(public)/events/[eventSlug]/speakers/page';
-import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
+import type * as PublicAccess from '@/lib/public-event-access';
+import { findAccessibleSpeakerSessionUncached, findPublicSpeakerSessionUncached, findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import {
   directorySpeakerIdentities,
   peopleOnSession,
+  orderedSpeakerRows,
 } from '@/lib/public-speaker-people';
 import { slugify } from '@/lib/slug';
 import type { LinkedSpeakerProfile } from '@/lib/speaker-display';
@@ -87,6 +96,9 @@ type SpeakerRow = {
 };
 
 type EventFixture = {
+  visibility?: string;
+  id: string;
+  status: string;
   name: string;
   slug: string;
   hashtag: null;
@@ -98,6 +110,7 @@ type EventFixture = {
 };
 
 type SessionFixture = {
+  eventId: string;
   id: string;
   title: string;
   description: null;
@@ -123,6 +136,8 @@ function eventFor(
   scheduleStatus: EventFixture['scheduleStatus'] = 'PUBLISHED',
 ): EventFixture {
   return {
+    id: slug,
+    status: 'PUBLISHED',
     name: 'Example Conf 2026',
     slug,
     hashtag: null,
@@ -139,6 +154,7 @@ function session(
   overrides: Partial<SessionFixture> & Pick<SessionFixture, 'id'>,
 ): SessionFixture {
   return {
+    eventId: slug,
     title: 'Talk',
     description: null,
     sessionType: 'TALK',
@@ -201,6 +217,7 @@ let table: SessionFixture[] = [];
 beforeEach(() => {
   vi.clearAllMocks();
   table = [];
+  mocks.queryRaw.mockImplementation(async (query) => publicSpeakerPeerFake(query, table, table.map(({ event }) => event)));
   mocks.sessionFindFirst.mockImplementation(
     async ({ where }: { where: Where }) => table.find((row) => matches(row, where)) ?? null,
   );
@@ -1106,4 +1123,70 @@ describe('speakers page CFP invitation (#2079)', () => {
       },
     );
   });
+});
+
+
+it('orders equal display orders by UTF-8 bytes regardless of input or locale order', () => {
+  const ids = ["\u{10000}", "\uE000", "a", "B"];
+  const rows = ids.map((id) => ({ id, name: "Ada", title: id, displayOrder: 0 }));
+  for (const input of [rows, [...rows].reverse(), [...rows].sort((a, b) => a.id.localeCompare(b.id))]) {
+    expect(orderedSpeakerRows(input).map((row) => row.title)).toEqual(["B", "a", "\uE000", "\u{10000}"]);
+    expect(peopleOnSession({ speakers: input })[0]?.jobTitle).toBe("B");
+  }
+  expect(rows.map((row) => row.id)).toEqual(ids);
+  expect(orderedSpeakerRows([{ ...rows[0]!, displayOrder: -1 }, ...rows.slice(1)])[0]?.title).toBe("\u{10000}");
+});
+
+
+it('normalizes each loaded lineup once across every identity consumer without mutating direct session rows', async () => {
+  const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+  const sort = vi.spyOn(Array.prototype, 'sort');
+  const sources = Array.from({ length: 80 }, (_, index) => session('bounded', { id: `session-${index}`,
+    speakers: ['\u{10000}', '\uE000', 'a', 'B'].map((id) => ({ id, name: id === 'B' ? 'Ada' : `Person ${id}`, displayOrder: 0 })) }));
+  const before = structuredClone(sources);
+  for (let pass = 0; pass < 4; pass++) for (const source of sources) {
+    expect(peopleOnSession(source).map(({ name }) => name)).toEqual(['Ada', 'Person a', 'Person \uE000', 'Person \u{10000}']);
+    expect(directorySpeakerIdentities(source).map(({ name }) => name)).toEqual(peopleOnSession(source).map(({ name }) => name));
+  }
+  expect(encode).toHaveBeenCalledTimes(3840);
+  expect(sort).toHaveBeenCalledTimes(960);
+  encode.mockRestore(); sort.mockRestore();
+  expect(sources).toEqual(before);
+  table = [session('complete', { id: 'complete', speakers: [{ name: '---', displayOrder: -1 }, { name: 'Grace', displayOrder: 2 }, { name: 'Ada', displayOrder: 1 }] })];
+  const selected = structuredClone(table[0].speakers);
+  const direct = await findPublicSpeakerSessionUncached('complete', 'complete');
+  expect(direct?.speakers).toEqual(selected);
+  expect(peopleOnSession(direct!).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+  expect(directorySpeakerIdentities(direct!).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+  table[0].event.visibility = 'PRIVATE';
+  mocks.access.mockResolvedValue({ ok: true, event: { id: 'complete', visibility: 'PRIVATE' } });
+  const accessible = await findAccessibleSpeakerSessionUncached('complete', 'complete', 'fixture');
+  expect(accessible?.speakers).toEqual(selected);
+  expect(peopleOnSession(accessible!).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+  expect(await findPublicSpeakerSessionUncached('complete', 'complete')).toBeNull();
+});
+
+
+it('handles missing IDs explicitly and invalidates derived order after caller edits', () => {
+  const rows = [{ name: 'Missing' }, { id: 'a', name: 'Ada' }, { id: 'B', name: 'Grace' }];
+  expect(orderedSpeakerRows(rows).map(({ name }) => name)).toEqual(['Missing', 'Grace', 'Ada']);
+  orderedSpeakerRows(rows).reverse();
+  expect(orderedSpeakerRows(rows).map(({ name }) => name)).toEqual(['Missing', 'Grace', 'Ada']);
+  rows[2].id = 'z'; rows[0].name = '---';
+  expect(orderedSpeakerRows(rows).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+});
+
+it('observes every current lineup eligibility and ordering input immediately', () => {
+  const rows = [{ id: 'a', name: 'Ada', displayOrder: 0 }, { id: 'B', name: 'Grace', displayOrder: 0 }];
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1], rows[0]]);
+  rows[0].displayOrder = -1;
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
+  rows[0].name = '---';
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1]]);
+  rows[0] = { id: '0', name: 'Ada', displayOrder: 0 };
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
+  rows[1].id = '!';
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1], rows[0]]);
+  rows.pop();
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
 });

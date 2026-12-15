@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  queryRaw: vi.fn(),
   eventFindUnique: vi.fn(),
   eventFindMany: vi.fn(),
   sessionFindFirst: vi.fn(),
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     event: { findUnique: mocks.eventFindUnique, findMany: mocks.eventFindMany },
     session: { findFirst: mocks.sessionFindFirst, findMany: mocks.sessionFindMany },
     userProfile: { findMany: mocks.userProfileFindMany },
@@ -46,6 +48,7 @@ import {
   loadPastSpeakerSessionsPreview,
   loadSpeakerWallSessions,
 } from '@/lib/public-preview-queries';
+import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import {
   buildDirectorySpeakers,
@@ -255,6 +258,7 @@ describe('event speakers page (#2001)', () => {
 
 describe('speaker profile page lookup (#2001)', () => {
   const event = {
+    id: 'event-profile',
     name: 'Example Conf 2026',
     status: 'PUBLISHED',
     slug: 'example-conf-2026',
@@ -362,6 +366,7 @@ describe('homepage speaker loaders (#2001)', () => {
 
 describe('two different "Alex Smith" accounts never borrow each other\'s profile (#2001 round 1)', () => {
   const event = {
+    id: 'event-profile',
     name: 'Example Conf 2026',
     status: 'PUBLISHED',
     slug: 'example-conf-2026',
@@ -445,7 +450,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
 
   describe('speaker profile page', () => {
     const sessionRow = (id: string, clerkUserId: string | null) => ({
-      id,
+      id, eventId: event.id, isPublished: true,
       title: `Talk ${id}`,
       description: null,
       sessionType: 'TALK',
@@ -468,6 +473,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
 
     beforeEach(() => {
       mocks.eventFindUnique.mockResolvedValue(event);
+      mocks.queryRaw.mockImplementation(async (query) => publicSpeakerPeerFake(query, [a1, b1, unlinked], [event]));
     });
 
     it('by name: two linked accounts show the snapshot only', async () => {

@@ -341,10 +341,10 @@ describe('session modal: workshop materials keep unsaved edits (#2001)', () => {
     await addMaterial('Workshop slides');
     expect(titleInput().value).toBe('Saved title');
 
-    // The update action returns the bare session row, without relations.
+    // This success fixture omits relations to verify local materials survive saving.
     const { workshopMaterials: _materials, track: _track, room: _room, speakers: _speakers, ...row } =
       adaSession;
-    actions.updateSession.mockResolvedValue({ ...row, title: 'Saved title' });
+    actions.updateSession.mockResolvedValue({ success: true, ...row, title: 'Saved title' });
     fireEvent.submit(titleInput().closest('form')!);
     await waitFor(() => expect(document.querySelector('input[name="title"]')).toBeNull());
     expect(actions.updateSession).toHaveBeenCalledWith(
@@ -364,10 +364,10 @@ describe('session modal: workshop materials keep unsaved edits (#2001)', () => {
     openEdit('Original title');
     expect(materialTitles()).toEqual(['Install prerequisites']);
 
-    // The update action returns the bare session row, without relations.
+    // This success fixture omits relations to verify local materials survive saving.
     const { workshopMaterials: _materials, track: _track, room: _room, speakers: _speakers, ...row } =
       adaSession;
-    let resolveUpdate: (value: typeof row) => void = () => {
+    let resolveUpdate: (value: typeof row & { success: true }) => void = () => {
       throw new Error('updateSession resolve is not armed');
     };
     actions.updateSession.mockReturnValue(
@@ -385,7 +385,7 @@ describe('session modal: workshop materials keep unsaved edits (#2001)', () => {
     expect(materialTitles()).toEqual(['Install prerequisites', 'Workshop slides']);
 
     await act(async () => {
-      resolveUpdate(row);
+      resolveUpdate({ success: true, ...row });
     });
     await waitFor(() => expect(document.querySelector('input[name="title"]')).toBeNull());
 
