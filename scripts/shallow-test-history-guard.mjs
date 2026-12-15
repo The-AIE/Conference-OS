@@ -65,7 +65,6 @@ function isChildProcessRequire(node, scope) {
 }
 
 function propertyName(node, sourceFile) {
-  if (!node) return null;
   return (
     stringValue(node) ??
     (ts.isIdentifier(node) ? node.text : node.getText(sourceFile))
