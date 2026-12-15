@@ -586,10 +586,10 @@ export async function POST(request: NextRequest) {
 
     if (isPaymentLifecycleEventType(event.type)) {
       try {
-        const lifecycle = await handlePaymentLifecycleEvent({ event, onTransitionsCommitted: invalidatePublicTicketRemainingCounts });
-        if (lifecycle.transitions.length > 0) {
-          invalidatePublicTicketRemainingCounts();
-        }
+        await handlePaymentLifecycleEvent({
+          event,
+          onTransitionsCommitted: () => { invalidatePublicTicketRemainingCounts(); },
+        });
       } catch (error) {
         log.error('Failed to apply Stripe payment lifecycle event', process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? undefined : error, {
           code: process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? 'PAY_INVOICE_REFUND_FAILED' : 'ERR_API_004',

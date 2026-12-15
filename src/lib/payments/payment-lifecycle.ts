@@ -44,10 +44,24 @@ function defaultReader(): Reader {
   };
 }
 
+/** Publication is best effort after commit; a cache failure never retries a payment write. */
+async function publish(input: Input, transitions: PaymentLifecycleResult["transitions"]) {
+  if (!transitions.length) return;
+  try { await input.onTransitionsCommitted?.(transitions); } catch {
+    // The cache's normal expiry is the fallback. The observation remains committed.
+    log.error("Committed payment transition publication failed", undefined, { code: "PAY_TRANSITION_PUBLICATION_FAILED" });
+  }
+}
+async function applyLegacy(input: Input) {
+  const result = await legacy(input as Parameters<typeof legacy>[0]);
+  await publish(input, result.transitions);
+  return result;
+}
+
 /** Flag-off delegates with the original input; no new reader, store, or claim is touched. */
 export async function handlePaymentLifecycleEvent(input: Input): Promise<PaymentLifecycleResult> {
   if (!invoiceDueDateHoldsEnabled() || !["charge.refunded", "refund.created", "refund.updated", "refund.failed"].includes(input.event.type)) {
-    return legacy(input as Parameters<typeof legacy>[0]);
+    return applyLegacy(input);
   }
   try {
     // A partial injection must fail closed rather than quietly routing through root Prisma.
@@ -170,13 +184,11 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
       // sibling can appear after any read and before its webhook reaches our ledger.
       // Until an owner-approved closure protocol exists, persist observations and
       // dispute vetoes but never pass a snapshot as restoration authorization (#665).
-      const evidence = disputed ? { disputed: true as const } : {};
-      const applied = Object.keys(evidence).length ? await store.apply(capture, refund, input.event.id, evidence) :
-        await store.apply(capture, refund, input.event.id);
+      const applied = await store.apply(capture, refund, input.event.id, disputed ? { disputed: true } : {});
       if (applied.transitions.length) {
         result.transitions.push(...applied.transitions);
         // apply resolves only after commit. Publish before any later batch member can fail.
-        await input.onTransitionsCommitted?.(applied.transitions);
+        await publish(input, applied.transitions);
       }
       if (applied.applied) {
         result.audits++;
@@ -193,7 +205,7 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
     }
   }
   if (failed || (historical && captured)) problem("refund_application_failed");
-  if (historical) return legacy(input as Parameters<typeof legacy>[0]);
+  if (historical) return applyLegacy(input);
   result.replayed = result.audits === 0 && result.transitions.length === 0 && !trackedResolved;
   return result;
 }

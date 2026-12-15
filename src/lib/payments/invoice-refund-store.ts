@@ -9,15 +9,14 @@ import { captureId, captureSchema, type InvoiceCapture } from "./invoice-capture
 import { refundSchema, refundStateId, refundStateSchema, refundTransition, sameCapture, validateRefund, type RefundObservation } from "./invoice-refund-outcome";
 import type { PendingRefundRecord, PaymentLifecycleResult } from "@/lib/registration-payment-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
-import { restoreInvoiceSeats } from "./invoice-seat-restoration";
+import { recordRestorationReview, restoreInvoiceSeats } from "./invoice-seat-restoration";
 import { stripeObjectId } from "./stripe-object-id";
 
 export type RefundReason = "refund_identity_invalid" | "refund_capture_missing" | "refund_provider_failed" | "refund_batch_incomplete" | "refund_application_failed";
 export type CaptureLookup = { capture: InvoiceCapture | null; tracked?: PendingRefundRecord; historical: boolean; candidateRegistrationIds: string[] };
 export type InvoiceRefundStore = {
   findCapture(input: { paymentId: string | null; chargeId: string; refundId: string; invoiceId?: string | null }): Promise<CaptureLookup>;
-  /** refundIds is a closed inventory contract; a provider list snapshot cannot satisfy it. */
-  apply(capture: InvoiceCapture, refund: RefundObservation, eventId: string, evidence?: { disputed?: true; refundIds?: string[] }): Promise<{ applied: boolean; transitions: PaymentLifecycleResult["transitions"] }>;
+  apply(capture: InvoiceCapture, refund: RefundObservation, eventId: string, evidence?: { disputed?: true }): Promise<{ applied: boolean; transitions: PaymentLifecycleResult["transitions"] }>;
   review(key: string, reason: RefundReason, capture?: InvoiceCapture, candidates?: string[]): Promise<void>;
 };
 const invalid = () => new Error("Invoice refund ownership invalid");
@@ -34,6 +33,20 @@ function auditData(id: string, action: string, entityId: string, diff: Prisma.In
 
 /** The supplied client is the only database authority, including inside every helper. */
 export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
+  return refundStore(db);
+}
+
+/**
+ * Separate closed-inventory service. The caller owns the entire refund source and
+ * guarantees these identities cannot gain siblings through commit. Only isolated
+ * fixtures satisfy this contract today; no Stripe/webhook caller is authorized.
+ * This is not an approval protocol for an external provider.
+ */
+export function createClosedInventoryRefundStore(db: PrismaClient, inventory: () => readonly string[]): InvoiceRefundStore {
+  return refundStore(db, inventory);
+}
+
+function refundStore(db: PrismaClient, inventory?: () => readonly string[]): InvoiceRefundStore {
   return {
     async findCapture({ paymentId, chargeId, refundId, invoiceId }) {
       const pending = await db.pendingRefund.findUnique({ where: { stripeRefundId: refundId } });
@@ -107,14 +120,24 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         }
         const exact = await tx.auditLog.findUnique({ where: { id: refundStateId(refund.id) } });
         if (exact && (exact.action !== "invoice.refund_state" || exact.entityId !== capture.ticketInvoiceId)) throw invalid();
+        const finish = async (outcomeId: string | null) => {
+          if (!invoiceDueDateHoldsEnabled()) return [];
+          if (inventory) return restoreInvoiceSeats(tx, capture, outcomeId, refund.status, inventory());
+          // Production observations never enter restoration validation or capacity work.
+          // Corrupt restoration-only records cannot roll back the authoritative refund.
+          if (["failed", "canceled"].includes(refund.status)) {
+            await recordRestorationReview(tx, capture, outcomeId, refund);
+          }
+          return [];
+        };
         const deliveryId = `invoice-refund-delivery:${eventId}:${refund.id}`;
         const delivery = await tx.auditLog.findUnique({ where: { id: deliveryId } });
         if (delivery) {
           if (delivery.action !== "invoice.refund_delivery" || delivery.entityType !== "TicketInvoice" ||
             delivery.entityId !== capture.ticketInvoiceId) throw invalid();
           const diff = delivery.diff as Prisma.JsonObject | null;
-          const transitions = await restoreInvoiceSeats(tx, capture, typeof diff?.outcomeId === "string" ? diff.outcomeId : null, refund.status, currentEvidence?.refundIds);
-          return { applied: false, transitions: transitions ?? [] };
+          const transitions = await finish(typeof diff?.outcomeId === "string" ? diff.outcomeId : null);
+          return { applied: false, transitions };
         }
         const rows = await tx.auditLog.findMany({ where: { action: "invoice.refund_state", entityId: capture.ticketInvoiceId } });
         const states = rows.map(row => {
@@ -134,9 +157,9 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         if ((pending?.status === "FAILED" && refund.status !== "failed" && refund.status !== "canceled") ||
           !refundTransition(previous?.status ?? null, refund.status)) {
           const outcomeId = previous ? `${refundStateId(refund.id)}:${previous.revision}` : null;
-          const transitions = await restoreInvoiceSeats(tx, capture, outcomeId, refund.status, currentEvidence?.refundIds);
+          const transitions = await finish(outcomeId);
           await recordDelivery(outcomeId);
-          return { applied: false, transitions: transitions ?? [] };
+          return { applied: false, transitions };
         }
         const lastError = refund.status === "failed" ? "refund_failed" : refund.status === "canceled" ? "refund_canceled" : null;
         const next = { ...capture, refundId: refund.id, refundAmountCents: refund.amount, status: refund.status,
@@ -162,8 +185,8 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
             status: refund.status === "succeeded" ? "SUCCEEDED" : "FAILED", lastError, resolvedAt: new Date(),
           } });
         }
-        const transitions = await restoreInvoiceSeats(tx, capture, outcomeId, refund.status, currentEvidence?.refundIds);
-        return { applied: true, transitions: transitions ?? [] };
+        const transitions = await finish(outcomeId);
+        return { applied: true, transitions };
       });
     },
   };

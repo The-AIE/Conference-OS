@@ -9,8 +9,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres, waitForPostgresCondition } from "../helpers/postgres-harness";
 vi.mock("@/lib/db", () => ({ get prisma(): never { throw new Error("Root store forbidden"); } }));
 vi.mock("@/lib/stripe", () => ({ get stripe(): never { throw new Error("Root reader forbidden"); } }));
+import { createPrismaPaymentStateStore } from "@/lib/registration-payment-state";
 import { handlePaymentLifecycleEvent } from "@/lib/payments/payment-lifecycle";
-import { createInvoiceRefundStore } from "@/lib/payments/invoice-refund-store";
+import { createClosedInventoryRefundStore, createInvoiceRefundStore } from "@/lib/payments/invoice-refund-store";
 import { recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
 import type { RefundObservation } from "@/lib/payments/invoice-refund-outcome";
 
@@ -41,6 +42,8 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       quantity, unitPriceCents: 1000, amountCents: capture.amountCents, paymentMethod: "STRIPE", paymentStatus: "PAID", status: "CANCELLED",
       stripePaymentId: capture.paymentId, claimExpiresAt: new Date("2099-01-01"),
       seats: { create: order.registrations.map(row => ({ registrationId: row.id, revokedAt })) } } }) : null;
+    const [groupVersion] = groupOrder ? await db.$queryRaw<{ version: string }[]>`
+      SELECT xmin::text AS version FROM "GroupOrder" WHERE "id" = ${groupOrder.id}` : [];
     const a: RefundObservation = { id: `re_A${order.id}`, amount: capture.amountCents, currency: "usd", status: "succeeded",
       payment_intent: capture.paymentId, charge: capture.chargeId };
     const b = { ...a, id: `re_B${order.id}` };
@@ -48,7 +51,7 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       actorType: "SYSTEM", actorId: "stripe", action: "registration.external_refund", entityType: "Registration", entityId: row.id,
       diff: { captureId: capture.paymentId, stripePaymentId: capture.paymentId, eventId: event.id, stripeRefundId: a.id,
         previousStatus: group ? "GROUP_RESERVED" : "CONFIRMED", status: "CANCELLED",
-        ...(group ? { groupSeatRevokedAt: revokedAt.toISOString(), groupOrderWasActive: true } : {}) },
+        ...(group ? { groupSeatRevokedAt: revokedAt.toISOString(), groupOrderWasActive: true, groupOrderCancellationVersion: groupVersion.version } : {}) },
     } })));
     const calls: string[] = [];
     const historyResults: { rows: number; bytes: number }[] = [];
@@ -106,18 +109,118 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       };
     } }) as PrismaClient;
     const store = createInvoiceRefundStore(client);
+    const closed = (ids: readonly string[]) => createClosedInventoryRefundStore(client, () => ids);
     const discovered = new Set<string>();
     const apply = (refund = a, eventId = `evt_${randomUUID().replaceAll("-", "")}`) => {
       discovered.add(refund.id);
-      return store.apply(capture, refund, eventId, { refundIds: [...discovered] });
+      return closed([...discovered]).apply(capture, refund, eventId);
     };
     const rows = (action: string) => db.auditLog.findMany({ where: { action, entityId: capture.ticketInvoiceId }, orderBy: { id: "asc" } });
     const seats = () => db.registration.findMany({ where: { ticketOrderId: order.id }, orderBy: { id: "asc" } });
     const snapshot = async () => JSON.stringify({ seats: await seats(), group: groupOrder && await db.groupOrder.findUnique({ where: { id: groupOrder.id }, include: { seats: true } }) });
     const seed = async () => { await apply(); a.status = "failed"; };
-    return { db, event, ticket, order, capture, a, b, groupOrder, cancellations, store, apply, rows, seats, snapshot, seed, calls, historyResults,
+    return { db, client, event, ticket, order, capture, a, b, groupOrder, cancellations, store, closed, apply, rows, seats, snapshot, seed, calls, historyResults,
       fault: (v: string) => { fault = v; }, conflicts: (v: number) => { conflicts = v; }, attempts: () => attempts, afterHistory: (hook: () => Promise<void>) => { afterHistory = hook; } };
   }
+  it("keeps CHECKED_IN predecessors manual-only even for a closed inventory", async () => {
+    const f = await fixture();
+    await f.db.auditLog.update({ where: { id: f.cancellations[0].id }, data: {
+      diff: { ...(f.cancellations[0].diff as Prisma.JsonObject), previousStatus: "CHECKED_IN" },
+    } });
+    await f.seed(); const before = await f.snapshot(); await f.apply();
+    expect(await f.snapshot()).toBe(before);
+    expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
+    expect((await f.rows("invoice.refund_restoration_review"))[0].diff).toMatchObject({
+      ...f.capture, refundId: f.a.id, status: "failed", revision: 2, reason: "restoration_evidence", disposition: "manual_review",
+      outcomeId: `invoice-refund-state:${f.a.id}:2`, registrationIds: [f.order.registrations[0].id],
+    });
+  });
+  it("fences a sold-out outcome permanently when capacity returns and the event replays", async () => {
+    const f = await fixture(); await f.seed();
+    await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 0 } });
+    const eventId = `evt_fenced${f.order.id}`; await f.apply(f.a, eventId);
+    await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 1 } });
+    const before = await f.snapshot(); await f.apply(f.a, eventId); await f.apply();
+    expect(await f.snapshot()).toBe(before);
+    expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
+    expect(await f.rows("invoice.refund_restoration_review")).toHaveLength(1);
+  });
+  it("never reactivates a refund-cancelled PAID group after organizer cancellation", async () => {
+    const f = await fixture(true); await f.seed();
+    await f.db.groupOrder.update({ where: { id: f.groupOrder!.id }, data: { status: "CANCELLED" } });
+    const before = await f.snapshot(); await f.apply();
+    expect(await f.snapshot()).toBe(before);
+    expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
+    expect((await f.rows("invoice.refund_restoration_review"))[0].diff).toMatchObject({
+      ...f.capture, refundId: f.a.id, revision: 2, disposition: "manual_review", registrationIds: [f.order.registrations[0].id],
+    });
+  });
+  it.each(["missing outcome", "malformed claim", "ownership mismatch"])("commits a valid failed observation despite %s restoration evidence", async fault => {
+    const f = await fixture(); await f.seed();
+    const outcomeId = `invoice-refund-state:${f.a.id}:2`;
+    if (fault === "missing outcome") await f.db.auditLog.delete({ where: { id: `invoice-refund-state:${f.a.id}:1` } });
+    else if (fault === "ownership mismatch") await f.db.auditLog.update({ where: { id: `invoice-refund-cancellation:${f.cancellations[0].id}` }, data: { diff: { ...f.capture, orderId: "foreign" } } });
+    else await f.db.auditLog.create({ data: { id: fault === "malformed claim" ? `invoice-refund-restoration:${outcomeId}` : `invoice-refund-cancellation:${f.cancellations[0].id}`,
+      actorType: "SYSTEM", actorId: "test", action: fault === "malformed claim" ? "invoice.refund_restoration" : "invoice.refund_cancellation",
+      entityType: "TicketInvoice", entityId: f.capture.ticketInvoiceId, diff: { ...f.capture, orderId: "foreign" } } });
+    const eventId = `evt_evidence${f.order.id}`;
+    await f.db.pendingRefund.create({ data: { stripeRefundId: f.a.id, paymentIntentId: f.capture.paymentId, eventId: f.event.id,
+      subjectKind: "REGISTRATION", subjectId: f.order.registrations[0].id } });
+    const before = await f.snapshot();
+    await expect(f.store.apply(f.capture, f.a, eventId)).resolves.toMatchObject({ applied: true, transitions: [] });
+    await expect(f.store.apply(f.capture, f.a, eventId)).resolves.toMatchObject({ applied: false, transitions: [] });
+    expect(await f.snapshot()).toBe(before);
+    expect(await f.db.auditLog.count({ where: { id: outcomeId, action: "invoice.refund_outcome" } })).toBe(1);
+    expect(await f.db.auditLog.count({ where: { id: `invoice-refund-delivery:${eventId}:${f.a.id}` } })).toBe(1);
+    expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } })).toMatchObject({ status: "FAILED", lastError: "refund_failed" });
+    expect((await f.rows("invoice.refund_restoration_review"))[0].diff).toMatchObject({ ...f.capture, outcomeId,
+      refundId: f.a.id, refundAmountCents: f.a.amount, status: "failed", revision: 2, reason: "restoration_evidence", disposition: "manual_review" });
+  });
+  it.each(["different payment", "different event", "object status"])("latest-history supersession blocks %s without filtering it away", async change => {
+    const f = await fixture(); await f.seed();
+    await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "test", action: "registration.cancel", entityType: "Registration",
+      entityId: f.order.registrations[0].id, diff: { stripePaymentId: change === "different payment" ? "pi_other" : f.capture.paymentId,
+        eventId: change === "different event" ? "other" : f.event.id, status: change === "object status" ? { from: "CANCELLED", to: "CANCELLED" } : "CANCELLED" } } });
+    const before = await f.snapshot(); await f.apply();
+    expect(await f.snapshot()).toBe(before); expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
+    expect(await f.rows("invoice.refund_restoration_review")).toHaveLength(1);
+  });
+  it("retains complete reviews for two outcomes and resolves them only after a new closed-inventory resolution", async () => {
+    const f = await fixture(); await f.seed(); f.b.status = "failed";
+    await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 0 } });
+    await f.apply(); await f.apply(f.b);
+    const reviews = await f.rows("invoice.refund_restoration_review"); expect(reviews).toHaveLength(2);
+    expect(reviews.map(row => (row.diff as Prisma.JsonObject).refundId).sort()).toEqual([f.a.id, f.b.id]);
+    for (const row of reviews) expect(row.diff).toMatchObject({ ...f.capture, disposition: "manual_review", reason: "restoration_capacity",
+      registrationIds: [f.order.registrations[0].id], cancellationEvidence: expect.any(Array), refundStates: expect.any(Array) });
+    await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 1 } });
+    await f.apply(); await f.apply(f.b); expect((await f.seats())[0].status).toBe("CANCELLED");
+    const resolution = { ...f.a, id: `re_C${f.order.id}` }; await f.apply(resolution);
+    expect((await f.seats())[0].status).toBe("CONFIRMED");
+    const resolved = await f.rows("invoice.refund_restoration_review");
+    expect(resolved.map(row => row.diff)).toEqual(reviews.map(row => ({ ...(row.diff as Prisma.JsonObject),
+      disposition: "resolved", resolvedByOutcomeId: `invoice-refund-state:${resolution.id}:1` })));
+    await f.store.apply(f.capture, resolution, `evt_resolved${f.order.id}`);
+    expect(await f.rows("invoice.refund_restoration_review")).toEqual(resolved);
+  });
+  it.each(["invoice", "legacy"].flatMap(mode => ["valid", "organizer cancellation", "superseding audit"].map(guard => ({ mode, guard }))))(
+    "shares latest-history and group-seat restoration parity for $mode with $guard", async ({ mode, guard }) => {
+      const f = await fixture(true); await f.seed();
+      if (guard === "organizer cancellation") await f.db.groupOrder.update({ where: { id: f.groupOrder!.id }, data: { status: "CANCELLED" } });
+      if (guard === "superseding audit") await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "test",
+        action: "registration.cancel", entityType: "Registration", entityId: f.order.registrations[0].id,
+        diff: { eventId: "different", stripePaymentId: "pi_other", status: { old: "CANCELLED", new: "CANCELLED" } } } });
+      const before = await f.snapshot();
+      if (mode === "invoice") await f.apply();
+      else await createPrismaPaymentStateStore(f.client).applyTransition({ id: f.order.registrations[0].id, status: "GROUP_RESERVED",
+        audit: { action: "registration.refund_failed", entityId: f.order.registrations[0].id,
+          diff: { restoresAuditId: f.cancellations[0].id, previousStatus: "CANCELLED", status: "GROUP_RESERVED" } } });
+      if (guard === "valid") {
+        expect((await f.seats())[0].status).toBe("GROUP_RESERVED");
+        expect(await f.db.groupOrder.findUnique({ where: { id: f.groupOrder!.id }, include: { seats: true } }))
+          .toMatchObject({ status: "ACTIVE", seats: [{ revokedAt: null }] });
+      } else expect(await f.snapshot()).toBe(before);
+    });
   it.each([false, true])("restores owned individual/group=%s seats and claims the exact revision once", async group => {
     const f = await fixture(group, 2); await f.seed();
     const outcomes = await f.rows("invoice.refund_outcome");
@@ -170,9 +273,52 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       const before = await f.snapshot(); await f.apply(); await f.apply();
       expect(await f.snapshot()).toBe(before); expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
       const reviews = await f.rows("invoice.refund_restoration_review"); expect(reviews).toHaveLength(1);
-      expect(reviews[0].diff).toEqual({ reason: "restoration_capacity", disposition: "manual_review", ticketInvoiceId: f.capture.ticketInvoiceId,
-        orderId: f.order.id, eventId: f.event.id });
+      const state = { ...f.capture, refundId: f.a.id, refundAmountCents: f.a.amount, status: "failed", revision: 2, lastError: "refund_failed" };
+      expect(reviews[0].diff).toEqual({ ...state, outcomeId: `invoice-refund-state:${f.a.id}:2`, reason: "restoration_capacity", disposition: "manual_review",
+        inventory: "closed", registrationIds: f.order.registrations.map(row => row.id), refundStates: [state],
+        cancellationEvidence: f.cancellations.map(({ id, action, entityId, diff }) => ({ id, action, entityId, diff })) });
     });
+  async function discountLockProbe(f: Awaited<ReturnType<typeof fixture>>, discountId: string, start: Date,
+    probe: () => Promise<void>, settled = vi.fn()) {
+    let locked!: () => void, release!: () => void;
+    const ready = new Promise<void>(resolve => { locked = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    const blocker = f.db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "DiscountCode" WHERE "id" = ${discountId} FOR UPDATE`;
+      locked(); await resume;
+    });
+    const blockerSettled = blocker.then(() => settled("blocker"), () => settled("blocker"));
+    let work: ReturnType<typeof f.apply> | undefined;
+    let workSettled: Promise<unknown> | undefined;
+    try {
+      await Promise.race([ready, blocker]);
+      vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(start);
+      work = f.apply();
+      workSettled = work.then(() => settled("work"), () => settled("work"));
+      await probe();
+      release(); await blocker; await work;
+    } finally {
+      // Cleanup must not replace the original probe failure, even if either transaction fails.
+      vi.useRealTimers(); release();
+      await Promise.allSettled([blocker, work, blockerSettled, workSettled]);
+    }
+  }
+  it("cleans up fake timers and both transactions after a lock-probe timeout while preserving the probe error", async () => {
+    const f = await fixture(); await f.seed();
+    const discount = await f.db.discountCode.create({ data: { eventId: f.event.id, code: randomUUID() } });
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { discountCodeId: discount.id } });
+    const settled = vi.fn();
+    try {
+      await expect(discountLockProbe(f, discount.id, new Date("2026-12-15"), () =>
+        waitForPostgresCondition("forced lock probe", async () => false, { timeoutMs: 25 }), settled))
+        .rejects.toThrow("PostgreSQL observation timed out after 25ms: forced lock probe");
+      expect(vi.isFakeTimers()).toBe(false);
+      expect(settled.mock.calls.map(([name]) => name).sort()).toEqual(["blocker", "work"]);
+      const [active] = await f.db.$queryRaw<{ count: bigint }[]>`SELECT count(*) AS count FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL`;
+      expect(Number(active.count)).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
   it.each([true, false])("checks discount expiry after a real lock wait; expires=%s", async expires => {
     const f = await fixture(true); await f.seed();
     const start = new Date("2026-12-15T12:00:00Z");
@@ -180,17 +326,7 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       expiresAt: new Date(start.getTime() + (expires ? 1000 : 60_000)) } });
     await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { discountCodeId: discount.id } });
     const before = await f.snapshot();
-    let locked!: () => void, release!: () => void;
-    const ready = new Promise<void>(resolve => { locked = resolve; });
-    const resume = new Promise<void>(resolve => { release = resolve; });
-    const blocker = f.db.$transaction(async tx => {
-      await tx.$queryRaw`SELECT "id" FROM "DiscountCode" WHERE "id" = ${discount.id} FOR UPDATE`;
-      locked(); await resume;
-    });
-    await ready;
-    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(start);
-    const work = f.apply();
-    try {
+    await discountLockProbe(f, discount.id, start, async () => {
       await waitForPostgresCondition("restoration waits on discount row", async () => {
         const [row] = await f.db.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (
           SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
@@ -198,16 +334,17 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
         return row.waiting;
       });
       vi.setSystemTime(new Date(start.getTime() + 2000));
-    } finally { release(); await blocker; }
+    });
     try {
-      await work;
       expect((await f.seats())[0].status).toBe(expires ? "CANCELLED" : "GROUP_RESERVED");
       expect(await f.rows("invoice.refund_restoration")).toHaveLength(expires ? 0 : 1);
       if (expires) {
         expect(await f.snapshot()).toBe(before);
         await f.apply(); expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
         await f.db.discountCode.update({ where: { id: discount.id }, data: { expiresAt: null } });
-        await f.apply(); expect((await f.seats())[0].status).toBe("GROUP_RESERVED");
+        await f.apply(); expect((await f.seats())[0].status).toBe("CANCELLED");
+        f.b.status = "failed"; await f.apply(f.b);
+        expect((await f.seats())[0].status).toBe("GROUP_RESERVED");
       }
     } finally { vi.useRealTimers(); }
   });
@@ -247,6 +384,14 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       } });
     await deliver();
     expect(siblingExists).toBe(true);
+    const state = { ...f.capture, refundId: f.a.id, refundAmountCents: f.a.amount, status: "failed", revision: 2, lastError: "refund_failed" };
+    expect((await f.rows("invoice.refund_restoration_review"))[0].diff).toEqual({ ...f.capture,
+      refundId: f.a.id, refundAmountCents: f.a.amount, status: "failed", revision: 2,
+      outcomeId: `invoice-refund-state:${f.a.id}:2`, reason: "restoration_evidence", disposition: "manual_review",
+      registrationIds: [f.order.registrations[0].id], inventory: "unproven", seats: [{ id: f.order.registrations[0].id, status: "CANCELLED" }],
+      cancellationEvidence: f.cancellations.map(({ id, action, entityId, diff }) => ({ id, action, entityId, diff })),
+      refundStates: [state], disputeVetoIds: [],
+    });
     expect(await f.snapshot()).toBe(snapshot);
     expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
     expect(await f.rows("invoice.refund_state")).toHaveLength(1);
@@ -260,7 +405,7 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     let disputed = true;
     const deliver = () => handlePaymentLifecycleEvent({ event: { id: `evt_dispute${f.order.id}`, type: "refund.updated", data: { object: f.a } },
       invoiceRefundStore: { ...f.store, apply: (capture, refund, eventId, evidence) =>
-        f.store.apply(capture, refund, eventId, { ...evidence, refundIds: [f.a.id] }) }, stripe: {
+        f.closed([f.a.id]).apply(capture, refund, eventId, evidence) }, stripe: {
         retrieveRefund: async () => f.a,
         retrieveCharge: async () => ({ id: f.capture.chargeId, payment_intent: f.capture.paymentId, invoice: f.capture.invoiceId,
           amount: f.capture.amountCents, amount_captured: f.capture.amountCents, currency: "usd", paid: true, captured: true, disputed, refunds: { data: [{ id: f.a.id }], has_more: false } }),
@@ -290,13 +435,19 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
   });
   it("bounds 50-seat history and capacity reads independently of seat count", async () => {
     const counts: number[][] = [];
-    for (const n of [1, 50]) {
-      const f = await fixture(true, n); await f.seed(); f.calls.length = 0; await f.apply();
-      expect((await f.seats()).every(r => r.status === "GROUP_RESERVED")).toBe(true);
-      counts.push([f.calls.filter(c => c.startsWith("auditLog.find")).length, f.calls.filter(c => c === "registration.count").length,
+    for (const group of [true, false]) for (const n of [1, 50]) {
+      const f = await fixture(group, n);
+      for (const registration of (group ? [] : f.order.registrations.slice(1))) {
+        const ticket = await f.db.ticketType.create({ data: { eventId: f.event.id, name: "Other", price: 1000, quantity: 1 } });
+        await f.db.registration.update({ where: { id: registration.id }, data: { ticketTypeId: ticket.id } });
+      }
+      await f.seed(); f.calls.length = 0; await f.apply();
+      expect((await f.seats()).every(r => r.status === (group ? "GROUP_RESERVED" : "CONFIRMED"))).toBe(true);
+      counts.push([f.calls.filter(c => c.startsWith("auditLog.find")).length, f.calls.filter(c => c === "registration.count" || c === "registration.groupBy").length,
         f.calls.filter(c => c === "lock.Event").length, f.calls.filter(c => c === "lock.TicketType").length]);
     }
     expect(counts[1]).toEqual(counts[0]); expect(counts[1][0]).toBeLessThanOrEqual(12); expect(counts[1].slice(1)).toEqual([2, 1, 1]);
+    expect(counts[3]).toEqual(counts[2]); expect(counts[3][0]).toBeLessThanOrEqual(12); expect(counts[3].slice(1)).toEqual([2, 1, 1]);
   });
   it("bounds cancellation history payload despite unrelated registration history", async () => {
     const f = await fixture(); await f.seed();
@@ -316,7 +467,7 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     await handlePaymentLifecycleEvent({ event: { id: `evt_terminal${f.order.id}`, type: "charge.refunded", data: { object: charge } },
       // This isolated provider is closed: its two immutable identities cannot gain a sibling.
       invoiceRefundStore: { ...f.store, apply: (capture, refund, eventId, evidence) =>
-        f.store.apply(capture, refund, eventId, { ...evidence, refundIds: [f.a.id, f.b.id] }) },
+        f.closed([f.a.id, f.b.id]).apply(capture, refund, eventId, evidence) },
       stripe: { retrieveCharge: async () => charge, retrieveRefund: async id => id === f.a.id ? f.a : f.b } });
     expect((await f.seats())[0].status).toBe("CONFIRMED");
     expect((await f.rows("invoice.refund_restoration"))[0].diff).toMatchObject({ refundId: f.b.id });
@@ -326,19 +477,21 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
       const f = await fixture(); await f.seed();
       const eventId = `evt_transition${f.order.id}`;
       if (path !== "new") {
-        await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 0 } });
+        // Record the observation without attempting restoration; no manual disposition exists.
+        vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "false");
         await f.apply(f.a, path === "replay" ? eventId : `evt_prior${f.order.id}`);
-        await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 1 } });
+        vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true");
       }
       const expected = [{ registrationId: f.order.registrations[0].id, from: "CANCELLED", to: "CONFIRMED" }];
       const published: unknown[] = [];
+      let publishedBeforeLaterRead: unknown[] | undefined;
       const charge = { id: f.capture.chargeId, payment_intent: f.capture.paymentId, invoice: f.capture.invoiceId,
         amount: f.capture.amountCents, amount_captured: f.capture.amountCents, currency: "usd", paid: true, captured: true,
         refunds: { data: [{ id: f.a.id }, ...(laterFailure ? [{ id: "re_Zunmapped" }] : [])], has_more: false } };
       const deliver = () => handlePaymentLifecycleEvent({ event: { id: eventId, type: "charge.refunded", data: { object: charge } },
         // The isolated provider has one fixed capture-owned refund. The later item is unreadable.
         invoiceRefundStore: { ...f.store, apply: (capture, refund, id, evidence) =>
-          f.store.apply(capture, refund, id, { ...evidence, refundIds: [f.a.id] }) },
+          f.closed([f.a.id]).apply(capture, refund, id, evidence) },
         onTransitionsCommitted: async transitions => {
           expect(inside.getStore()).toBeUndefined();
           expect((await f.seats())[0].status).toBe("CONFIRMED");
@@ -346,11 +499,12 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
           published.push(...transitions);
         }, stripe: { retrieveCharge: async () => charge, retrieveRefund: async id => {
           if (id === f.a.id) return f.a;
-          expect(published).toEqual(expected);
+          publishedBeforeLaterRead = [...published];
           throw new Error("unavailable");
         } } });
       if (laterFailure) await expect(deliver()).rejects.toThrow("Invoice refund processing failed");
       else expect((await deliver()).transitions).toEqual(expected);
+      if (laterFailure) expect(publishedBeforeLaterRead).toEqual(expected);
       expect(published).toEqual(expected);
       expect((await f.seats())[0].status).toBe("CONFIRMED");
       expect(await f.rows("invoice.refund_restoration")).toHaveLength(1);
@@ -358,7 +512,7 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     });
   it.each(["dispute", "pending", "ambiguous", "rollback"])("publishes no transition for %s", async guard => {
     const f = await fixture(); await f.seed();
-    if (guard === "pending") f.a.status = "pending";
+    if (guard === "pending") { f.b.status = "pending"; await f.apply(f.b); }
     if (guard === "rollback") f.fault("claim");
     const onTransitionsCommitted = vi.fn();
     const charge = { id: f.capture.chargeId, payment_intent: f.capture.paymentId, invoice: f.capture.invoiceId,
@@ -368,7 +522,7 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     const work = handlePaymentLifecycleEvent({ event: { id: `evt_quiet${f.order.id}`, type: "refund.updated", data: { object: f.a } },
       onTransitionsCommitted,
       invoiceRefundStore: guard === "ambiguous" ? f.store : { ...f.store, apply: (capture, refund, id, evidence) =>
-        f.store.apply(capture, refund, id, { ...evidence, refundIds: [f.a.id] }) },
+        f.closed(guard === "pending" ? [f.a.id, f.b.id] : [f.a.id]).apply(capture, refund, id, evidence) },
       stripe: { retrieveCharge: async () => charge, retrieveRefund: async () => f.a } });
     if (guard === "rollback") await expect(work).rejects.toThrow();
     else expect((await work).transitions).toEqual([]);
@@ -414,7 +568,8 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     await f.db.ticketType.update({ where: { id: f.ticket.id }, data: { quantity: 1 } });
     await f.apply({ ...f.a, status: "succeeded" }, eventId);
     expect((await f.seats())[0].status).toBe("CANCELLED");
-    await f.apply(); expect((await f.seats())[0].status).toBe("CONFIRMED");
+    await f.apply(); expect((await f.seats())[0].status).toBe("CANCELLED");
+    f.b.status = "failed"; await f.apply(f.b); expect((await f.seats())[0].status).toBe("CONFIRMED");
   });
   it("retains retryability when diagnostic persistence fails", async () => {
     const f = await fixture(); await f.seed();
@@ -430,7 +585,7 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     await other.store.review("foreign", "refund_application_failed", other.capture);
     await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "stripe", action: "registration.external_refund", entityType: "Registration",
       entityId: f.order.registrations[0].id, diff: { stripePaymentId: other.capture.paymentId, eventId: other.event.id,
-        previousStatus: "CONFIRMED", status: "CANCELLED" } } });
+        previousStatus: "CANCELLED", status: "CANCELLED" } } });
     await f.apply(); expect((await f.seats())[0].status).toBe("CONFIRMED");
     expect((await other.seats())[0].status).toBe("CANCELLED");
     expect(await other.rows("invoice.refund_restoration")).toHaveLength(0);
@@ -439,7 +594,7 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     const f = await fixture(); await f.seed();
     if (flag === undefined) delete process.env.STRIPE_INVOICE_DUE_DATE_HOLDS; else vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", flag);
     const before = await f.snapshot(); await f.apply();
-    await f.store.apply(f.capture, f.a, `evt_off${f.order.id}`, { disputed: true, refundIds: [f.a.id] });
+    await f.store.apply(f.capture, f.a, `evt_off${f.order.id}`, { disputed: true });
     expect(await f.rows("invoice.refund_dispute_veto")).toHaveLength(0);
     expect(await f.snapshot()).toBe(before); expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
   });

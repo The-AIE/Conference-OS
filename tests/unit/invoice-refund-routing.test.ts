@@ -25,6 +25,30 @@ function fixture(status = "succeeded") {
   const input = { event: { id: "evt_tracked", type: "refund.updated", data: { object: refund } }, store, invoiceRefundStore, stripe };
   return { input, refund, pending };
 }
+it("keeps committed observations successful when publication fails without a false application review", async () => {
+  const { input } = fixture("failed");
+  const capture = { invoiceId: "in_fixture", paymentId: "pi_tracked", chargeId: "ch_tracked", ticketInvoiceId: "invoice",
+    orderId: "order", eventId: "event", amountCents: 1000, currency: "usd", capturedAt: 1700000000 };
+  input.invoiceRefundStore.findCapture.mockResolvedValue({ capture, historical: false, candidateRegistrationIds: [] });
+  input.stripe.retrieveCharge.mockResolvedValue({ id: capture.chargeId, payment_intent: capture.paymentId,
+    ...{ amount: 1000, amount_captured: 1000, currency: "usd", paid: true, captured: true } });
+  const transitions = [{ registrationId: "subject", from: "CANCELLED", to: "CONFIRMED" }];
+  input.invoiceRefundStore.apply.mockResolvedValueOnce({ applied: true, transitions }).mockResolvedValue({ applied: false, transitions: [] });
+  const onTransitionsCommitted = vi.fn().mockRejectedValue(new Error("private publication detail"));
+  expect(await handlePaymentLifecycleEvent({ ...input, onTransitionsCommitted })).toMatchObject({ audits: 1, transitions, replayed: false });
+  expect(input.invoiceRefundStore.review).not.toHaveBeenCalled();
+  expect(await handlePaymentLifecycleEvent({ ...input, onTransitionsCommitted })).toMatchObject({ audits: 0, transitions: [], replayed: true });
+  expect(onTransitionsCommitted).toHaveBeenCalledTimes(1);
+});
+it("publishes legacy transitions through the same single callback", async () => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "false");
+  const { input } = fixture();
+  const result = { handled: true, replayed: false, transitions: [{ registrationId: "subject", from: "CONFIRMED", to: "CANCELLED" }], audits: 1 };
+  seam.legacy.mockResolvedValue(result);
+  const onTransitionsCommitted = vi.fn();
+  expect(await handlePaymentLifecycleEvent({ ...input, onTransitionsCommitted })).toBe(result);
+  expect(onTransitionsCommitted).toHaveBeenCalledExactlyOnceWith(result.transitions);
+});
 it.each(["succeeded", "failed", "canceled", "pending", "requires_action"])("routes exact tracked %s only through the injected terminal resolver", async status => {
   const { input } = fixture(status);
   await handlePaymentLifecycleEvent(input);
