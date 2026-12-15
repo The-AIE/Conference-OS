@@ -8,13 +8,15 @@ import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventS
 import { captureId, captureSchema, type InvoiceCapture } from "./invoice-capture-evidence";
 import { refundSchema, refundStateId, refundStateSchema, refundTransition, sameCapture, validateRefund, type RefundObservation } from "./invoice-refund-outcome";
 import type { PendingRefundRecord } from "@/lib/registration-payment-state";
+import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
+import { restoreInvoiceSeats } from "./invoice-seat-restoration";
 import { stripeObjectId } from "./stripe-object-id";
 
 export type RefundReason = "refund_identity_invalid" | "refund_capture_missing" | "refund_provider_failed" | "refund_batch_incomplete" | "refund_application_failed";
 export type CaptureLookup = { capture: InvoiceCapture | null; tracked?: PendingRefundRecord; historical: boolean; candidateRegistrationIds: string[] };
 export type InvoiceRefundStore = {
   findCapture(input: { paymentId: string | null; chargeId: string; refundId: string; invoiceId?: string | null }): Promise<CaptureLookup>;
-  apply(capture: InvoiceCapture, refund: RefundObservation, eventId: string): Promise<boolean>;
+  apply(capture: InvoiceCapture, refund: RefundObservation, eventId: string, evidence?: { disputed?: true; refundIds?: string[] }): Promise<boolean>;
   review(key: string, reason: RefundReason, capture?: InvoiceCapture, candidates?: string[]): Promise<void>;
 };
 const invalid = () => new Error("Invoice refund ownership invalid");
@@ -79,7 +81,7 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         ...(capture ? { ticketInvoiceId: capture.ticketInvoiceId, orderId: capture.orderId, eventId: capture.eventId } : {}),
       }) });
     },
-    async apply(evidence, input, eventId) {
+    async apply(evidence, input, eventId, currentEvidence) {
       const capture = captureSchema.parse(evidence), refund = refundSchema.parse(input);
       if (!validateRefund(refund, capture) || !stripeObjectId(eventId, "evt")) throw invalid();
       return runInventoryTransactionWithClient(db, async tx => {
@@ -89,6 +91,11 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         if (!currentCapture || !sameCapture(currentCapture, capture) || !invoice || invoice.ticketOrderId !== capture.orderId ||
           invoice.ticketOrder.eventId !== capture.eventId || invoice.ticketOrder.stripeInvoiceId !== capture.invoiceId ||
           invoice.amountCents !== capture.amountCents || invoice.currency !== capture.currency) throw invalid();
+        // A validated canonical charge can veto restoration, but cannot clear dispute history.
+        if (invoiceDueDateHoldsEnabled() && currentEvidence?.disputed) {
+          const id = `invoice-refund-dispute-veto:${capture.paymentId}`;
+          await tx.auditLog.upsert({ where: { id }, update: {}, create: auditData(id, "invoice.refund_dispute_veto", capture.ticketInvoiceId, capture) });
+        }
         const pending = await tx.pendingRefund.findUnique({ where: { stripeRefundId: refund.id } });
         if (pending) {
           if (pending.paymentIntentId !== capture.paymentId || pending.eventId !== capture.eventId) throw invalid();
@@ -104,6 +111,8 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         if (delivery) {
           if (delivery.action !== "invoice.refund_delivery" || delivery.entityType !== "TicketInvoice" ||
             delivery.entityId !== capture.ticketInvoiceId) throw invalid();
+          const diff = delivery.diff as Prisma.JsonObject | null;
+          await restoreInvoiceSeats(tx, capture, typeof diff?.outcomeId === "string" ? diff.outcomeId : null, refund.status, currentEvidence?.refundIds);
           return false;
         }
         const rows = await tx.auditLog.findMany({ where: { action: "invoice.refund_state", entityId: capture.ticketInvoiceId } });
@@ -123,7 +132,9 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         // A tracked terminal failure vetoes stale success even when the ledger lags.
         if ((pending?.status === "FAILED" && refund.status !== "failed" && refund.status !== "canceled") ||
           !refundTransition(previous?.status ?? null, refund.status)) {
-          await recordDelivery(previous ? `${refundStateId(refund.id)}:${previous.revision}` : null);
+          const outcomeId = previous ? `${refundStateId(refund.id)}:${previous.revision}` : null;
+          await restoreInvoiceSeats(tx, capture, outcomeId, refund.status, currentEvidence?.refundIds);
+          await recordDelivery(outcomeId);
           return false;
         }
         const lastError = refund.status === "failed" ? "refund_failed" : refund.status === "canceled" ? "refund_canceled" : null;
@@ -135,8 +146,7 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         const stateId = refundStateId(refund.id);
         await tx.auditLog.upsert({ where: { id: stateId }, update: { diff: next },
           create: auditData(stateId, "invoice.refund_state", capture.ticketInvoiceId, next) });
-        // One immutable consumption key per permitted transition. Unit 3 must claim this
-        // outcome transactionally with any future seat effect; this unit claims none.
+        // Immutable observation history stays unchanged; restoration uses a separate atomic claim.
         const outcomeId = `${stateId}:${next.revision}`;
         await tx.auditLog.create({ data: { id: outcomeId, actorType: "SYSTEM", actorId: "stripe", action: "invoice.refund_outcome",
           entityType: "TicketInvoice", entityId: capture.ticketInvoiceId,
@@ -151,6 +161,7 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
             status: refund.status === "succeeded" ? "SUCCEEDED" : "FAILED", lastError, resolvedAt: new Date(),
           } });
         }
+        await restoreInvoiceSeats(tx, capture, outcomeId, refund.status, currentEvidence?.refundIds);
         return true;
       });
     },

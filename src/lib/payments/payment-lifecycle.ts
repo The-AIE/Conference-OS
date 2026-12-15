@@ -76,28 +76,25 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
     if (!charges.has(id)) charges.set(id, await providerRead(() => reader.retrieveCharge(id)));
     return charges.get(id);
   };
-  let ids: unknown[] = [objectId];
-  if (isCharge) {
-    const charge = await readCharge(objectId);
-    if (stripeObjectId(charge, "ch") !== objectId) problem("refund_identity_invalid");
+  const discover = async (chargeId: string): Promise<unknown[]> => {
+    const charge = await readCharge(chargeId);
+    if (stripeObjectId(charge, "ch") !== chargeId) problem("refund_identity_invalid");
     const embedded = batchSchema.safeParse((charge as { refunds?: unknown }).refunds);
-    if (embedded.success && !embedded.data.has_more) ids = embedded.data.data;
-    else {
-      if (!reader.listRefunds) problem("refund_batch_incomplete");
-      ids = [];
-      const cursors = new Set<string>();
-      let after: string | undefined;
-      for (;;) {
-        const page = batchSchema.parse(await reader.listRefunds(objectId, after));
-        ids.push(...page.data);
-        if (!page.has_more) break;
-        const cursor = stripeObjectId(page.data.at(-1), "re");
-        if (!cursor || cursors.has(cursor)) problem("refund_batch_incomplete");
-        cursors.add(cursor); after = cursor;
-      }
+    if (embedded.success && !embedded.data.has_more) return embedded.data.data;
+    if (!reader.listRefunds) problem("refund_batch_incomplete");
+    const ids: unknown[] = [], cursors = new Set<string>();
+    let after: string | undefined;
+    for (;;) {
+      const page = batchSchema.parse(await reader.listRefunds(chargeId, after));
+      ids.push(...page.data);
+      if (!page.has_more) return ids;
+      const cursor = stripeObjectId(page.data.at(-1), "re");
+      if (!cursor || cursors.has(cursor)) problem("refund_batch_incomplete");
+      cursors.add(cursor); after = cursor;
     }
-    if (!ids.length) problem("refund_batch_incomplete");
-  }
+  };
+  const ids = isCharge ? await discover(objectId) : [objectId];
+  if (!ids.length) problem("refund_batch_incomplete");
   const result = empty();
   let failed = false;
   let historical = false;
@@ -167,7 +164,20 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
         (charge.data.invoice != null && stripeObjectId(charge.data.invoice, "in") !== capture.invoiceId) ||
         charge.data.amount !== capture.amountCents || charge.data.amount_captured !== capture.amountCents ||
         charge.data.currency !== capture.currency) problem("refund_identity_invalid");
-      if (await store.apply(capture, refund, input.event.id)) {
+      const disputed = (rawCharge as { disputed?: unknown }).disputed === true;
+      let refundIds: string[] | undefined;
+      if (refund.status === "failed" || refund.status === "canceled") {
+        try {
+          const discovered = (isCharge ? ids : await discover(chargeId)).map(id => stripeObjectId(id, "re"));
+          if (discovered.every((id): id is string => id !== null)) refundIds = [...new Set(discovered)];
+        } catch {
+          // Exact ledger observations can persist, but restoration cannot consume an incomplete inventory.
+        }
+      }
+      const evidence = { ...(disputed ? { disputed: true as const } : {}), ...(refundIds ? { refundIds } : {}) };
+      const applied = Object.keys(evidence).length ? await store.apply(capture, refund, input.event.id, evidence) :
+        await store.apply(capture, refund, input.event.id);
+      if (applied) {
         result.audits++;
         if (refund.status === "failed" || refund.status === "canceled") log.error("Invoice refund requires reconciliation", undefined, {
           code: "PAY_INVOICE_REFUND_FAILED", reason: `refund_${refund.status}`, ticketInvoiceId: capture.ticketInvoiceId,
