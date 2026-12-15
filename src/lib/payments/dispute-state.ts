@@ -24,7 +24,7 @@ const stateSchema = captureSchema.extend({ disputeId: disputeSchema.shape.id, st
 const open = (status: Dispute["status"]) => !["won", "warning_closed", "lost"].includes(status);
 const won = (status: Dispute["status"]) => status === "won" || status === "warning_closed";
 const invalid = () => new Error("Invoice dispute evidence invalid");
-const data = (id: string, action: string, capture: InvoiceCapture, diff: Prisma.InputJsonObject) => ({
+const auditLogCreateData = (id: string, action: string, capture: InvoiceCapture, diff: Prisma.InputJsonObject) => ({
   id, actorType: "SYSTEM" as const, actorId: "stripe", action, entityType: "TicketInvoice", entityId: capture.ticketInvoiceId, diff,
 });
 const chargeSchema = z.object({ id: z.string(), payment_intent: z.unknown(), invoice: z.unknown(),
@@ -97,8 +97,8 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         const observed = { ...capture, disputeId: dispute.id, status: dispute.status, disputeAmountCents: dispute.amount };
         // Stale open/success snapshots cannot clear a terminal loss or reopen a won dispute.
         const next = previous && (previous.status === "lost" || (!open(previous.status) && open(dispute.status))) ? previous : observed;
-        await tx.auditLog.create({ data: data(historyId, open(dispute.status) ? "invoice.dispute_opened" : "invoice.dispute_closed", capture, observed) });
-        await tx.auditLog.upsert({ where: { id: stateId }, update: { diff: next }, create: data(stateId, "invoice.dispute_state", capture, next) });
+        await tx.auditLog.create({ data: auditLogCreateData(historyId, open(dispute.status) ? "invoice.dispute_opened" : "invoice.dispute_closed", capture, observed) });
+        await tx.auditLog.upsert({ where: { id: stateId }, update: { diff: next }, create: auditLogCreateData(stateId, "invoice.dispute_state", capture, next) });
         const current = [...states.filter(value => value.disputeId !== dispute.id), next];
         const seats = await tx.registration.findMany({ where: { ticketOrderId: capture.orderId, eventId: capture.eventId },
           select: { id: true, status: true, stripePaymentId: true, groupSeat: { include: { groupOrder: true } } },
@@ -146,7 +146,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         }
         if (clear && seats.some(seat => ["CANCELLED", "DISPUTED"].includes(seat.status) && !transitions.some(row => row.registrationId === seat.id))) {
           const id = `invoice-dispute-review:${historyId}`;
-          await tx.auditLog.create({ data: data(id, "invoice.dispute_review", capture, { ticketInvoiceId: capture.ticketInvoiceId,
+          await tx.auditLog.create({ data: auditLogCreateData(id, "invoice.dispute_review", capture, { ticketInvoiceId: capture.ticketInvoiceId,
             orderId: capture.orderId, eventId: capture.eventId, disposition: "manual_review",
             reason: "dispute_restoration_blocked", registrationIds: seats.map(row => row.id), historyId }) });
         }

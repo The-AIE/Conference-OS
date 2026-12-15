@@ -13,7 +13,7 @@ const original = readFileSync(path, "utf8");
 const receipt = ".audit/665d1/mutations";
 mkdirSync(receipt, { recursive: true });
 const mutations = [
-  ["history", 'await tx.auditLog.create({ data: data(historyId, open(dispute.status) ? "invoice.dispute_opened" : "invoice.dispute_closed", capture, observed) });',
+  ["history", 'await tx.auditLog.create({ data: auditLogCreateData(historyId, open(dispute.status) ? "invoice.dispute_opened" : "invoice.dispute_closed", capture, observed) });',
     "/* omitted durable history */", "persists missed-open lost closure"],
   ["overlap", 'const clear = current.every(value => won(value.status));', 'const clear = won(next.status);', "keeps overlapping opens"],
   ["lost", 'if (current.some(value => value.status === "lost")) {', 'if (false) {', "persists missed-open lost closure"],
