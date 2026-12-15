@@ -82,7 +82,9 @@ and a Next config failure never reports a descriptor diagnostic. Defaults are
 never substituted.
 
 The pure result is `{ inventory, diagnostics }`. `inventory` is a
-code-unit-sorted list of normalized route keys with source provenance;
+code-unit-sorted list of normalized route keys with source provenance; one
+valid marker source may contribute both resolved-target and direct-page
+records;
 `diagnostics` is a code-unit-sorted list of stable, path-specific errors. A
 thin command exits zero only when diagnostics are empty. It writes nothing,
 rewrites no manifest, calls no network, and grants no MCP access.
@@ -119,6 +121,7 @@ order; every other string array is deduplicated and code-unit sorted.
 | Failure | Literal prefix | Exact canonical JSON fields |
 |---|---|---|
 | Unmodeled route or interception | `invalid organizer route:` | `{"kind":<closed-kind>,"sourcePath":<string>}` where `kind` is `ambiguous-interception`, `invalid-dynamic-segment`, `invalid-interception`, `missing-interception-target`, `over-climb`, or `repeated-interception-marker`; interception conditions map byte-identically as specified in the ordered route algorithm below |
+| Direct page-key omission | `organizer route direct-key omission:` | `{"exactKey":<string>,"sourcePath":<string>}` |
 | Exact-key multiplicity | `organizer route exact-key collision:` | `{"exactKey":<string>,"sources":[<source>...]}` |
 | URL-shape or optional-zero collision | `organizer route URL-shape collision:` | `{"shape":<string>,"sources":[<source>...]}` |
 | Next-invalid dynamic siblings | `invalid organizer dynamic siblings:` | `{"kind":<required-optional-catch-all\|slug-name-conflict>,"parent":<string>,"sources":[<source>...]}` |
@@ -437,6 +440,8 @@ implementation must add
     "pageExtensionPrecedence": "same-basename resolution under the configured order has the same winner as the unset Next default",
     "uppercaseUnderscoreEscape": "%5F -> _; %5f remains literal",
     "privateDirectoryOrder": "prune a raw leading-underscore directory before decoding",
+    "directPageNormalization": "normalize the complete app page key independently of interception resolution: ignore empty, route-group, and named-slot segments and a trailing page or route leaf, but retain a marker-prefixed segment that does not end in )",
+    "interceptionDirectInventory": "after resolving a valid interception, independently normalize the direct page key and retain both exact organizer keys when they differ",
     "optionalCatchAllZeroSegments": "a canonical route and an optional catch-all child at that route have the same specificity and fail",
     "requiredOptionalCatchAllSiblings": "a required and optional catch-all at one parent fail in either insertion order",
     "interceptionMarkerOrder": ["(..)(..)", "(.)", "(..)", "(...)"] ,
@@ -450,6 +455,7 @@ and contains exactly these IDs and package paths:
 
 | ID | Package path | Exact behavior excerpt must include |
 |---|---|---|
+| `app-path-normalizer` | `dist/shared/lib/router/utils/app-paths.js` | `normalizeAppPath` ignores empty, route-group, named-slot, and trailing `page`/`route` segments but retains every other segment, including a marker-prefixed segment that does not end in `)` |
 | `dynamic-routes` | `dist/docs/app/api-reference/file-conventions/dynamic-routes.md` | bracket, catch-all, and optional-catch-all spelling |
 | `interception-doc` | `dist/docs/app/api-reference/file-conventions/intercepting-routes.md` | meanings of `(.)`, `(..)`, `(..)(..)`, and `(...)` |
 | `interception-parser` | `dist/shared/lib/router/utils/interception-routes.js` | marker order, segment `startsWith` selection, and `path.split(marker, 2)` |
@@ -1440,11 +1446,13 @@ selected marker substring must occur exactly once in the complete path. A
 repeat, including one embedded in overlapping later marker text, emits kind
 `repeated-interception-marker`.
 Every retained non-group segment whose text starts with `(.)`, `(..)`,
-`(..)(..)`, or `(...)` is an interception construct, never a literal canonical
-segment. After the first marker is selected, a later marker-prefixed segment is
-therefore another interception construct: it is
+`(..)(..)`, or `(...)` is an interception construct for interception
+resolution. It is also retained by Next's independent page-key normalization
+when it does not end in `)`. After the first marker is selected, a later
+marker-prefixed segment remains another interception construct: it is
 `repeated-interception-marker` when it contains the selected marker substring,
-and otherwise `invalid-interception`. It can never create its own literal key.
+and otherwise `invalid-interception`. These fail-closed cases produce no
+resolved-target or direct-page key.
 For an
 interception path, preserve the raw split boundaries, remove route groups and
 named parallel slots from the intercepting base before counting climbs, resolve
@@ -1456,6 +1464,16 @@ normalization to the ordinary URL path. If marker splitting leaves a target
 whose segment/group boundaries cannot be modeled uniquely, fail
 `ambiguous-interception` rather than dropping it. Preserve full source provenance,
 including group and slot lineage on both sides, before the organizer filter.
+Independently, for every marker-valid page or route source, derive the direct
+page pathname from the complete raw app key, including its terminal `page` or
+`route` leaf with extension removed, using the pinned Next 16.5.1
+`normalizeAppPath` behavior: ignore empty segments, every segment whose first
+character is `(` and final character is `)`, every named-slot segment, and a
+terminal `page` or `route`; retain every other segment verbatim. Therefore a
+selected prefix such as `(.)settings`, `(..)detail`, or `(..)(..)c` remains in
+the direct pathname because the complete segment does not end in `)`. Apply
+the same exact uppercase `%5F` decoding after this normalization. This direct
+page derivation neither changes nor replaces interception resolution.
 4. `(.)` starts from the intercepting route, `(..)` climbs one URL segment,
    `(..)(..)` climbs two, and `(...)` starts at the `src/app` URL root. Groups
    and slots consume no climb. Resolve and app-path-normalize the full target
@@ -1476,10 +1494,22 @@ segment and emits kind `invalid-interception` rather than silently becoming
 `ambiguous-interception`; and only another interception construct that belongs
 to none of those conditions emits `invalid-interception`. These checks occur
 in that order after the bare-marker check and before inventory insertion, so
-each source has exactly one kind.
-After interception resolution and organizer filtering, but before inventory
-insertion, exact-key grouping, sibling checks, or URL-shape derivation, validate
-each retained segment's dynamic grammar. The only dynamic forms are `[name]`,
+each invalid source has exactly one kind.
+After interception resolution and direct-page derivation, filter each pathname
+independently for `/organizer`. A valid marker source may therefore contribute
+two inventory records: its resolved interception target and its directly
+served page pathname. If both are under `/organizer` and have different
+organizer keys, retain both exact keys. If only the direct page pathname is
+under `/organizer`, retain that key even when the interception target climbs
+outside the organizer tree. If both normalize to one exact key, retain one
+record. A run that cannot retain an otherwise valid, distinct direct key must
+exit nonzero with exactly `organizer route direct-key omission:
+{"exactKey":<direct-key>,"sourcePath":<source-path>}`; no manifest, canonical
+companion, or resolved interception key can make that omission green.
+
+Before inventory insertion, exact-key grouping, sibling checks, or URL-shape
+derivation, validate every retained target and direct-page segment's dynamic
+grammar. The only dynamic forms are `[name]`,
 `[...name]`, and `[[...name]]`, where `name` is one or more code units and
 contains none of `/`, `[`, or `]`. A segment containing either bracket that is
 not exactly one of those forms is malformed. Empty-name forms `[]`, `[...]`,
@@ -1503,12 +1533,16 @@ malformed fixture therefore emits only this route diagnostic.
    URL-shape check below over the surviving exact-key groups. The permissions
    of the exact-key check never suppress a shape collision.
 
-   The following closed classification removes any overlap in that rule. A
-   source containing the selected interception marker is `interceptor`, even
-   when its physical lineage also contains a named slot; its `slot` is retained
-   only as provenance and is not counted as a slot source. A marker-free source
-   in a named slot is `slot`; a marker-free source outside named slots is
-   `canonical`. For one exact key only these configurations pass: (A) at most
+   The following closed classification removes any overlap in that rule. The
+   resolved-target record from a source containing the selected interception
+   marker is `interceptor`, even when its physical lineage also contains a named
+   slot; its `slot` is retained only as provenance and is not counted as a slot
+   source. The distinct direct-page record from that same source is `slot` when
+   its physical lineage contains a named slot and otherwise `canonical`. A
+   marker-free source in a named slot is `slot`; a marker-free source outside
+   named slots is `canonical`. Thus one physical source may have different
+   record-specific kinds at two different exact keys. For one exact key only
+   these configurations pass: (A) at most
    one `canonical` plus zero or more `slot` sources, at most one per distinct
    named slot, and no `interceptor`; or (B) exactly one `canonical`, exactly one
    `interceptor`, and no `slot` source. Thus canonical plus
@@ -1608,6 +1642,7 @@ empty inventory, or I/O error is a diagnostic.
 | Any closed input exceeds its byte/entry/depth cap, is truncated, or cannot be read or parsed under its closed schema | Fail with its authority-specific structured diagnostic before partial interpretation; an exact-boundary input continues |
 | Unicode table bytes/version/digest or the independently pinned integrity authority drift | Fail Unicode authority before normalization; never treat a locally editable table or digest as upstream provenance |
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
+| A valid marker-prefixed source has a direct `normalizeAppPath` organizer key and its resolved target is outside `/organizer` or has a different organizer key | Retain the direct exact key and, when under `/organizer`, the resolved exact key with record-specific provenance, or exit nonzero with `organizer route direct-key omission:` naming the omitted direct key; representing only the interception target can never pass |
 | Inventory/manifest/binding keys are duplicate, missing, extra, stale, noncanonical, or colliding | Fail the exact-key join with deterministic diagnostics and all provenance |
 | Tool is unknown, effectively denied, unattached, above event-admin, wrong minimum role, missing a parsed default scope, wrong principal/target, or read-only for a write | Fail that route and operation |
 | Exemption rationale is malformed, padded, contains an unpaired surrogate or forbidden raw scalar, is empty after normalization, is an exact/bounded-family placeholder, or is bound to a different route; redirect has those defects, operations, a changed/noncanonical/missing destination, or a cyclic/nonterminal chain | Fail from the sole binding policy source before unsafe normalization; exemptions and redirects never erase tools/gaps |
@@ -1626,7 +1661,9 @@ The implementation keeps I/O at the edge:
   resolved from registry imports, and proves list/call bindings without importing
   or executing a module;
 - `walkAppRoutes(fs, appRoot, extensions)` performs complete traversal;
-- `normalizeRoute(candidate, appRoot, organizerPrefix)` is pure;
+- `normalizeRoute(candidate, appRoot, organizerPrefix)` is pure and returns
+  every retained resolved-target and direct-page record or the pinned
+  direct-key-omission diagnostic;
 - `parseCoverage(rawManifest, rawBindings, rawEvidence)` is duplicate-aware and
   returns data only after complete closed-schema validation;
 - `validateCoverage(...)` is pure and receives parsed policies/principal;
@@ -1675,15 +1712,15 @@ not merely a helper or call-site string. All route paths below are relative to
 | Put `[id]` and `[slug]` under each of `(a)/organizer/events` and `(b)/organizer/events`; separately put `[id]`, `[slug]`, `[eventId]`, and `[eventSlug]` together under `(a)/organizer/events` | The first run emits two deterministically sorted `slug-name-conflict` diagnostics whose `parent` values are exactly `(a)/organizer/events` and `(b)/organizer/events`; route-group erasure cannot collapse them. The one-parent run emits one diagnostic grouping all four conflicting sources under exactly `(a)/organizer/events`. |
 | `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[slug]/page.tsx`; then place the same two sources in one slot | Distinct named slots share one exact key and pass both checks; duplicate sources in one slot fail exact-key source validation with both equal exact-key spellings and paths |
 | Canonical `organizer/events/[slug]/page.tsx` plus its one valid intercepting companion; then two canonical pages, a page/handler pair, and implicit `children` plus `@children` | The canonical/intercepting pair shares one exact key and passes; every latter pair fails exact-key source validation with all exact keys and paths |
-| `organizer/(..)secret/page.tsx` beside marker-free canonical `organizer/secret/page.tsx` | The marker source is classified as an interceptor and climbs outside `/organizer`, so only canonical key `secret` remains; it never creates literal key `(..)secret`. |
-| `organizer/events/(.)settings/page.tsx` beside marker-free canonical `organizer/events/settings/page.tsx` | The marker source resolves to exact key `events/settings` as an interceptor and the canonical companion makes the group valid; it never creates literal key `events/(.)settings`. |
-| `organizer/events/[slug]/photo/(..)detail/page.tsx` beside marker-free canonical `organizer/events/[slug]/detail/page.tsx` | The marker source climbs from `photo` and resolves to exact key `events/[slug]/detail` as an interceptor; the companion makes the group valid and no literal `events/[slug]/photo/(..)detail` key is accepted. |
+| `organizer/(..)secret/page.tsx` beside marker-free canonical `organizer/secret/page.tsx` | The marker source's interception target climbs outside `/organizer`, but pinned direct-page normalization retains exact key `(..)secret` as `canonical`; the companion contributes `secret`. A green inventory contains both exact keys. A run containing only `secret` must emit exactly `organizer route direct-key omission: {"exactKey":"(..)secret","sourcePath":"organizer/(..)secret/page.tsx"}` and exit nonzero. |
+| `organizer/events/(.)settings/page.tsx` beside marker-free canonical `organizer/events/settings/page.tsx` | The marker source contributes resolved target `events/settings` as `interceptor` and direct-page key `events/(.)settings` as `canonical`; the companion makes the target group valid. A green inventory contains both exact keys `events/(.)settings` and `events/settings`. A run whose only key is `events/settings` must emit exactly `organizer route direct-key omission: {"exactKey":"events/(.)settings","sourcePath":"organizer/events/(.)settings/page.tsx"}` and exit nonzero. |
+| `organizer/events/[slug]/photo/(..)detail/page.tsx` beside marker-free canonical `organizer/events/[slug]/detail/page.tsx` | The marker source contributes resolved target `events/[slug]/detail` as `interceptor` and direct-page key `events/[slug]/photo/(..)detail` as `canonical`; the companion makes the target group valid. A green inventory contains both exact keys. A run containing only `events/[slug]/detail` must emit exactly `organizer route direct-key omission: {"exactKey":"events/[slug]/photo/(..)detail","sourcePath":"organizer/events/[slug]/photo/(..)detail/page.tsx"}` and exit nonzero. |
 | `@modal/(...)organizer/(..)secret/page.tsx`; separately `(admin)/organizer/events/@modal/(...)organizer/events/(.)settings/page.tsx` and `(admin)/organizer/events/[slug]/(.)photo/(..)detail/page.tsx` | Each contains a different marker-prefixed segment after the selected marker and emits only `invalid organizer route: {"kind":"invalid-interception","sourcePath":<exact-source-path>}`. None is accepted as its own literal canonical key. |
 | Use `organizer/events/[]/page.tsx`, `organizer/events/[...]/page.tsx`, `organizer/events/[[...]]/page.tsx`, `[slug`, `slug]`, `[[slug]]`, and `[...slug]]` as separate fixtures | Each emits only `invalid organizer route: {"kind":"invalid-dynamic-segment","sourcePath":<exact-source-path>}` before sibling, collision, manifest, binding, or coverage checks. |
 | `(admin)/organizer/feed/(.)/photo/page.tsx` | Bare marker overlaps route-group form and fails `invalid-interception`; it never inventories as `feed/photo` |
 | `(admin)/organizer/a/(.)b/(.)c/page.tsx` | Emits exactly `invalid organizer route: {"kind":"repeated-interception-marker","sourcePath":"(admin)/organizer/a/(.)b/(.)c/page.tsx"}`; it never yields `a/b/c` or generic `invalid-interception`. |
 | `(admin)/organizer/x/(..)y/(..)(..)z/page.tsx` | Overlapping later text contains the selected `(..)` substring and emits kind `repeated-interception-marker`; no truncated or invented key. Separate over-climb, absent-target, and ambiguous-boundary fixtures emit only `over-climb`, `missing-interception-target`, and `ambiguous-interception`, respectively. |
-| `(admin)/organizer/a/b/(..)(..)c/page.tsx` with canonical `organizer/c/page.tsx` | Single two-level marker resolves exact key `c`; the source is an `interceptor` and its canonical companion makes the positive group valid. |
+| `(admin)/organizer/a/b/(..)(..)c/page.tsx` with canonical `organizer/c/page.tsx` | Single two-level marker contributes resolved target `c` as `interceptor` and direct-page key `a/b/(..)(..)c` as `canonical`; the companion makes the target group valid. A green inventory contains both exact keys. A run containing only `c` must emit exactly `organizer route direct-key omission: {"exactKey":"a/b/(..)(..)c","sourcePath":"(admin)/organizer/a/b/(..)(..)c/page.tsx"}` and exit nonzero. |
 | In-root `organizer/legacy -> organizer/events` containing a page | Both `events/...` and alias key `legacy/...` are inventoried without a false cycle |
 | A self-cycle, a two-directory `a -> b -> a` cycle, an outside-root link, an outside-bounce-back link, and a broken link | Each fails at the offending logical path before omission or escape; ancestry, not global target identity, identifies cycles |
 | A fake filesystem expands in-root aliases until the 10,001st state/entry or beyond 40 hops/1,024 path bytes | Fails the exact deterministic bound before further traversal; alias expansion cannot evade budgets |
@@ -1756,7 +1793,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | In a separate fixture whose canonical `MCP_COVERAGE_DESCRIPTORS.list_events` has `tier: "event"` and `noEventTarget: false`, retain that exact descriptor and `def.name: "list_events"` but add attachment-owned `tier: "system"` and `noEventTarget: true` | Fails only `unreadable MCP registry consumer authority` before server-consumer parsing or the coverage join; neither substituted scalar is a second authorization authority. |
 | Retain only `descriptor: MCP_COVERAGE_DESCRIPTORS.list_events` and `def.name: "list_events"`; make every accepted authorization read a direct property access: `t.descriptor.denied`, `t.descriptor.tier`, `t.descriptor.siteContentScope`, `tool.descriptor.denied`, `tool.descriptor.tier`, `tool.descriptor.noEventTarget`, `tool.descriptor.siteContentScope`, and `tool.descriptor.requiredScopes` | The registry and server consumer-authority proofs pass, and the coverage join reads the same canonical descriptor for denial, tier, event-target, site-content, and scope policy. No attachment-owned authorization field exists. |
 | Canonical `organizer/events/page.tsx` plus `organizer/events/[[...slug]]/page.tsx`; separately sibling `[...id]` plus `[[...id]]`, in both insertion orders | Canonical/optional pair emits `organizer route URL-shape collision: {"shape":"events","sources":[...]}` because zero segments match. Each required/optional pair emits `invalid organizer dynamic siblings` with kind `required-optional-catch-all`; none passes as distinct shapes. |
-| Canonical `organizer/events/[slug]/page.tsx` plus `organizer/@modal/(.)events/[slug]/page.tsx`; then add `organizer/@drawer/(.)events/[slug]/page.tsx` | The named-slot interceptor is classified only as `interceptor` with slot provenance. Exact canonical-plus-one passes; adding the second produces `organizer route exact-key collision` with all three source objects. |
+| Canonical `organizer/events/[slug]/page.tsx` plus `organizer/@modal/(.)events/[slug]/page.tsx`; then add `organizer/@drawer/(.)events/[slug]/page.tsx` | Each marker source contributes resolved target `events/[slug]` as `interceptor` with slot provenance and direct-page key `(.)events/[slug]` as `slot` with the same provenance. Canonical-plus-modal passes with both exact keys inventoried. A run containing only `events/[slug]` must emit exactly `organizer route direct-key omission: {"exactKey":"(.)events/[slug]","sourcePath":"organizer/@modal/(.)events/[slug]/page.tsx"}` and exit nonzero. Adding drawer produces `organizer route exact-key collision` for target `events/[slug]` with all three target source objects; the two distinct-slot direct records at `(.)events/[slug]` remain valid, and omission of either direct record emits the same prefix with that marker source. |
 | Parse all eight reproduced ACL bodies; then change only one returned `message` string, add a second `.includes` call, or remove the cross-event comparison | Baseline and message-only mutation have identical projected authorization AST and pass. Additional call and removed comparison fail only `unreadable ACL authority`; the complete listed calls are accepted, so unmodified authority never fails the former contradictory one-call rule. |
 | Trigger one route, manifest, traversal, redirect, gap, collision, and tool-compatibility failure twice, including `/`, `=`, `[`, `]`, and `:` in field values | Every pair is byte-identical and matches the catalog's literal prefix, exact field set, null policy, canonical field order, source sort, and path order; changing one named field changes bytes. |
 | Framework raw document is exactly 262,144 bytes, then 262,145; decoded `dynamic-routes` excerpt is exactly 65,536 UTF-8 bytes, then 65,537; run the 10,922 `\u0061` plus four-literal-`a` fixture | Exact boundaries proceed. Raw overflow emits the four-field `kind:"bytes"` fixture-path diagnostic. Decoded overflow emits exactly `unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.1.json: {"actual":65537,"excerptId":"dynamic-routes","kind":"bytes","limit":65536,"path":"docs/design/fixtures/mcp-coverage/next-16.5.1.json"}`; escaped fixture decodes to 10,926 bytes and does not spuriously hit the excerpt cap. |
@@ -1805,9 +1842,12 @@ canonical `organizer/x/page.tsx` plus
 `@modal/(...)organizer/x/page.tsx` source classified as `interceptor` with key
 `x`, the discriminating
 in-organizer `(...)(admin)` group-shaped fixture with key `organizer/x` and a
-key-`x` failure, the three `(.)`/`(..)` prefix classification controls, the
-empty/malformed dynamic-segment fixtures, and the bare `(.)` negative before
-implementing the ordered bare-marker, group, interception, and dynamic-grammar
+key-`x` failure, the three `(.)`/`(..)` prefix classification controls with
+both their resolved targets and distinct pinned `normalizeAppPath` direct-page
+keys, the required only-target failing mutant and exact direct-key-omission
+diagnostic, the named-slot dual-record fixture, the empty/malformed
+dynamic-segment fixtures, and the bare `(.)` negative before implementing the
+ordered bare-marker, group, interception, direct-page, and dynamic-grammar
 classification rule.
 
 The implementation review compares actual artifacts with current route source,
