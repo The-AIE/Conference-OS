@@ -17,7 +17,7 @@ these inputs and no others:
 | Input | Exact repository authority | Owner |
 |---|---|---|
 | Framework/compiler compatibility | Raw bytes of root `package.json`, `package-lock.json`, and future checked-in `docs/design/fixtures/mcp-coverage/next-16.5.1.json`; the Next inputs identify the same supported exact package/root-lock/resolved tuple and artifact integrity, and the package/lock/compiler checks below identify the exact TypeScript parser | dependency owners |
-| Unicode normalization evidence | Four named Unicode 16.0.0 files, `docs/design/mcp-coverage-unicode-integrity.json`, detached signature `docs/design/mcp-coverage-unicode-integrity.sig`, and trust key `docs/design/mcp-coverage-unicode-reviewer.pub` | normalization reviewers |
+| Unicode normalization evidence | Four named Unicode 16.0.0 files, `docs/design/mcp-coverage-unicode-integrity.json`, detached signature `docs/design/mcp-coverage-unicode-integrity.sig`, and checked-in reviewer public key `docs/design/mcp-coverage-unicode-reviewer.pub` | normalization reviewers |
 | Extension/config authority | Raw bytes of future `src/lib/page-extensions.ts` and root `next.config.ts` | routing/configuration owners |
 | Route tree | Complete repository-root traversal of `src/app/` through the closed filesystem adapter below | App Router route owners |
 | Coverage manifest | Raw bytes of future `docs/mcp-coverage.json` | route owners |
@@ -264,19 +264,11 @@ derive `pageExtensions`, or when it occurs on this protected export dataflow;
 an unresolved value elsewhere is not silently promoted to extension authority.
 The scan still covers the complete file and every lexical scope.
 
-The non-authority allowance is closed and is pinned by a mandatory fixture made
-from the complete, unmodified repository `next.config.ts`, not a shortened
-facsimile. It accepts these exact ordinary-data edges only: the two
-`path.resolve(process.cwd(), <literal shim path>)` declarations may be closed
-over by the exact `applyPrismaClientAlias` body and that helper may receive only
-the `webpack` callback's `config` and destructured `isServer`; the literal
-`outputFileTracingIncludes`, `transpilePackages`, and `turbopack.resolveAlias`
-trees may contain only their current literal paths/package names; the
-`IMAGE_REMOTE_HOSTS` split/map/filter chain may feed only
-`images.remotePatterns`; the validated `execFileSync` result may feed only
-`env.CONFERENCEOS_BUILD_REVISION`; and current redirect/header expressions may
-feed only their named properties. `process.cwd`, `path.resolve`, the helper,
-and these paths gain no general config or call authority.
+The non-authority allowance is closed and pinned by the complete, unmodified repository `next.config.ts`, not a facsimile. Besides the wrapper and `PAGE_EXTENSIONS` imports, it permits only exact imports: named `execFileSync` from `node:child_process`, named `isIP` from `node:net`, default `path` from `node:path`, type-only `NextConfig` from `next`, and named
+`buildSecurityHeaders`, `PUBLIC_EVENT_HTML_CACHE`, and `PUBLIC_MARKETING_ASSET_CACHE` from `./src/lib/security-headers`; none gains general authority. The two `path.resolve(process.cwd(), <literal shim path>)` declarations, exact `applyPrismaClientAlias` body/arguments, and current literal tracing/transpile/turbopack trees are the only accepted Prisma edges.
+`images.remotePatterns` is exactly the three literal HTTPS patterns for `api.dicebear.com`, `utfs.io`, and `*.ufs.sh` followed by the shown `IMAGE_REMOTE_HOSTS` nullish-default, split, trim/lowercase, hostname-regexp, `!isIP(h)`, and object-map spread chain; it is that chain's only sink. The validated `execFileSync` result feeds only `env.CONFERENCEOS_BUILD_REVISION`.
+The exact `NEXT_PUBLIC_APP_ENV === "staging"` ternary initializes only `stagingRobots`, used only after `security` in the global header; the exact `buildSecurityHeaders()` result initializes only `security` there. `PUBLIC_MARKETING_ASSET_CACHE` appears only in current mapped marketing-asset `Cache-Control` values and `PUBLIC_EVENT_HTML_CACHE` only in current literal public-event `Cache-Control` values. Current redirects/headers feed only their named properties.
+Any other import, host, environment member, constant reference, call, alias, or dataflow edge fails `unreadable Next config authority`; none is ignored, evaluated, or granted general authority.
 
 The export chain has one additional closed exception. `sentryDsn` must be the
 exact `SENTRY_DSN`/`NEXT_PUBLIC_SENTRY_DSN` trim/`|| ""` expression and may be
@@ -365,10 +357,11 @@ const nextConfig: NextConfig = {
   },
   images: {
     remotePatterns: [
+      <three exact literal HTTPS patterns: api.dicebear.com, utfs.io, *.ufs.sh>,
       ...(process.env.IMAGE_REMOTE_HOSTS ?? "")
         .split(",")
         .map((h) => h.trim().toLowerCase())
-        .filter((h) => /^[a-z0-9.-]+$/.test(h))
+        .filter((h) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h))
         .filter((h) => !isIP(h))
         .map((hostname) => ({ protocol: "https" as const, hostname, pathname: "/**" })),
     ],
@@ -378,7 +371,14 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     const security = buildSecurityHeaders();
-    return [{ source: "/:path*", headers: [...security, ...stagingRobots] }];
+    const stagingRobots = process.env.NEXT_PUBLIC_APP_ENV === "staging"
+      ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] : [];
+    return [
+      { source: "/:path*", headers: [...security, ...stagingRobots] },
+      ...[<current marketing sources>].map((source) => ({ source, headers:
+        [{ key: "Cache-Control", value: PUBLIC_MARKETING_ASSET_CACHE }] })),
+      <current public-event records with value PUBLIC_EVENT_HTML_CACHE>,
+    ];
   },
 };
 const sentryWrappedConfig = sentryDsn
@@ -395,11 +395,14 @@ const exportedConfig = withBotId(sentryWrappedConfig);
 export default exportedConfig;
 ```
 
-It also uses the complete current helper, `execFileSync` validation, remote-host
-regular expression, fixed patterns, redirects, and headers. Mutants independently
-change one cwd path/helper call, base property, Sentry variable/option/condition,
-or move one allowed value to a `pageExtensions`-capable use; each fails only
-`unreadable Next config authority` before traversal.
+It also uses the complete current helper, `execFileSync` validation, exact
+remote-host regular expression, `isIP` filter, fixed host patterns, staging
+environment branch, cache-constant references, redirects, and complete headers.
+Mutants independently change one cwd path/helper call, one fixed hostname, the
+`isIP` binding or call, `NEXT_PUBLIC_APP_ENV`, either cache-constant binding or
+reference, a base property, a Sentry variable/option/condition, or move one
+allowed value to a `pageExtensions`-capable use; each fails only `unreadable
+Next config authority` before traversal.
 
 The first implementation supports exactly Next `16.5.1`. The root-package
 dependency version in `package.json`, `package-lock.json`'s
@@ -441,11 +444,11 @@ implementation must add
   ],
   "cases": {
     "pageExtensionDefaultOrder": ["tsx", "ts", "jsx", "js"],
-    "pageExtensionPrecedence": "same-basename resolution under the configured order has the same winner as the unset Next default",
+    "pageExtensionPrecedence": "within one directory and page or route basename, select the first existing candidate in configured order before exact-key grouping; lower-priority candidates are inactive",
     "uppercaseUnderscoreEscape": "%5F -> _; %5f remains literal",
     "privateDirectoryOrder": "prune a raw leading-underscore directory before decoding",
     "directPageNormalization": "normalize the complete app page key independently of interception resolution: ignore empty, route-group, and named-slot segments and a trailing page or route leaf, but retain a marker-prefixed segment that does not end in )",
-    "interceptionDirectInventory": "after resolving a valid interception, independently normalize the direct page key and retain both exact organizer keys when they differ",
+    "interceptionDirectInventory": "after resolving a valid interception, independently normalize the direct page key and retain both exact organizer keys with record-specific provenance when they differ; when they coincide retain one interceptor that still requires a separate canonical companion",
     "optionalCatchAllZeroSegments": "a canonical route and an optional catch-all child at that route have the same specificity and fail",
     "requiredOptionalCatchAllSiblings": "a required and optional catch-all at one parent fail in either insertion order",
     "interceptionMarkerOrder": ["(..)(..)", "(.)", "(..)", "(...)"] ,
@@ -1357,34 +1360,15 @@ text to be nonempty. A normalizer is never called before all those checks pass.
 Only then may normalization decide empty output and placeholder membership.
 
 The implementation reads only the four checked-in Unicode 16.0.0 evidence
-files and signed integrity authority named in the input table. The
+files, integrity authority, signature, and reviewer public key named in the
+input table. The
 integrity authority has a closed schema `{ schemaVersion: 1, unicodeVersion:
 "16.0.0", files: [{ path, bytes, sha256 }] }`, with exactly the four relative
 paths, sorted by `path`, exact byte counts, and lowercase 64-hex SHA-256 values.
-The canonical authority bytes carry a detached Ed25519 signature made by the
-normalization reviewer using an offline private key unavailable to implementers.
-The guard verifies it with the checked-in reviewer public key before it
-hashes each complete evidence file and verifies byte count and digest,
-then parses Unicode data. One-line table drift, truncation, a version mismatch,
-or editing the integrity authority (even to match edited tables) therefore
-fails before normalization. Integrity-authority read, syntax, schema, digest,
-or version failure uses only `unreadable Unicode integrity authority` with its
-exact path prefix; table read, syntax, digest, byte-count, truncation, or
-embedded-version failure uses only `unreadable Unicode evidence` with the
-table-directory prefix.
+The canonical authority bytes carry a detached Ed25519 signature, verified with the checked-in reviewer public key before complete evidence-file byte counts/digests and Unicode data are checked. This proves only internal cryptographic consistency among the checked-in key, signature, integrity authority, and tables at that revision.
+It detects table or authority drift while the checked-in key/signature pair is fixed; it does not prove approval identity or detect replacement of key, signature, authority, and tables together. Integrity-authority read, syntax, schema, signature, digest, or version failure uses only `unreadable Unicode integrity authority` with its exact path prefix; table read, syntax, digest, byte-count, truncation, or embedded-version failure uses only `unreadable Unicode evidence` with the table-directory prefix.
 
-Updating Unicode is a two-change fail-closed ceremony. First a normalization
-reviewer independently obtains the named upstream release, records byte counts
-and digests, signs the canonical authority offline, and merges only the new
-authority/signature after comparison with upstream. A later implementation
-change may add the matching tables but may not change the authority, signature,
-or trust key. A trust-key rotation is its own owner-reviewed predecessor and
-cannot contain authority, table, guard, or normalizer changes. The guard rejects
-missing/invalid signatures; an implementer can recompute table hashes but
-cannot silently produce the reviewer signature. Mutating a table and manifest
-together, substituting a signature, or changing the public key in the same
-change is a mandatory failing process/tamper fixture. The offline guard proves
-only that checked-in bytes match the independently signed authority.
+The guard rejects a missing signature, a signature invalid under the checked-in key, and tables inconsistent with the signed integrity authority. No current two-change ceremony, rotation sequence, or checked-in-key assertion is claimed as independent tamper authority. Authenticating the reviewer key is unresolved in **Open questions** and must be settled before implementation.
 
 The four tables provide `NFKC_CF` mappings from `DerivedNormalizationProps.txt`, plus
 `UnicodeData.txt`, `CompositionExclusions.txt`, and `PropList.txt` data needed
@@ -1459,11 +1443,17 @@ exemption rule still applies.
 
 ## Next.js 16 route normalization
 
-The walker traverses all of `src/app/`, not only physical
-`(admin)/organizer`. It inventories every exact `page.<extension>` and
-`route.<extension>` for configured `tsx`, `ts`, `jsx`, and `js`. An authority
-containing `mdx` fails `unreadable extension authority` before traversal; the
-public command never accepts `.mdx` pages or route handlers. It derives the complete App Router URL,
+The walker traverses all `src/app/`, not only physical `(admin)/organizer`, and
+discovers configured `page.<extension>`/`route.<extension>` candidates. Before
+interception, normalization, grouping, sibling, or shape checks, it selects one
+active candidate per physical directory and leaf basename by the pinned
+`tsx`, `ts`, `jsx`, `js` order; the first present file wins and lower-priority
+same-basename files contribute nothing. Thus `page.tsx` wins over `page.js`,
+which becomes active when `page.tsx` is removed. `page` and `route` remain
+different basenames subject to the active page/handler collision rule. Missing,
+unreadable, nonliteral, reordered, or `mdx` authority fails `unreadable
+extension authority` before selection/traversal; files cannot repair it. The
+public command never accepts `.mdx`. It derives the complete App Router URL,
 then keeps URLs whose first segment is exactly `organizer`. The leading segment
 is stripped for manifest keys; `/organizer` becomes `.`.
 
@@ -1521,13 +1511,15 @@ page derivation neither changes nor replaces interception resolution.
    `(..)(..)` climbs two, and `(...)` starts at the `src/app` URL root. Groups
    and slots consume no climb. Resolve and app-path-normalize the full target
    before filtering for `/organizer`. Thus
-   `@modal/(...)(admin)/organizer/x/page.tsx` selects `(...)`, resolves target
-   `/organizer/x`, and inventories key `x` with `interceptor` kind and `modal`
-   slot provenance; direct normalization removes group-shaped `(...)(admin)`
-   and coincides at `x`. The nested
-   `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` likewise selects
-   `(...)` and resolves/direct-normalizes to `/organizer/organizer/x`, key
-   `organizer/x`, with interceptor provenance. Conversely,
+   `@modal/(...)(admin)/organizer/x/page.tsx` selects `(...)`; resolved and
+   direct paths coincide at `/organizer/x`, so it contributes one key `x`
+   `interceptor` with `modal` provenance, not a second `slot`. The nested
+   `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` also selects
+   `(...)`: root resolution normalizes `(admin)/organizer/x` to `/organizer/x`
+   and key `x` (`interceptor`, slot provenance `modal`), while direct
+   normalization removes both group-shaped segments but retains both ordinary
+   `organizer` segments, yielding `/organizer/organizer/x` and distinct key
+   `organizer/x` (`slot`, `modal`). Neither record may replace the other. Conversely,
    `(admin)/organizer/feed/(.)/photo/page.tsx` contains an entire bare-marker
 segment and emits kind `invalid-interception` rather than silently becoming
 `feed/photo`. The closed mapping is: a climb above the normalized base emits
@@ -1545,10 +1537,20 @@ served page pathname. If both are under `/organizer` and have different
 organizer keys, retain both exact keys. If only the direct page pathname is
 under `/organizer`, retain that key even when the interception target climbs
 outside the organizer tree. If both normalize to one exact key, retain one
-record. A run that cannot retain an otherwise valid, distinct direct key must
+resolved `interceptor` record with its slot lineage as provenance; that
+coincident direct derivation does not create a `slot` record or satisfy the
+required canonical companion. A run that cannot retain an otherwise valid,
+distinct direct key must
 exit nonzero with exactly `organizer route direct-key omission:
 {"exactKey":<direct-key>,"sourcePath":<source-path>}`; no manifest, canonical
 companion, or resolved interception key can make that omission green.
+For the nested `(...)(admin)` fixture, suppressing direct `organizer/x` takes
+that exact direct-key-omission route. Suppressing resolved `x` cannot relabel
+the direct record as an interceptor: the pinned manifest/inventory equality
+fails for `x`. Retaining the interceptor but removing its marker-free canonical
+`x` companion emits `organizer route exact-key collision:` with the interceptor
+source provenance; the distinct direct `organizer/x` slot record cannot make
+that group valid.
 
 Before inventory insertion, exact-key grouping, sibling checks, or URL-shape
 derivation, validate every retained target and direct-page segment's dynamic
@@ -1578,7 +1580,7 @@ malformed fixture therefore emits only this route diagnostic.
    coexist, but at most one source may occupy any slot. A canonical source may
    instead coexist with one valid intercepting companion for that exact key.
    Duplicate sources in one slot, two canonical pages, more than one
-   intercepting companion, a page/handler pair, implicit `children` plus
+   intercepting companion, an active page/handler pair, implicit `children` plus
    `@children`, or another unmodeled source combination fails. Second run the
    URL-shape check below over the surviving exact-key groups. The permissions
    of the exact-key check never suppress a shape collision.
@@ -1597,7 +1599,9 @@ malformed fixture therefore emits only this route diagnostic.
    named slot, and no `interceptor`; or (B) exactly one `canonical`, exactly one
    `interceptor`, and no `slot` source. Thus canonical plus
    `@modal/(.)...` passes, but adding `@drawer/(.)...` fails with all three
-   sources. An interceptor without its canonical companion also fails. This
+   sources. An interceptor without a separate marker-free canonical companion
+   at that same exact key also fails; neither a coincident direct derivation nor
+   a distinct direct `slot` record at another key is that companion. This
    mandatory classification controls if the preceding summary could otherwise
    be read to count a named-slot interceptor twice.
 
@@ -1700,9 +1704,9 @@ empty inventory, or I/O error is a diagnostic.
 | Package/lock/evidence versions or resolved-package integrity are absent, ranged, mismatched, or unsupported; config/authority/evidence is unreadable; wrapper flow or literal binding is ambiguous; a call, method call, mutation, or alias exposes any seed or transitively tainted config value outside the exact allowed chain | Fail with the stable authority or compatibility diagnostic, without executing config or using defaults |
 | Descriptor, selected ACL, or exact consumer authority is missing, unreadable, unsupported, nonliteral, imported outside the closed allowlist, reachable through mutable lookup data, or not statically shared/enforced by the exact list and call consumers; an attachment owns or aliases any authorization field instead of reading its canonical `descriptor` property | Fail with the affected authority-specific diagnostic without importing a consumer, handler, ACL, database, or environment-reading module; attachment substitutes fail only `unreadable MCP registry consumer authority` before server parsing and the coverage join |
 | Any closed input exceeds its byte/entry/depth cap, is truncated, or cannot be read or parsed under its closed schema | Fail with its authority-specific structured diagnostic before partial interpretation; an exact-boundary input continues |
-| Unicode table/authority/signature/version drifts, trust key changes with data, or two-change ceremony is bypassed | Fail before normalization; locally recomputed hashes cannot replace offline reviewer signature or separate trust-root review |
+| Unicode table/authority/signature/version is internally inconsistent under the checked-in key | Fail before normalization; signature verification proves only consistency under that checked-in key, not independent reviewer or tamper authority |
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
-| A valid static or dynamic/catch-all marker source has distinct direct and resolved organizer keys | Retain both with canonical/interceptor provenance; parse dynamic remainder only after stripping selected marker for kind/name/shape checks, or emit exact direct-key omission; never collapse keys |
+| A valid static or dynamic/catch-all marker source has distinct direct and resolved organizer keys | Retain both with record-specific slot/interceptor provenance; parse dynamic remainder only after stripping selected marker for kind/name/shape checks, or emit exact direct-key omission; never collapse keys. A coincident derivation retains one interceptor and still requires a separate canonical companion. |
 | Inventory/manifest/binding keys are duplicate, missing, extra, stale, noncanonical, or colliding | Fail the exact-key join with deterministic diagnostics and all provenance |
 | Tool is unknown, effectively denied, unattached, above event-admin, wrong minimum role, missing a parsed default scope, wrong principal/target, or read-only for a write | Fail that route and operation |
 | Exemption rationale is malformed, padded, contains an unpaired surrogate or forbidden raw scalar, is empty after normalization, is an exact/bounded-family placeholder, or is bound to a different route; redirect has those defects, operations, a changed/noncanonical/missing destination, or a cyclic/nonterminal chain | Fail from the sole binding policy source before unsafe normalization; exemptions and redirects never erase tools/gaps |
@@ -1737,18 +1741,18 @@ not merely a helper or call-site string. All route paths below are relative to
 |---|---|
 | Parse every table row with the repository's GFM documentation parser, including fixture cells containing rendered `\|`, `\|\|`, and `(roleCanReach \|\| canUseSiteContentTool)` | Every acceptance row has exactly the header's two cells, every catalog row has exactly three, and the rendered fixture cells retain the intended literal pipe text. Any unescaped code-span pipe, shifted cell, or truncated required-proof cell fails the docs-table structure check. |
 | Public command runs with `DATABASE_URL` unset and production-shaped, a failing Git executable, and throwing wrapper/server modules | Byte-identical inventory/diagnostics; no forbidden code executes |
-| Introduce unreadable bytes/syntax separately in every closed input, all four MCP consumer/advertising files, each Unicode authority/signature/key, and one Unicode table | Each fails only its exact authority/path prefix; MCP advertising, Unicode trust, table, package/config, and descriptor failures never masquerade as one another or fall through. |
+| Introduce unreadable bytes/syntax separately in every closed input, all four MCP consumer/advertising files, each Unicode authority/signature/key, and one Unicode table | Each fails only its exact authority/path prefix; MCP advertising, Unicode key, table, package/config, and descriptor failures never masquerade as one another or fall through. |
 | Give two diagnostics field values containing `/`, `=`, `[`, `]`, and `:`, then change only one named field while preserving all others | Each output is canonical JSON with named escaped fields; distinct tuples have distinct bytes and cannot be confused by delimiters |
 | Set each closed input exactly at its byte/entry/depth cap with a valid bounded fixture, then exceed each dimension by one; separately truncate every input | Boundary fixtures proceed to semantics; each oversized or truncated package, source, manifest, binding, issue, framework, Unicode table, or integrity input fails only its authority-specific `actual`/`kind`/`limit`/`path` diagnostic before partial parsing |
 | Exact repository chain has the frozen literal `PAGE_EXTENSIONS` authority, one base object literal with `pageExtensions: [...PAGE_EXTENSIONS]`, imported Sentry receives base conditionally, imported BotID receives the Sentry result, and the final export is the exact BotID-result identifier | Passes static composition proof without wrapper execution; the effective mutable array is derived only by the exact boundary copy |
 | Compile the accepted authority and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.1 `NextConfig`, and the installed `withBotId` input type | The frozen inferred readonly array cannot be assigned directly, while `[...PAGE_EXTENSIONS]` assigns without a cast to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId` |
-| Put same-basename `page.tsx` and `page.js` in one fake route directory and resolve them once with Next 16.5.1's unset default and once with the configured frozen authority; then substitute the former reversed `js`, `jsx`, `ts`, `tsx` authority | The pinned `tsx`, `ts`, `jsx`, `js` configuration and unset framework default select the same winner; the reversed list selects the other file and fails the precedence fixture |
+| Put same-basename `page.tsx` and `page.js` in one fake route directory, then remove `page.tsx`; separately make the pinned extension authority unreadable or reverse it to `js`, `jsx`, `ts`, `tsx` | Winner selection occurs before exact-key grouping: `page.tsx` alone contributes while present, and `page.js` becomes active when it is removed. An unreadable or reversed authority fails only `unreadable extension authority` before traversal; it never selects `page.js` under an unsupported order. |
 | Extension array is empty, contains a nonliteral, duplicate, empty string, or leading-dot value, or uses `as const`, an assertion, annotation, identifier, computed value, or untrusted spread | Each fails `unreadable extension authority`; only the exact frozen literal shape is accepted authority |
 | Extension binding or an alias is reassigned, indexed, or mutated by a method; the value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails its authority-specific diagnostic; only the literal declaration and exact repository chain are supported |
 | Exact top-level `poison(nextConfig)` precedes the valid wrapper chain; separately, exact `headers() { poison(nextConfig); return []; }` is nested in the base object | Each fails `unreadable Next config authority`; nesting outside the export dataflow cannot hide a protected-binding call |
 | Call `drop(exportedConfig)` after the exact BotID wrapper; separately call `drop(sentryWrappedConfig)` before BotID, including each call inside `headers()` | Every case fails `unreadable Next config authority` through transitive taint; wrapper results cannot escape to a mutating helper |
-| Run the complete real `next.config.ts` fixture with the sole future authority import/property added: cwd-derived Prisma paths/helper, tracing includes, transpile packages, turbopack, webpack, env/images/redirects/headers, exact `sentryDsn`, `SENTRY_ORG`/`PROJECT`/`AUTH_TOKEN`/`CI` options, Sentry conditional, and BotID export | Exact file passes the closed use-site proof; no shortened `options` identifier or omitted base property is a positive. |
-| Independently mutate a cwd path/helper use, ordinary base property, Sentry variable/field/condition, or move an allowed value into extension/computed/spread/assignment/unreviewed wrapper authority | Every mutant fails only `unreadable Next config authority`; no general path, environment, call, config, or wrapper authority is admitted. |
+| Run the complete real `next.config.ts` fixture with the sole future authority import/property added: cwd-derived Prisma paths/helper, tracing includes, transpile packages, turbopack, webpack, the three fixed image hosts plus exact `IMAGE_REMOTE_HOSTS`/`isIP` chain, env/redirects, exact `NEXT_PUBLIC_APP_ENV` staging robots branch, imported public-cache constants in their exact header values, exact `sentryDsn`, `SENTRY_ORG`/`PROJECT`/`AUTH_TOKEN`/`CI` options, Sentry conditional, and BotID export | The exact file passes the closed use-site proof; every real import, call, environment member, host, constant reference, and dataflow edge is modeled, and no shortened `options` identifier or omitted base property is a positive. |
+| Independently change fixed hostname `utfs.io`, replace or remove `isIP`, change staging member `NEXT_PUBLIC_APP_ENV`, or replace one `PUBLIC_EVENT_HTML_CACHE`/`PUBLIC_MARKETING_ASSET_CACHE` reference; separately mutate a cwd path/helper use, ordinary base property, Sentry variable/field/condition, or move an allowed value into extension/computed/spread/assignment/unreviewed wrapper authority | Every mutant fails only `unreadable Next config authority: next.config.ts: <reason>`; no general host, import, path, environment, constant, call, config, or wrapper authority is admitted. |
 | Move the same single `pageExtensions: [...PAGE_EXTENSIONS]` property after `webpack` and between other ordinary named properties without changing any expression | Both current ordering and reordered equivalent pass; property order is not authority |
 | Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, a call argument/method receiver/alias references either protected binding outside the exact allowed chain, or a direct/computed/spread/assignment/`Object.assign` flow can supply, override, or mutate `pageExtensions` | Static config binding fails, while a named property and its nested expressions proven not to reference either protected binding pass |
 | An imported consumer attempts `PAGE_EXTENSIONS.push("mdx")` or indexed assignment; a separate consumer only reads with iteration/`includes`; then config uses the exact boundary copy | The mutation fixture fails TypeScript and a forced runtime mutation throws because the source is frozen; the read-only consumer compiles, and the effective copied inventory remains exactly `tsx`, `ts`, `jsx`, `js` |
@@ -1756,14 +1760,14 @@ not merely a helper or call-site string. All route paths below are relative to
 | Resolved URL is exactly `https://registry.npmjs.org/next/-/next-16.5.1.tgz`, resolved and evidence integrity are exactly `sha512-xGxfPz9+YECp/Cc9ayKaIYvAJ9QvsHIcI3EI2dffX0f4XRN6JJTOGuys7zZVvQPfYCC5turaww9qfpUjrhGCHw==`; then mutate each independently or relabel different bytes as 16.5.1 | The exact current tuple passes. Every URL/integrity/relabel mutation fails `unsupported Next package integrity` with `evidenceIntegrity`, `resolvedPackageIntegrity`, and `resolvedPackageUrl` before any excerpt is decoded or parsed. |
 | Use fixture `docs/design/fixtures/mcp-coverage/next-16.5.1.json` with every exact table path, including `dist/docs/app/api-reference/file-conventions/dynamic-routes.md` and `dist/docs/app/api-reference/config/next-config-js/pageExtensions.md`; then remove a member, change case, use `.mdx`, a numbered directory, or a `pages/` alternative | Exact existing `package/<sourcePath>` members from the pinned artifact pass the review checkpoint. Every missing or wrong literal path fails that checkpoint; no glob, fallback, installed tree, network source, or differently named fixture is accepted. |
 | Root dependency version, resolved package version, lock integrity, or fixture version/integrity changes; a fixture adds `excerptSha256`/`sourceSha256`, exceeds the 64 KiB per-excerpt or 256 KiB total-fixture cap, or claims an upgrade with only locally edited text or installed/network docs | Version/integrity drift fails offline and unknown hash fields or cap violations fail closed; locally recomputing a hash cannot bless altered text because no adjacent self-hash is policy, and the artifact byte-comparison checkpoint remains mandatory |
-| Use the exact ordered authority `tsx`, `ts`, `jsx`, `js` with `organizer/a/page.*` and `organizer/b/route.*`; then reorder it as `jsx`, `tsx`, `ts`, `js`, remove `ts`, or append `mdx` and provide matching files | The exact four-value order enters inventory. Every reordered, missing, or added-extension mutant fails only `unreadable extension authority` before traversal; matching files cannot make another order or extension authoritative. |
+| Use the exact ordered authority `tsx`, `ts`, `jsx`, `js` with all four same-basename `organizer/a/page.*` and `organizer/b/route.*`; then reorder it as `jsx`, `tsx`, `ts`, `js`, remove `ts`, or append `mdx` and provide matching files | Only the `tsx` winner for each basename enters inventory; lower-priority candidates do not become duplicate exact-key sources. Every reordered, missing, or added-extension mutant fails only `unreadable extension authority` before traversal; matching files cannot make another order or extension authoritative. |
 | `(admin)/organizer/_private/page.tsx` and child | Raw directory subtree is traversed to the organizer branch then pruned; no keys |
 | `(admin)/organizer/%5Fprivate/page.tsx` and `%5fprivate/page.tsx`, alone and together | Exact keys `_private` and `%5fprivate`; coexist without collision |
 | `(admin)/organizer/events/%5Fagenda/page.tsx` with manifest `events/_agenda`, then `events/%5Fagenda` | First passes exact key; uppercase escape spelling is noncanonical and fails |
 | `(admin)/organizer/events/%5fagenda/page.tsx` | Exact key `events/%5fagenda` passes |
 | `(ops)/organizer/payouts/page.tsx` outside physical admin subtree | Root traversal yields exact key `payouts`; omission fails |
 | `@modal/(...)organizer/x/page.tsx` outside physical organizer subtree beside canonical `organizer/x/page.tsx` | Valid root interception yields exact key `x`; the marker-bearing source has `interceptor` kind with `modal` slot provenance, and its canonical companion makes the exact-key group valid. |
-| `@modal/(...)(admin)/organizer/x/page.tsx`; separately `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Marker-first parsing selects `(...)`; first inventories `x`, second `organizer/x`, both with interceptor and `modal` provenance. Group-first/slot-only mutants fail. |
+| Canonical `organizer/x/page.tsx` plus `@modal/(...)(admin)/organizer/x/page.tsx`; separately canonical `organizer/x/page.tsx` plus `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Marker-first parsing selects `(...)`. The root source's resolved and direct paths coincide at `x`, so it contributes one `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"@modal/(...)(admin)/organizer/x/page.tsx"}` record and the canonical companion makes that group valid. The nested source contributes `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}` and distinct direct `{"exactKey":"organizer/x","kind":"slot","slot":"modal","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}`. Removing either nested record fails (direct loss uses the exact direct-key-omission diagnostic; resolved loss fails the pinned manifest/inventory join), group-before-marker selection fails the behavior fixture, and removing the canonical `organizer/x/page.tsx` companion fails exact-key source validation for interceptor key `x`. |
 | Pin installed `interception-routes`, `get-segment-param`, and `route-regex` excerpts, then remove one or make `(.)[username]` match `[username]` | Evidence/schema fails or behavior fixture fails; interception prefixes remain regex-distinct from canonical dynamic segments. |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
 | `organizer/events/[slug]/edit/page.tsx` and `organizer/events/[slug]/view/page.tsx`; separately put `[id]/edit` and `[...rest]/view`, then `[id]/edit` and `[[...rest]]/view`, under different static parents | The same dynamic sibling plus different static tails is buildable and passes. Each ordinary-dynamic/catch-all pair is also physically separated before the dynamic segment and passes when otherwise unique. This row does not create differing same-kind dynamic siblings or combine required and optional catch-all siblings. |
@@ -1841,7 +1845,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | Use substantive assigned Unicode text `Crème brûlée — 東京` in a route-matched, unpadded rationale | Raw-character validation passes; later normalization and placeholder rules decide it without an ASCII-only restriction |
 | Keep `{ "route": "reports", "text": "Reviewed read-only report" }` only in its `reports` binding and change no second rationale source; separately run a normalization-first implementation against the padded/control cases | The substantive rationale passes structural and placeholder rules; the normalization-first implementation fails this matrix because it would erase padding or controls before their pinned diagnostics |
 | Checked-in Unicode 16 evidence normalizes `™`, `℠`, and `☃` | Exact full-pipeline outputs are `tm`, `sm`, and `""`; `tm` and `sm` are exact deny members, while `☃` is rejected by the empty-output rule |
-| Alter a Unicode table; alter manifest to match without valid signature; substitute signature; change trust key with table/authority; or follow a signed-authority predecessor with matching tables | First four fail evidence/authority or mandatory process fixture; only separately merged reviewer-signed authority then matching tables passes. |
+| Alter a Unicode table while holding authority fixed; alter the authority without a signature valid under the checked-in key; or substitute an invalid signature; separately replace the key, signature, authority, and tables together | The first three fail the evidence/authority checks. The all-at-once replacement can be internally consistent and is therefore not claimed to fail; it demonstrates why checked-in signature verification alone is not tamper authority and why implementation remains blocked on the Open question. |
 | Trace `Å` and `A◌̊`, `a◌́◌̣` and `a◌̣◌́`, and Hangul `각` and Jamo `각` through instrumented normalization | Each pair has the pinned NFD intermediate (including canonical mark order or algorithmic Jamo decomposition), per-code-point `NFKC_CF` mapping only after NFD, and one whole-string NFC result; a raw-first, per-code-point-normalizing, non-reordering, or non-Hangul implementation fails even if an incidental final sample matches |
 | `—`, `...`, `\u200b`, `﹣`, `~`, `+`, `\|`, `^`, `=`, `$`, `☃`, and `-->` | Every exact normalized output is `""` and is rejected by the empty-output rule |
 | `n/a`, `n/a - add later`, `not currently exposed: waiting`, and `ᴺ/ₐ` | Exact outputs are `n a`, `n a add later`, `not currently exposed waiting`, `n a`; each is an exact deny member |
@@ -1864,15 +1868,22 @@ not merely a helper or call-site string. All route paths below are relative to
 | Resolve compatible defaulted mapper plus exact principal-supplied server call; then return/append another registry source | Defaulted direct calls and existing tests pass; hidden/widened server sources fail only server authority. |
 | Walker returns zero | Empty traversal fails; no manifest can make it green |
 
+## Open questions
+
+- **Reviewer-key authentication:** before implementation, choose and review authority independent of the mutable key/signature/integrity/table set. The unresolved choices are an independently anchored reviewer-key fingerprint (including its location and owner) or a predecessor-reviewed rotation policy whose predecessor is independently anchored.
+  This round chooses neither. Until one is approved, checked-in Ed25519 verification proves only internal consistency under the checked-in key and provides no claimed tamper or reviewer identity authority.
+
 ## One later implementation PR
 
 Implementation remains blocked until this exact-head design receives an
-independent PASS. That review approves only this config proof, framework
-evidence, normalization, schemas, failure behavior, and red-first matrix. It
-does not approve or create a guard, authority, fixture, manifest, binding,
+independent PASS and the reviewer-key authentication Open question is resolved
+by a separately reviewed authority. That review approves only this config
+proof, framework evidence, normalization, schemas, failure behavior, and
+red-first matrix. It does not approve or create a guard, authority, fixture,
+manifest, binding,
 issue-evidence record, or runtime change.
 
-After that checkpoint, one focused implementation PR may add the literal
+After those checkpoints, one focused implementation PR may add the literal
 extension module and wrapper-safe config binding, descriptor authority and
 consumer proof, checked-in Next/Unicode evidence and required notices, manifest,
 reviewed bindings, issue evidence, guard plus thin command, focused tests,
@@ -1889,10 +1900,11 @@ composition, then checked-in reviewed inventory. Keep one canonical
 normalization/comparison implementation; do not add a generator or second
 policy parser. The red composition unit includes both exact `poison(nextConfig)`
 locations and the positive real-shaped config before implementing the
-protected-binding scan, followed by the two wrapper-result taint mutations and
-the reordered positive. The authority unit adds size/depth preflight,
-canonical structured diagnostics, the separately signed Unicode integrity
-manifest, exact NFD-map-NFC traces, deep lookup immutability, the content-only
+protected-binding scan, followed by the fixed-host, `isIP`, staging-member,
+cache-constant, two wrapper-result taint, and reordered-positive mutations. The
+authority unit adds size/depth preflight, canonical structured diagnostics,
+Unicode integrity/signature consistency under the independently authenticated
+reviewer key, exact NFD-map-NFC traces, deep lookup immutability, the content-only
 gate, exact ACL predicate import-use fixtures, the bounded real-handler
 definition-fragment resolver and its name/mutable/reassigned/spread negatives,
 the attachment `write`/ACL/scope substitution and canonical-identity fixtures,
@@ -1901,8 +1913,10 @@ positive, and the exact `tools/list` consumer before any coverage claim. The
 route-normalization unit includes the retained root fixture, the valid
 canonical `organizer/x/page.tsx` plus
 `@modal/(...)organizer/x/page.tsx` source classified as `interceptor` with key
-`x`, the discriminating
-in-organizer `(...)(admin)` marker-first fixture with key `organizer/x`, the
+`x`, the discriminating nested in-organizer `(...)(admin)` marker-first fixture
+with resolved interceptor key `x` and distinct direct slot key `organizer/x`,
+the loss-of-either-key, group-before-marker, and missing-canonical-companion
+mutations, the pre-group same-basename extension-winner/removal mutations, the
 three `(.)`/`(..)` prefix classification controls with
 both their resolved targets and distinct pinned `normalizeAppPath` direct-page
 keys, the required only-target failing mutant and exact direct-key-omission
