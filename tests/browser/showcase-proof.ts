@@ -122,14 +122,21 @@ async function main() {
             );
             const animation = el.getAnimations()[0];
             animation.pause();
-            animation.currentTime =
-              Number(animation.effect!.getTiming().duration) / 2;
+            const duration = Number(animation.effect!.getTiming().duration);
+            animation.currentTime = 0;
+            const start = new DOMMatrix(getComputedStyle(el).transform).m41;
+            animation.currentTime = duration / 2;
             const halfway = new DOMMatrix(getComputedStyle(el).transform).m41;
+            animation.currentTime =
+              duration * (1 - 0.05 / copies[0]);
+            const beforeEnd = new DOMMatrix(getComputedStyle(el).transform).m41;
             animation.play();
             return {
               copies,
               width: el.getBoundingClientRect().width,
+              start,
               halfway,
+              beforeEnd,
               direction: getComputedStyle(el).animationDirection,
             };
           });
@@ -140,6 +147,13 @@ async function main() {
           assert(
             Math.abs(geometry.halfway + geometry.copies[0] / 2) < 0.1,
             "loop must translate exactly one copy per cycle",
+          );
+          assert(
+            Math.abs(
+              Math.abs(geometry.beforeEnd - geometry.start) -
+                geometry.copies[0],
+            ) < 0.1,
+            "loop must travel one full copy before restarting",
           );
         }
         if (process.argv.includes("--geometry-only")) {
@@ -194,18 +208,22 @@ async function main() {
         await page.waitForTimeout(400);
         await page.keyboard.press(dir === "rtl" ? "ArrowRight" : "ArrowLeft");
         await expect(previous).toBeDisabled();
+        await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBe(0);
         // A real pointer sequence must retain its box, href, and scroll position through click.
         const target = links.nth(1);
         await target.evaluate((el) => {
-          el.addEventListener("click", (event) => event.preventDefault());
+          el.addEventListener("click", (event) => {
+            event.preventDefault();
+            el.setAttribute("data-clicked", "true");
+          });
           const original = el.scrollIntoView.bind(el);
           el.scrollIntoView = (options) => {
             el.setAttribute("data-scrolled", "true");
             original(options);
           };
         });
-        const before = await target.boundingBox();
-        assert(before);
+        const resting = await target.boundingBox();
+        assert(resting);
         // On mobile this is a partially visible card. Click its visible portion.
         const viewport = await region.boundingBox();
         assert(viewport);
@@ -213,13 +231,17 @@ async function main() {
           viewport.x + 30,
           Math.min(
             viewport.x + viewport.width - 30,
-            before.x + before.width / 2,
+            resting.x + resting.width / 2,
           ),
         );
-        await page.mouse.move(x, before.y + 50);
+        await page.mouse.move(x, resting.y + 50);
+        await page.waitForTimeout(250);
+        const before = await target.boundingBox();
+        assert(before);
         await page.mouse.down();
         assert.deepEqual(await target.boundingBox(), before);
         await page.mouse.up();
+        await expect(target).toHaveAttribute("data-clicked", "true");
         await expect(target).not.toHaveAttribute("data-scrolled", "true");
         await expect(target).toHaveAttribute(
           "href",
@@ -304,7 +326,7 @@ async function main() {
           page
             .getByRole("region", { name: "Companies", exact: true })
             .getByRole("img"),
-        ).toHaveCount(17);
+        ).toHaveCount(count);
         await previous.click();
         assert.deepEqual(errors, []);
         console.log(
