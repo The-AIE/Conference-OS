@@ -7,6 +7,7 @@ import { createElement as h, Children, isValidElement, type ReactNode, type Comp
 import { renderToString } from "react-dom/server";
 import { hydrateRoot } from "react-dom/client";
 import { act, fireEvent } from "@testing-library/react";
+import { globSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { render, screen } from "../helpers/component-render";
 import { CompanyMarquee, imageFailures, type MarqueeEntry } from "@/components/company-marquee";
@@ -30,6 +31,11 @@ const entries = (count: number): MarqueeEntry[] =>
 const mountMarquee = (items: MarqueeEntry[], props: Partial<ComponentProps<typeof CompanyMarquee>> = {}) => render(h(CompanyMarquee, { items, ...props }));
 const tracksIn = (element: Element) => [...element.querySelectorAll<HTMLElement>(".public-ticker-track")];
 const geometryOf = (tracks: HTMLElement[]) => tracks.map((track) => [ track.style.cssText, (track.firstElementChild as HTMLElement).style.cssText, ]);
+
+it("keeps unit and spec files independent of browser executables", () => {
+  const forbidden = new RegExp(`@playwright/${"te" + "st"}|(?:from|import\\()\\s*["'][^"']*(?:/brow${"ser"}/|\\.\\./brow${"ser"})|\\.(?:lau${"nch"})\\s*\\(`);
+  for (const file of globSync("tests/{unit,spec}/**/*.{test,spec}.{ts,mjs}")) expect(readFileSync(file, "utf8"), file).not.toMatch(forbidden);
+});
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
