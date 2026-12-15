@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import Link from "next/link";
+import { Fragment, type ReactNode } from "react";
+import { ShowcaseScroller } from "@/components/showcase-scroller";
 import { PersonAvatar } from "@/components/person-avatar";
 import { SpeakerTradingCardFace } from "@/components/speaker-portrait-frame";
 import { slugify } from "@/lib/slug";
@@ -13,6 +15,10 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
   const { eventSlug, featuredSpeakers, visualTemplate = 'orbit' } = props;
   if (featuredSpeakers.length === 0) return null;
   const isBroadside = visualTemplate === 'broadside';
+  const renderCards = (cards: ReactNode) => isBroadside
+    ? <ul aria-label="Featured speakers" className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3">{cards}</ul>
+    : <ShowcaseScroller label="Featured speaker cards">{cards}</ShowcaseScroller>;
+  const Item = isBroadside ? 'li' : Fragment;
   return (
     <section
       className={
@@ -46,14 +52,7 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             See all speakers →
           </Link>
         </div>
-        <ul
-          className={
-            isBroadside
-              ? 'grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3'
-              : 'grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4'
-          }
-        >
-          {featuredSpeakers.map((speaker) => {
+        {renderCards(featuredSpeakers.map((speaker) => {
             const subtitle = [speaker.title, speaker.company]
               .filter(Boolean)
               .join(' · ');
@@ -62,7 +61,7 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
               slugify(speaker.name),
             );
             return (
-              <li key={speaker.name}>
+              <Item key={speaker.name}>
                 {isBroadside ? (
                   <article className="vt-speaker-card flex h-full flex-col gap-4 border-b border-stone-200 pb-8 sm:flex-row sm:items-start">
                     <PersonAvatar
@@ -103,10 +102,9 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
                     />
                   </Link>
                 )}
-              </li>
+              </Item>
             );
-          })}
-        </ul>
+        }))}
       </div>
     </section>
   );
