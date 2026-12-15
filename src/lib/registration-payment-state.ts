@@ -21,7 +21,8 @@ import {
 import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { prisma } from '@/lib/db';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
-import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
+import { latestRegistrationTransitions } from '@/lib/registrations/transition-history';
+import { recordGroupRestorationReview, syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 import { stripe } from '@/lib/stripe';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
 import { createLogger } from '@/lib/logger';
@@ -504,16 +505,7 @@ export function createPrismaPaymentStateStore(db: PrismaClient = prisma): Paymen
         let restore: Record<string, unknown> | undefined;
         if (restoring) {
           // A later organizer cancellation or payment transition takes precedence.
-          const history = await tx.auditLog.findMany({
-            where: { entityType: 'Registration', entityId: id },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          });
-          const latest = history.find((entry) => {
-            const diff = entry.diff as Record<string, unknown> | null;
-            // Frozen/partial-refund audit-only entries do not supersede a transition.
-            return typeof diff?.status === 'string' &&
-              (diff.previousStatus !== diff.status || entry.action === 'registration.cancel');
-          });
+          const [latest] = await latestRegistrationTransitions(tx, [id]);
           if (!latest || latest.id !== audit.diff.restoresAuditId ||
               current.status !== audit.diff.previousStatus) return null;
           restore = latest.diff as Record<string, unknown>;
@@ -521,10 +513,17 @@ export function createPrismaPaymentStateStore(db: PrismaClient = prisma): Paymen
           return null;
         }
         await tx.registration.update({ where: { id }, data: { status } });
-        const groupEvidence = await syncGroupSeatStatus(tx, id, status, restore);
+        const groupEvidence = await syncGroupSeatStatus(
+          tx, id, status, restore,
+        );
         await tx.auditLog.create({ data: auditLogCreateData({
           ...audit, diff: { ...audit.diff, previousStatus: current.status, ...groupEvidence },
         }) });
+        if (groupEvidence.groupReactivation === 'manual_review') {
+          await recordGroupRestorationReview(tx, auditLogCreateData(audit), {
+            ...groupEvidence, registrationIds: [id], registrationStatus: status, cancellationEvidence: restore,
+          });
+        }
         return current.status;
       });
     },
