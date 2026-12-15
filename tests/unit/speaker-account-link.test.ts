@@ -30,6 +30,7 @@ import {
   updateSession,
 } from '../../src/app/(admin)/organizer/events/[slug]/schedule/actions';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
+import { publicSpeakerPeerFake, hydratePeerSession } from '../helpers/public-speaker-peer-fake';
 import {
   selectUserIdsWithVerifiedEmail,
   type ClerkUserLike,
@@ -80,35 +81,42 @@ function pick(row: Row, select?: Select): Row {
 }
 
 function delegate(name: string) {
+  const hydrate = (row: Row) => name === 'session'
+    ? hydratePeerSession(row, tables.sessionSpeaker!) : row;
   return {
     findMany: vi.fn(async (args: { where?: Where; select?: Select } = {}) =>
       tables[name]!.filter((row) => matches(row, args.where)).map((row) =>
-        pick(row, args.select),
+        pick(hydrate(row), args.select),
       ),
     ),
     findUnique: vi.fn(async (args: { where: Where; select?: Select }) => {
       const row = tables[name]!.find((candidate) => matches(candidate, args.where));
-      return row ? pick(row, args.select) : null;
+      return row ? pick(hydrate(row), args.select) : null;
     }),
     findFirst: vi.fn(async (args: { where: Where; select?: Select }) => {
       const row = tables[name]!.find((candidate) => matches(candidate, args.where));
-      return row ? pick(row, args.select) : null;
+      return row ? pick(hydrate(row), args.select) : null;
     }),
     findFirstOrThrow: vi.fn(async (args: { where: Where; select?: Select }) => {
       const row = tables[name]!.find((candidate) => matches(candidate, args.where));
       if (!row) throw new Error(`${name} not found`);
-      return pick(row, args.select);
+      return pick(hydrate(row), args.select);
     }),
     update: vi.fn(async (args: { where: Where; data: Row; select?: Select }) => {
       operations.push(`update:${name}`);
       const row = tables[name]!.find((candidate) => matches(candidate, args.where));
       if (!row) throw new Error(`${name} not found`);
       Object.assign(row, args.data);
-      return pick(row, args.select);
+      return pick(hydrate(row), args.select);
     }),
     create: vi.fn(async (args: { data: Row }) => {
       tables[name]!.push({ ...args.data });
       return { ...args.data };
+    }),
+    deleteMany: vi.fn(async (args: { where: Where }) => {
+      const before = tables[name]!.length;
+      tables[name] = tables[name]!.filter((row) => !matches(row, args.where));
+      return { count: before - tables[name]!.length };
     }),
     updateMany: vi.fn(async (args: { where: Where; data: Row }) => {
       operations.push(`update:${name}`);
@@ -130,6 +138,9 @@ const EMAIL_SOURCES: Array<[string, string, string]> = [
  * (`lower(btrim(col, $trim)) = ANY($emails::text[])`) and the Session row lock.
  */
 async function queryRaw(query: { sql: string; values: unknown[] }) {
+  if (query.sql.includes('input AS')) {
+    return publicSpeakerPeerFake(query, tables.session!, tables.event!, tables.sessionSpeaker!);
+  }
   if (query.sql.includes('FROM "Session"')) {
     expect(query.sql).toMatch(/FOR UPDATE$/);
     const sessionId = query.values[0] as string;
@@ -644,7 +655,8 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
       email: 'casey.nguyen@example.com',
       verifiedEmails: ['casey.nguyen@example.com'],
     });
-    tables.event.push({ id: 'evt_2026', slug: 'example-conf-2026' });
+    tables.event.push({ id: 'evt_2026', slug: 'example-conf-2026', status: 'PUBLISHED', visibility: 'PUBLIC',
+      scheduleStatus: 'PUBLISHED', startDate: new Date('2026-03-23T00:00:00Z'), endDate: new Date('2026-03-24T00:00:00Z') });
     tables.session.push({
       id: 'sess_ada',
       eventId: 'evt_2026',
@@ -730,11 +742,13 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
       'lock:sess_ada',
       'update:session',
       'update:sessionSpeaker',
+      'update:sessionSpeaker',
       'commit',
     ]);
     expect(owners('session', 'speakerClerkUserId')).toEqual([null]);
     expect(owners('sessionSpeaker')).toEqual([null]);
 
+    expect(tables.sessionSpeaker).toHaveLength(1);
     const speaker = await findPublicEventSpeaker('example-conf-2026', 'sess_ada');
     expect(speaker?.speakerName).toBe('Jordan Chen');
     expect(speaker?.display).toEqual({
@@ -758,7 +772,7 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
       speakerName: '  casey   NGUYEN ',
       speakerBio: 'Edited imported bio',
     });
-    expect(operations).toEqual(['begin', 'lock:sess_ada', 'update:session', 'commit']);
+    expect(operations).toEqual(['begin', 'lock:sess_ada', 'update:session', 'update:sessionSpeaker', 'commit']);
     expect(owners('session', 'speakerClerkUserId')).toEqual(['user_ada']);
     expect(owners('sessionSpeaker')).toEqual(['user_ada']);
 

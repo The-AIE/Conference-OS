@@ -214,8 +214,8 @@ export function primaryRowUpdateData(
   previousFields: PreviousPrimaryFields,
   /**
    * Whether the row and the primary are the same person. Defaults to the
-   * strict name key; server callers pass the looser account-link match
-   * (one middle initial ignored), which this client-safe module can't import.
+   * strict name key; server callers may also verify an explicit shared
+   * account link for an unchanged primary with a legacy spelling.
    */
   samePersonOverride?: boolean,
 ): Omit<RowFields, "displayOrder"> & { clerkUserId?: null } {
@@ -363,17 +363,11 @@ const EXISTING_ROW_SELECT = {
   clerkUserId: true,
 } as const;
 
-/** Session.speaker* as read in the save's transaction before the write. */
-export type SessionPrimaryBefore = {
-  speakerName: string | null;
-  speakerTitle: string | null;
-  speakerCompany: string | null;
-  speakerPhoto: string | null;
-  speakerLinkedin: string | null;
-  speakerBio: string | null;
-};
-
-/** Select for SessionPrimaryBefore. */
+/**
+ * Every MCP speaker field must be selected before synchronization. X handles
+ * belong only to Session; new fields fail typechecking until covered here.
+ */
+export type SpeakerField = "speakerName" | "speakerTitle" | "speakerCompany" | "speakerPhoto" | "speakerLinkedin" | "speakerBio" | "speakerXHandle";
 export const SESSION_PRIMARY_BEFORE_SELECT = {
   speakerName: true,
   speakerTitle: true,
@@ -381,13 +375,17 @@ export const SESSION_PRIMARY_BEFORE_SELECT = {
   speakerPhoto: true,
   speakerLinkedin: true,
   speakerBio: true,
-} as const;
+} as const satisfies Record<Exclude<SpeakerField, "speakerXHandle">, true> & Prisma.SessionSelect;
+
+/** Session.speaker* as read in the save's locked transaction before the write. */
+export type SessionPrimaryBefore = Prisma.SessionGetPayload<{ select: typeof SESSION_PRIMARY_BEFORE_SELECT }> & { speakerClerkUserId?: string | null };
 
 /**
  * Apply the lineup inside the caller's transaction, after the Session write.
  * Reads the primary as just written, so a rename (and any link it cleared) is
  * already reflected. `before` is the primary read in the same transaction
- * before that write (null for a new session).
+ * before that write (null for a new session). Only an explicit lineup uses this
+ * planner; primary-only saves go through syncPrimarySpeakerRow and preserve order.
  */
 export async function syncSessionSpeakerRows(
   tx: Prisma.TransactionClient,
@@ -470,3 +468,9 @@ export const ORGANIZER_SESSION_SPEAKER_SELECT = {
   displayOrder: true,
   seedBatch: true,
 } as const;
+
+/** Complete, privacy-safe lineup returned to the organizer after a save. */
+export const ORGANIZER_SESSION_SPEAKERS_INCLUDE = {
+  select: ORGANIZER_SESSION_SPEAKER_SELECT,
+  orderBy: [{ displayOrder: "asc" as const }, { id: "asc" as const }],
+};

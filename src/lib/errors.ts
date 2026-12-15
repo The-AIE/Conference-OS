@@ -579,3 +579,6 @@ export function formatErrorForUser(
   const def = ERROR_CODES[code];
   return `${message ?? def.message} (${code})`;
 }
+
+/** Serializable action result; narrow success before reading or merging the saved value. */
+export type ActionResult<T> = ({ success: true } & T) | ({ success: false } & PublicErrorBody);

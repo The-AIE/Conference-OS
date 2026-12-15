@@ -12,6 +12,7 @@ import { publicSpeakerNameKey } from "@/lib/speaker-display";
  */
 
 export type PublicSessionSpeakerRow = {
+  id?: string;
   name: string;
   title?: string | null;
   company?: string | null;
@@ -105,13 +106,23 @@ function mayUseFlatFields(ownerKey: string | null, rowKey: string): boolean {
   return ownerKey === null || ownerKey === rowKey;
 }
 
-/** Named rows, earliest displayOrder first. Equal orders keep input order. */
-export function orderedSpeakerRows(
-  rows: readonly PublicSessionSpeakerRow[] | null | undefined,
-): PublicSessionSpeakerRow[] {
-  return [...(rows ?? [])]
-    .filter((row) => usableSpeakerName(row.name))
-    .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
+const encoder = new TextEncoder();
+/** Missing IDs sort as empty bytes, before any present ID; ties retain input order. */
+export const speakerIdBytes = (id?: string) => encoder.encode(id ?? "");
+export function compareSpeakerIdBytes(a: Uint8Array, b: Uint8Array): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i]! - b[i]!;
+  }
+  return a.length - b.length;
+}
+/** Filter and order the current lineup without retaining caller-owned snapshots. */
+export function orderedSpeakerRows<T extends PublicSessionSpeakerRow>(rows: readonly T[] | null | undefined): T[] {
+  if (!rows) return [];
+  const ordered = rows.filter((row) => usableSpeakerName(row.name))
+    .map((row) => ({ row, key: speakerIdBytes(row.id) }))
+    .sort((a, b) => (a.row.displayOrder ?? 0) - (b.row.displayOrder ?? 0) || compareSpeakerIdBytes(a.key, b.key))
+    .map(({ row }) => row);
+  return ordered;
 }
 
 /**

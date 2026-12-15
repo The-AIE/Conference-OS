@@ -162,7 +162,7 @@ export async function updateSession(params: Record<string, unknown>, ctx: McpAut
   const updated = await writeSessionPrimaryWithLineupSync(
     sessionId,
     patch.speakerName as string | undefined,
-    Object.keys(patch).some((key) => key in SPEAKER_FIELDS),
+    patch,
     (tx, clearLink) =>
       tx.session.update({
         where: { id: sessionId },
