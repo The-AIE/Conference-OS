@@ -111,7 +111,19 @@ export async function observeInvoiceRefund(tx: Prisma.TransactionClient, evidenc
         const invoice = await tx.ticketInvoice.findUnique({ where: { id: capture.ticketInvoiceId }, include: { ticketOrder: true } });
         if (!currentCapture || !sameCapture(currentCapture, capture) || !invoice || invoice.ticketOrderId !== capture.orderId ||
           invoice.ticketOrder.eventId !== capture.eventId || invoice.ticketOrder.stripeInvoiceId !== capture.invoiceId ||
-          invoice.amountCents !== capture.amountCents || invoice.currency !== capture.currency) throw invalid();
+          invoice.currency !== capture.currency) throw invalid();
+        let captures = [capture];
+        if (invoice.amountCents !== capture.amountCents) {
+          const owners = await tx.auditLog.findMany({ where: { action: "invoice.capture", diff: { path: ["orderId"], equals: capture.orderId } }, take: 21 });
+          captures = owners.map(row => {
+            const owner = readCapture(row);
+            if (!owner || owner.orderId !== capture.orderId || owner.ticketInvoiceId !== capture.ticketInvoiceId ||
+              owner.eventId !== capture.eventId || owner.invoiceId !== capture.invoiceId || owner.currency !== capture.currency) throw invalid();
+            return owner;
+          });
+          if (captures.length > 20 || new Set(captures.map(owner => owner.chargeId)).size !== captures.length ||
+            captures.reduce((sum, owner) => sum + owner.amountCents, 0) !== invoice.amountCents) throw invalid();
+        }
         // A validated canonical charge can veto restoration, but cannot clear dispute history.
         if (invoiceDueDateHoldsEnabled() && currentEvidence?.disputed) {
           const id = `invoice-refund-dispute-veto:${capture.paymentId}`;
@@ -136,13 +148,14 @@ export async function observeInvoiceRefund(tx: Prisma.TransactionClient, evidenc
           const outcomeId = typeof diff?.outcomeId === "string" ? diff.outcomeId : null;
           return { applied: false, transitions: [], outcomeId };
         }
+        if (exact && !sameCapture(refundStateSchema.parse(exact.diff), capture)) throw invalid();
         const rows = await tx.auditLog.findMany({ where: { action: "invoice.refund_state", entityId: capture.ticketInvoiceId } });
         const states = rows.map(row => {
           const state = refundStateSchema.parse(row.diff);
-          if (row.entityType !== "TicketInvoice" || row.id !== refundStateId(state.refundId) || !sameCapture(state, capture) ||
-            state.refundAmountCents > capture.amountCents) throw invalid();
+          if (row.entityType !== "TicketInvoice" || row.id !== refundStateId(state.refundId) || !captures.some(owner => sameCapture(state, owner)) ||
+            state.refundAmountCents > state.amountCents) throw invalid();
           return state;
-        });
+        }).filter(state => sameCapture(state, capture));
         const previous = states.find(state => state.refundId === refund.id);
         if (previous && previous.refundAmountCents !== refund.amount) throw invalid();
         const recordDelivery = (outcomeId: string | null) => tx.auditLog.create({

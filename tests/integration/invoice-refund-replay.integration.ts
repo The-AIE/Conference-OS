@@ -110,6 +110,26 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     expect((await f.rows("invoice.refund_total"))[0].diff).toMatchObject({ succeededCents: 0, fullyRefunded: false });
     expect((await f.rows("invoice.refund_state")).map(row => (row.diff as {status: string}).status)).toEqual(["pending", "pending"]);
   });
+  it.each(["failed", "canceled", "pending", "succeeded"])("isolates late %s attempt N from a claimed N+1, including attempt three", async status => {
+    for (const attempt of [2, 3]) for (const reverse of [false, true]) {
+      const f = await fixture(); await f.pending(); f.a.status = status;
+      const key = `invoice-claim-${f.order.id}`;
+      const claim = await f.db.domainEvent.create({ data: { id: key, eventId: f.event.id, name: "registration.captured_payment_rejected", actorType: "SYSTEM",
+        payload: { attempt, revision: attempt, stripePaymentId: f.capture.paymentId, stripeRefundId: null, refundStatus: "pending",
+          idempotencyKey: key, retryAt: "2099-01-01T00:00:00.000Z", retryBudget: 3 - attempt } } });
+      f.b.status = "pending";
+      const old = () => f.deliver(`evt_old${f.order.id}`, f.a, "refund.updated");
+      const next = () => f.deliver(`evt_new${f.order.id}`, f.b, "refund.updated");
+      if (reverse) { await next(); await old(); } else { await old(); await next(); }
+      const outcomes = await f.rows("invoice.refund_outcome");
+      await Promise.all([old(), next(), old()]);
+      expect(await f.rows("invoice.refund_outcome")).toEqual(outcomes);
+      expect(await f.db.domainEvent.findUnique({ where: { id: key } })).toEqual(claim);
+      expect((await f.rows("invoice.refund_state")).find(row => (row.diff as Prisma.JsonObject).refundId === f.b.id)?.diff)
+        .toMatchObject({ paymentId: f.capture.paymentId, refundId: f.b.id, status: "pending", revision: 1 });
+      expect(outcomes).toHaveLength(2);
+    }
+  });
   it("retains historical full refund truth when a later pending refund arrives", async () => {
     const f = await fixture(); f.a.amount = 2000; f.charge.refunds.data = [{ id: f.a.id }];
     await f.deliver(); f.b.status = "pending";
@@ -192,6 +212,25 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     await f.db.auditLog.update({ where: { id: row.id }, data: { diff: { ...(row.diff as object), paymentId: "pi_other" } } });
     const before = await f.rows("invoice.refund_outcome"); f.b.status = "failed";
     await expect(f.deliver(`evt_badmarker${f.order.id}`)).rejects.toThrow("Invoice refund processing failed");
+    expect(await f.rows("invoice.refund_outcome")).toEqual(before);
+  });
+  it("keeps two exact funding-capture totals separate and refuses cross-capture refund takeover", async () => {
+    const f = await fixture(); f.capture.amountCents = f.charge.amount = f.charge.amount_captured = 1000;
+    await f.db.auditLog.update({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` }, data: { diff: f.capture } });
+    const sibling = { ...f.capture, paymentId: `pi_second${f.order.id}`, chargeId: `ch_second${f.order.id}` };
+    await f.db.$transaction(tx => recordCapture(tx, sibling));
+    f.b.charge = sibling.chargeId; f.b.payment_intent = sibling.paymentId;
+    f.reader.retrieveCharge.mockImplementation(async (...[id]: string[]) => ({ ...f.charge, id,
+      payment_intent: id === sibling.chargeId ? sibling.paymentId : f.capture.paymentId }));
+    await f.deliver(`evt_first${f.order.id}`, f.a, "refund.updated");
+    await f.deliver(`evt_second${f.order.id}`, f.b, "refund.updated");
+    expect((await f.rows("invoice.refund_total")).map(row => row.diff)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ paymentId: f.capture.paymentId, succeededCents: 1000, fullyRefunded: true }),
+      expect.objectContaining({ paymentId: sibling.paymentId, succeededCents: 1000, fullyRefunded: true }),
+    ]));
+    const before = await f.rows("invoice.refund_outcome");
+    f.a.charge = sibling.chargeId; f.a.payment_intent = sibling.paymentId;
+    await expect(f.deliver(`evt_takeover${f.order.id}`, f.a, "refund.updated")).rejects.toThrow("Invoice refund processing failed");
     expect(await f.rows("invoice.refund_outcome")).toEqual(before);
   });
   it("serializes overlapping distinct events without duplicate outcomes", async () => {

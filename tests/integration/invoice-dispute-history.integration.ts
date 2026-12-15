@@ -1,0 +1,234 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
+const seam = vi.hoisted(() => ({ db: null as unknown, log: vi.fn() }));
+vi.mock("@/lib/db", () => ({ get prisma() { return seam.db; } }));
+vi.mock("@/lib/stripe", () => ({ get stripe(): never { throw new Error("Provider forbidden"); } }));
+vi.mock("@/lib/logger", async original => ({ ...await original<typeof import("@/lib/logger")>(),
+  createLogger: () => ({ info: seam.log, warn: seam.log, error: seam.log }) }));
+import { handlePaymentLifecycleEvent } from "@/lib/payments/payment-lifecycle";
+import { recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
+import { createMemoryIdempotencyStore } from "@/lib/idempotency";
+import { transferUnavailableReason } from "@/lib/ticket-transfer";
+import { registrationGrantsWorkshopAccess } from "@/lib/workshop-access";
+import { reconcileCheckInScan } from "@/lib/checkin-reconciliation";
+
+const inside = new AsyncLocalStorage<boolean>();
+describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
+  beforeEach(() => { vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); seam.log.mockClear(); });
+  afterEach(() => vi.unstubAllEnvs());
+  async function fixture(status: "CONFIRMED" | "CANCELLED" | "CHECKED_IN" | "GROUP_RESERVED" = "CONFIRMED", quantity = 2) {
+    const db = getDb().client;
+    const event = await db.event.create({ data: { slug: randomUUID(), name: "Dispute proof", startDate: new Date(), endDate: new Date(),
+      ticketTypes: { create: { name: "General", price: 1000, quantity } } }, include: { ticketTypes: true } });
+    const order = await db.ticketOrder.create({ data: { eventId: event.id, requestKey: randomUUID(), amountCents: quantity * 1000,
+      paymentStatus: "PAID", dueAt: new Date(), purchaserFirstName: "Test", purchaserLastName: "Buyer", purchaserEmail: "test@example.com",
+      billingCompany: "Test", billingContactName: "Test", billingEmail: "test@example.com", billingAddress: "Test",
+      invoice: { create: { number: randomUUID(), amountCents: quantity * 1000, dueAt: new Date(), status: "PAID" } },
+      registrations: { create: Array.from({ length: quantity }, () => ({ eventId: event.id, ticketTypeId: event.ticketTypes[0].id,
+        firstName: "Test", lastName: "Buyer", email: "test@example.com", status, paidAmountCents: 1000 })) },
+    }, include: { invoice: true, registrations: true } });
+    const capture: InvoiceCapture = { invoiceId: `in_${order.id}`, paymentId: `pi_${order.id}`, chargeId: `ch_${order.id}`,
+      ticketInvoiceId: order.invoice!.id, orderId: order.id, eventId: event.id, amountCents: quantity * 1000, currency: "usd", capturedAt: 1700000000 };
+    await db.ticketOrder.update({ where: { id: order.id }, data: { stripeInvoiceId: capture.invoiceId } });
+    await db.registration.updateMany({ where: { ticketOrderId: order.id }, data: { stripePaymentId: capture.paymentId } });
+    await db.$transaction(tx => recordCapture(tx, capture));
+    const group = await db.groupOrder.create({ data: { requestKey: randomUUID(), eventId: event.id, ticketTypeId: event.ticketTypes[0].id,
+      ticketOrderId: order.id, purchaserFirstName: "Test", purchaserLastName: "Buyer", purchaserEmail: "test@example.com",
+      quantity, unitPriceCents: 1000, amountCents: capture.amountCents, paymentMethod: "STRIPE", paymentStatus: "PAID", status: "ACTIVE",
+      stripePaymentId: capture.paymentId, claimExpiresAt: new Date("2099-01-01"),
+      seats: { create: order.registrations.map(row => ({ registrationId: row.id })) } } });
+    const a = { id: `dp_A${order.id}`, amount: capture.amountCents, status: "needs_response", charge: capture.chargeId, payment_intent: capture.paymentId };
+    const b = { ...a, id: `dp_B${order.id}` };
+    const charge = { id: capture.chargeId, payment_intent: capture.paymentId, invoice: capture.invoiceId, amount: capture.amountCents,
+      amount_captured: capture.amountCents, currency: "usd", paid: true, captured: true, amount_refunded: 0, refunded: false, disputed: true };
+    const reader = { retrieveDispute: vi.fn(async (id: string) => {
+      expect(inside.getStore()).not.toBe(true); return structuredClone(id === a.id ? a : b);
+    }), retrieveCharge: vi.fn(async () => { expect(inside.getStore()).not.toBe(true); return structuredClone(charge); }), retrieveRefund: vi.fn() };
+    let fault = false, conflicts = 0;
+    const calls: string[] = [];
+    const client = new Proxy(db, { get(target, key, receiver) {
+      if (key !== "$transaction") { if (inside.getStore()) throw new Error("Root read in transaction"); return Reflect.get(target, key, receiver); }
+      return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => {
+        expect(options).toMatchObject({ isolationLevel: "Serializable" });
+        return target.$transaction(tx => inside.run(true, async () => {
+          const result = await work(new Proxy(tx, { get(inner, model, context) {
+            const delegate = Reflect.get(inner, model, context);
+            if (model === "$queryRaw") return (...args: unknown[]) => { calls.push("raw"); return delegate.apply(inner, args); };
+            if (!["auditLog", "registration"].includes(String(model))) return delegate;
+            return new Proxy(delegate, { get(d, method, r) {
+              const fn = Reflect.get(d, method, r);
+              if (typeof fn !== "function") return fn;
+              return (...args: unknown[]) => { calls.push(`${String(model)}.${String(method)}`);
+                if (fault && model === "auditLog" && ["create", "upsert"].includes(String(method))) throw new Error("Private provider detail");
+                return fn.apply(d, args); };
+            } });
+          } }));
+          if (conflicts-- > 0) throw Object.assign(new Error("serialization"), { code: "P2034" });
+          return result;
+        }), options);
+      };
+    } }) as PrismaClient;
+    seam.db = client;
+    const idempotencyStore = createMemoryIdempotencyStore();
+    const deliver = (dispute = a, suffix = dispute.status) => handlePaymentLifecycleEvent({
+      event: { id: `evt_${dispute.id}${suffix}`, type: dispute.status === "needs_response" ? "charge.dispute.created" : "charge.dispute.closed",
+        data: { object: { id: dispute.id } } }, stripe: reader, idempotencyStore,
+    });
+    const seats = () => db.registration.findMany({ where: { ticketOrderId: order.id }, orderBy: { id: "asc" } });
+    const history = () => db.auditLog.findMany({ where: { entityId: capture.ticketInvoiceId, action: { in: ["invoice.dispute_opened", "invoice.dispute_closed"] } }, orderBy: { id: "asc" } });
+    const groups = () => db.groupOrder.findUniqueOrThrow({ where: { id: group.id }, include: { seats: true } });
+    return { db, client, order, event, capture, a, b, charge, reader, deliver, seats, history, groups, calls,
+      fault: (v: boolean) => { fault = v; }, conflicts: (n: number) => { conflicts = n; } };
+  }
+  async function denied(f: Awaited<ReturnType<typeof fixture>>) {
+    for (const row of await f.seats()) {
+      expect(transferUnavailableReason({ transfersEnabled: true, cutoffAt: new Date("2099-01-01"), status: row.status, checkInAt: null })).not.toBeNull();
+      expect(registrationGrantsWorkshopAccess("test", row.status)).toBe(false);
+      expect(await reconcileCheckInScan(f.event.id, { clientScanId: randomUUID(), scannedAt: new Date().toISOString(), qrCode: row.qrCode! }, new Date())).toMatchObject({ status: "conflict" });
+    }
+  }
+  it.each(["CONFIRMED", "CANCELLED", "GROUP_RESERVED"] as const)("persists missed-open lost closure for %s and denies access", async status => {
+    const f = await fixture(status); f.a.status = "lost";
+    await f.deliver(); const history = await f.history();
+    expect(history).toHaveLength(1);
+    expect(history[0].diff).toMatchObject({ ...f.capture, disputeId: f.a.id, status: "lost" });
+    expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    await denied(f); await f.deliver(); expect(await f.history()).toEqual(history);
+    expect((await f.groups()).status).toBe("CANCELLED");
+  });
+  it.each([false, true])("keeps overlapping opens and closes in either order (reverse=%s)", async reverse => {
+    const f = await fixture("GROUP_RESERVED");
+    const [first, second] = reverse ? [f.b, f.a] : [f.a, f.b];
+    await f.deliver(first); await f.deliver(second);
+    expect(await f.history()).toHaveLength(2);
+    const revoked = (await f.groups()).seats.map(row => row.revokedAt);
+    first.status = "won"; await f.deliver(first);
+    expect((await f.seats()).map(row => row.status)).toEqual(["DISPUTED", "DISPUTED"]);
+    expect((await f.groups()).seats.map(row => row.revokedAt)).toEqual(revoked);
+    await denied(f);
+    second.status = "won"; const result = await f.deliver(second);
+    expect(result.transitions).toHaveLength(2);
+    expect((await f.seats()).map(row => row.status)).toEqual(["GROUP_RESERVED", "GROUP_RESERVED"]);
+    expect((await f.groups()).seats.every(row => row.revokedAt === null)).toBe(true);
+    const history = await f.history(); expect(history).toHaveLength(4);
+    expect((await f.deliver(first, "replay")).transitions).toEqual([]);
+    expect(await f.history()).toHaveLength(5);
+    await f.deliver(first, "replay"); expect(await f.history()).toHaveLength(5);
+  });
+  it.each([false, true])("never restores over a non-won sibling (lost first=%s)", async lostFirst => {
+    const f = await fixture(); await f.deliver(f.a); await f.deliver(f.b);
+    f.a.status = "won"; f.b.status = "lost";
+    await f.deliver(lostFirst ? f.b : f.a); await f.deliver(lostFirst ? f.a : f.b);
+    expect(await f.history()).toHaveLength(4);
+    expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true); await denied(f);
+  });
+  it("stores cancelled-seat opens and won closes without restoring cancelled or checked-in predecessors", async () => {
+    for (const status of ["CANCELLED", "CHECKED_IN"] as const) {
+      const f = await fixture(status); await f.deliver(); f.a.status = "won"; await f.deliver();
+      expect(await f.history()).toHaveLength(2);
+      expect((await f.seats()).every(row => row.status === (status === "CANCELLED" ? "CANCELLED" : "DISPUTED"))).toBe(true);
+      await denied(f);
+    }
+  });
+  it("rolls back history and seats on audit failure and serialization exhaustion, then replays", async () => {
+    const f = await fixture(); f.fault(true);
+    await expect(f.deliver()).rejects.toThrow(); expect(await f.history()).toEqual([]);
+    expect((await f.seats()).every(row => row.status === "CONFIRMED")).toBe(true);
+    f.fault(false); f.conflicts(10); await expect(f.deliver()).rejects.toThrow();
+    expect(await f.history()).toEqual([]);
+    f.conflicts(0); await f.deliver(); expect(await f.history()).toHaveLength(1);
+    expect(JSON.stringify(seam.log.mock.calls)).not.toContain("Private provider detail");
+  });
+  it("serializes concurrent overlapping events and exact replay without duplicate effects", async () => {
+    const f = await fixture(); await Promise.all([f.deliver(), f.deliver(), f.deliver(f.b)]);
+    expect(await f.history()).toHaveLength(2);
+    f.a.status = f.b.status = "won";
+    const results = await Promise.all([f.deliver(), f.deliver(f.b)]);
+    expect(results.flatMap(row => row.transitions)).toHaveLength(2);
+    expect((await f.seats()).every(row => row.status === "CONFIRMED")).toBe(true);
+  });
+  it.each(["missing capture", "foreign charge", "foreign payment", "foreign invoice", "foreign dispute", "unknown status"])("rejects %s without a successful history claim", async mode => {
+    const f = await fixture(); const before = await f.seats();
+    if (mode === "missing capture") await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    if (mode === "foreign charge") f.charge.id = "ch_other";
+    if (mode === "foreign payment") f.a.payment_intent = "pi_other";
+    if (mode === "foreign invoice") f.charge.invoice = "in_other";
+    if (mode === "foreign dispute") f.reader.retrieveDispute.mockImplementation(async () => ({ ...f.a, id: "dp_other" }));
+    if (mode === "unknown status") f.a.status = "private detail";
+    await expect(f.deliver()).rejects.toThrow("Invoice dispute processing failed");
+    expect(await f.seats()).toEqual(before); expect(await f.history()).toEqual([]);
+    expect(JSON.stringify(seam.log.mock.calls)).not.toMatch(/private detail|dp_|pi_|ch_|in_/);
+  });
+  it.each(["organizer", "group", "refund", "tracked refund", "legacy dispute"])("never restores over later %s evidence", async mode => {
+    const f = await fixture(); await f.deliver();
+    if (mode === "organizer") {
+      await f.db.auditLog.create({ data: { actorType: "HUMAN", actorId: "test", action: "registration.cancel", entityType: "Registration",
+        entityId: f.order.registrations[0].id, diff: { status: "DISPUTED", previousStatus: "DISPUTED" } } });
+    } else if (mode === "group") {
+      await f.db.groupOrder.update({ where: { id: (await f.groups()).id }, data: { status: "CANCELLED" } });
+    } else if (mode === "tracked refund") {
+      await f.db.pendingRefund.create({ data: { stripeRefundId: `re_tracked${f.order.id}`, paymentIntentId: f.capture.paymentId,
+        eventId: f.event.id, subjectKind: "REGISTRATION", subjectId: f.order.registrations[0].id } });
+    } else if (mode === "legacy dispute") {
+      const audit = await f.db.auditLog.findFirstOrThrow({ where: { action: "registration.dispute_opened", entityId: f.order.registrations[0].id } });
+      const diff: Prisma.JsonObject = { ...audit.diff as Prisma.JsonObject, stripeDisputeId: "dp_legacy" };
+      delete diff.captureId;
+      await f.db.auditLog.update({ where: { id: audit.id }, data: { diff } });
+    } else {
+      await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "stripe", action: "invoice.refund_state", entityType: "TicketInvoice",
+        entityId: f.capture.ticketInvoiceId, diff: { ...f.capture, refundId: "re_blocker", refundAmountCents: 1000, status: "failed", revision: 1, lastError: "refund_failed" } } });
+    }
+    f.a.status = "won"; await f.deliver();
+    const first = (await f.seats()).find(row => row.id === f.order.registrations[0].id)!;
+    expect(first.status).toBe("DISPUTED"); expect(await f.history()).toHaveLength(2);
+  });
+  it("keeps a durable won close while another capture blocks, without reclaiming refund inventory", async () => {
+    const f = await fixture();
+    const otherCapture = { ...f.capture, paymentId: `pi_B${f.order.id}`, chargeId: `ch_B${f.order.id}`, amountCents: 1000 };
+    f.capture.amountCents = f.charge.amount = f.charge.amount_captured = f.a.amount = f.b.amount = 1000;
+    await f.db.auditLog.update({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` }, data: { diff: f.capture } });
+    await f.db.$transaction(tx => recordCapture(tx, otherCapture));
+    f.b.payment_intent = otherCapture.paymentId; f.b.charge = otherCapture.chargeId;
+    f.reader.retrieveCharge.mockImplementation(async () => ({ ...f.charge, id: f.b.charge, payment_intent: f.b.payment_intent }));
+    await f.deliver(f.b);
+    f.reader.retrieveCharge.mockImplementation(async () => ({ ...f.charge }));
+    await f.deliver(f.a); f.a.status = "won"; await f.deliver(f.a);
+    expect((await f.history()).some(row => (row.diff as Prisma.JsonObject).disputeId === f.a.id && (row.diff as Prisma.JsonObject).status === "won")).toBe(true);
+    expect((await f.seats()).every(row => row.status === "DISPUTED")).toBe(true);
+    f.reader.retrieveCharge.mockImplementation(async () => ({ ...f.charge, id: f.b.charge, payment_intent: f.b.payment_intent }));
+    const refund = { id: `re_blocker${f.order.id}`, amount: 1000, currency: "usd", status: "pending", charge: f.b.charge, payment_intent: f.b.payment_intent };
+    f.reader.retrieveRefund.mockImplementation(async () => ({ ...refund }));
+    const refundEvent = () => handlePaymentLifecycleEvent({ event: { id: `evt_${refund.id}${refund.status}`, type: "refund.updated", data: { object: refund } }, stripe: f.reader });
+    await refundEvent();
+    f.b.status = "won"; expect((await f.deliver(f.b)).transitions).toEqual([]);
+    expect(await f.history()).toHaveLength(4);
+    await denied(f);
+    // #783: even a terminal failure cannot prove the refund source closed through commit.
+    refund.status = "failed"; expect((await refundEvent()).transitions).toEqual([]);
+    expect(await f.db.auditLog.findUnique({ where: { id: `invoice-refund-state:${refund.id}` } })).toMatchObject({ diff: { status: "failed", revision: 2 } });
+    expect((await f.deliver(f.b, "retry")).transitions).toEqual([]);
+    expect((await f.seats()).every(row => row.status === "DISPUTED")).toBe(true);
+  });
+  it("isolates unrelated orders and captures", async () => {
+    const unrelated = await fixture(); const before = await unrelated.seats();
+    const f = await fixture(); await f.deliver(); f.a.status = "lost"; await f.deliver();
+    expect(await unrelated.seats()).toEqual(before); expect(await unrelated.history()).toEqual([]);
+  });
+  it.each([1, 50])("bounds history reads and provider calls for %s seats and replay", async quantity => {
+    const f = await fixture("CONFIRMED", quantity); await f.deliver();
+    expect(f.calls.filter(call => call === "raw")).toHaveLength(1);
+    expect(f.calls.filter(call => call === "auditLog.findMany")).toHaveLength(2);
+    expect(f.calls.filter(call => call === "registration.findMany")).toHaveLength(1);
+    expect(f.reader.retrieveCharge).toHaveBeenCalledTimes(1); expect(f.reader.retrieveDispute).toHaveBeenCalledTimes(1);
+    f.calls.length = 0; await f.deliver();
+    expect(f.calls).not.toContain("registration.findMany"); expect(f.calls).not.toContain("raw");
+    expect(f.calls.filter(call => call === "auditLog.findMany")).toHaveLength(1);
+  });
+}, { runChild: createSetsidPostgresRunner() });
