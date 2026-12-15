@@ -13,7 +13,7 @@ export async function latestRegistrationTransitions(tx: Prisma.TransactionClient
         'captureId', "diff"->'captureId', 'stripePaymentId', "diff"->'stripePaymentId', 'eventId', "diff"->'eventId',
         'stripeRefundId', "diff"->'stripeRefundId', 'previousStatus', "diff"->'previousStatus', 'status', "diff"->'status',
         'groupSeatRevokedAt', "diff"->'groupSeatRevokedAt', 'groupOrderWasActive', "diff"->'groupOrderWasActive',
-        'groupOrderCancellationVersion', "diff"->'groupOrderCancellationVersion')) AS "diff"
+        'groupOrderCancelled', "diff"->'groupOrderCancelled')) AS "diff"
     FROM "AuditLog" WHERE "entityType" = 'Registration' AND "entityId" IN (${Prisma.join(ids)})
       AND ("action" = 'registration.cancel' OR ("diff" ? 'status' AND
         (jsonb_typeof("diff"->'status') IS DISTINCT FROM 'string' OR

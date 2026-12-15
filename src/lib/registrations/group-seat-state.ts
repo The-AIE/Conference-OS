@@ -2,32 +2,30 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import type { Prisma, RegistrationStatus } from "@prisma/client";
+import { Prisma, type RegistrationStatus } from "@prisma/client";
 
-export class GroupRestorationOwnershipError extends Error {
-  constructor() { super("Group restoration ownership invalid"); }
+/** Audited transitions survive benign row updates and pre-deploy cancellations. */
+export async function refundOwnedGroupCancellations(tx: Prisma.TransactionClient, groupOrderIds: string[]) {
+  const latest = await tx.$queryRaw<{ groupOrderId: string; action: string; owned: boolean }[]>`
+    SELECT DISTINCT ON (s."groupOrderId") s."groupOrderId", a."action", (a."diff"->>'groupOrderWasActive' = 'true' AND a."diff"->>'stripePaymentId' = g."stripePaymentId"
+      AND a."diff"->>'eventId' = g."eventId") AS owned
+    FROM "AuditLog" a JOIN "GroupSeat" s ON s."registrationId" = a."entityId" JOIN "GroupOrder" g ON g."id" = s."groupOrderId"
+    WHERE s."groupOrderId" IN (${Prisma.join(groupOrderIds)}) AND a."entityType" = 'Registration'
+      AND (a."action" = 'registration.cancel' OR a."diff"->>'status' = 'CANCELLED')
+    ORDER BY s."groupOrderId", a."createdAt" DESC, a."id" DESC`;
+  return new Set(latest.filter(row => row.action === "registration.external_refund" && row.owned === true).map(row => row.groupOrderId));
 }
-
-/** The MVCC row version proves only local cancellation ownership, never provider closure. */
 export function canReactivateGroupOrder(group: { status: string; paymentStatus: string },
-  restore: Record<string, unknown>, version?: string) {
+  restore: Record<string, unknown>, owned = false) {
   return restore.groupOrderWasActive === true && group.paymentStatus === "PAID" &&
-    (group.status === "ACTIVE" || (group.status === "CANCELLED" && typeof version === "string" &&
-      restore.groupOrderCancellationVersion === version));
+    (group.status === "ACTIVE" || (group.status === "CANCELLED" && owned));
 }
-export function canRestoreGroupSeat(seat: { claimedAt: Date | null; revokedAt: Date | null;
-  groupOrder: { status: string; paymentStatus: string } }, restore: Record<string, unknown>, version?: string) {
-  return seat.claimedAt === null && typeof restore.groupSeatRevokedAt === "string" &&
-    seat.revokedAt?.toISOString() === restore.groupSeatRevokedAt && canReactivateGroupOrder(seat.groupOrder, restore, version);
-}
-
 /** Call after the registration write, inside the same serializable transaction. */
 export async function syncGroupSeatStatus(
   tx: Prisma.TransactionClient,
   registrationId: string,
   status: RegistrationStatus,
   restore?: Record<string, unknown>,
-  paymentCancellation = false,
 ): Promise<Record<string, unknown>> {
   const seat = await tx.groupSeat.findUnique({
     where: { registrationId },
@@ -48,14 +46,6 @@ export async function syncGroupSeatStatus(
     if (revoked.count === 1)
       evidence.groupSeatRevokedAt = revokedAt.toISOString();
   } else if (restore) {
-    const [current] = await tx.$queryRaw<{ version: string }[]>`
-      SELECT xmin::text AS version FROM "GroupOrder" WHERE "id" = ${seat.groupOrderId} FOR UPDATE`;
-    const marker = await tx.auditLog.findUnique({ where: { id: `group-payment-cancellation:${seat.groupOrderId}` } });
-    const owned = marker?.diff as Record<string, unknown> | null;
-    const version = marker?.action === "group.payment_cancellation" && marker.entityType === "GroupOrder" &&
-      marker.entityId === seat.groupOrderId && owned?.stripePaymentId === seat.groupOrder.stripePaymentId ? owned.version : undefined;
-    if (!canReactivateGroupOrder(seat.groupOrder, { ...restore,
-      groupOrderCancellationVersion: restore.groupOrderCancellationVersion ?? version }, current?.version)) throw new GroupRestorationOwnershipError();
     // Legacy restoration can restore a claimed registration or retain an independent
     // manual revocation. Only the exact revocation owned by this transition is cleared.
     if (typeof restore.groupSeatRevokedAt === "string") await tx.groupSeat.updateMany({
@@ -79,18 +69,13 @@ export async function syncGroupSeatStatus(
       where: { id: seat.groupOrderId, status: "ACTIVE" },
       data: { status: "CANCELLED" },
     });
-    if (changed.count === 1) {
-      const [current] = await tx.$queryRaw<{ version: string }[]>`
-        SELECT xmin::text AS version FROM "GroupOrder" WHERE "id" = ${seat.groupOrderId}`;
-      evidence.groupOrderCancellationVersion = current.version;
-      if (paymentCancellation) {
-        const id = `group-payment-cancellation:${seat.groupOrderId}`;
-        const diff = { version: current.version, stripePaymentId: seat.groupOrder.stripePaymentId };
-        await tx.auditLog.upsert({ where: { id }, update: { diff }, create: { id, actorType: "SYSTEM", actorId: "stripe",
-          action: "group.payment_cancellation", entityType: "GroupOrder", entityId: seat.groupOrderId, diff } });
-      }
+    if (changed.count === 1) evidence.groupOrderCancelled = true;
+  } else if (restore && seat.groupOrder.status === "CANCELLED") {
+    const owned = (await refundOwnedGroupCancellations(tx, [seat.groupOrderId])).has(seat.groupOrderId);
+    if (!canReactivateGroupOrder(seat.groupOrder, restore, owned)) {
+      return { ...evidence, groupReactivation: "manual_review", groupOrderId: seat.groupOrderId,
+        groupStatus: seat.groupOrder.status, groupPaymentStatus: seat.groupOrder.paymentStatus };
     }
-  } else if (restore?.groupOrderWasActive === true) {
     await tx.groupOrder.updateMany({
       where: {
         id: seat.groupOrderId,
@@ -103,4 +88,14 @@ export async function syncGroupSeatStatus(
   // PAID records receipt of payment; neither an organizer cancellation nor a
   // dispute establishes a refund. Claim eligibility also requires ACTIVE and GROUP_RESERVED.
   return evidence;
+}
+
+export async function recordGroupRestorationReview(tx: Prisma.TransactionClient,
+  audit: Prisma.AuditLogCreateInput, evidence: Record<string, unknown>) {
+  const diff = audit.diff as Prisma.JsonObject;
+  const id = `group-restoration-review:${audit.action}:${diff.restoresAuditId}`;
+  await tx.auditLog.upsert({ where: { id }, update: {}, create: { ...audit, id,
+    action: "registration.restoration_review", diff: { ...diff, ...evidence,
+      outcomeId: id, inventory: "unproven", disposition: "manual_review", reason: "group_ownership" } as Prisma.InputJsonObject,
+  } });
 }

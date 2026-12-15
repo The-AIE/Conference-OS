@@ -9,7 +9,7 @@ import { captureId, captureSchema, type InvoiceCapture } from "./invoice-capture
 import { refundSchema, refundStateId, refundStateSchema, refundTransition, sameCapture, validateRefund, type RefundObservation } from "./invoice-refund-outcome";
 import type { PendingRefundRecord, PaymentLifecycleResult } from "@/lib/registration-payment-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
-import { recordRestorationReview, restoreInvoiceSeats } from "./invoice-seat-restoration";
+import { recordRestorationReview } from "./invoice-seat-restoration";
 import { stripeObjectId } from "./stripe-object-id";
 
 export type RefundReason = "refund_identity_invalid" | "refund_capture_missing" | "refund_provider_failed" | "refund_batch_incomplete" | "refund_application_failed";
@@ -31,22 +31,22 @@ function auditData(id: string, action: string, entityId: string, diff: Prisma.In
   return { id, actorType: "SYSTEM" as const, actorId: "stripe", action, entityType: "TicketInvoice", entityId, diff };
 }
 
-/** The supplied client is the only database authority, including inside every helper. */
+/** Refund observations commit before any restoration-only reads or diagnostics. */
 export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
-  return refundStore(db);
+  const observer = createInvoiceRefundObservationStore(db);
+  return { ...observer, async apply(capture, refund, eventId, evidence) {
+    const result = await observer.apply(capture, refund, eventId, evidence);
+    if (invoiceDueDateHoldsEnabled() && ["failed", "canceled"].includes(refund.status)) {
+      await runInventoryTransactionWithClient(db, tx => recordRestorationReview(tx, capture, result.outcomeId, refund));
+    }
+    return { applied: result.applied, transitions: result.transitions };
+  } };
 }
 
-/**
- * Separate closed-inventory service. The caller owns the entire refund source and
- * guarantees these identities cannot gain siblings through commit. Only isolated
- * fixtures satisfy this contract today; no Stripe/webhook caller is authorized.
- * This is not an approval protocol for an external provider.
- */
-export function createClosedInventoryRefundStore(db: PrismaClient, inventory: () => readonly string[]): InvoiceRefundStore {
-  return refundStore(db, inventory);
-}
-
-function refundStore(db: PrismaClient, inventory?: () => readonly string[]): InvoiceRefundStore {
+/** Observation-only ledger; never changes seat inventory. */
+function createInvoiceRefundObservationStore(db: PrismaClient): Omit<InvoiceRefundStore, "apply"> & {
+  apply(...args: Parameters<InvoiceRefundStore["apply"]>): Promise<Awaited<ReturnType<InvoiceRefundStore["apply"]>> & { outcomeId: string | null }>;
+} {
   return {
     async findCapture({ paymentId, chargeId, refundId, invoiceId }) {
       const pending = await db.pendingRefund.findUnique({ where: { stripeRefundId: refundId } });
@@ -95,10 +95,17 @@ function refundStore(db: PrismaClient, inventory?: () => readonly string[]): Inv
         ...(capture ? { ticketInvoiceId: capture.ticketInvoiceId, orderId: capture.orderId, eventId: capture.eventId } : {}),
       }) });
     },
-    async apply(evidence, input, eventId, currentEvidence) {
+    async apply(...args) {
+      return runInventoryTransactionWithClient(db, tx => observeInvoiceRefund(tx, ...args));
+    },
+  };
+}
+
+/** Uses only the supplied transaction. Production commits this before review-only parsing. */
+export async function observeInvoiceRefund(tx: Prisma.TransactionClient, evidence: InvoiceCapture, input: RefundObservation,
+  eventId: string, currentEvidence?: { disputed?: true }): Promise<Awaited<ReturnType<InvoiceRefundStore["apply"]>> & { outcomeId: string | null }> {
       const capture = captureSchema.parse(evidence), refund = refundSchema.parse(input);
       if (!validateRefund(refund, capture) || !stripeObjectId(eventId, "evt")) throw invalid();
-      return runInventoryTransactionWithClient(db, async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${capture.paymentId}, 665))`;
         const currentCapture = readCapture(await tx.auditLog.findUnique({ where: { id: captureId(capture.paymentId) } }));
         const invoice = await tx.ticketInvoice.findUnique({ where: { id: capture.ticketInvoiceId }, include: { ticketOrder: true } });
@@ -120,24 +127,14 @@ function refundStore(db: PrismaClient, inventory?: () => readonly string[]): Inv
         }
         const exact = await tx.auditLog.findUnique({ where: { id: refundStateId(refund.id) } });
         if (exact && (exact.action !== "invoice.refund_state" || exact.entityId !== capture.ticketInvoiceId)) throw invalid();
-        const finish = async (outcomeId: string | null) => {
-          if (!invoiceDueDateHoldsEnabled()) return [];
-          if (inventory) return restoreInvoiceSeats(tx, capture, outcomeId, refund.status, inventory());
-          // Production observations never enter restoration validation or capacity work.
-          // Corrupt restoration-only records cannot roll back the authoritative refund.
-          if (["failed", "canceled"].includes(refund.status)) {
-            await recordRestorationReview(tx, capture, outcomeId, refund);
-          }
-          return [];
-        };
         const deliveryId = `invoice-refund-delivery:${eventId}:${refund.id}`;
         const delivery = await tx.auditLog.findUnique({ where: { id: deliveryId } });
         if (delivery) {
           if (delivery.action !== "invoice.refund_delivery" || delivery.entityType !== "TicketInvoice" ||
             delivery.entityId !== capture.ticketInvoiceId) throw invalid();
           const diff = delivery.diff as Prisma.JsonObject | null;
-          const transitions = await finish(typeof diff?.outcomeId === "string" ? diff.outcomeId : null);
-          return { applied: false, transitions };
+          const outcomeId = typeof diff?.outcomeId === "string" ? diff.outcomeId : null;
+          return { applied: false, transitions: [], outcomeId };
         }
         const rows = await tx.auditLog.findMany({ where: { action: "invoice.refund_state", entityId: capture.ticketInvoiceId } });
         const states = rows.map(row => {
@@ -157,9 +154,8 @@ function refundStore(db: PrismaClient, inventory?: () => readonly string[]): Inv
         if ((pending?.status === "FAILED" && refund.status !== "failed" && refund.status !== "canceled") ||
           !refundTransition(previous?.status ?? null, refund.status)) {
           const outcomeId = previous ? `${refundStateId(refund.id)}:${previous.revision}` : null;
-          const transitions = await finish(outcomeId);
           await recordDelivery(outcomeId);
-          return { applied: false, transitions };
+          return { applied: false, transitions: [], outcomeId };
         }
         const lastError = refund.status === "failed" ? "refund_failed" : refund.status === "canceled" ? "refund_canceled" : null;
         const next = { ...capture, refundId: refund.id, refundAmountCents: refund.amount, status: refund.status,
@@ -185,9 +181,5 @@ function refundStore(db: PrismaClient, inventory?: () => readonly string[]): Inv
             status: refund.status === "succeeded" ? "SUCCEEDED" : "FAILED", lastError, resolvedAt: new Date(),
           } });
         }
-        const transitions = await finish(outcomeId);
-        return { applied: true, transitions };
-      });
-    },
-  };
+        return { applied: true, transitions: [], outcomeId };
 }

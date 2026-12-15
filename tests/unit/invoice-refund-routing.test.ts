@@ -103,3 +103,8 @@ it.each([undefined, "false", "TRUE"])("delegates the original flag-off input unt
   expect(input.stripe.retrieveRefund).not.toHaveBeenCalled();
   expect(input.invoiceRefundStore.findCapture).not.toHaveBeenCalled();
 });
+
+it("keeps closed-inventory restoration outside the production payment exports", async () => {
+  expect(await import("@/lib/payments/invoice-refund-store")).not.toHaveProperty("createClosedInventoryRefundStore");
+  expect(await import("@/lib/payments/invoice-seat-restoration")).not.toHaveProperty("restoreInvoiceSeats");
+});

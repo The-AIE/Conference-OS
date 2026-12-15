@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { describeWithPostgres } from "../helpers/postgres-harness";
+import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 
 const seam = vi.hoisted(() => ({
   client: undefined as PrismaClient | undefined,
@@ -164,6 +164,81 @@ describeWithPostgres("group seat payment lifecycle (#519)", (getDb) => {
       include: { seats: { include: { registration: true } } },
     });
   }
+
+
+  it.each([
+    ...["PENDING", "EXPIRED", "CANCELLED"].flatMap(status => ["PENDING", "PAID", "CANCELLED", "EXPIRED"].map(paymentStatus => [status, paymentStatus] as const)),
+    ["ACTIVE", "PENDING"], ["ACTIVE", "EXPIRED"], ["ACTIVE", "CANCELLED"],
+  ] as const)("restores the registration without reactivating a %s / %s group", async (status, paymentStatus) => {
+    for (const type of ["charge.refunded", "charge.dispute.created"]) {
+      const f = await fixture(1);
+      await db.groupOrder.update({ where: { id: f.order.id }, data: { status: status as typeof f.order.status, paymentStatus: paymentStatus as typeof f.order.paymentStatus } });
+      if (type.includes("dispute")) f.setRefunded(false);
+      await f.deliver(type);
+      f.refund.status = "failed"; f.setRefunded(false); f.setDispute("won");
+      await f.deliver(type.includes("dispute") ? "charge.dispute.closed" : "refund.failed");
+      const saved = await state(f.order.id);
+      expect(saved.seats[0]).toMatchObject({ revokedAt: null, registration: { status: "GROUP_RESERVED" } });
+      expect(saved.status).toBe(status === "ACTIVE" && type === "charge.refunded" ? "CANCELLED" : status);
+      expect(saved.paymentStatus).toBe(paymentStatus);
+      expect(await db.auditLog.count({ where: { entityId: f.seats[0].registrationId!, action: type.includes("dispute") ? "registration.dispute_closed" : "registration.refund_failed" } })).toBe(1);
+      if (saved.status === "CANCELLED") expect(await db.auditLog.count({ where: {
+        entityId: f.seats[0].registrationId!, action: "registration.restoration_review" } })).toBe(1);
+    }
+  });
+
+  it("records ambiguous legacy group ownership durably while restoring the registration", async () => {
+    const f = await fixture(1); await f.deliver("charge.refunded");
+    const cancelled = await db.auditLog.findFirstOrThrow({ where: { entityId: f.seats[0].registrationId!, action: "registration.external_refund" } });
+    const diff = { ...(cancelled.diff as Record<string, string>) };
+    delete diff.groupOrderWasActive; delete diff.groupOrderCancellationVersion; delete diff.groupOrderCancelled;
+    await db.auditLog.update({ where: { id: cancelled.id }, data: { diff } });
+    f.refund.status = "failed"; f.setRefunded(false); await f.deliver("refund.failed");
+    expect(await state(f.order.id)).toMatchObject({ status: "CANCELLED", seats: [{ registration: { status: "GROUP_RESERVED" } }] });
+    const reviews = await db.auditLog.findMany({ where: { entityId: f.seats[0].registrationId!, action: "registration.restoration_review" } });
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0].diff).toMatchObject({ disposition: "manual_review", reason: "group_ownership", stripeRefundId: f.refund.id,
+      refundStatus: "failed", outcomeId: `group-restoration-review:registration.refund_failed:${cancelled.id}`, inventory: "unproven", restoresAuditId: cancelled.id, groupOrderId: f.order.id, registrationIds: [f.seats[0].registrationId!],
+      groupStatus: "CANCELLED", groupPaymentStatus: "PAID", registrationStatus: "GROUP_RESERVED", cancellationEvidence: { stripeRefundId: f.refund.id, previousStatus: "GROUP_RESERVED", status: "CANCELLED" } });
+    await f.deliver("refund.failed");
+    expect(await db.auditLog.findMany({ where: { entityId: f.seats[0].registrationId!, action: "registration.restoration_review" } })).toEqual(reviews);
+  });
+
+  it.each(["benign write", "legacy cancellation"])("restores refund-owned group after %s without volatile row versions", async mode => {
+    const f = await fixture(1); await f.deliver("charge.refunded");
+    if (mode === "legacy cancellation") {
+      await db.auditLog.deleteMany({ where: { action: "group.payment_cancellation", entityId: f.order.id } });
+      const row = await db.auditLog.findFirstOrThrow({ where: { entityId: f.seats[0].registrationId!, action: "registration.external_refund" } });
+      const diff = { ...(row.diff as Record<string, string>) };
+      delete diff.groupOrderCancellationVersion; delete diff.groupOrderCancelled;
+      await db.auditLog.update({ where: { id: row.id }, data: { diff } });
+    }
+    await db.groupOrder.update({ where: { id: f.order.id }, data: { purchaserFirstName: "Updated" } });
+    f.refund.status = "failed"; f.setRefunded(false); await f.deliver("refund.failed");
+    expect(await state(f.order.id)).toMatchObject({ status: "ACTIVE", seats: [{ revokedAt: null, registration: { status: "GROUP_RESERVED" } }] });
+  });
+
+  it("restores the sibling registration but retains audited organizer cancellation of the group", async () => {
+    const f = await fixture(2); await f.deliver("charge.refunded");
+    await cancelRegistration(f.seats[0].registrationId!);
+    f.refund.status = "failed"; f.setRefunded(false); await f.deliver("refund.failed");
+    const saved = await state(f.order.id);
+    expect(saved.status).toBe("CANCELLED");
+    expect(saved.seats.find(seat => seat.id === f.seats[0].id)?.registration?.status).toBe("CANCELLED");
+    expect(saved.seats.find(seat => seat.id === f.seats[1].id)?.registration?.status).toBe("GROUP_RESERVED");
+    expect(await db.auditLog.count({ where: { entityId: f.seats[1].registrationId!, action: "registration.restoration_review" } })).toBe(1);
+  });
+
+  it("last active disputed seat does not create cancellation provenance and won dispute restores it", async () => {
+    const f = await fixture(1); f.setRefunded(false); await f.deliver("charge.dispute.created");
+    expect((await state(f.order.id)).status).toBe("ACTIVE");
+    expect(await db.auditLog.count({ where: { action: "group.payment_cancellation", entityId: f.order.id } })).toBe(0);
+    const opened = await db.auditLog.findFirstOrThrow({ where: { action: "registration.dispute_opened", entityId: f.seats[0].registrationId! } });
+    expect(opened.diff).not.toHaveProperty("groupOrderCancelled");
+    await db.groupOrder.update({ where: { id: f.order.id }, data: { purchaserFirstName: "Updated" } });
+    f.setDispute("won"); await f.deliver("charge.dispute.closed");
+    expect(await state(f.order.id)).toMatchObject({ status: "ACTIVE", seats: [{ revokedAt: null, registration: { status: "GROUP_RESERVED" } }] });
+  });
 
   it.each(["charge.refunded", "charge.dispute.created"])(
     "purchaser Restore preserves the revocation created by %s",
@@ -588,4 +663,4 @@ describeWithPostgres("group seat payment lifecycle (#519)", (getDb) => {
       await claimGroupSeat(f.seats[0].claimToken, claimant),
     ).toHaveProperty("data");
   });
-});
+}, { runChild: createSetsidPostgresRunner() });
