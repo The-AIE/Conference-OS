@@ -3,16 +3,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import {
-  Children,
-  isValidElement,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Children, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useReducedMotion } from "@/lib/hooks/use-reduced-motion";
 
 type Axis = { sign: number; fromEnd: boolean; rtl: boolean };
 type Edges = {
@@ -31,9 +24,9 @@ function scrollAxis(element: HTMLElement): Axis {
   const probe = document.createElement("div");
   probe.dir = "rtl";
   probe.style.cssText =
-    "position:absolute;visibility:hidden;width:1px;overflow:scroll";
+    "position:absolute;visibility:hidden;width:1px;height:1px;overflow:scroll;top:-9999px";
   const content = document.createElement("div");
-  content.style.width = "2px";
+  content.style.cssText = "width:2px;height:2px";
   probe.append(content);
   document.body.append(probe);
   const fromEnd = probe.scrollLeft > 0;
@@ -50,6 +43,7 @@ export function ShowcaseScroller({
   children?: ReactNode;
   label: string;
 }) {
+  const reduced = useReducedMotion();
   const items = Children.toArray(children);
   const track = useRef<HTMLDivElement>(null);
   const pointerFocus = useRef(false);
@@ -94,16 +88,10 @@ export function ShowcaseScroller({
       typeof ResizeObserver === "function" ? new ResizeObserver(sync) : null;
     observer?.observe(element);
     if (element.firstElementChild) observer?.observe(element.firstElementChild);
-    // Tab can originate outside the region after a prior pointer interaction.
-    const keyboard = () => {
-      pointerFocus.current = false;
-    };
-    document.addEventListener("keydown", keyboard, true);
-    window.addEventListener("resize", sync);
+    if (!observer) window.addEventListener("resize", sync);
     return () => {
       observer?.disconnect();
-      document.removeEventListener("keydown", keyboard, true);
-      window.removeEventListener("resize", sync);
+      if (!observer) window.removeEventListener("resize", sync);
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = null;
     };
@@ -112,9 +100,9 @@ export function ShowcaseScroller({
   function page(direction: -1 | 1) {
     const element = track.current;
     if (!element) return;
-    const reduced = window.matchMedia?.(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
+    const max = element.scrollWidth - element.clientWidth;
+    const offset = (element.scrollLeft - (axis.current.fromEnd ? max : 0)) * axis.current.sign;
+    if (max <= 1 || (direction === -1 ? offset <= 1 : offset >= max - 1)) return;
     const list = element.firstElementChild;
     const first = list?.children[0]?.getBoundingClientRect();
     const second = list?.children[1]?.getBoundingClientRect();
@@ -142,6 +130,9 @@ export function ShowcaseScroller({
         onPointerDownCapture={() => {
           pointerFocus.current = true;
         }}
+        onPointerUpCapture={() => { pointerFocus.current = false; }}
+        onPointerCancelCapture={() => { pointerFocus.current = false; }}
+        onKeyDownCapture={() => { pointerFocus.current = false; }}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget))
             pointerFocus.current = false;
@@ -187,11 +178,8 @@ export function ShowcaseScroller({
         className="mt-2 flex h-11 items-center gap-4 px-1"
       >
         <div
-          role="progressbar"
-          aria-label={`${label} scroll progress`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(edges.progress * 100)}
+          data-scroll-position
+          aria-hidden="true"
           className="relative h-1 flex-1 rounded-full bg-white/10"
         >
           <div
@@ -206,9 +194,9 @@ export function ShowcaseScroller({
               key={direction}
               type="button"
               aria-label={`${direction === -1 ? "Previous" : "Next"} ${label}`}
-              disabled={direction === -1 ? edges.start : edges.end}
+              aria-disabled={direction === -1 ? edges.start : edges.end}
               onClick={() => page(direction)}
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/20 text-white hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:text-white/30"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/20 text-white hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-disabled:cursor-not-allowed aria-disabled:text-white/30"
             >
               <Icon className="h-5 w-5 rtl:rotate-180" aria-hidden="true" />
             </button>

@@ -15,6 +15,8 @@ const card = (name: string, key?: string) =>
   h("a", { key, href: `/speakers/${name}` }, name);
 const scroller = (...children: React.ReactNode[]) =>
   h(ShowcaseScroller, { label: "Featured speakers" }, ...children);
+const keyed = (...names: string[]) => scroller(...names.map((name) => card(name, name.toLowerCase())));
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -33,23 +35,11 @@ it("omits an empty scroller and preserves reachable named links", () => {
 });
 
 it("preserves keyed DOM and focus through reorder and filtering", () => {
-  const { rerender } = render(
-    scroller(
-      card("Cedar", "cedar"),
-      card("River", "river"),
-      card("Sage", "sage"),
-    ),
-  );
+  const { rerender } = render(keyed("Cedar", "River", "Sage"));
   const river = screen.getByRole("link", { name: "River" });
   river.scrollIntoView = vi.fn();
   river.focus();
-  rerender(
-    scroller(
-      card("Sage", "sage"),
-      card("River", "river"),
-      card("Cedar", "cedar"),
-    ),
-  );
+  rerender(keyed("Sage", "River", "Cedar"));
   expect(screen.getByRole("link", { name: "River" })).toBe(river);
   expect(document.activeElement).toBe(river);
   rerender(scroller(card("River", "river"), card("Sage", "sage")));
@@ -105,7 +95,8 @@ it.each(["ltr", "negative", "reverse", "default"])(
         configurable: true,
         get: () => left,
         set: (value) => {
-          left = model === "negative" ? Math.min(0, value) : value;
+          const sized = el.style.height && (el.firstElementChild as HTMLElement)?.style.height;
+          left = !sized && el.dir === "rtl" ? 0 : model === "negative" ? Math.min(0, value) : value;
         },
       });
       return el;
@@ -115,14 +106,10 @@ it.each(["ltr", "negative", "reverse", "default"])(
       measure = callback;
       return 1;
     });
-    vi.stubGlobal("matchMedia", () => ({ matches: true }));
-    render(
-      scroller(
-        card("Cedar", "cedar"),
-        card("River", "river"),
-        card("Sage", "sage"),
-      ),
-    );
+    let motionChanged!: () => void;
+    const query = { matches: true, addEventListener: vi.fn((_, fn) => { motionChanged = fn; }), removeEventListener: vi.fn() };
+    vi.stubGlobal("matchMedia", () => query);
+    render(keyed("Cedar", "River", "Sage"));
     const region = screen.getByRole("region");
     const sign = model === "negative" || model === "default" ? -1 : 1;
     let position = model === "default" ? 800 : 0;
@@ -146,30 +133,27 @@ it.each(["ltr", "negative", "reverse", "default"])(
     const next = screen.getByRole("button", {
       name: "Next Featured speakers",
     }) as HTMLButtonElement;
-    expect(previous.disabled).toBe(true);
-    expect(next.disabled).toBe(false);
-    for (let i = 0; i < 3; i++) {
-      fireEvent.click(next);
-      act(() => measure(0));
+    expect(previous.getAttribute("aria-disabled")).toBe("true");
+    expect(next.getAttribute("aria-disabled")).toBe("false");
+    for (const [active, other, direction, progress] of [[next, previous, 1, "72%"], [previous, next, -1, "0%"]] as const) {
+      active.focus();
+      for (let i = 0; i < 3; i++) {
+        fireEvent.click(active);
+        act(() => measure(0));
+      }
+      expect(scrollBy).toHaveBeenLastCalledWith({ left: 340 * sign * direction, behavior: "instant" });
+      expect(active.getAttribute("aria-disabled")).toBe("true");
+      expect(other.getAttribute("aria-disabled")).toBe("false");
+      expect(document.activeElement).toBe(active);
+      expect(active.disabled).toBe(false);
+      const indicator = region.parentElement!.querySelector<HTMLElement>('[data-scroll-position]')!;
+      expect(indicator.getAttribute('aria-hidden')).toBe('true');
+      expect((indicator.firstElementChild as HTMLElement).style.insetInlineStart).toBe(progress);
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      const calls = scrollBy.mock.calls.length;
+      fireEvent.click(active);
+      expect(scrollBy).toHaveBeenCalledTimes(calls);
     }
-    expect(scrollBy).toHaveBeenLastCalledWith({
-      left: 340 * sign,
-      behavior: "instant",
-    });
-    expect(next.disabled).toBe(true);
-    expect(previous.disabled).toBe(false);
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
-      "100",
-    );
-    for (let i = 0; i < 3; i++) {
-      fireEvent.click(previous);
-      act(() => measure(0));
-    }
-    expect(previous.disabled).toBe(true);
-    expect(next.disabled).toBe(false);
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
-      "0",
-    );
     fireEvent.keyDown(region, {
       key: model === "ltr" ? "ArrowRight" : "ArrowLeft",
     });
@@ -187,7 +171,7 @@ it.each(["ltr", "negative", "reverse", "default"])(
     scrollBy.mockClear();
     fireEvent.keyDown(screen.getAllByRole("link")[0], { key: "ArrowRight" });
     expect(scrollBy).not.toHaveBeenCalled();
-    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    act(() => { query.matches = false; motionChanged(); });
     fireEvent.click(next);
     expect(scrollBy).toHaveBeenLastCalledWith({
       left: 340 * sign,
@@ -247,4 +231,17 @@ it("keeps unmasked paint padding, snap points and 44px controls", () => {
   expect(container.querySelector("li")!.className).toContain("snap-start");
   for (const button of container.querySelectorAll("button"))
     expect(button.className).toContain("h-11 w-11");
+});
+
+it("uses one resize observer per scroller and no document keyboard or redundant resize listener", () => {
+  const observe = vi.fn(), disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe = observe; disconnect = disconnect; });
+  const documentListener = vi.spyOn(document, "addEventListener");
+  const windowListener = vi.spyOn(window, "addEventListener");
+  const { unmount } = render(h("div", null, scroller(card("Cedar")), scroller(card("River"))));
+  expect(observe).toHaveBeenCalledTimes(4);
+  expect(documentListener.mock.calls.filter(([type]) => type === "keydown")).toHaveLength(0);
+  expect(windowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(0);
+  unmount();
+  expect(disconnect).toHaveBeenCalledTimes(2);
 });

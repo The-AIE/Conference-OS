@@ -10,7 +10,7 @@ it("documents the delivered showcase interactions literally", () => {
     .toContain(`Featured speakers use a horizontal scroller outside Broadside; Broadside keeps
 its editorial list. Swipe with touch or a trackpad, use Previous/Next, or focus
 the scroller and use Left/Right arrow keys (reversed in right-to-left layouts).
-The progress bar shows the scroll position. Tab reaches each speaker link and
+The decorative bar shows the scroll position. Tab reaches each speaker link and
 brings it into view; clicking a card does not reposition it before the click.
 Reduced motion makes paging instant.
 

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Local, deterministic component proof: npx tsx tests/browser/showcase-proof.ts
+// Deterministic browser proof: npm run test:showcase; also owned by test:e2e.
 // Requests are fulfilled in memory; no app server, database or hosted preview.
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,10 +16,7 @@ import { chromium, expect } from "@playwright/test";
 import type { AxeResults } from "axe-core";
 import { ShowcaseFixture } from "./showcase-fixture";
 
-async function main() {
-  const count = Number(
-    process.argv.find((arg) => arg.startsWith("--count="))?.split("=")[1] ?? 17,
-  );
+export async function runShowcase(count = 17, geometryOnly = false) {
   const rowCount = count >= 16 ? 2 : 1;
   const output = path.resolve("output/726/browser");
   await mkdir(output, { recursive: true });
@@ -60,23 +57,18 @@ async function main() {
           });
         });
         await page.goto("http://showcase.test/");
-        const boxes = () =>
-          page
-            .locator("[data-showcase-controls], [data-marquee-controls]")
-            .evaluateAll((elements) =>
-              elements.map((el) => {
-                const rect = el.getBoundingClientRect();
-                return [rect.x, rect.y, rect.width, rect.height];
-              }),
-            );
+        const boxes = () => page.locator("[data-showcase-controls], [data-marquee-controls]").evaluateAll(
+          (elements) => elements.map((el) => {
+            const { x, y, width, height } = el.getBoundingClientRect();
+            return [x, y, width, height];
+          }),
+        );
         const serverBoxes = await boxes();
         await page.addScriptTag({ content: js });
         assert.deepEqual(errors, []);
         await page.evaluate((value) => window.hydrateShowcase(value), count);
-        const region = page.getByRole("region", {
-          name: "Featured speaker cards",
-          exact: true,
-        });
+        const namedRegion = (name: string) => page.getByRole("region", { name, exact: true });
+        const region = namedRegion("Featured speaker cards");
         const next = page.getByRole("button", {
           name: "Next Featured speaker cards",
         });
@@ -111,12 +103,16 @@ async function main() {
           const box = await button.boundingBox();
           assert(box && box.width >= 44 && box.height >= 44);
         }
-        const tracks = page
-          .getByRole("region", { name: "Companies", exact: true })
-          .locator(".public-ticker-track");
+        for (const strip of await page.locator("[data-marquee-strip]").all()) {
+          await expect(strip).toHaveCSS("mask-image", /linear-gradient/);
+          assert.equal(await strip.locator("button, a, [tabindex]").count(), 0);
+        }
+        const tracks = namedRegion("Companies").locator(".public-ticker-track");
         await expect(tracks).toHaveCount(rowCount);
-        for (let row = 0; row < rowCount; row++) {
-          const geometry = await tracks.nth(row).evaluate((el) => {
+        const motionTracks = page.locator("[data-speed-proof] .public-ticker-track");
+        await expect(motionTracks).toHaveCount(rowCount * 2);
+        for (let row = 0; row < rowCount * 2; row++) {
+          const geometry = await motionTracks.nth(row).evaluate((el) => {
             const copies = [...el.children].map(
               (copy) => copy.getBoundingClientRect().width,
             );
@@ -133,6 +129,7 @@ async function main() {
             animation.play();
             return {
               copies,
+              duration,
               width: el.getBoundingClientRect().width,
               start,
               halfway,
@@ -140,10 +137,12 @@ async function main() {
               direction: getComputedStyle(el).animationDirection,
             };
           });
+          assert(Math.abs(geometry.copies[0] / (geometry.duration / 1000) - 8) < 0.01, "loop speed must remain 8px/s");
+          console.log(JSON.stringify({ viewport: width, dir, count, row, copyWidth: geometry.copies[0], seconds: geometry.duration / 1000 }));
           assert(geometry.copies[0] >= width);
           assert(Math.abs(geometry.copies[0] - geometry.copies[1]) < 0.1);
           assert(Math.abs(geometry.width - geometry.copies[0] * 2) < 0.1);
-          assert.equal(geometry.direction, row ? "reverse" : "normal");
+          assert.equal(geometry.direction, row % rowCount ? "reverse" : "normal");
           assert(
             Math.abs(geometry.halfway + geometry.copies[0] / 2) < 0.1,
             "loop must translate exactly one copy per cycle",
@@ -156,7 +155,7 @@ async function main() {
             "loop must travel one full copy before restarting",
           );
         }
-        if (process.argv.includes("--geometry-only")) {
+        if (geometryOnly) {
           console.log(`PASS ${width}px ${dir}: hydration and loop geometry`);
           await page.close();
           continue;
@@ -189,19 +188,26 @@ async function main() {
           indices.forEach((index) => seen.add(index));
         }
         await visibleCards();
-        for (let step = 0; step < 15 && (await next.isEnabled()); step++) {
-          await next.click();
-          await page.waitForTimeout(400);
-          await visibleCards();
+        for (const [control, other, key] of [[next, previous, "Enter"], [previous, next, "Space"]] as const) {
+          await control.focus();
+          for (let step = 0; step < 15 && (await control.isEnabled()); step++) {
+            await control.press(key);
+            await page.waitForTimeout(400);
+            await visibleCards();
+          }
+          await expect(control).toBeDisabled();
+          await expect(control).toBeFocused();
+          const edge = await region.evaluate((el) => el.scrollLeft);
+          await control.press(key);
+          const disabledBox = await control.boundingBox();
+          assert(disabledBox);
+          await page.mouse.click(disabledBox.x + 22, disabledBox.y + 22);
+          assert.equal(await region.evaluate((el) => el.scrollLeft), edge);
+          await expect(other).toBeEnabled();
+          assert.equal(seen.size, 8, "all cards must be reachable");
         }
-        await expect(next).toBeDisabled();
-        await expect(previous).toBeEnabled();
-        assert.equal(seen.size, 8, "all cards must be reachable");
-        for (let step = 0; step < 15 && (await previous.isEnabled()); step++) {
-          await previous.click();
-          await page.waitForTimeout(400);
-        }
-        await expect(previous).toBeDisabled();
+        assert.equal(await region.evaluate((el) => el.scrollLeft), 0);
+        await expect(page.getByRole("progressbar")).toHaveCount(0);
         await region.focus();
         await page.keyboard.press(dir === "rtl" ? "ArrowLeft" : "ArrowRight");
         await expect(previous).toBeEnabled();
@@ -270,10 +276,7 @@ async function main() {
         assert.equal(paint.mask, "none");
         assert.equal(paint.outline, "2px");
         // Failure does not alter row width, timing or copy identity; every copy falls back.
-        const mixed = page.getByRole("region", {
-          name: "Mixed entries",
-          exact: true,
-        });
+        const mixed = namedRegion("Mixed entries");
         const geometry = () =>
           mixed
             .locator(".public-ticker-track")
@@ -294,6 +297,18 @@ async function main() {
           mixed.getByText("Workshop 0", { exact: true }),
         ).toHaveCount(2);
         assert.deepEqual(await geometry(), initialGeometry);
+        while (await mixed.locator('img[alt^="Lanternwake"]').count()) await mixed.locator('img[alt^="Lanternwake"]').first().dispatchEvent("error");
+        const fallbacks = mixed.locator('span').filter({ hasText: /^Lanternwake/ });
+        await expect(fallbacks).toHaveCount(4);
+        const rowBounds = await mixed.locator('.public-ticker-track').evaluateAll((rows) => rows.map((row) => ({ top: row.getBoundingClientRect().top, bottom: row.getBoundingClientRect().bottom })));
+        assert(rowBounds[0].bottom < rowBounds[1].top, "fallback rows must not overlap");
+        for (const fallback of await fallbacks.all()) {
+          assert(await fallback.evaluate((el) => {
+            const range = document.createRange(); range.selectNodeContents(el);
+            const text = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+            return text.top >= box.top && text.bottom <= box.bottom && text.left >= box.left && text.right <= box.right && el.scrollHeight <= el.clientHeight;
+          }), "long fallback text must stay inside its tile");
+        }
         await page
           .getByRole("button", { name: "Pause scrolling" })
           .first()
@@ -322,11 +337,7 @@ async function main() {
         await expect(
           page.getByRole("button", { name: /scrolling/ }),
         ).toHaveCount(0);
-        await expect(
-          page
-            .getByRole("region", { name: "Companies", exact: true })
-            .getByRole("img"),
-        ).toHaveCount(count);
+        await expect(namedRegion("Companies").getByRole("img")).toHaveCount(count);
         await previous.click();
         assert.deepEqual(errors, []);
         console.log(
@@ -339,7 +350,8 @@ async function main() {
     await browser.close();
   }
 }
-void main().catch((error) => {
+if (process.argv[1]?.endsWith("/showcase-proof.ts"))
+void runShowcase(Number(process.argv.find((arg) => arg.startsWith("--count="))?.split("=")[1] ?? 17), process.argv.includes("--geometry-only")).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

@@ -11,13 +11,13 @@ import { speakerProfileHref } from "@/lib/speaker-session-href";
 import { type EventLandingSectionsProps } from "./_shared";
 
 export function SpeakersSection(props: EventLandingSectionsProps) {
-  const { eventSlug, featuredSpeakers, visualTemplate = "orbit" } = props;
+  const { eventSlug, featuredSpeakers, visualTemplate = 'orbit' } = props;
   if (featuredSpeakers.length === 0) return null;
-  const isBroadside = visualTemplate === "broadside";
+  const isBroadside = visualTemplate === 'broadside';
   const cards = featuredSpeakers.map((speaker) => {
     const subtitle = [speaker.title, speaker.company]
       .filter(Boolean)
-      .join(" · ");
+      .join(' · ');
     const profileHref = speakerProfileHref(eventSlug, slugify(speaker.name));
     return isBroadside ? (
       <li key={speaker.name}>
@@ -65,9 +65,13 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
   });
   return (
     <section
-      className={isBroadside ? "bg-[#faf9f7] py-20" : "bg-[#0B1426] py-16"}
+      className={
+        isBroadside ? 'bg-[#faf9f7] py-20' : 'bg-[#0B1426] py-16'
+      }
       aria-labelledby="featured-speakers-heading"
-      data-speaker-variant={isBroadside ? "portrait-editorial" : "flip-dense"}
+      data-speaker-variant={
+        isBroadside ? 'portrait-editorial' : 'flip-dense'
+      }
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -75,8 +79,8 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             id="featured-speakers-heading"
             className={
               isBroadside
-                ? "vt-hero-display text-3xl text-stone-950 sm:text-4xl"
-                : "text-3xl font-bold text-white"
+                ? 'vt-hero-display text-3xl text-stone-950 sm:text-4xl'
+                : 'text-3xl font-bold text-white'
             }
           >
             Featured Speakers
@@ -85,8 +89,8 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             href={`/events/${eventSlug}/speakers`}
             className={
               isBroadside
-                ? "inline-flex min-h-11 items-center text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700"
-                : "inline-flex min-h-11 items-center text-sm font-semibold text-[#66AAFF] hover:text-[#8fc2ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF]"
+                ? 'inline-flex min-h-11 items-center text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700'
+                : 'inline-flex min-h-11 items-center text-sm font-semibold text-[#66AAFF] hover:text-[#8fc2ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF]'
             }
           >
             See all speakers →
@@ -95,7 +99,7 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
         {isBroadside ? (
           <ul
             aria-label="Featured speakers"
-            className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3"
+            className='grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3'
           >
             {cards}
           </ul>

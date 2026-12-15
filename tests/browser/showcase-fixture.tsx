@@ -30,14 +30,17 @@ export function ShowcaseFixture({ count = 17 }: { count?: number }) {
     <main data-visual-template="orbit" className="bg-slate-950 text-white">
       <h1 className="px-6 text-2xl">Showcase interaction fixture</h1>
       <SpeakersSection {...props} />
-      <section aria-label="Companies">
+      <section aria-label="Companies" data-speed-proof>
         <CompanyMarquee items={items} tile="compact" />
+      </section>
+      <section aria-label="People" data-speed-proof>
+        <CompanyMarquee items={items.map((entry) => ({ ...entry, kind: "person" }))} />
       </section>
       <section aria-label="Mixed entries">
         <CompanyMarquee
           items={[
             { name: "Cedar", imageUrl: "/cedar.svg", kind: "person" },
-            ...items.slice(0, 15),
+            ...items.slice(0, 15).map((entry, index) => index === 1 || index === 2 ? { ...entry, name: "Lanternwake Interplanetary Research Cooperative" } : entry),
           ]}
           tile="compact"
         />

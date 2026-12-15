@@ -37,6 +37,7 @@
     "test:nightly": "COS_TEST_LANE=nightly vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:showcase": "tsx tests/browser/showcase-proof.ts",
     "test:e2e": "playwright test",
     "test:load": "k6 run tests/load/event-day-spike.js",
     "test:lh": "lhci autorun",

@@ -234,10 +234,10 @@
   100% { opacity: 0; transform: translate(-250px, 150px) rotate(-35deg); }
 }
 
-/* Company-logo/speaker-portrait ticker. CompanyMarquee sets the duration:
-   at least 220s for one row, divided between two rows for large rosters.
-   An explicit speedSeconds value overrides the full duration of each row.
-   The fallback covers callers that do not provide the custom property. */
+/* Company-logo/speaker-portrait ticker. CompanyMarquee measures loop distance
+   for 8px/s motion. An explicit speedSeconds overrides each row duration.
+   The 220s fallback covers the initial server render and callers that do not
+   provide a measured duration. */
 .public-ticker-track {
   animation: public-ticker var(--marquee-duration, 220s) linear infinite;
   will-change: transform;
