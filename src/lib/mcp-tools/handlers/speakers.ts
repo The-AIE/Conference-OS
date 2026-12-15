@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import type { SpeakerField } from "../../session-speakers";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../db";
 import { eventInScope, type McpAuthContext } from "../../mcp-acl";
@@ -20,7 +21,7 @@ const SPEAKER_FIELDS = {
   speakerPhoto: (v: unknown) => str(v),
   speakerXHandle: (v: unknown) => str(v),
   speakerLinkedin: (v: unknown) => str(v),
-} as const;
+} as const satisfies Record<SpeakerField, (value: unknown) => string | undefined>;
 export { SPEAKER_FIELDS };
 
 

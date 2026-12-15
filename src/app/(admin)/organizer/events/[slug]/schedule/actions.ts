@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { ActionResult } from "@/lib/errors";
 import { createLogger } from "@/lib/logger";
 import { requireEventPermission, eventPermissionRefFromInput, UNPARSED_EVENT_REF } from '@/lib/event-permission';
 import { createTrackRecord, updateTrackRecord } from "@/lib/track-write-service";
@@ -558,9 +559,7 @@ export async function updateSession(
     },
     coSpeakers,
   ).catch(sessionSpeakerActionError);
-  if (failure) {
-    return failure;
-  }
+  if (failure) return failure;
   const synchronizeLineup = coSpeakers !== undefined || touchesSessionSpeakerFields(updateData);
 
   const session = await prisma.session.findFirstOrThrow({
@@ -581,7 +580,7 @@ export async function updateSession(
     revalidateScheduleSurfaces(event.slug);
   }
 
-  return session;
+  return { success: true, ...session } satisfies ActionResult<typeof session>;
 }
 
 export async function deleteSession(sessionId: string) {

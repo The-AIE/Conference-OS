@@ -109,6 +109,10 @@ const db = vi.hoisted(() => {
       }),
     },
     sessionSpeaker: {
+      create: vi.fn(async ({ data }: { data: Partial<SpeakerRow> }) => {
+        const row = { id: `spk_${++state.nextId}`, seedBatch: null, ...data } as SpeakerRow;
+        state.speakers.push(row); return { id: row.id };
+      }),
       findMany: vi.fn(async ({ where }: { where: { sessionId: string } }) => speakersFor(where.sessionId).map((r) => ({ ...r }))),
       deleteMany: vi.fn(async ({ where }: { where: { sessionId: string; id: string | { in: string[] } } }) => {
         state.operations.push('delete:sessionSpeaker');
@@ -458,7 +462,7 @@ describe('organizer panel lineup actions', () => {
     const returned = await updateSession('evt_1', 'sess_panel', { [field]: value });
     expect(returned).toMatchObject({ [field]: value });
     expect(state.speakers).toEqual([rowField ? { ...before[0], [rowField]: value } : before[0], before[1]]);
-    if ("error" in returned) throw new Error(returned.error);
+    if (!returned.success) throw new Error(returned.error);
     if (rowField) {
       expect(returned.speakers).toEqual(state.speakers.map(({ sessionId: _s, clerkUserId: _c, ...row }) => row));
       expect(state.operations).toEqual(['begin', 'lock:sess_panel', 'update:session', 'update:sessionSpeaker', 'commit']);
@@ -478,7 +482,7 @@ describe('organizer panel lineup actions', () => {
       try { return await callback(db); } catch (error) { Object.assign(state, structuredClone(before)); throw error; }
     });
     expect(await updateSession('evt_1', 'sess_panel', { speakerName: 'Grace Hopper', speakerTitle: 'Host' }))
-      .toEqual({ code: 'conflict', error: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." });
+      .toEqual({ success: false, code: 'ERR_API_006', error: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." });
     expect({ sessions: state.sessions, speakers: state.speakers }).toEqual(before);
   });
 
@@ -523,7 +527,7 @@ it('rolls back a same-loose-key strict rename and returns the complete safe orga
     try { return await callback(db); } catch (error) { Object.assign(state, structuredClone(before)); throw error; }
   });
   expect(await updateSession('evt_1', 'sess_panel', { speakerName: 'Alex R. Rivera', speakerTitle: 'Must roll back' }))
-    .toEqual({ code: 'conflict', error: 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.' });
+    .toEqual({ success: false, code: 'ERR_API_006', error: 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.' });
   expect({ sessions: state.sessions, speakers: state.speakers }).toEqual(before);
 });
 
@@ -538,9 +542,32 @@ it.each([null, 'foreign-account'])('metadata-only organizer save never captures 
   const returned = await updateSession('evt_1', 'sess_panel', { speakerTitle: 'Host' });
   expect(state.speakers).toEqual(before);
   expect(state.sessions[0]).toMatchObject({ speakerName: 'Alex Rivera', speakerTitle: 'Host', speakerClerkUserId: 'user_ada' });
-  if ('error' in returned) throw new Error(returned.error);
+  if (!returned.success) throw new Error(returned.error);
   expect(returned).toMatchObject({ speakerName: 'Alex Rivera', speakerTitle: 'Host' });
   expect(returned.speakers).toEqual(before.map(({ sessionId: _s, clerkUserId: _c, ...row }) => row));
   expect(JSON.stringify(returned.speakers)).not.toMatch(/clerkUserId|foreign-account|panelist-account/);
   expect(state.operations).toEqual(['begin', 'lock:sess_panel', 'update:session', 'commit']);
+});
+
+
+it.each([false, true])('organizer rename-away requires exact shared account ownership: %s', async (shared) => {
+  seedSession({ speakerName: 'Ada Lovelace', speakerTitle: null, speakerCompany: null, speakerPhoto: null });
+  const foreign: SpeakerRow = { id: 'legacy', sessionId: 'sess_panel', name: 'Ada B. Lovelace', title: null,
+    company: null, imageUrl: null, linkedinUrl: null, bio: 'Previous biography', displayOrder: 7,
+    clerkUserId: shared ? 'user_ada' : 'foreign-account', seedBatch: null };
+  state.speakers = [structuredClone(foreign)];
+  const result = await updateSession('evt_1', 'sess_panel', { speakerName: 'Grace Hopper' });
+  expect(state.speakers).toEqual(shared ? [{ ...foreign, name: 'Grace Hopper', clerkUserId: null, bio: null }]
+    : [foreign, expect.objectContaining({ name: 'Grace Hopper', displayOrder: 0, clerkUserId: null, bio: null })]);
+  expect(JSON.stringify(result)).not.toContain('foreign-account');
+});
+
+it.each([false, true])('organizer clear requires exact shared account ownership: %s', async (shared) => {
+  seedSession({ speakerName: 'Ada Lovelace' });
+  const row: SpeakerRow = { id: 'legacy', sessionId: 'sess_panel', name: 'Ada B. Lovelace', title: null, company: null,
+    imageUrl: null, linkedinUrl: null, bio: 'Legacy profile', displayOrder: 7, clerkUserId: shared ? 'user_ada' : 'foreign-account', seedBatch: null };
+  state.speakers = [structuredClone(row)];
+  await updateSession('evt_1', 'sess_panel', { speakerName: null });
+  expect(state.speakers).toEqual(shared ? [] : [row]);
+  expect(state.sessions[0]?.speakerClerkUserId).toBeNull();
 });

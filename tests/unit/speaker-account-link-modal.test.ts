@@ -269,7 +269,7 @@ describe('session modal: Link and Unlink keep unsaved edits (#2001 round 3)', ()
 
     // Save, then reopen: the init effect loads the saved session.
     actions.updateSession.mockResolvedValue({
-      ...adaSession,
+      success: true, ...adaSession,
       title: 'Saved title',
       speakerClerkUserId: 'user_ada',
     });

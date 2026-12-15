@@ -121,6 +121,34 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     }
   });
 
+  it.each(doors)('%s allows a strict variant rename without claiming the other profile', async (door) => {
+    const { db, event, row, read } = await importedLineup();
+    await db.sessionSpeaker.update({ where: { id: 'grace' }, data: { name: 'Ada B. Lovelace', clerkUserId: 'foreign-account' } });
+    const before = await read();
+    await save(door, event.id, row.id, { speakerName: 'Ada Lovelace', speakerTitle: 'New title' });
+    const after = await read();
+    expect(after.speakers[0]).toEqual(before.speakers[0]);
+    expect(after.speakers[1]).toEqual({ ...before.speakers[1], name: 'Ada Lovelace', title: 'New title', clerkUserId: null, bio: null, company: null, imageUrl: null, linkedinUrl: null });
+    expect((await findPublicEventSpeaker(event.slug, 'ada-b-lovelace'))?.display.jobTitle).toBe('Admiral');
+    expect((await findPublicEventSpeaker(event.slug, 'ada-lovelace'))?.display.jobTitle).toBe('New title');
+  });
+
+  it.each(doors.flatMap((door) => [false, true].map((shared) => [door, shared] as const)))('%s rename-away uses exact shared ownership=%s', async (door, shared) => {
+    const { db, event, row, read } = await importedLineup();
+    await db.session.update({ where: { id: row.id }, data: { speakerName: 'Ada Lovelace', speakerTitle: null, speakerCompany: null, speakerBio: null, speakerPhoto: null, speakerLinkedin: null } });
+    await db.sessionSpeaker.update({ where: { id: 'ada' }, data: { name: 'Ada B. Lovelace', clerkUserId: shared ? 'ada-owner' : 'foreign-account' } });
+    const before = await read();
+    const result = await save(door, event.id, row.id, { speakerName: 'Grace Hopper' });
+    const after = await read();
+    expect(after.speakers.find((r) => r.id === 'grace')).toEqual(before.speakers[0]);
+    expect(after.speakers.find((r) => r.id === 'ada')).toEqual(shared ? { ...before.speakers[1], name: 'Grace Hopper', clerkUserId: null,
+      title: null, company: null, bio: null, imageUrl: null, linkedinUrl: null } : before.speakers[1]);
+    expect(after.speakers.map((r) => [r.name, r.displayOrder])).toEqual(shared ? [['Grace', 0], ['Grace Hopper', 1]] : [['Grace Hopper', -1], ['Grace', 0], ['Ada B. Lovelace', 1]]);
+    expect(after.speakerClerkUserId).toBeNull();
+    expect(JSON.stringify(result)).not.toContain('foreign-account');
+    expect((await findPublicEventSpeaker(event.slug, 'grace-hopper'))?.display.bio).toBeNull();
+  });
+
   it.each(doors)("%s preserves imported order on unchanged-name and title-only saves", async (door) => {
     const { event, row, read } = await importedLineup();
     for (const patch of [{ speakerName: "Ada" }, { speakerTitle: "Host" }]) {
@@ -164,7 +192,7 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     const expected = before.speakers.map(({ sessionId: _sessionId, clerkUserId: _clerkUserId, ...speaker }) => speaker);
     if (rowField) Object.assign(expected[1]!, { [rowField]: value });
     expect(returned).toMatchObject({ [field]: value });
-    if ("error" in returned) throw new Error(returned.error);
+    if (!returned.success) throw new Error(returned.error);
     if (rowField) expect(returned.speakers).toEqual(expected);
     else expect(returned).not.toHaveProperty('speakers');
     const client = [before].map((s) => s.id === row.id ? { ...s, ...returned } : s);
@@ -180,7 +208,7 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     await db.session.update({ where: { id: row.id }, data: { speakerClerkUserId: "ada-owner" } });
     const before = await read();
     const saving = save(door, event.id, row.id, { speakerName: " grace  ", speakerTitle: "Must roll back" });
-    if (door === "organizer") expect(await saving).toEqual({ code: 'conflict', error: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." });
+    if (door === "organizer") expect(await saving).toEqual({ success: false, code: 'ERR_API_006', error: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." });
     else await expect(saving).rejects.toThrow("conflict: Grace is already on this session's lineup. Remove that row before making them the primary speaker.");
     expect(await read()).toEqual(before);
     expect((await findPublicEventSpeaker(event.slug, "ada"))?.speakerName).toBe("Ada");
@@ -233,7 +261,7 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     await db.sessionSpeaker.update({ where: { id: 'grace' }, data: { name: 'Alex R. Rivera' } });
     const before = await read();
     const saving = save(door, event.id, row.id, { speakerName: 'Alex R. Rivera', speakerTitle: 'Must roll back' });
-    if (door === 'organizer') expect(await saving).toEqual({ code: 'conflict', error: 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.' });
+    if (door === 'organizer') expect(await saving).toEqual({ success: false, code: 'ERR_API_006', error: 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.' });
     else await expect(saving).rejects.toMatchObject({ code: 'conflict' });
     expect(await read()).toEqual(before);
     for (const patch of [{ speakerTitle: 'Host' }, { speakerName: ' ALEX  RIVERA ' }]) {

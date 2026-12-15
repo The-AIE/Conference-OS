@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { appError, type ActionResult } from "./errors";
 import type { Prisma } from "@prisma/client";
 import { auditedWriteResult, type ChangedRow, type PersistedAudit, type AuditedWriteResult } from "./services/audited-write";
 import { prisma } from "@/lib/db";
@@ -450,12 +451,15 @@ export async function syncPrimarySpeakerRow(
     select: ROW_SELECT,
     orderBy: [{ displayOrder: "asc" }, { id: "asc" }],
   });
+  const previousRow = findPrimarySpeakerRow(rows, before?.speakerName)
+    ?? (before?.speakerClerkUserId ? findPersonRow(
+      rows.filter((other) => other.clerkUserId === before.speakerClerkUserId), before.speakerName,
+    ) : null);
   const primaryName = session.speakerName?.trim();
   if (!primaryName) {
     // The primary was cleared: take the previous primary's row off the
     // lineup, as the organizer editor does, so public pages stop showing
-    // them. Other rows stay. The link guard has already unlinked them.
-    const previousRow = findPersonRow(rows, before?.speakerName);
+    // them. Other rows stay; the guard clears remaining owned links after synchronization.
     if (previousRow) {
       await tx.sessionSpeaker.deleteMany({ where: { id: previousRow.id, sessionId } });
     }
@@ -463,14 +467,8 @@ export async function syncPrimarySpeakerRow(
   }
   const primaryKey = strictSpeakerNameKey(primaryName);
   const samePrimary = strictSpeakerNameKey(before?.speakerName) === primaryKey;
-  // Strict identity wins. A loose legacy spelling needs an explicit shared
-  // account link as well as an unchanged primary; a name resemblance cannot
-  // claim another person's imported profile or link.
-  const row = findPrimarySpeakerRow(rows, before?.speakerName)
-    ?? findPrimarySpeakerRow(rows, primaryName)
-    ?? (samePrimary && session.speakerClerkUserId ? findPersonRow(
-      rows.filter((other) => other.clerkUserId === session.speakerClerkUserId), before?.speakerName,
-    ) : null);
+  // Only the previous exact identity or its proven account association can depart.
+  const row = previousRow ?? findPrimarySpeakerRow(rows, primaryName);
   if (!row) {
     if (rows.length > 0 && !samePrimary) {
       const firstOrder = Math.min(...rows.map((other) => other.displayOrder));
@@ -520,7 +518,7 @@ export async function syncPrimarySpeakerRow(
 
 /** Fields whose writes synchronize the primary lineup row, shared with action response hydration. */
 export function touchesSessionSpeakerFields(patch: Record<string, unknown>): boolean {
-  return Object.keys(patch).some((key) => key in SESSION_PRIMARY_BEFORE_SELECT);
+  return Object.keys(patch).some((key) => Object.hasOwn(SESSION_PRIMARY_BEFORE_SELECT, key));
 }
 
 /**
@@ -544,7 +542,7 @@ export async function writeSessionPrimaryWithLineupSync<T>(
   const writeAndSync = async (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => {
     const before = await tx.session.findUnique({
       where: { id: sessionId },
-      select: SESSION_PRIMARY_BEFORE_SELECT,
+      select: { ...SESSION_PRIMARY_BEFORE_SELECT, speakerClerkUserId: true },
     });
     const result = await write(tx, clear);
     if (coSpeakers === undefined) await syncPrimarySpeakerRow(tx, sessionId, before);
@@ -561,9 +559,9 @@ export async function writeSessionPrimaryWithLineupSync<T>(
 }
 
 /** Expected organizer conflict, serialized without names or account identifiers. */
-export function sessionSpeakerActionError(error: unknown) {
+export function sessionSpeakerActionError(error: unknown): Extract<ActionResult<never>, { success: false }> {
   if (error instanceof SessionSpeakerServiceError && error.code === "conflict") {
-    return { code: "conflict" as const, error: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." };
+    return { success: false, ...appError("ERR_API_006", { message: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." }).toPublicJSON() };
   }
   throw error;
 }

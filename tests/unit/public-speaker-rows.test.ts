@@ -1148,8 +1148,8 @@ it('normalizes each loaded lineup once across every identity consumer without mu
     expect(peopleOnSession(source).map(({ name }) => name)).toEqual(['Ada', 'Person a', 'Person \uE000', 'Person \u{10000}']);
     expect(directorySpeakerIdentities(source).map(({ name }) => name)).toEqual(peopleOnSession(source).map(({ name }) => name));
   }
-  expect(encode).toHaveBeenCalledTimes(320);
-  expect(sort).toHaveBeenCalledTimes(80);
+  expect(encode).toHaveBeenCalledTimes(3840);
+  expect(sort).toHaveBeenCalledTimes(960);
   encode.mockRestore(); sort.mockRestore();
   expect(sources).toEqual(before);
   table = [session('complete', { id: 'complete', speakers: [{ name: '---', displayOrder: -1 }, { name: 'Grace', displayOrder: 2 }, { name: 'Ada', displayOrder: 1 }] })];
@@ -1174,4 +1174,19 @@ it('handles missing IDs explicitly and invalidates derived order after caller ed
   expect(orderedSpeakerRows(rows).map(({ name }) => name)).toEqual(['Missing', 'Grace', 'Ada']);
   rows[2].id = 'z'; rows[0].name = '---';
   expect(orderedSpeakerRows(rows).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+});
+
+it('observes every current lineup eligibility and ordering input immediately', () => {
+  const rows = [{ id: 'a', name: 'Ada', displayOrder: 0 }, { id: 'B', name: 'Grace', displayOrder: 0 }];
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1], rows[0]]);
+  rows[0].displayOrder = -1;
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
+  rows[0].name = '---';
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1]]);
+  rows[0] = { id: '0', name: 'Ada', displayOrder: 0 };
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
+  rows[1].id = '!';
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1], rows[0]]);
+  rows.pop();
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
 });

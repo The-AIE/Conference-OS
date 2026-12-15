@@ -36,7 +36,7 @@ it.each([true, false])('keeps the editor and client lineup consistent when confl
     speakers: [{ id: 'row', name: 'Ada', title: 'Old', displayOrder: 7 }] };
   const updated = { id: original.id, speakerName: 'Grace', speakerTitle: 'Host', speakers: [{ ...original.speakers![0], name: 'Grace', title: 'Host' }] };
   const error = 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.';
-  mocks.save.mockResolvedValue(conflict ? { code: 'conflict', error } : updated);
+  mocks.save.mockResolvedValue(conflict ? { success: false, code: 'ERR_API_006', error } : { success: true, ...updated });
   render(createElement(ScheduleBuilder, {
     event: { id: 'event', slug: 'fixture', name: 'Fixture', startDate: '2099-06-01T00:00:00Z', endDate: '2099-06-02T00:00:00Z',
       timezone: 'UTC', scheduleStatus: 'DRAFT', schedulePublishedAt: null, tracks: [], sessions: [original], venue: null },

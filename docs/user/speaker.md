@@ -151,3 +151,10 @@ A similar name with a different middle initial does not claim an unlinked row
 or a row linked to another account. When an unchanged primary and a legacy
 spelling already share an account link, metadata edits preserve that row's
 spelling and order. Other lineup rows keep their profiles and account links.
+
+A middle-initial variant such as “Ada B. Lovelace” remains distinct from
+“Ada Lovelace”. Renaming another primary to “Ada Lovelace” preserves the
+variant's row, profile, order, and account. A legacy spelling can represent
+the departing primary only when both already share the exact account link.
+Without that proof, a rename or clear leaves the legacy row untouched.
+A proven departing row loses its old profile and account on replacement.

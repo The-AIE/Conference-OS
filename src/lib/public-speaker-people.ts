@@ -115,24 +115,14 @@ export function compareSpeakerIdBytes(a: Uint8Array, b: Uint8Array): number {
   }
   return a.length - b.length;
 }
-const orderedLineups = new WeakMap<readonly PublicSessionSpeakerRow[], {
-  source: { row: PublicSessionSpeakerRow; id?: string; name: string; displayOrder?: number | null }[];
-  ordered: PublicSessionSpeakerRow[];
-}>();
-/** Cache the derived eligible order without changing the complete selected lineup. */
+/** Filter and order the current lineup without retaining caller-owned snapshots. */
 export function orderedSpeakerRows<T extends PublicSessionSpeakerRow>(rows: readonly T[] | null | undefined): T[] {
   if (!rows) return [];
-  const cached = orderedLineups.get(rows);
-  if (cached && cached.source.length === rows.length && cached.source.every((s, i) =>
-    s.row === rows[i] && s.id === rows[i]!.id && s.name === rows[i]!.name && s.displayOrder === rows[i]!.displayOrder)) {
-    return [...cached.ordered] as T[];
-  }
   const ordered = rows.filter((row) => usableSpeakerName(row.name))
     .map((row) => ({ row, key: speakerIdBytes(row.id) }))
     .sort((a, b) => (a.row.displayOrder ?? 0) - (b.row.displayOrder ?? 0) || compareSpeakerIdBytes(a.key, b.key))
     .map(({ row }) => row);
-  orderedLineups.set(rows, { source: rows.map((row) => ({ row, id: row.id, name: row.name, displayOrder: row.displayOrder })), ordered });
-  return [...ordered];
+  return ordered;
 }
 
 /**

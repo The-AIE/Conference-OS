@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
@@ -1007,4 +1008,22 @@ test('the exact #726 patch forwarding rejects flags, empty patches, scope change
     assert.notEqual(stale, base);
     assert.equal(evaluateSources(stale, files).status, 'mismatch');
   }
+});
+
+test('the #726 shared speaker field contract rejects table drift and handler-to-core cycles', () => {
+  const name = `${MODULE_DIR}/speakers.ts`;
+  const declaration = (source) => JSON.parse(parseTopLevel(name, source).declarations.find((d) => d.name === 'SPEAKER_FIELDS').text).code;
+  const before = declaration(gitRunner(['show', `origin/main:${name}`]).stdout);
+  const after = declaration(readFileSync(name, 'utf8'));
+  const evaluate = (source) => evaluateSources(before, [{ name, source }]).status;
+  assert.equal(evaluate(after), 'ok');
+  for (const [from, to] of [['speakerTitle', 'speakerFuture'], ['Record<SpeakerField', 'Record<string'], ['str(v)', 'String(v)']]) {
+    const changed = after.replace(from, to);
+    assert.notEqual(changed, after);
+    assert.equal(evaluate(changed), 'mismatch');
+  }
+  const core = readFileSync('src/lib/session-speakers.ts', 'utf8');
+  const tree = ts.createSourceFile('core.ts', core, ts.ScriptTarget.Latest, true);
+  assert.ok(tree.statements.filter(ts.isImportDeclaration).every((node) => !node.moduleSpecifier.text.includes('mcp')));
+  assert.ok(readFileSync(name, 'utf8').includes('import type { SpeakerField } from "../../session-speakers"'));
 });

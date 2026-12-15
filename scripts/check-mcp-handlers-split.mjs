@@ -55,6 +55,8 @@ export const MODULE_LINE_CAP = 500;
 // #142 and #105: only these complete before/after declarations are accepted.
 // Further cache, write, permission, or directive changes still fail closed.
 const APPROVED_DECLARATION_EDITS = new Map([
+  // #726: couple the existing field table to the client-safe shared type.
+  ["SPEAKER_FIELDS", { before: "dd04cd5456345023940c02d7f49c8087042c0a77422ccfc830b94dab89e591e6", after: "e509bb204635f37564bd16c7c1089b9ef1902679a71368106070f6185374c9ea" }],
   // #726: forward the actual patch; scope, writes, audit and exports remain pinned.
   ["updateSpeaker", { before: "300cd86c62b5928537960b4072e6eebe7d6d498b8c9742fed2d5f24c7c0fb49c", after: "4dd25adb53163e4834f2c370407bd1d9c9e0bef4d69c88cd0f101b4415aa45ac" }],
   ["updateSession", { before: "605fc6807364a7582c4a180da3cc959c5f2284159366504cffbfb6c653dc0f07", after: "2a3c38dee26c3e7a90791c7a14954c0f0fb9aad8a18e0b1221a4dbb586120f1a" }],

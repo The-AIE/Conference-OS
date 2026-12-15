@@ -197,7 +197,7 @@ import {
   createSpeakerTool,
   unlinkSpeakerFromSessionTool,
 } from '@/lib/mcp-tools/session-speaker-tools';
-import { MCP_TOOLS, toolsForRole } from '@/lib/mcp-tools/registry';
+import { BY_NAME, MCP_TOOLS, toolsForRole } from '@/lib/mcp-tools/registry';
 import { updateSpeaker, updateSession as mcpUpdateSession } from '@/lib/mcp-tools/handlers';
 import { authorizeToolCall, type McpAuthContext } from '@/lib/mcp-acl';
 import { handleMcpRequest } from '@/lib/mcp-server';
@@ -793,4 +793,55 @@ describe('metadata-only strict primary identity (#778)', () => {
     await receiptCall(name, { sessionId: 'sess_1', speakerTitle: 'Host' });
     expect(state.speakers).toEqual([{ ...before[0], title: 'Host' }]);
   });
+});
+
+
+it.each(['update_speaker', 'update_session'])('%s renames away from a legacy row only with exact shared account ownership', async (name) => {
+  for (const shared of [false, true]) {
+    state.sessions = [session({ id: 'sess_1', speakerName: 'Ada Lovelace', speakerClerkUserId: 'primary-account' })];
+    const foreign = speaker({ id: 'legacy', sessionId: 'sess_1', name: 'Ada B. Lovelace', displayOrder: 7,
+      clerkUserId: shared ? 'primary-account' : 'foreign-account', bio: 'Previous biography' });
+    state.speakers = [structuredClone(foreign)];
+    const result = await receiptCall(name, { sessionId: 'sess_1', speakerName: 'Grace Hopper' });
+    expect(state.speakers).toEqual(shared ? [{ ...foreign, name: 'Grace Hopper', clerkUserId: null, bio: null }]
+      : [foreign, expect.objectContaining({ name: 'Grace Hopper', displayOrder: 0, clerkUserId: null, bio: null })]);
+    expect(JSON.stringify(result)).not.toMatch(/foreign-account|primary-account|Previous biography/);
+  }
+});
+it.each(['update_speaker', 'update_session', 'create_speaker', 'unlink_speaker_from_session'])('%s maps every typed service code and fails closed for future codes', async (name) => {
+  const { SessionSpeakerServiceError } = await import('@/lib/session-speaker-service');
+  const tool = BY_NAME.get(name)!;
+  for (const [code, status, message] of [
+    ['not_found', 404, 'Session speaker resource not found.'], ['invalid_input', 422, 'Invalid session speaker input.'],
+    ['conflict', 409, name.startsWith('update_') ? 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.' : 'The speaker change conflicts with the current session lineup.'],
+    ['internal_error', 500, 'The speaker change could not be saved.'], ['future_code', 500, 'Internal server error'],
+  ] as const) {
+    const handler = vi.spyOn(tool, 'handler').mockRejectedValueOnce(new SessionSpeakerServiceError(code as 'conflict', 'Private account and database detail'));
+    try {
+      const response = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { sessionId: 'sess_1' } } }, { ...ctxA, role: 'event_admin' });
+      expect(response.error).toEqual(code === 'future_code' ? { code: -32000, message } : { code: -32000, message: `${code}: ${message}`, data: { code, status } });
+      expect(response.result).toBeUndefined();
+    } finally { handler.mockRestore(); }
+  }
+});
+it('ignores inherited names and prototype-shaped patches while recognizing every own speaker field', async () => {
+  const { touchesSessionSpeakerFields, writeSessionPrimaryWithLineupSync } = await import('@/lib/session-speaker-service');
+  for (const patch of [{ constructor: 'x' }, { toString: 'x' }, JSON.parse('{"__proto__":{"speakerName":"Ada"}}'), Object.create({ speakerName: 'Ada' })]) {
+    expect(touchesSessionSpeakerFields(patch)).toBe(false);
+    state.operations = [];
+    await writeSessionPrimaryWithLineupSync('sess_1', undefined, patch, async () => 'saved');
+    expect(state.operations).toEqual([]);
+  }
+  for (const field of Object.keys(SESSION_PRIMARY_BEFORE_SELECT)) expect(touchesSessionSpeakerFields({ [field]: null })).toBe(true);
+});
+
+it.each(['update_speaker', 'update_session'])('%s clears only an exact or account-proven departing identity', async (name) => {
+  for (const shared of [false, true]) {
+    state.sessions = [session({ id: 'sess_1', speakerName: 'Ada Lovelace', speakerClerkUserId: 'primary-account' })];
+    const row = speaker({ id: 'legacy', sessionId: 'sess_1', name: 'Ada B. Lovelace', displayOrder: 7, clerkUserId: shared ? 'primary-account' : 'foreign-account' });
+    state.speakers = [structuredClone(row)];
+    await receiptCall(name, { sessionId: 'sess_1', speakerName: '' });
+    expect(state.speakers).toEqual(shared ? [] : [row]);
+    expect(state.sessions[0]?.speakerClerkUserId).toBeNull();
+  }
 });

@@ -14,19 +14,17 @@ const speakerErrors = {
   internal_error: ["ERR_API_004", "internal_error: The speaker change could not be saved."],
 } satisfies Record<SessionSpeakerErrorCode, [ErrorCode, string]>;
 
-/** Adapt canonical public errors to the existing JSON-RPC envelope for audited writers and speaker conflicts. */
+/** Adapt canonical public errors to the existing JSON-RPC envelope for audited writers and speaker service errors. */
 export function mcpToolError(error: unknown, tool: string) {
   const fallback = appError("ERR_API_004", tool === "create_track" ? { message: "Failed to create track" } : {});
   try {
     const venue = ["create_venue", "update_venue", "create_room", "update_room"].includes(tool);
     let publicError = isAppError(error) ? toAppError(error) : fallback;
     let legacyCode: string | undefined;
-    if ((tool === "create_speaker" || tool === "unlink_speaker_from_session") && error instanceof SessionSpeakerServiceError) {
+    if (error instanceof SessionSpeakerServiceError && Object.hasOwn(speakerErrors, error.code)) {
       const [code, message] = speakerErrors[error.code];
-      publicError = appError(code, { message });
-      legacyCode = error.code;
-    } else if ((tool === "update_speaker" || tool === "update_session") && error instanceof SessionSpeakerServiceError && error.code === "conflict") {
-      publicError = appError("ERR_API_006", { message: `conflict: ${sessionSpeakerActionError(error).error}` });
+      publicError = appError(code, { message: error.code === "conflict" && (tool === "update_speaker" || tool === "update_session")
+        ? `conflict: ${sessionSpeakerActionError(error).error}` : message });
       legacyCode = error.code;
     } else if (venue && error instanceof VenueValidationError) {
       publicError = error.toPublicError();
