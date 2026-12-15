@@ -526,3 +526,21 @@ it('rolls back a same-loose-key strict rename and returns the complete safe orga
     .toEqual({ code: 'conflict', error: 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.' });
   expect({ sessions: state.sessions, speakers: state.speakers }).toEqual(before);
 });
+
+
+it.each([null, 'foreign-account'])('metadata-only organizer save never captures a loose-only row linked to %s', async (clerkUserId) => {
+  seedSession({ speakerName: 'Alex Rivera', speakerTitle: null, speakerCompany: null, speakerPhoto: null });
+  const foreign: SpeakerRow = { id: 'foreign', sessionId: 'sess_panel', name: 'Alex R. Rivera', title: 'Imported title',
+    company: 'Imported company', imageUrl: 'https://example.org/foreign.jpg', linkedinUrl: 'https://example.org/foreign',
+    bio: 'Foreign biography', displayOrder: 7, clerkUserId, seedBatch: null };
+  state.speakers = [foreign, { ...foreign, id: 'panelist', name: 'Jordan Chen', displayOrder: 9, clerkUserId: 'panelist-account' }];
+  const before = structuredClone(state.speakers);
+  const returned = await updateSession('evt_1', 'sess_panel', { speakerTitle: 'Host' });
+  expect(state.speakers).toEqual(before);
+  expect(state.sessions[0]).toMatchObject({ speakerName: 'Alex Rivera', speakerTitle: 'Host', speakerClerkUserId: 'user_ada' });
+  if ('error' in returned) throw new Error(returned.error);
+  expect(returned).toMatchObject({ speakerName: 'Alex Rivera', speakerTitle: 'Host' });
+  expect(returned.speakers).toEqual(before.map(({ sessionId: _s, clerkUserId: _c, ...row }) => row));
+  expect(JSON.stringify(returned.speakers)).not.toMatch(/clerkUserId|foreign-account|panelist-account/);
+  expect(state.operations).toEqual(['begin', 'lock:sess_panel', 'update:session', 'commit']);
+});

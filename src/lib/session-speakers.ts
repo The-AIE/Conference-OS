@@ -215,8 +215,8 @@ export function primaryRowUpdateData(
   previousFields: PreviousPrimaryFields,
   /**
    * Whether the row and the primary are the same person. Defaults to the
-   * strict name key; server callers pass the looser account-link match
-   * (one middle initial ignored), which this client-safe module can't import.
+   * strict name key; server callers may also verify an explicit shared
+   * account link for an unchanged primary with a legacy spelling.
    */
   samePersonOverride?: boolean,
 ): Omit<RowFields, "displayOrder"> & { clerkUserId?: null } {

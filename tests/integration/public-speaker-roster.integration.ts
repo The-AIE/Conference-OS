@@ -99,6 +99,28 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     return { db, event, row, read };
   }
 
+  it.each(doors)("%s metadata-only save preserves foreign strict identities, profiles, links and order", async (door) => {
+    const { db, event, row, read } = await importedLineup();
+    await db.session.update({ where: { id: row.id }, data: { speakerName: 'Alex Rivera' } });
+    await db.sessionSpeaker.update({ where: { id: 'ada' }, data: { name: 'Alex R. Rivera', clerkUserId: 'foreign-account' } });
+    const before = await read();
+    const profile = await findPublicEventSpeaker(event.slug, 'alex-r-rivera');
+    const result = await save(door, event.id, row.id, { speakerTitle: 'Host' });
+    expect((await read()).speakers).toEqual(before.speakers);
+    expect(await read()).toMatchObject({ speakerName: 'Alex Rivera', speakerTitle: 'Host', speakerClerkUserId: 'ada-owner' });
+    expect(await findPublicEventSpeaker(event.slug, 'alex-r-rivera')).toEqual({
+      ...profile, sessions: profile!.sessions.map((session) => ({ ...session, speakerTitle: 'Host' })),
+    });
+    expect(profile?.speakerName).toBe('Alex R. Rivera');
+    expect(JSON.stringify(result)).not.toContain('foreign-account');
+    if (door === 'organizer') {
+      expect(result).toHaveProperty('speakers', before.speakers.map(({ sessionId: _s, clerkUserId: _c, ...speaker }) => speaker));
+    } else {
+      expect(result).not.toHaveProperty('speakers');
+      expect(JSON.stringify(result)).not.toMatch(/Alex R\.|old\.jpg/);
+    }
+  });
+
   it.each(doors)("%s preserves imported order on unchanged-name and title-only saves", async (door) => {
     const { event, row, read } = await importedLineup();
     for (const patch of [{ speakerName: "Ada" }, { speakerTitle: "Host" }]) {

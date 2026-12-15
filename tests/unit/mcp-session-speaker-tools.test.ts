@@ -752,3 +752,45 @@ describe('strict rename and synchronized field coverage (#726)', () => {
     expect(state.operations.some((op) => op === 'lock' || op.startsWith('tx:'))).toBe(false);
   });
 });
+
+
+describe('metadata-only strict primary identity (#778)', () => {
+  it.each(['update_speaker', 'update_session'])('%s never captures foreign loose-only rows or returns their profiles or accounts', async (name) => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Alex Rivera', speakerClerkUserId: 'primary-account' }));
+    state.speakers.push(
+      speaker({ id: 'foreign', sessionId: 'sess_1', name: 'Alex R. Rivera', displayOrder: 7, clerkUserId: 'foreign-account',
+        title: 'Imported title', company: 'Imported company', bio: 'Foreign biography', imageUrl: 'https://example.org/foreign.jpg',
+        linkedinUrl: 'https://example.org/foreign' }),
+      speaker({ id: 'panelist', sessionId: 'sess_1', name: 'Jordan Chen', displayOrder: 9, clerkUserId: 'panelist-account' }),
+    );
+    const before = structuredClone(state.speakers);
+    for (const link of ['primary-account', null]) {
+      state.sessions[0]!.speakerClerkUserId = link;
+      const result = await receiptCall(name, { sessionId: 'sess_1', speakerTitle: 'Host' });
+      expect(state.speakers).toEqual(before);
+      expect(state.sessions[0]).toMatchObject({ speakerName: 'Alex Rivera', speakerTitle: 'Host', speakerClerkUserId: link });
+      expect(result).toMatchObject(name === 'update_speaker'
+        ? { speakerName: 'Alex Rivera', speakerTitle: 'Host' } : { id: 'sess_1', title: 'Session' });
+      expect(JSON.stringify(result)).not.toMatch(/foreign-account|panelist-account|Foreign biography|Imported|foreign\.jpg|Alex R\./);
+    }
+  });
+  it.each(['update_speaker', 'update_session'])('%s prioritizes the strict row over an earlier loose row even with a shared account', async (name) => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Alex Rivera', speakerClerkUserId: 'primary-account' }));
+    state.speakers.push(
+      speaker({ id: 'legacy', sessionId: 'sess_1', name: 'Alex R. Rivera', displayOrder: 0, clerkUserId: 'primary-account', bio: 'Legacy biography' }),
+      speaker({ id: 'primary', sessionId: 'sess_1', name: 'Alex Rivera', displayOrder: 7, clerkUserId: 'primary-account' }),
+      speaker({ id: 'duplicate', sessionId: 'sess_1', name: ' ALEX  RIVERA ', displayOrder: 9 }),
+    );
+    const before = structuredClone(state.speakers);
+    await receiptCall(name, { sessionId: 'sess_1', speakerTitle: 'Host' });
+    expect(state.speakers).toEqual([before[0], { ...before[1], title: 'Host' }, before[2]]);
+  });
+  it.each(['update_speaker', 'update_session'])('%s keeps an explicitly linked legacy spelling unchanged on metadata-only saves', async (name) => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Alex Rivera', speakerClerkUserId: 'primary-account' }));
+    state.speakers.push(speaker({ id: 'legacy', sessionId: 'sess_1', name: 'Alex R. Rivera', displayOrder: 7,
+      clerkUserId: 'primary-account', bio: 'Owned biography' }));
+    const before = structuredClone(state.speakers);
+    await receiptCall(name, { sessionId: 'sess_1', speakerTitle: 'Host' });
+    expect(state.speakers).toEqual([{ ...before[0], title: 'Host' }]);
+  });
+});

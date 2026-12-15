@@ -463,10 +463,14 @@ export async function syncPrimarySpeakerRow(
   }
   const primaryKey = strictSpeakerNameKey(primaryName);
   const samePrimary = strictSpeakerNameKey(before?.speakerName) === primaryKey;
-  // Loose legacy row matching is only compatible with an unchanged strict identity.
+  // Strict identity wins. A loose legacy spelling needs an explicit shared
+  // account link as well as an unchanged primary; a name resemblance cannot
+  // claim another person's imported profile or link.
   const row = findPrimarySpeakerRow(rows, before?.speakerName)
-    ?? (samePrimary ? findPersonRow(rows, before?.speakerName) : null)
-    ?? findPrimarySpeakerRow(rows, primaryName);
+    ?? findPrimarySpeakerRow(rows, primaryName)
+    ?? (samePrimary && session.speakerClerkUserId ? findPersonRow(
+      rows.filter((other) => other.clerkUserId === session.speakerClerkUserId), before?.speakerName,
+    ) : null);
   if (!row) {
     if (rows.length > 0 && !samePrimary) {
       const firstOrder = Math.min(...rows.map((other) => other.displayOrder));
@@ -493,7 +497,7 @@ export async function syncPrimarySpeakerRow(
     where: { id: row.id, sessionId },
     data: primaryRowUpdateData(
       row,
-      primaryName,
+      samePrimary && strictSpeakerNameKey(row.name) !== primaryKey ? row.name : primaryName,
       {
         title: session.speakerTitle,
         company: session.speakerCompany,
@@ -509,7 +513,7 @@ export async function syncPrimarySpeakerRow(
         bio: previous.speakerBio,
       },
       strictSpeakerNameKey(row.name) === primaryKey ||
-        (samePrimary && normalizeSpeakerPersonName(row.name) === normalizeSpeakerPersonName(primaryName)),
+        (samePrimary && Boolean(session.speakerClerkUserId) && row.clerkUserId === session.speakerClerkUserId),
     ),
   });
 }

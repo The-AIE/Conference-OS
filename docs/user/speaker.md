@@ -145,3 +145,9 @@ already has a lineup row: a middle initial distinguishes these identities.
 X handles belong to the session snapshot, so an X-handle-only edit does not rewrite
 the lineup. Direct session reads retain all selected lineup rows; speaker identity
 and profile display use a separate eligible, deterministic ordering.
+
+Metadata-only edits select the primary row by its strict name identity first.
+A similar name with a different middle initial does not claim an unlinked row
+or a row linked to another account. When an unchanged primary and a legacy
+spelling already share an account link, metadata edits preserve that row's
+spelling and order. Other lineup rows keep their profiles and account links.
