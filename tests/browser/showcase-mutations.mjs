@@ -12,24 +12,16 @@ import assert from "node:assert/strict";
 const scroller = "src/components/showcase-scroller.tsx";
 const marquee = "src/components/company-marquee.tsx";
 const css = "src/app/globals.css";
-const speakers =
-  "src/app/(public)/events/[eventSlug]/components/landing-sections/speakers.tsx";
-const unit = [
-  "vitest",
-  "run",
-  "--maxWorkers=2",
-  "tests/unit/showcase-scroller.test.ts",
-  "tests/unit/company-marquee-motion.test.ts",
-  "tests/unit/featured-speaker-scroller.test.ts",
-  "tests/unit/showcase-guide.test.ts",
-];
+const speakers = "src/app/(public)/events/[eventSlug]/components/landing-sections/speakers.tsx";
+const unit = ["vitest", "run", "--maxWorkers=2", "tests/unit/showcase-scroller.test.ts",
+  "tests/unit/company-marquee-motion.test.ts", "tests/unit/featured-speaker-scroller.test.ts", "tests/unit/showcase-guide.test.ts"];
 export const mutations = [
   ["paging-stride", scroller, "stride || Infinity", "Infinity", ["tsx","tests/browser/showcase-proof.ts"]],
   ["empty", scroller, "if (items.length === 0) return null;", "if (false) return null;"],
   ["keys", scroller, "isValidElement(child) ? child.key : index", "index"],
   ["pointer", scroller, "pointerFocus.current || event.target", "false || event.target"],
-  ["click-delivery", scroller,
-    "onScroll={sync}", "onScroll={sync}\n        onClickCapture={(event) => event.stopPropagation()}", ["tsx","tests/browser/showcase-proof.ts"]],
+  ["click-delivery", scroller, "onScroll={sync}", "onScroll={sync}\n        onClickCapture={(event) => event.stopPropagation()}", ["tsx","tests/browser/showcase-proof.ts"]],
+  ["click-scroll", scroller, "onScroll={sync}", "onScroll={sync}\n        onClick={() => { track.current!.scrollLeft += getComputedStyle(track.current!).direction === 'rtl' ? -200 : 200; }}", ["tsx","tests/browser/showcase-proof.ts"]],
   ["keyboard-focus", scroller, "event.target.scrollIntoView({", "if (false) event.target.scrollIntoView({"],
   ["rtl-sign", scroller, "const sign = fromEnd || probe.scrollLeft === 0 ? -1 : 1;", "const sign = 1;"],
   ["rtl-origin", scroller, "axis.current.fromEnd ? max : 0", "0"],
@@ -42,25 +34,21 @@ export const mutations = [
   ["snap", scroller, "snap-x snap-mandatory", "snap-none"],
   ["threshold", marquee, "usable.length >= 16", "usable.length >= 17"],
   ["usable", marquee, "(entry) => entry.kind === 'company' || entry.imageUrl,", "() => true,"],
-  ["row-direction", css,
-    "animation-direction: reverse;", "animation-direction: normal;", ["tsx","tests/browser/showcase-proof.ts","--geometry-only"]],
-  ["loop-distance", css,
-    "100% { transform: translateX(-50%); }", "100% { transform: translateX(-40%); }", ["tsx","tests/browser/showcase-proof.ts","--geometry-only"]],
+  ["row-direction", css, "animation-direction: reverse;", "animation-direction: normal;", ["tsx","tests/browser/showcase-proof.ts","--geometry-only"]],
+  ["loop-distance", css, "100% { transform: translateX(-50%); }", "100% { transform: translateX(-40%); }", ["tsx","tests/browser/showcase-proof.ts","--geometry-only"]],
   ["wide-copy", marquee, "min-w-[100vw]", "min-w-0"],
-  ["equal-copies", marquee,
-    "style={copyStyle}", "style={duplicate ? undefined : copyStyle}", ["tsx","tests/browser/showcase-proof.ts","--geometry-only"]],
+  ["equal-copies", marquee, "style={copyStyle}", "style={duplicate ? undefined : copyStyle}", ["tsx","tests/browser/showcase-proof.ts","--geometry-only"]],
+  ["row-loop-width", marquee, "style={copyStyle}", "style={index ? { ...copyStyle, width: `calc(${copyStyle.width} + .2px)` } : copyStyle}", ["tsx","tests/browser/showcase-proof.ts","--geometry-only"]],
   ["pause", marquee, "explicitlyPaused || hovering", "hovering"],
   ["duration", marquee, "const duration = speedSeconds ?? 220;", "const duration = speedSeconds ? speedSeconds / rowCount : 220;"],
   ["person-failure", marquee, "!entry.imageUrl || errored", "!entry.imageUrl"],
-  ["company-failure", marquee,
-    "  if (entry.imageUrl && !errored && isVectorMark", "  if (errored) return null;\n  if (entry.imageUrl && !errored && isVectorMark"],
+  ["company-failure", marquee, "  if (entry.imageUrl && !errored && isVectorMark", "  if (errored) return null;\n  if (entry.imageUrl && !errored && isVectorMark"],
   ["shared-failure", marquee, "failures.has(entry.imageUrl)", "false"],
   ["prehydration-failure", marquee, "image.complete", "false"],
   ["reduced-motion", marquee, "const reducedMotion = useReducedMotion();", "const reducedMotion = false;"],
   ["broadside-name", speakers, "aria-label=\"Featured speakers\"", "label=\"Featured speakers\""],
   ["guide", "docs/user/event-setup-how-to.md", "Reduced motion makes paging instant.", "Reduced motion makes paging smooth."],
-  ["reduced-count", "tests/browser/showcase-proof.ts",
-    ").toHaveCount(count);", ").toHaveCount(17);", ["tsx","tests/browser/showcase-proof.ts","--count=16"]],
+  ["reduced-count", "tests/browser/showcase-proof.ts", ").toHaveCount(count);", ").toHaveCount(17);", ["tsx","tests/browser/showcase-proof.ts","--count=16"]],
   ["edge-focus", scroller, "aria-disabled={direction", "disabled={direction"],
   ["edge-activation", scroller, "if (max <= 1 || (direction === -1 ? offset <= 1 : offset >= max - 1)) return;", "if (false) return;"],
   ["probe-geometry", scroller, "width:1px;height:1px", "width:1px"],
@@ -74,17 +62,13 @@ export const mutations = [
   ["motion-subscription", "src/lib/hooks/use-reduced-motion.ts", "if (!listeners.size) query?.addEventListener", "query?.addEventListener"],
   ["motion-cleanup", "src/lib/hooks/use-reduced-motion.ts", "query?.removeEventListener(\"change\", notify);", "// missing cleanup"],
 ];
-const INFRASTRUCTURE_FAILURE =
-  /SyntaxError|Unexpected token|Transform failed|Build failed|ERR_MODULE_NOT_FOUND|Cannot find module|Failed to launch|Executable doesn't exist|browserType\.launch|Test timed out|TimeoutError/i;
+const INFRASTRUCTURE_FAILURE = /SyntaxError|Unexpected token|Transform failed|Build failed|ERR_MODULE_NOT_FOUND|Cannot find module|Failed to launch|Executable doesn't exist|browserType\.launch|Test timed out|TimeoutError/i;
 const textOf = (result) => `${result.stdout ?? ""}${result.stderr ?? ""}`;
 
 export function selectMutations(allMutations, selected) {
   if (!selected) return allMutations;
   const chosen = allMutations.filter(([name]) => name === selected);
-  if (!chosen.length)
-    throw new Error(
-      `Invalid mutation selection "${selected}". Expected one of: ${allMutations.map(([name]) => name).join(", ")}`,
-    );
+  if (!chosen.length) throw new Error(`Invalid mutation selection "${selected}". Expected one of: ${allMutations.map(([name]) => name).join(", ")}`);
   return chosen;
 }
 
@@ -94,58 +78,65 @@ export function isExpectedAssertionFailure(command, result) {
   if (INFRASTRUCTURE_FAILURE.test(output)) return false;
   const testFiles = command.filter((argument) => argument.startsWith("tests/"));
   if (!testFiles.some((file) => output.includes(file))) return false;
-  if (command[0] === "vitest")
-    return /AssertionError:\s*expected\b/i.test(output) || /TestingLibraryElementError:/.test(output);
-  if (command[0] === "tsx")
-    return /AssertionError \[ERR_ASSERTION\]:/.test(output) ||
-      /ExpectError: expect\([^\n]*\)\.(?:not\.)?to(?:Be|Equal|Have)/.test(output);
+  if (command[0] === "vitest") return /AssertionError:\s*expected\b/i.test(output) || /TestingLibraryElementError:/.test(output);
+  if (command[0] === "tsx") return /AssertionError \[ERR_ASSERTION\]:/.test(output) || /ExpectError: expect\([^\n]*\)\.(?:not\.)?to(?:Be|Equal|Have)/.test(output);
   return false;
 }
 
-function copyCheckout(repoRoot) {
-  const sandboxRoot = mkdtempSync(path.join(tmpdir(), "conference-os-showcase-mutations-"));
+function copyCheckout(repoRoot, sandboxRoot) {
   cpSync(repoRoot, sandboxRoot, {
     recursive: true,
     filter(source) {
       const [topLevel] = path.relative(repoRoot, source).split(path.sep);
       return ![".git", ".next", "node_modules", "output", ".env", ".env.local"].includes(topLevel);
-    },
-  });
+    }, });
   symlinkSync(path.join(repoRoot, "node_modules"), path.join(sandboxRoot, "node_modules"), "dir");
-  return sandboxRoot;
 }
 
-function executeCommand(command, cwd, signal) {
+function groupMembers(group) {
+  if (process.platform === "win32") return [];
+  const listed = spawnSync("ps", ["-eo", "pid=,pgid="], { encoding: "utf8" });
+  if (listed.status !== 0) return [];
+  return listed.stdout.trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number))
+    .filter(([, pgid]) => pgid === group).map(([pid]) => pid).sort((pid) => pid === group ? 1 : -1);
+}
+
+function signalGroup(group, child, signal) {
+  const members = groupMembers(group);
+  if (!members.length) { child.kill(signal); return; }
+  for (const pid of members) try { process.kill(pid, signal); } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
+function executeCommand(command, cwd, signal, { timeoutMs = 120_000, graceMs = 1_000, forceMs = 1_000 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(path.join(cwd, "node_modules", ".bin", command[0]), command.slice(1), {
-      cwd,
-      env: process.env,
-      stdio: ["ignore", "pipe", "pipe"],
+    const executable = path.isAbsolute(command[0]) ? command[0] : path.join(cwd, "node_modules", ".bin", command[0]);
+    const child = spawn(executable, command.slice(1), {
+      cwd, env: process.env, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"],
     });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    const stop = () => child.kill("SIGTERM");
-    const timer = setTimeout(() => {
-      timedOut = true;
-      stop();
-    }, 120_000);
-    signal?.addEventListener("abort", stop, { once: true });
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", (error) => resolve({ status: null, stdout, stderr, error }));
-    child.on("close", (status, childSignal) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", stop);
-      const error = timedOut
-        ? new Error("Timed out after 120000ms")
-        : signal?.aborted
-          ? new Error("Mutation run cancelled")
-          : childSignal ? new Error(`Child exited on ${childSignal}`) : undefined;
-      resolve({
-        status, stdout, stderr, error,
-      });
-    });
+    let stdout = "", stderr = "", settled = false, shutdownError, graceTimer, forceTimer;
+    const out = (chunk) => (stdout += chunk), err = (chunk) => (stderr += chunk);
+    const finish = (status, childSignal, error = shutdownError) => {
+      if (settled) return; settled = true;
+      clearTimeout(timer); clearTimeout(graceTimer); clearTimeout(forceTimer);
+      signal?.removeEventListener("abort", abort); child.removeAllListeners("error"); child.removeAllListeners("close");
+      child.stdout?.removeListener("data", out); child.stderr?.removeListener("data", err);
+      resolve({ status, stdout, stderr, error: error ?? (childSignal ? new Error(`Child exited on ${childSignal}`) : undefined) });
+    };
+    const stop = (error) => {
+      if (shutdownError) return; shutdownError = error;
+      signalGroup(child.pid, child, "SIGTERM");
+      graceTimer = setTimeout(() => signalGroup(child.pid, child, "SIGKILL"), graceMs);
+      forceTimer = setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); finish(null, "SIGKILL"); }, graceMs + forceMs);
+    };
+    const abort = () => stop(new Error("Mutation run cancelled"));
+    const timer = setTimeout(() => stop(new Error(`Timed out after ${timeoutMs}ms`)), timeoutMs);
+    signal?.addEventListener("abort", abort, { once: true });
+    child.stdout.on("data", out); child.stderr.on("data", err);
+    child.on("error", (error) => finish(null, null, error));
+    child.on("close", (status, childSignal) => finish(status, childSignal));
+    if (signal?.aborted) abort();
   });
 }
 
@@ -160,22 +151,17 @@ export async function runMutations({
 } = {}) {
   const chosen = selectMutations(allMutations, selected);
   mkdirSync(outputRoot, { recursive: true });
-  const sandboxRoot = copyCheckout(repoRoot);
-  onSandbox(sandboxRoot);
+  const sandboxRoot = mkdtempSync(path.join(tmpdir(), "conference-os-showcase-mutations-"));
   try {
-    const commands = new Map(chosen.map((mutation) => {
-      const command = mutation[4] ?? unit;
-      return [JSON.stringify(command), command];
-    }));
+    copyCheckout(repoRoot, sandboxRoot);
+    onSandbox(sandboxRoot);
+    const commands = new Map(chosen.map((mutation) => { const command = mutation[4] ?? unit; return [JSON.stringify(command), command]; }));
     let baselineIndex = 0;
     for (const command of commands.values()) {
       if (signal?.aborted) throw new Error("Mutation run cancelled");
       const result = await runCommand(command, sandboxRoot, signal);
       writeFileSync(path.join(outputRoot, `baseline-${baselineIndex++}.log`), textOf(result));
-      if (result.error || result.status !== 0)
-        throw new Error(
-          `BASELINE FAILURE (${command.join(" ")}): ${result.error?.message ?? `exit ${result.status}`}`,
-        );
+      if (result.error || result.status !== 0) throw new Error(`BASELINE FAILURE (${command.join(" ")}): ${result.error?.message ?? `exit ${result.status}`}`);
       console.log(`BASELINE PASS ${command.join(" ")}`);
     }
 
@@ -190,18 +176,14 @@ export async function runMutations({
         writeFileSync(path.join(outputRoot, `${name}.log`), textOf(result));
         assert(!result.error, `${name}: executor error: ${result.error?.message}`);
         assert.equal(result.status, 1, `${name}: mutation must fail an assertion`);
-        assert(isExpectedAssertionFailure(command, result),
-          `${name}: failure was not the expected ${command[0]} assertion signal`,
-        );
+        assert(isExpectedAssertionFailure(command, result), `${name}: failure was not the expected ${command[0]} assertion signal`);
         console.log(`KILLED ${name}`);
       } finally {
         writeFileSync(sandboxFile, original);
       }
     }
   } finally {
-    assert(sandboxRoot.startsWith(path.join(tmpdir(), "conference-os-showcase-mutations-")),
-      "refusing to remove an unexpected mutation sandbox",
-    );
+    assert(sandboxRoot.startsWith(path.join(tmpdir(), "conference-os-showcase-mutations-")), "refusing to remove an unexpected mutation sandbox");
     rmSync(sandboxRoot, { recursive: true, force: true });
   }
 }
@@ -248,6 +230,15 @@ async function selfTest() {
       runCommand: async () => ({ status: ++baselineCalls === 1 ? 2 : 1, stdout: "", stderr: "startup failure" }),
     }), /BASELINE FAILURE/);
     assert.equal(baselineCalls, 1, "a failed baseline prevents mutations");
+    let setupSandbox;
+    let setupCalls = 0;
+    await assert.rejects(runMutations({
+      repoRoot: fixtureRoot, outputRoot, allMutations: fixtures,
+      onSandbox: (value) => { setupSandbox = value; throw new Error("setup hook failed"); },
+      runCommand: async () => { setupCalls++; return { status: 0, stdout: "", stderr: "" }; },
+    }), /setup hook failed/);
+    assert.equal(setupCalls, 0, "setup failure must precede mutation execution");
+    assert.equal(existsSync(setupSandbox), false, "setup failure must remove its partial sandbox");
     const controller = new AbortController();
     let sandbox;
     let cancellationCalls = 0;
@@ -265,6 +256,25 @@ async function selfTest() {
     }), /executor error: cancelled/);
     assert.equal(readFileSync(fixtureFile, "utf8"), "alpha beta\n");
     assert.equal(existsSync(sandbox), false);
+    const waitFor = async (file) => {
+      for (let tries = 0; tries < 100 && !existsSync(file); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert(existsSync(file), `process did not create ${file}`);
+    };
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const processCase = async (name, source) => {
+      const script = path.join(fixtureRoot, `${name}.mjs`), ready = `${script}.ready`;
+      writeFileSync(script, source.replaceAll("READY", JSON.stringify(ready)));
+      const abort = new AbortController(), started = Date.now();
+      const pending = executeCommand([process.execPath, script], process.cwd(), abort.signal, { timeoutMs: 5_000, graceMs: 100, forceMs: 100 });
+      await waitFor(ready); abort.abort();
+      return { result: await pending, elapsed: Date.now() - started, pids: readFileSync(ready, "utf8").trim().split(" ").map(Number) };
+    };
+    const responsive = await processCase("responsive", `import{writeFileSync}from"node:fs";writeFileSync(READY,String(process.pid));process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1e3)`);
+    assert.match(responsive.result.error.message, /cancelled/); assert(responsive.elapsed < 1_000); assert(responsive.pids.every((pid) => !alive(pid)));
+    const ignoring = await processCase("ignoring", `import{writeFileSync}from"node:fs";writeFileSync(READY,String(process.pid));process.on("SIGTERM",()=>{});setInterval(()=>{},1e3)`);
+    assert.match(ignoring.result.error.message, /cancelled/); assert(ignoring.elapsed < 1_000); assert(ignoring.pids.every((pid) => !alive(pid)));
+    const descendant = await processCase("descendant", `import{spawn}from"node:child_process";import{writeFileSync}from"node:fs";let c=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1e3)"],{stdio:["ignore","inherit","inherit"]});writeFileSync(READY,process.pid+" "+c.pid);process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1e3)`);
+    assert.match(descendant.result.error.message, /cancelled/); assert(descendant.elapsed < 1_000); assert(descendant.pids.every((pid) => !alive(pid)));
   } finally {
     rmSync(fixtureRoot, { recursive: true, force: true });
   }

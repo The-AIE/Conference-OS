@@ -20,41 +20,25 @@ export async function runShowcase(count = 17, geometryOnly = false) {
   const rowCount = count >= 16 ? 2 : 1;
   const output = path.resolve("output/726/browser");
   await mkdir(output, { recursive: true });
-  const bundle = await build({
-    entryPoints: ["tests/browser/showcase-entry.tsx"],
-    bundle: true,
-    write: false,
-    format: "iife",
-    platform: "browser",
-    define: { "process.env": "{}", "process.env.NODE_ENV": '\"production\"' },
-  });
+  const bundle = await build({ entryPoints: ["tests/browser/showcase-entry.tsx"], bundle: true,
+    write: false, format: "iife", platform: "browser",
+    define: { "process.env": "{}", "process.env.NODE_ENV": '\"production\"' } });
   const js = bundle.outputFiles[0].text;
-  const stylesheet = await postcss([tailwind()]).process(
-    await readFile("src/app/globals.css", "utf8"),
-    { from: "src/app/globals.css" },
-  );
+  const stylesheet = await postcss([tailwind()]).process(await readFile("src/app/globals.css", "utf8"), { from: "src/app/globals.css" });
   const css = stylesheet.css;
   const axe = await readFile("node_modules/axe-core/axe.min.js", "utf8");
   const browser = await chromium.launch({ headless: true });
   try {
     for (const width of [390, 1920, 2560]) {
       for (const dir of ["ltr", "rtl"]) {
-        const page = await browser.newPage({
-          viewport: { width, height: 1000 },
-        });
+        const page = await browser.newPage({ viewport: { width, height: 1000 } });
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
         await page.route("**/*", (route) => {
           const url = new URL(route.request().url());
           if (url.pathname.endsWith(".svg"))
-            return route.fulfill({
-              contentType: "image/svg+xml",
-              body: '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="44"><rect width="128" height="44" rx="8" fill="#657080"/></svg>',
-            });
-          return route.fulfill({
-            contentType: "text/html",
-            body: `<!doctype html><html lang="en" dir="${dir}"><head><meta charset="utf-8"><title>Showcase proof</title><style>${css}</style></head><body><div id="root">${renderToString(createElement(ShowcaseFixture, { count }))}</div></body></html>`,
-          });
+            return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="44"><rect width="128" height="44" rx="8" fill="#657080"/></svg>' });
+          return route.fulfill({ contentType: "text/html", body: `<!doctype html><html lang="en" dir="${dir}"><head><meta charset="utf-8"><title>Showcase proof</title><style>${css}</style></head><body><div id="root">${renderToString(createElement(ShowcaseFixture, { count }))}</div></body></html>` });
         });
         await page.goto("http://showcase.test/");
         const boxes = () => page.locator("[data-showcase-controls], [data-marquee-controls]").evaluateAll(
@@ -69,12 +53,8 @@ export async function runShowcase(count = 17, geometryOnly = false) {
         await page.evaluate((value) => window.hydrateShowcase(value), count);
         const namedRegion = (name: string) => page.getByRole("region", { name, exact: true });
         const region = namedRegion("Featured speaker cards");
-        const next = page.getByRole("button", {
-          name: "Next Featured speaker cards",
-        });
-        const previous = page.getByRole("button", {
-          name: "Previous Featured speaker cards",
-        });
+        const next = page.getByRole("button", { name: "Next Featured speaker cards" });
+        const previous = page.getByRole("button", { name: "Previous Featured speaker cards" });
         await expect(next).toBeEnabled();
         assert.deepEqual(
           await boxes(),
@@ -111,6 +91,7 @@ export async function runShowcase(count = 17, geometryOnly = false) {
         await expect(tracks).toHaveCount(rowCount);
         const motionTracks = page.locator("[data-speed-proof] .public-ticker-track");
         await expect(motionTracks).toHaveCount(rowCount * 2);
+        const loopWidths: number[] = [];
         for (let row = 0; row < rowCount * 2; row++) {
           const geometry = await motionTracks.nth(row).evaluate((el) => {
             const copies = [...el.children].map(
@@ -138,6 +119,7 @@ export async function runShowcase(count = 17, geometryOnly = false) {
             };
           });
           assert(Math.abs(geometry.copies[0] / (geometry.duration / 1000) - 8) < 0.01, "loop speed must remain 8px/s");
+          loopWidths.push(geometry.copies[0]);
           console.log(JSON.stringify({ viewport: width, dir, count, row, copyWidth: geometry.copies[0], seconds: geometry.duration / 1000 }));
           assert(geometry.copies[0] >= width);
           assert(Math.abs(geometry.copies[0] - geometry.copies[1]) < 0.1);
@@ -155,6 +137,8 @@ export async function runShowcase(count = 17, geometryOnly = false) {
             "loop must travel one full copy before restarting",
           );
         }
+        for (let marquee = 0; marquee < loopWidths.length; marquee += rowCount)
+          assert(loopWidths.slice(marquee, marquee + rowCount).every((value) => Math.abs(value - loopWidths[marquee]) < 0.1), "rows in one marquee must share one loop distance");
         if (geometryOnly) {
           console.log(`PASS ${width}px ${dir}: hydration and loop geometry`);
           await page.close();
@@ -244,9 +228,15 @@ export async function runShowcase(count = 17, geometryOnly = false) {
         await page.waitForTimeout(250);
         const before = await target.boundingBox();
         assert(before);
+        const scrollPosition = () => region.evaluate((el) => {
+          const bounds = el.getBoundingClientRect(), content = el.firstElementChild!.getBoundingClientRect();
+          return { physical: el.scrollLeft, logical: getComputedStyle(el).direction === "rtl" ? content.right - bounds.right : bounds.left - content.left };
+        });
+        const beforeScroll = await scrollPosition();
         await page.mouse.down();
         assert.deepEqual(await target.boundingBox(), before);
         await page.mouse.up();
+        assert.deepEqual(await scrollPosition(), beforeScroll, "pointer click must not scroll its region");
         await expect(target).toHaveAttribute("data-clicked", "true");
         await expect(target).not.toHaveAttribute("data-scrolled", "true");
         await expect(target).toHaveAttribute(
