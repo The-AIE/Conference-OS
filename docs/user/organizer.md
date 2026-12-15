@@ -349,6 +349,11 @@ If a previously issued card Checkout Session is paid for an invoice registration
 
 Stripe invoice settlement divides the validated invoice total equally among its seats in whole cents, assigning any remainder one cent at a time by ascending registration ID. These amounts are stored with the shared PaymentIntent and remain unchanged on replay. Bulk refunds use each selected seat's stored amount; a seat allocated zero cents is refused without a provider refund.
 
+When `STRIPE_INVOICE_DUE_DATE_HOLDS=true`, Stripe invoice settlement also validates the exact PaymentIntent and charge and saves capture ownership atomically with the paid invoice and seat allocations. A replay does not claim ownership of a previously paid legacy invoice. Missing charge identity or paid time cannot create ownership; captured money enters defensive refund reconciliation, with a durable manual-review record. A concurrent successful settlement prevents a stale delivery from refunding that invoice.
+
+Amount or currency drift leaves seats unchanged and never triggers an automatic refund. The first `invoice.capture_review` audit retains validated provider identifiers, observed and expected amounts/currencies, and internal invoice, order, event, and seat identifiers. Its fixed reason and evidence remain available for manual reconciliation, including after later matching evidence settles the invoice. Rejected nonpending seats use the existing idempotent refund path; pending or failed refunds still require reconciliation. This opt-in does not add refund-event application, seat restoration, dispute history, refund retry workers, or sweeps. Unset, false, and other flag values retain the existing settlement path.
+
+
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
 
 Rooms and venue booth templates are shared across events. Updating or deleting a
