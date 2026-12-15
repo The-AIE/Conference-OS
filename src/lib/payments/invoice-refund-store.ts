@@ -7,14 +7,16 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { captureId, captureSchema, type InvoiceCapture } from "./invoice-capture-evidence";
 import { refundSchema, refundStateId, refundStateSchema, refundTransition, sameCapture, validateRefund, type RefundObservation } from "./invoice-refund-outcome";
-import type { PendingRefundRecord } from "@/lib/registration-payment-state";
+import type { PendingRefundRecord, PaymentLifecycleResult } from "@/lib/registration-payment-state";
+import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
+import { recordRestorationReview } from "./invoice-seat-restoration";
 import { stripeObjectId } from "./stripe-object-id";
 
 export type RefundReason = "refund_identity_invalid" | "refund_capture_missing" | "refund_provider_failed" | "refund_batch_incomplete" | "refund_application_failed";
 export type CaptureLookup = { capture: InvoiceCapture | null; tracked?: PendingRefundRecord; historical: boolean; candidateRegistrationIds: string[] };
 export type InvoiceRefundStore = {
   findCapture(input: { paymentId: string | null; chargeId: string; refundId: string; invoiceId?: string | null }): Promise<CaptureLookup>;
-  apply(capture: InvoiceCapture, refund: RefundObservation, eventId: string): Promise<boolean>;
+  apply(capture: InvoiceCapture, refund: RefundObservation, eventId: string, evidence?: { disputed?: true }): Promise<{ applied: boolean; transitions: PaymentLifecycleResult["transitions"] }>;
   review(key: string, reason: RefundReason, capture?: InvoiceCapture, candidates?: string[]): Promise<void>;
 };
 const invalid = () => new Error("Invoice refund ownership invalid");
@@ -29,8 +31,22 @@ function auditData(id: string, action: string, entityId: string, diff: Prisma.In
   return { id, actorType: "SYSTEM" as const, actorId: "stripe", action, entityType: "TicketInvoice", entityId, diff };
 }
 
-/** The supplied client is the only database authority, including inside every helper. */
+/** Refund observations commit before any restoration-only reads or diagnostics. */
 export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
+  const observer = createInvoiceRefundObservationStore(db);
+  return { ...observer, async apply(capture, refund, eventId, evidence) {
+    const result = await observer.apply(capture, refund, eventId, evidence);
+    if (invoiceDueDateHoldsEnabled() && ["failed", "canceled"].includes(refund.status)) {
+      await runInventoryTransactionWithClient(db, tx => recordRestorationReview(tx, capture, result.outcomeId, refund));
+    }
+    return { applied: result.applied, transitions: result.transitions };
+  } };
+}
+
+/** Observation-only ledger; never changes seat inventory. */
+function createInvoiceRefundObservationStore(db: PrismaClient): Omit<InvoiceRefundStore, "apply"> & {
+  apply(...args: Parameters<InvoiceRefundStore["apply"]>): Promise<Awaited<ReturnType<InvoiceRefundStore["apply"]>> & { outcomeId: string | null }>;
+} {
   return {
     async findCapture({ paymentId, chargeId, refundId, invoiceId }) {
       const pending = await db.pendingRefund.findUnique({ where: { stripeRefundId: refundId } });
@@ -79,16 +95,28 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         ...(capture ? { ticketInvoiceId: capture.ticketInvoiceId, orderId: capture.orderId, eventId: capture.eventId } : {}),
       }) });
     },
-    async apply(evidence, input, eventId) {
+    async apply(...args) {
+      return runInventoryTransactionWithClient(db, tx => observeInvoiceRefund(tx, ...args));
+    },
+  };
+}
+
+/** Uses only the supplied transaction. Production commits this before review-only parsing. */
+export async function observeInvoiceRefund(tx: Prisma.TransactionClient, evidence: InvoiceCapture, input: RefundObservation,
+  eventId: string, currentEvidence?: { disputed?: true }): Promise<Awaited<ReturnType<InvoiceRefundStore["apply"]>> & { outcomeId: string | null }> {
       const capture = captureSchema.parse(evidence), refund = refundSchema.parse(input);
       if (!validateRefund(refund, capture) || !stripeObjectId(eventId, "evt")) throw invalid();
-      return runInventoryTransactionWithClient(db, async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${capture.paymentId}, 665))`;
         const currentCapture = readCapture(await tx.auditLog.findUnique({ where: { id: captureId(capture.paymentId) } }));
         const invoice = await tx.ticketInvoice.findUnique({ where: { id: capture.ticketInvoiceId }, include: { ticketOrder: true } });
         if (!currentCapture || !sameCapture(currentCapture, capture) || !invoice || invoice.ticketOrderId !== capture.orderId ||
           invoice.ticketOrder.eventId !== capture.eventId || invoice.ticketOrder.stripeInvoiceId !== capture.invoiceId ||
           invoice.amountCents !== capture.amountCents || invoice.currency !== capture.currency) throw invalid();
+        // A validated canonical charge can veto restoration, but cannot clear dispute history.
+        if (invoiceDueDateHoldsEnabled() && currentEvidence?.disputed) {
+          const id = `invoice-refund-dispute-veto:${capture.paymentId}`;
+          await tx.auditLog.upsert({ where: { id }, update: {}, create: auditData(id, "invoice.refund_dispute_veto", capture.ticketInvoiceId, capture) });
+        }
         const pending = await tx.pendingRefund.findUnique({ where: { stripeRefundId: refund.id } });
         if (pending) {
           if (pending.paymentIntentId !== capture.paymentId || pending.eventId !== capture.eventId) throw invalid();
@@ -104,7 +132,9 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         if (delivery) {
           if (delivery.action !== "invoice.refund_delivery" || delivery.entityType !== "TicketInvoice" ||
             delivery.entityId !== capture.ticketInvoiceId) throw invalid();
-          return false;
+          const diff = delivery.diff as Prisma.JsonObject | null;
+          const outcomeId = typeof diff?.outcomeId === "string" ? diff.outcomeId : null;
+          return { applied: false, transitions: [], outcomeId };
         }
         const rows = await tx.auditLog.findMany({ where: { action: "invoice.refund_state", entityId: capture.ticketInvoiceId } });
         const states = rows.map(row => {
@@ -123,8 +153,9 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         // A tracked terminal failure vetoes stale success even when the ledger lags.
         if ((pending?.status === "FAILED" && refund.status !== "failed" && refund.status !== "canceled") ||
           !refundTransition(previous?.status ?? null, refund.status)) {
-          await recordDelivery(previous ? `${refundStateId(refund.id)}:${previous.revision}` : null);
-          return false;
+          const outcomeId = previous ? `${refundStateId(refund.id)}:${previous.revision}` : null;
+          await recordDelivery(outcomeId);
+          return { applied: false, transitions: [], outcomeId };
         }
         const lastError = refund.status === "failed" ? "refund_failed" : refund.status === "canceled" ? "refund_canceled" : null;
         const next = { ...capture, refundId: refund.id, refundAmountCents: refund.amount, status: refund.status,
@@ -135,8 +166,7 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         const stateId = refundStateId(refund.id);
         await tx.auditLog.upsert({ where: { id: stateId }, update: { diff: next },
           create: auditData(stateId, "invoice.refund_state", capture.ticketInvoiceId, next) });
-        // One immutable consumption key per permitted transition. Unit 3 must claim this
-        // outcome transactionally with any future seat effect; this unit claims none.
+        // Immutable observation history stays unchanged; restoration uses a separate atomic claim.
         const outcomeId = `${stateId}:${next.revision}`;
         await tx.auditLog.create({ data: { id: outcomeId, actorType: "SYSTEM", actorId: "stripe", action: "invoice.refund_outcome",
           entityType: "TicketInvoice", entityId: capture.ticketInvoiceId,
@@ -151,8 +181,5 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
             status: refund.status === "succeeded" ? "SUCCEEDED" : "FAILED", lastError, resolvedAt: new Date(),
           } });
         }
-        return true;
-      });
-    },
-  };
+        return { applied: true, transitions: [], outcomeId };
 }
