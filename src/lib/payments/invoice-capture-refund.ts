@@ -36,6 +36,10 @@ export async function handleInvoiceCaptureRefund(event: StripeEventLike): Promis
   if (capture.kind === "absent") {
     const local = await prisma.registration.findFirst({ where: { stripePaymentId: paymentId }, select: { id: true } });
     if (local) return null;
+    const pending = await prisma.pendingRefund.findFirst({ where: { paymentIntentId: paymentId }, select: { stripeRefundId: true } });
+    if (pending) return null;
+    const group = await prisma.groupOrder.findFirst({ where: { stripePaymentId: paymentId }, select: { id: true } });
+    if (group) return null;
     captureDiagnostic("unrelated_payment", { eventId: event.id, paymentId });
     return empty();
   }
@@ -77,8 +81,8 @@ export async function handleInvoiceCaptureRefund(event: StripeEventLike): Promis
     captureDiagnostic("tracked_refund", { eventId: event.id, refundId, paymentId });
     return empty();
   }
-  // Charge state can veto restoration, never authorize cancellation. Read it before every
-  // database transaction; the exact refund still owns terminal ordering inside the transaction.
+  // Charge state can veto restoration, never authorize cancellation. Transactional sibling
+  // markers also veto restoration, including when this provider snapshot predates their commit.
   let fullyRefunded = false;
   if (["failed", "canceled"].includes(parsed.data.status)) {
     let charge;
@@ -127,40 +131,54 @@ async function applyExactRefund(tx: Prisma.TransactionClient, expected: InvoiceC
   if ((["failed", "canceled"].includes(String(previous?.status)) && previous?.status !== refund.status) ||
     (previous?.status === "succeeded" && ["pending", "requires_action"].includes(refund.status))) return [];
   let applied = previous?.applied === true;
+  const cancellationAuditIds = Array.isArray(previous?.cancellationAuditIds) ? previous.cancellationAuditIds.filter((value): value is string => typeof value === "string") : [];
   const transitions: Transitions = [];
   const restoring = refund.status === "failed" || refund.status === "canceled";
+  const siblings = await tx.auditLog.findMany({ where: {
+    action: "invoice.capture_refund", entityType: "StripeCapture", entityId: expected.paymentId, id: { not: id },
+  } });
+  const siblingSucceeded = siblings.some(entry => {
+    const diff = entry.diff as Prisma.JsonObject | null;
+    return diff?.paymentId === expected.paymentId && diff.amountCents === expected.amountCents && diff.status === "succeeded" && diff.applied === true;
+  });
   // Remember a final failure even while drift blocks seat writes, so clearing drift cannot
   // authorize an older success. A matching terminal replay can finish deferred restoration.
   if (captureDrift && !restoring) return [];
-  if (!captureDrift && ((refund.status === "succeeded" && !applied) || (restoring && applied && !fullyRefunded))) {
+  if (!captureDrift && ((refund.status === "succeeded" && (!applied || !cancellationAuditIds.length)) || (restoring && applied && !fullyRefunded && !siblingSucceeded))) {
     for (const row of order.registrations) {
       let restore: Prisma.JsonObject | undefined;
-      if (restoring) {
-        if (row.status !== "CANCELLED") continue;
+      if (row.status === "CANCELLED") {
         const history = await tx.auditLog.findMany({ where: { entityType: "Registration", entityId: row.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
         const latest = history.find(entry => {
           const diff = entry.diff as Prisma.JsonObject | null;
           return typeof diff?.status === "string" && (diff.previousStatus !== diff.status || entry.action === "registration.cancel");
         });
         restore = latest?.diff as Prisma.JsonObject | undefined;
-        if (latest?.action !== "registration.external_refund" || restore?.stripeRefundId !== refund.id ||
-          restore.captureId !== expected.paymentId || !["CONFIRMED", "GROUP_RESERVED"].includes(String(restore.previousStatus))) continue;
-      } else if (!["CONFIRMED", "GROUP_RESERVED"].includes(row.status)) continue;
+        if (latest?.action !== "registration.external_refund" || restore?.captureId !== expected.paymentId ||
+          !["CONFIRMED", "GROUP_RESERVED"].includes(String(restore.previousStatus))) continue;
+        if (!restoring) {
+          // Adopt the original cancellation without inventing a second seat transition.
+          cancellationAuditIds.push(latest.id);
+          continue;
+        }
+        if (restore.stripeRefundId !== refund.id && !cancellationAuditIds.includes(latest.id)) continue;
+      } else if (restoring || !["CONFIRMED", "GROUP_RESERVED"].includes(row.status)) continue;
       const status = restoring ? restore!.previousStatus as "CONFIRMED" | "GROUP_RESERVED" : "CANCELLED";
       await tx.registration.update({ where: { id: row.id }, data: { status } });
       const group = await syncGroupSeatStatus(tx, row.id, status, restore);
-      await tx.auditLog.create({ data: {
+      const cancellation = await tx.auditLog.create({ data: {
         actorType: "SYSTEM", actorId: "stripe", action: restoring ? "registration.refund_failed" : "registration.external_refund",
         entityType: "Registration", entityId: row.id, diff: {
           stripeEventId: eventId, stripeRefundId: refund.id, captureId: expected.paymentId,
           previousStatus: row.status, status, ...group,
         } as Prisma.InputJsonObject,
       } });
+      if (!restoring) cancellationAuditIds.push(cancellation.id);
       transitions.push({ registrationId: row.id, from: row.status, to: status });
     }
     applied = !restoring;
   }
-  const diff = { paymentId: expected.paymentId, amountCents: refund.amount, status: refund.status, applied };
+  const diff = { paymentId: expected.paymentId, amountCents: refund.amount, status: refund.status, applied, cancellationAuditIds };
   await tx.auditLog.upsert({ where: { id }, update: { diff }, create: {
     id, actorType: "SYSTEM", actorId: "stripe", action: "invoice.capture_refund", entityType: "StripeCapture", entityId: expected.paymentId, diff,
   } });

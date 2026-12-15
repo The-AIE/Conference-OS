@@ -25,7 +25,7 @@ import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 import { stripe } from '@/lib/stripe';
 import { handleInvoiceCaptureRefund } from '@/lib/payments/invoice-capture-refund';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
-import { captureDiagnostic } from '@/lib/payments/invoice-capture-evidence';
+import { captureDiagnostic, captureReview } from '@/lib/payments/invoice-capture-evidence';
 import { disputeOpenedAlert, pendingRefundFailedAlert } from '@/lib/payments/lifecycle-alerts';
 
 export const STRIPE_WEBHOOK_IDEMPOTENCY_SCOPE = 'stripe.webhook.event';
@@ -1050,6 +1050,9 @@ export async function handlePaymentLifecycleEvent(input: {
       if (input.event.type === 'charge.refunded') {
         const charge = await reader.retrieveCharge(objectId);
         const refundId = reader.findRefundId ? await reader.findRefundId(charge.id) : stripeObjectId(charge.refunds?.data[0]);
+        // Multiple refunds have no single restoration owner. Retain durable review instead of
+        // dropping a fully refunded charge or assigning its aggregate amount to one refund.
+        if (reader.findRefundId && !refundId && chargeIsFullyRefunded(charge)) await captureReview(prisma, stripeObjectId(charge.payment_intent) ?? charge.id, 'refund_identity_unknown');
         await applyRefundState(ctx, charge, refundId ? await reader.retrieveRefund(refundId) : null);
       } else if (
         input.event.type === 'refund.created' ||

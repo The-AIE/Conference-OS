@@ -81,7 +81,7 @@ test("checked-in baseline is sorted, minimal, path-safe, and exact", () => {
 test("#665 rejects the stale payment lifecycle baseline after removing aggregate refund authority", () => {
   const file = "src/lib/registration-payment-state.ts";
   const current = entries.find(entry => entry.path === file);
-  assert.equal(current.lines, 976);
+  assert.equal(current.lines, 977);
   const stale = entries.map(entry => entry.path === file ? { ...entry, lines: 1034 } : entry);
   const audit = auditSourceLineBaseline({ root: repoRoot, entries: stale, inventory: auditCurrentBaseline().inventory });
   assert.ok(audit.problems.some(problem => problem.includes(file) && problem.includes("1034")), audit.problems.join("\n"));

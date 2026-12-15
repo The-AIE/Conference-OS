@@ -15,7 +15,7 @@ const seam = vi.hoisted(() => ({
   db: undefined as PrismaClient | undefined,
   transaction: undefined as AsyncLocalStorage<boolean> | undefined,
   invoice: vi.fn(), intent: vi.fn(), charge: vi.fn(), refund: vi.fn(), list: vi.fn(),
-  error: vi.fn(), info: vi.fn(), create: vi.fn(), invoicePayments: vi.fn(), log: vi.fn(), invalidate: vi.fn(), confirm: vi.fn(), transactionOptions: vi.fn(), transactions: 0, failAudit: false,
+  error: vi.fn(), info: vi.fn(), create: vi.fn(), invoicePayments: vi.fn(), log: vi.fn(), invalidate: vi.fn(), confirm: vi.fn(), transactionOptions: vi.fn(), captureRead: vi.fn(), transactions: 0, failAudit: false,
 }));
 seam.transaction = new AsyncLocalStorage<boolean>();
 vi.mock("@/lib/db", () => ({ get prisma() {
@@ -57,6 +57,14 @@ describeWithPostgres("invoice capture exact refund authority (#665)", getDb => {
         const counts = () => [seam.invoice, seam.intent, seam.charge, seam.refund, seam.list, seam.create].map(fn => fn.mock.calls.length);
         const before = counts();
         const guarded = new Proxy(tx, { get(client, property, context) {
+          if (property === "ticketOrder") return new Proxy(client.ticketOrder, { get(order, method, context) {
+            if (method !== "findFirst") return Reflect.get(order, method, context);
+            return async (args: Prisma.TicketOrderFindFirstArgs) => {
+              const result = await order.findFirst(args);
+              await seam.captureRead();
+              return result;
+            };
+          } });
           if (property === "registration") return new Proxy(client.registration, { get(registration, method, registrationContext) {
             if (method !== "update") return Reflect.get(registration, method, registrationContext);
             return (args: Prisma.RegistrationUpdateArgs) => {
@@ -129,6 +137,142 @@ describeWithPostgres("invoice capture exact refund authority (#665)", getDb => {
     const transitions = () => db.auditLog.findMany({ where: { entityId: { in: order.registrations.map(r => r.id) }, action: { in: ["registration.external_refund", "registration.refund_failed"] } } });
     return { db, order, paymentId, invoice, intent, charge, refund, settle, deliver, seats, review, transitions };
   }
+
+  it.each([false, true].flatMap(group => ["succeeded", "failed", "canceled"].map(status => ({ group, status }))))
+  ("reconciles rejected capture without registration payment identity group=$group status=$status", async ({ group, status }) => {
+    const f = await fixture(group);
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: "CANCELLED" } });
+    seam.create.mockImplementation(() => provider(f.refund));
+    if (group) {
+      const order = await f.db.groupOrder.update({ where: { ticketOrderId: f.order.id }, data: { ticketOrderId: null, status: "CANCELLED", paymentMethod: "STRIPE" } });
+      expect((await f.deliver("checkout.session.completed", { id: `cs_${f.paymentId}`, payment_intent: f.paymentId,
+        payment_status: "paid", amount_total: 2000, currency: "usd", metadata: { groupOrderId: order.id, eventId: order.eventId } })).status).toBe(200);
+    } else expect((await f.settle()).status).toBe(200);
+    const pending = () => f.db.pendingRefund.findUniqueOrThrow({ where: { stripeRefundId: f.refund.id } });
+    expect((await pending()).status).toBe("PENDING");
+    expect((await f.seats()).every(row => row.stripePaymentId === null)).toBe(true);
+    seam.error.mockClear();
+    f.refund.status = status;
+    Reflect.set(f.refund, "failure_reason", "PrivateProviderFailure");
+    for (const id of ["evt_rejected", "evt_rejected", "evt_rejected_replay"]) {
+      expect((await f.deliver(status === "failed" ? "refund.failed" : "refund.updated", f.refund, `${id}_${f.paymentId}`)).status).toBe(200);
+    }
+    expect((await pending()).status).toBe(status === "succeeded" ? "SUCCEEDED" : "FAILED");
+    const alerts = seam.error.mock.calls.filter(args => JSON.stringify(args).includes("ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED"));
+    expect(alerts).toHaveLength(status === "succeeded" ? 0 : 1);
+    if (status !== "succeeded") expect(alerts[0]).toEqual(["Pending refund resolved: FAILED — manual reconciliation required", undefined, {
+      code: "ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED", stripeEventId: `evt_rejected_${f.paymentId}`, stripeRefundId: f.refund.id,
+      subjectKind: group ? "GROUP_ORDER" : "REGISTRATION", subjectId: (await pending()).subjectId, eventId: f.order.eventId, failureReason: "refund_failed",
+    }]);
+    expect(JSON.stringify(seam.log.mock.calls)).not.toContain("PrivateProviderFailure");
+    expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    expect(await f.transitions()).toHaveLength(0);
+    expect(seam.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true].flatMap(group => ["ordered", "charge", "transaction"].flatMap(overlap => ["failed", "canceled"].map(terminal => ({ group, overlap, terminal })))))
+  ("shares cancellation authority across sibling refunds group=$group overlap=$overlap terminal=$terminal", async ({ group, overlap, terminal }) => {
+    const f = await fixture(group); await f.settle();
+    f.refund.status = "succeeded"; await f.deliver();
+    const b = { ...f.refund, id: `${f.refund.id}b` };
+    f.refund.status = terminal;
+    seam.captureRead.mockClear();
+    seam.invalidate.mockClear(); seam.confirm.mockClear();
+    if (overlap === "ordered") {
+      expect((await f.deliver()).status).toBe(200); // B already covers the charge, but its webhook is delayed.
+      seam.refund.mockImplementationOnce(() => provider(b));
+      expect((await f.deliver("refund.updated", b)).status).toBe(200);
+    } else {
+      let read!: () => void, resume!: () => void, bRead!: () => void, bResume!: () => void;
+      const reached = new Promise<void>(resolve => { read = resolve; });
+      const gate = new Promise<void>(resolve => { resume = resolve; });
+      const bReached = new Promise<void>(resolve => { bRead = resolve; });
+      const bGate = new Promise<void>(resolve => { bResume = resolve; });
+      seam.refund.mockImplementationOnce(async () => { const exact = provider(b); bRead(); await bGate; return exact; });
+      const success = f.deliver("refund.updated", b);
+      await bReached;
+      f.charge.refunded = false; f.charge.amount_refunded = 0;
+      if (overlap === "charge") seam.charge.mockImplementationOnce(async () => { const stale = provider(f.charge); read(); await gate; return stale; });
+      else seam.captureRead.mockImplementationOnce(async () => { read(); await gate; });
+      const failure = f.deliver();
+      try {
+        await reached; bResume();
+        expect((await success).status).toBe(200);
+      } finally { bResume(); resume(); }
+      expect((await failure).status).toBe(200);
+      if (overlap === "transaction") expect(seam.captureRead).toHaveBeenCalledTimes(3);
+    }
+    expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    expect(await f.transitions()).toHaveLength(2);
+    expect(seam.invalidate).not.toHaveBeenCalled();
+    // Even a fresh stale money-held snapshot cannot override a committed succeeded sibling.
+    f.charge.refunded = false; f.charge.amount_refunded = 0;
+    if (overlap !== "ordered") {
+      expect((await f.deliver()).status).toBe(200);
+      expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
+    }
+    seam.confirm.mockClear(); // Count the final restoration separately from rolled-back serialization attempts.
+    b.status = terminal;
+    seam.refund.mockImplementation(() => provider(b));
+    for (const id of ["evt_b_final", "evt_b_final", "evt_b_replay"]) expect((await f.deliver("refund.updated", b, `${id}_${f.paymentId}`)).status).toBe(200);
+    const live = group ? "GROUP_RESERVED" : "CONFIRMED";
+    expect((await f.seats()).map(row => row.status)).toEqual([live, live]);
+    expect(await f.transitions()).toHaveLength(4);
+    expect(seam.invalidate).toHaveBeenCalledTimes(1);
+    expect(seam.confirm).toHaveBeenCalledTimes(group ? 0 : 2);
+    if (group) {
+      expect(await f.db.groupSeat.count({ where: { registrationId: { in: f.order.registrations.map(row => row.id) }, revokedAt: { not: null } } })).toBe(0);
+      expect((await f.db.groupOrder.findUniqueOrThrow({ where: { ticketOrderId: f.order.id } })).status).toBe("ACTIVE");
+    }
+    expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("adopts cancellation on replay of an older applied sibling marker group=%s", async group => {
+    const f = await fixture(group); await f.settle();
+    f.refund.status = "succeeded"; await f.deliver();
+    const siblingId = f.refund.id;
+    f.refund.status = "failed"; await f.deliver();
+    f.refund.id += "b"; f.refund.status = "succeeded";
+    await f.db.auditLog.create({ data: { id: `invoice-capture-refund:${f.refund.id}`, actorType: "SYSTEM", actorId: "stripe",
+      action: "invoice.capture_refund", entityType: "StripeCapture", entityId: f.paymentId,
+      diff: { paymentId: f.paymentId, amountCents: 2000, status: "succeeded", applied: true } } });
+    expect((await f.deliver()).status).toBe(200);
+    const adopted = (await f.db.auditLog.findUniqueOrThrow({ where: { id: `invoice-capture-refund:${f.refund.id}` } })).diff as Prisma.JsonObject;
+    expect(adopted.cancellationAuditIds).toEqual(expect.arrayContaining((await f.transitions()).map(row => row.id)));
+    expect(await f.transitions()).toHaveLength(2);
+    f.refund.status = "failed"; f.charge.refunded = false; f.charge.amount_refunded = 0;
+    for (let replay = 0; replay < 2; replay++) expect((await f.deliver()).status).toBe(200);
+    expect((await f.seats()).map(row => row.status)).toEqual(Array(2).fill(group ? "GROUP_RESERVED" : "CONFIRMED"));
+    expect(await f.transitions()).toHaveLength(4);
+    expect((await f.db.auditLog.findUniqueOrThrow({ where: { id: `invoice-capture-refund:${siblingId}` } })).diff).toMatchObject({ status: "failed" });
+  });
+
+  it.each([false, true].flatMap(group => ["false", undefined].map(flag => ({ group, flag }))))
+  ("records durable split-refund review through the production reader group=$group flag=$flag", async ({ group, flag }) => {
+    const f = await fixture(group);
+    vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", flag);
+    if (!group) await f.db.registration.delete({ where: { id: f.order.registrations[1].id } });
+    await f.settle();
+    const partials = ["a", "b"].map(suffix => ({ ...f.refund, id: `${f.refund.id}${suffix}`, amount: 1000, status: "succeeded" }));
+    seam.list.mockImplementation(() => provider({ data: partials, has_more: false }));
+    for (const partial of partials) {
+      seam.refund.mockImplementation(() => provider(partial));
+      expect((await f.deliver("refund.updated", partial)).status).toBe(200);
+    }
+    expect(await f.review()).toBeNull();
+    expect(await f.transitions()).toHaveLength(0);
+    seam.confirm.mockClear(); seam.invalidate.mockClear();
+    for (const id of ["evt_split", "evt_split", "evt_split_replay"]) {
+      expect((await f.deliver("charge.refunded", f.charge, `${id}_${f.paymentId}`)).status).toBe(200);
+      expect((await f.review())?.diff).toEqual({ disposition: "manual_review", reason: "refund_identity_unknown", captureDrift: false });
+    }
+    expect(await f.db.auditLog.count({ where: { action: "invoice.capture_review", entityId: f.paymentId } })).toBe(1);
+    expect((await f.seats()).map(row => row.status)).toEqual(group ? ["GROUP_RESERVED", "GROUP_RESERVED"] : ["CONFIRMED"]);
+    expect(seam.list).toHaveBeenCalledTimes(2);
+    expect(seam.list).toHaveBeenCalledWith({ charge: f.charge.id, limit: 2 });
+    expect(seam.confirm).not.toHaveBeenCalled(); expect(seam.invalidate).not.toHaveBeenCalled();
+    expect(seam.create).not.toHaveBeenCalled();
+  });
 
   it.each(["refund.updated", "charge.refunded"])("reconciles pre-capture success after %s arrives first without replay side effects", async first => {
     const f = await fixture();

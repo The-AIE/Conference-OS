@@ -26,3 +26,7 @@ it("pins first-capture refund reconciliation policy", () => {
 it("pins fully refunded restoration and operational alert policy", () => {
   expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Failed or canceled refunds do not restore seats when the authoritative charge is fully refunded, including by another refund. Capture-owned restoration checks charge identity and refund totals outside the seat transaction; unavailable or mismatched evidence requires manual review. Failed pending refunds and opened disputes emit error-level operational alerts with the established reconciliation identifiers and no raw provider error text.");
 });
+
+it("pins reconciliation ownership and split-refund review policy", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Refund webhooks for rejected invoice or group payments retain pending-refund reconciliation even when no registration stores the payment identity. Succeeded sibling capture refunds share ownership of the original cancellation; restoration also checks their committed state inside the seat transaction. Seats restore once after the last covering refund fails or is canceled and charge evidence permits restoration. With capture ownership disabled, a fully refunded charge without a unique refund ID creates a durable manual-review record rather than assigning the combined amount to one refund. Replays do not duplicate the review record or seat effects.");
+});
