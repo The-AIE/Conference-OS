@@ -9,9 +9,14 @@ import { hydrateRoot } from "react-dom/client";
 import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { render, screen } from "../helpers/component-render";
-import { CompanyMarquee, type MarqueeEntry } from "@/components/company-marquee";
+import { CompanyMarquee, imageFailures, type MarqueeEntry } from "@/components/company-marquee";
 import { ShowcaseScroller } from "@/components/showcase-scroller";
 
+import { HeroBackgroundMedia } from "@/components/hero-background-media";
+import { TrackRecordRibbon } from "@/components/homepage/track-record-ribbon";
+import { PlaceTriangleMap } from "@/components/homepage/place-triangle-map";
+import { TestimonialVideo } from "@/components/homepage/testimonial-video";
+import { verifyCallerGeometry } from "../browser/showcase-callers";
 import { RENDERERS, type HomeRenderContext } from "@/components/homepage-renderers";
 import { renderFeaturedEventHero } from "@/components/homepage/featured-event-hero";
 import { AttendeeOrganizationsMarquee } from "@/app/(public)/events/[eventSlug]/components/landing-sections/_shared";
@@ -22,17 +27,11 @@ const entries = (count: number): MarqueeEntry[] =>
     imageUrl: `/org-marks/workshop-${i}.svg`,
     kind: "company",
   }));
-const mountMarquee = (items: MarqueeEntry[], props: Partial<ComponentProps<typeof CompanyMarquee>> = {}) =>
-  render(h(CompanyMarquee, { items, ...props }));
+const mountMarquee = (items: MarqueeEntry[], props: Partial<ComponentProps<typeof CompanyMarquee>> = {}) => render(h(CompanyMarquee, { items, ...props }));
 const tracksIn = (element: Element) => [...element.querySelectorAll<HTMLElement>(".public-ticker-track")];
-const geometryOf = (tracks: HTMLElement[]) => tracks.map((track) => [
-  track.style.cssText, (track.firstElementChild as HTMLElement).style.cssText,
-]);
+const geometryOf = (tracks: HTMLElement[]) => tracks.map((track) => [ track.style.cssText, (track.firstElementChild as HTMLElement).style.cssText, ]);
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it.each([0, 1, 15, 16, 17, 23])(
   "deals %i usable entries deterministically into counter-moving rows",
@@ -49,24 +48,14 @@ it.each([0, 1, 15, 16, 17, 23])(
       expect(original.innerHTML).toBe(duplicate.innerHTML);
       expect(original.className).toContain("min-w-[100vw]");
       expect(original.style.cssText).toBe(duplicate.style.cssText);
-      expect(
-        [...original.querySelectorAll("img")].map((img) => img.alt),
-      ).toEqual(
-        entries(count)
-          .filter((_, i) => i % tracks.length === index)
-          .map((entry) => entry.name),
-      );
+      expect( [...original.querySelectorAll("img")].map((img) => img.alt), ).toEqual( entries(count) .filter((_, i) => i % tracks.length === index) .map((entry) => entry.name), );
     }
     expect(screen.queryAllByRole("img")).toHaveLength(count);
   },
 );
 
 it("counts usable entries before splitting and omits portrait-only empty rosters", () => {
-  const missing: MarqueeEntry[] = Array.from({ length: 16 }, () => ({
-    name: "Missing",
-    kind: "person",
-    imageUrl: null,
-  }));
+  const missing: MarqueeEntry[] = Array.from({ length: 16 }, () => ({ name: "Missing", kind: "person", imageUrl: null, }));
   const { container, rerender } = mountMarquee([...entries(15), ...missing]);
   expect(container.querySelectorAll(".public-ticker-track")).toHaveLength(1);
   rerender(h(CompanyMarquee, { items: missing }));
@@ -78,27 +67,20 @@ it("shares explicit pause across rows and hover cannot resume it", () => {
   const strip = container.querySelector("[data-marquee-strip]")!;
   const paused = () => tracksIn(container).map((track) => track.dataset.paused);
   expect(paused()).toEqual([undefined, undefined]);
-  fireEvent.mouseEnter(strip);
+  fireEvent.pointerEnter(strip, { pointerType: "mouse" });
   expect(paused()).toEqual(["true", "true"]);
   const pause = screen.getByRole("button", { name: "Pause scrolling" });
   expect(pause.className).toContain("h-11 w-11");
   fireEvent.click(pause);
-  fireEvent.mouseLeave(strip);
+  fireEvent.pointerLeave(strip);
   expect(paused()).toEqual(["true", "true"]);
-  expect(
-    screen
-      .getByRole("button", { name: "Resume scrolling" })
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
+  expect( screen .getByRole("button", { name: "Resume scrolling" }) .getAttribute("aria-pressed"), ).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "Resume scrolling" }));
   expect(paused()).toEqual([undefined, undefined]);
 });
 
 it("keeps failed company fallbacks and removes failed people in every copy without repartitioning", () => {
-  const items: MarqueeEntry[] = [
-    { name: "Cedar", kind: "person", imageUrl: "/cedar.png" },
-    ...entries(15),
-  ];
+  const items: MarqueeEntry[] = [ { name: "Cedar", kind: "person", imageUrl: "/cedar.png" }, ...entries(15), ];
   const { container } = mountMarquee(items, { tile: "compact", speedSeconds: 300 });
   const tracks = tracksIn(container);
   const geometry = geometryOf(tracks);
@@ -147,9 +129,7 @@ it("hydrates the same row structure without a resize subscription or recoverable
   const markup = host.innerHTML;
   const error = vi.fn();
   let root!: ReturnType<typeof hydrateRoot>;
-  await act(async () => {
-    root = hydrateRoot(host, element, { onRecoverableError: error });
-  });
+  await act(async () => { root = hydrateRoot(host, element, { onRecoverableError: error }); });
   expect(host.innerHTML).toBe(markup);
   fireEvent.resize(window);
   expect(host.innerHTML).toBe(markup);
@@ -159,25 +139,15 @@ it("hydrates the same row structure without a resize subscription or recoverable
 });
 
 it("recovers images that failed before hydration attached error listeners", async () => {
-  const element = h(CompanyMarquee, {
-    items: [
-      { name: "Cedar", kind: "person", imageUrl: "/cedar.png" },
-      ...entries(15),
-    ],
-  });
+  const element = h(CompanyMarquee, { items: [ { name: "Cedar", kind: "person", imageUrl: "/cedar.png" }, ...entries(15), ], });
   const host = document.createElement("div");
   host.innerHTML = renderToString(element);
   document.body.append(host);
   for (const img of host.querySelectorAll("img")) {
-    Object.defineProperties(img, {
-      complete: { value: true },
-      naturalWidth: { value: 0 },
-    });
+    Object.defineProperties(img, { complete: { value: true }, naturalWidth: { value: 0 }, decode: { value: () => Promise.reject(new Error("broken image")) }, });
   }
   let root!: ReturnType<typeof hydrateRoot>;
-  await act(async () => {
-    root = hydrateRoot(host, element);
-  });
+  await act(async () => { root = hydrateRoot(host, element); });
   expect(host.querySelectorAll("img")).toHaveLength(0);
   expect(host.textContent).toContain("Workshop 0");
   expect(host.textContent).not.toContain("Cedar");
@@ -219,22 +189,17 @@ it("bounds forty independent image failures and does no roster work on hover", (
   expect(name.mock.calls.length).toBeLessThanOrEqual(80);
   expect(kind.mock.calls.length).toBeLessThanOrEqual(80);
   name.mockClear(); kind.mockClear();
-  for (let index = 0; index < 10; index++) { fireEvent.mouseEnter(strip); fireEvent.mouseLeave(strip); }
+  for (let index = 0; index < 10; index++) { fireEvent.pointerEnter(strip, { pointerType: "mouse" }); fireEvent.pointerLeave(strip); }
   expect(name).not.toHaveBeenCalled();
   expect(kind).not.toHaveBeenCalled();
 });
 
-it("retains the shared fade in homepage, featured hero and event landing callers", () => {
+it("retains the shared fade in homepage, featured hero and event landing callers", async () => {
+  await verifyCallerGeometry();
   const items = entries(16);
-  const ctx = { marqueeItems: items, attendeeOrganizations: items, onFeaturedEventPage: true,
-    featured: { name: "Workshop", slug: "workshop", startDate: new Date("2027-04-18"), endDate: new Date("2027-04-19") },
-  } as HomeRenderContext;
+  const ctx = { marqueeItems: items, attendeeOrganizations: items, onFeaturedEventPage: true, featured: { name: "Workshop", slug: "workshop", startDate: new Date("2027-04-18"), endDate: new Date("2027-04-19") }, } as HomeRenderContext;
   function marquee(node: ReactNode): ReactNode {
-    for (const child of Children.toArray(node)) if (isValidElement<{ children?: ReactNode }>(child)) {
-      if (child.type === CompanyMarquee) return child;
-      const nested = marquee(child.props.children);
-      if (nested) return nested;
-    }
+    for (const child of Children.toArray(node)) if (isValidElement<{ children?: ReactNode }>(child)) { if (child.type === CompanyMarquee) return child; const nested = marquee(child.props.children); if (nested) return nested; }
     return null;
   }
   for (const caller of [RENDERERS.SPONSOR_MARQUEE(ctx, {}), renderFeaturedEventHero(ctx, {}), AttendeeOrganizationsMarquee({ items, eventName: "Workshop" })]) {
@@ -245,4 +210,60 @@ it("retains the shared fade in homepage, featured hero and event landing callers
     expect(container.querySelector("[data-marquee-controls] [aria-controls]")).not.toBeNull();
     unmount();
   }
+}, 30_000);
+
+it("retains a successfully decoded viewBox-only SVG with zero intrinsic width", async () => {
+  const element = h(CompanyMarquee, { items: entries(1) }), host = document.createElement("div");
+  host.innerHTML = renderToString(element); document.body.append(host);
+  for (const img of host.querySelectorAll("img")) Object.defineProperties(img, { complete: { value: true }, naturalWidth: { value: 0 }, decode: { value: () => Promise.resolve() }, });
+  let root!: ReturnType<typeof hydrateRoot>;
+  await act(async () => { root = hydrateRoot(host, element); });
+  expect(host.querySelectorAll("img")).toHaveLength(2);
+  await act(async () => root.unmount()); host.remove();
+});
+it("touch compatibility mouseenter cannot latch either row or misreport explicit pause", () => {
+  const { container } = mountMarquee(entries(17)), strip = container.querySelector("[data-marquee-strip]")!;
+  fireEvent.pointerEnter(strip, { pointerType: "touch" }); fireEvent.mouseEnter(strip);
+  expect(tracksIn(container).map((row) => row.dataset.paused)).toEqual([undefined, undefined]);
+  fireEvent.click(screen.getByRole("button", { name: "Pause scrolling" }));
+  expect(tracksIn(container).every((row) => row.dataset.paused === "true")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Resume scrolling" }));
+  expect(tracksIn(container).map((row) => row.dataset.paused)).toEqual([undefined, undefined]);
+});
+
+it("keeps logo-less and empty-roster listeners independent", () => {
+  const store = imageFailures([{ name: "Portrait", imageUrl: "/portrait.svg", kind: "person" }]);
+  const empty = vi.fn(), logoLess = vi.fn(), portrait = vi.fn();
+  const unsubscribe = store.subscribeEmpty(empty); store.subscribe(null, logoLess); store.subscribe("/portrait.svg", portrait);
+  store.fail("/portrait.svg");
+  expect(empty).toHaveBeenCalledOnce(); expect(portrait).toHaveBeenCalledOnce(); expect(logoLess).not.toHaveBeenCalled();
+  expect(store.empty()).toBe(true); unsubscribe(); store.fail("/other.svg"); expect(empty).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])("shares initial %s preference, live changes and cleanup with all four motion consumers", (initial) => {
+  let changed!: () => void;
+  const query = { matches: initial, addEventListener: vi.fn((_, fn) => { changed = fn; }), removeEventListener: vi.fn() };
+  vi.stubGlobal("matchMedia", () => query);
+  const animations: { cancel: ReturnType<typeof vi.fn> }[] = [];
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  const animate = vi.fn(() => { const animation = { pause: vi.fn(), play: vi.fn(), cancel: vi.fn() }; animations.push(animation); return animation; });
+  Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const { container, unmount } = render(h("div", null,
+    h(HeroBackgroundMedia, { videoUrl: "/hero.mp4", imageUrl: "/poster.png" }),
+    h(TrackRecordRibbon, { weeks: [{ start: "2027-01-04", label: "January", meetupCount: 1, conference: false }], sentence: "One event." }),
+    h(PlaceTriangleMap, { sectors: [{ label: "Places", organizations: [{ id: "campus", name: "Campus", townKey: "raleigh", townLabel: "Raleigh", description: null, aiNote: null, aiSourceHref: null, sourceLabel: "Campus", sourceHref: "/campus" }] }] }),
+    h(TestimonialVideo, { testimonialId: "clip", authorName: "Speaker", src: "/clip.mp4", captionsSrc: "/clip.vtt", posterSrc: null }),
+  ));
+  expect(query.addEventListener).toHaveBeenCalledTimes(1);
+  expect(container.querySelectorAll("video")).toHaveLength(initial ? 1 : 2);
+  expect(animate.mock.calls.length > 0).toBe(!initial);
+  act(() => { query.matches = !initial; changed(); });
+  act(() => { query.matches = true; changed(); });
+  expect(container.querySelectorAll("video")).toHaveLength(1); expect(pause).toHaveBeenCalled();
+  expect(animations.every((animation) => animation.cancel.mock.calls.length === 1)).toBe(true);
+  const calls = animate.mock.calls.length;
+  act(() => { query.matches = false; changed(); });
+  expect(container.querySelectorAll("video")).toHaveLength(2); expect(animate).toHaveBeenCalledTimes(calls);
+  unmount(); expect(query.removeEventListener).toHaveBeenCalledOnce(); Reflect.deleteProperty(Element.prototype, "animate");
 });

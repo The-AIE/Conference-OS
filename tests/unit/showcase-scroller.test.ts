@@ -13,25 +13,17 @@ import { ShowcaseScroller } from "@/components/showcase-scroller";
 
 const card = (name: string, key?: string) =>
   h("a", { key, href: `/speakers/${name}` }, name);
-const scroller = (...children: React.ReactNode[]) =>
-  h(ShowcaseScroller, { label: "Featured speakers" }, ...children);
+const scroller = (...children: React.ReactNode[]) => h(ShowcaseScroller, { label: "Featured speakers" }, ...children);
 const keyed = (...names: string[]) => scroller(...names.map((name) => card(name, name.toLowerCase())));
 
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("omits an empty scroller and preserves reachable named links", () => {
   const { container, rerender } = render(scroller(null, false));
   expect(container.innerHTML).toBe("");
   rerender(scroller(card("Cedar", "cedar")));
-  expect(
-    screen.getByRole("region", { name: "Featured speakers" }).tabIndex,
-  ).toBe(0);
-  expect(screen.getByRole("link", { name: "Cedar" }).getAttribute("href")).toBe(
-    "/speakers/Cedar",
-  );
+  expect( screen.getByRole("region", { name: "Featured speakers" }).tabIndex, ).toBe(0);
+  expect(screen.getByRole("link", { name: "Cedar" }).getAttribute("href")).toBe( "/speakers/Cedar", );
 });
 
 it("preserves keyed DOM and focus through reorder and filtering", () => {
@@ -53,9 +45,7 @@ it("keeps an unkeyed positional fallback without colliding with nested keys", ()
   const first = screen.getByRole("link", { name: "First" });
   rerender(scroller(card("First"), card("Changed")));
   expect(screen.getByRole("link", { name: "First" })).toBe(first);
-  rerender(
-    scroller([card("Cedar", "0")], [card("River", "0")], card("Unkeyed")),
-  );
+  rerender( scroller([card("Cedar", "0")], [card("River", "0")], card("Unkeyed")), );
   expect(screen.getAllByRole("link")).toHaveLength(3);
   expect(error).not.toHaveBeenCalled();
 });
@@ -76,11 +66,20 @@ it("does not move a pointer-focused non-leading target before click; Tab brings 
   river.blur();
   fireEvent.keyDown(document, { key: "Tab" });
   river.focus();
-  expect(river.scrollIntoView).toHaveBeenCalledWith({
-    block: "nearest",
-    inline: "nearest",
-    behavior: "instant",
-  });
+  expect(river.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest", behavior: "instant", });
+});
+
+it("suppresses touch compatibility focus after pointerup until click, then reveals keyboard focus", () => {
+  render(keyed("Cedar", "River"));
+  const river = screen.getByRole("link", { name: "River" });
+  river.scrollIntoView = vi.fn();
+  fireEvent.pointerDown(river, { pointerType: "touch" });
+  fireEvent.pointerUp(river, { pointerType: "touch" });
+  river.focus();
+  fireEvent.click(river);
+  expect(river.scrollIntoView).not.toHaveBeenCalled();
+  river.blur(); fireEvent.keyDown(river, { key: "Tab" }); river.focus();
+  expect(river.scrollIntoView).toHaveBeenCalledOnce();
 });
 
 it.each(["ltr", "negative", "reverse", "default"])(
@@ -102,10 +101,7 @@ it.each(["ltr", "negative", "reverse", "default"])(
       return el;
     });
     let measure!: FrameRequestCallback;
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      measure = callback;
-      return 1;
-    });
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { measure = callback; return 1; });
     let motionChanged!: () => void;
     const query = { matches: true, addEventListener: vi.fn((_, fn) => { motionChanged = fn; }), removeEventListener: vi.fn() };
     vi.stubGlobal("matchMedia", () => query);
@@ -113,26 +109,11 @@ it.each(["ltr", "negative", "reverse", "default"])(
     const region = screen.getByRole("region");
     const sign = model === "negative" || model === "default" ? -1 : 1;
     let position = model === "default" ? 800 : 0;
-    const scrollBy = vi.fn(({ left }: ScrollToOptions) => {
-      position = Math.max(
-        model === "negative" ? -800 : 0,
-        Math.min(model === "negative" ? 0 : 800, position + left!),
-      );
-      fireEvent.scroll(region);
-    });
-    Object.defineProperties(region, {
-      clientWidth: { value: 400 },
-      scrollWidth: { value: 1200 },
-      scrollLeft: { get: () => position },
-      scrollBy: { value: scrollBy },
-    });
+    const scrollBy = vi.fn(({ left }: ScrollToOptions) => { position = Math.max( model === "negative" ? -800 : 0, Math.min(model === "negative" ? 0 : 800, position + left!), ); fireEvent.scroll(region); });
+    Object.defineProperties(region, { clientWidth: { value: 400 }, scrollWidth: { value: 1200 }, scrollLeft: { get: () => position }, scrollBy: { value: scrollBy }, });
     act(() => measure(0));
-    const previous = screen.getByRole("button", {
-      name: "Previous Featured speakers",
-    }) as HTMLButtonElement;
-    const next = screen.getByRole("button", {
-      name: "Next Featured speakers",
-    }) as HTMLButtonElement;
+    const previous = screen.getByRole("button", { name: "Previous Featured speakers", }) as HTMLButtonElement;
+    const next = screen.getByRole("button", { name: "Next Featured speakers", }) as HTMLButtonElement;
     expect(previous.getAttribute("aria-disabled")).toBe("true");
     expect(next.getAttribute("aria-disabled")).toBe("false");
     for (const [active, other, direction, progress] of [[next, previous, 1, "72%"], [previous, next, -1, "0%"]] as const) {
@@ -154,38 +135,22 @@ it.each(["ltr", "negative", "reverse", "default"])(
       fireEvent.click(active);
       expect(scrollBy).toHaveBeenCalledTimes(calls);
     }
-    fireEvent.keyDown(region, {
-      key: model === "ltr" ? "ArrowRight" : "ArrowLeft",
-    });
-    expect(scrollBy).toHaveBeenLastCalledWith({
-      left: 340 * sign,
-      behavior: "instant",
-    });
-    fireEvent.keyDown(region, {
-      key: model === "ltr" ? "ArrowLeft" : "ArrowRight",
-    });
-    expect(scrollBy).toHaveBeenLastCalledWith({
-      left: -340 * sign,
-      behavior: "instant",
-    });
+    fireEvent.keyDown(region, { key: model === "ltr" ? "ArrowRight" : "ArrowLeft", });
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 340 * sign, behavior: "instant", });
+    fireEvent.keyDown(region, { key: model === "ltr" ? "ArrowLeft" : "ArrowRight", });
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: -340 * sign, behavior: "instant", });
     scrollBy.mockClear();
     fireEvent.keyDown(screen.getAllByRole("link")[0], { key: "ArrowRight" });
     expect(scrollBy).not.toHaveBeenCalled();
     act(() => { query.matches = false; motionChanged(); });
     fireEvent.click(next);
-    expect(scrollBy).toHaveBeenLastCalledWith({
-      left: 340 * sign,
-      behavior: "smooth",
-    });
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 340 * sign, behavior: "smooth", });
   },
 );
 
 it("reserves the same control geometry on the server, first hydration and overflow changes", async () => {
   let measure!: FrameRequestCallback;
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    measure = callback;
-    return 1;
-  });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { measure = callback; return 1; });
   const element = scroller(card("Cedar", "cedar"), card("River", "river"));
   const host = document.createElement("div");
   host.innerHTML = renderToString(element);
@@ -196,16 +161,11 @@ it("reserves the same control geometry on the server, first hydration and overfl
   expect(controls.style.visibility).toBe("hidden");
   const error = vi.fn();
   let root!: ReturnType<typeof hydrateRoot>;
-  await act(async () => {
-    root = hydrateRoot(host, element, { onRecoverableError: error });
-  });
+  await act(async () => { root = hydrateRoot(host, element, { onRecoverableError: error }); });
   expect(host.querySelector("[data-showcase-controls]")).toBe(controls);
   const region = host.querySelector<HTMLElement>("[role=region]")!;
   let width = 1200;
-  Object.defineProperties(region, {
-    clientWidth: { value: 400 },
-    scrollWidth: { get: () => width },
-  });
+  Object.defineProperties(region, { clientWidth: { value: 400 }, scrollWidth: { get: () => width }, });
   act(() => measure(0));
   expect(controls.style.visibility).toBe("visible");
   expect(controls.className).toBe(classes);
@@ -220,9 +180,7 @@ it("reserves the same control geometry on the server, first hydration and overfl
 });
 
 it("keeps unmasked paint padding, snap points and 44px controls", () => {
-  const { container } = render(
-    scroller(card("Cedar", "cedar"), card("River", "river")),
-  );
+  const { container } = render( scroller(card("Cedar", "cedar"), card("River", "river")), );
   const region = screen.getByRole("region");
   expect(region.className).toContain("p-6 scroll-p-6");
   expect(region.className).toContain("snap-x snap-mandatory");

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import Link from "next/link";
+import { Fragment, type ReactNode } from "react";
 import { ShowcaseScroller } from "@/components/showcase-scroller";
 import { PersonAvatar } from "@/components/person-avatar";
 import { SpeakerTradingCardFace } from "@/components/speaker-portrait-frame";
@@ -14,55 +15,10 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
   const { eventSlug, featuredSpeakers, visualTemplate = 'orbit' } = props;
   if (featuredSpeakers.length === 0) return null;
   const isBroadside = visualTemplate === 'broadside';
-  const cards = featuredSpeakers.map((speaker) => {
-    const subtitle = [speaker.title, speaker.company]
-      .filter(Boolean)
-      .join(' · ');
-    const profileHref = speakerProfileHref(eventSlug, slugify(speaker.name));
-    return isBroadside ? (
-      <li key={speaker.name}>
-        <article className="vt-speaker-card flex h-full flex-col gap-4 border-b border-stone-200 pb-8 sm:flex-row sm:items-start">
-          <PersonAvatar
-            name={speaker.name}
-            uploadedAvatarUrl={speaker.photo}
-            className="h-28 w-28 shrink-0 text-2xl ring-1 ring-stone-200 sm:h-32 sm:w-32 sm:text-3xl"
-          />
-          <div className="min-w-0 flex-1">
-            <h3 className="vt-hero-display text-xl text-stone-950">
-              <Link
-                href={profileHref}
-                className="underline-offset-4 hover:underline"
-              >
-                {speaker.name}
-              </Link>
-            </h3>
-            {subtitle ? (
-              <p className="mt-2 text-sm leading-relaxed text-stone-600">
-                {subtitle}
-              </p>
-            ) : null}
-          </div>
-        </article>
-      </li>
-    ) : (
-      <Link
-        key={speaker.name}
-        href={profileHref}
-        className="vt-speaker-card block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
-      >
-        <SpeakerTradingCardFace
-          name={speaker.name}
-          photo={speaker.photo}
-          subtitle={subtitle || null}
-          heading={
-            <h3 className="text-sm font-semibold leading-tight text-white sm:text-base">
-              {speaker.name}
-            </h3>
-          }
-        />
-      </Link>
-    );
-  });
+  const renderCards = (cards: ReactNode) => isBroadside
+    ? <ul aria-label="Featured speakers" className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3">{cards}</ul>
+    : <ShowcaseScroller label="Featured speaker cards">{cards}</ShowcaseScroller>;
+  const Item = isBroadside ? 'li' : Fragment;
   return (
     <section
       className={
@@ -96,18 +52,59 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             See all speakers →
           </Link>
         </div>
-        {isBroadside ? (
-          <ul
-            aria-label="Featured speakers"
-            className='grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3'
-          >
-            {cards}
-          </ul>
-        ) : (
-          <ShowcaseScroller label="Featured speaker cards">
-            {cards}
-          </ShowcaseScroller>
-        )}
+        {renderCards(featuredSpeakers.map((speaker) => {
+            const subtitle = [speaker.title, speaker.company]
+              .filter(Boolean)
+              .join(' · ');
+            const profileHref = speakerProfileHref(
+              eventSlug,
+              slugify(speaker.name),
+            );
+            return (
+              <Item key={speaker.name}>
+                {isBroadside ? (
+                  <article className="vt-speaker-card flex h-full flex-col gap-4 border-b border-stone-200 pb-8 sm:flex-row sm:items-start">
+                    <PersonAvatar
+                      name={speaker.name}
+                      uploadedAvatarUrl={speaker.photo}
+                      className="h-28 w-28 shrink-0 text-2xl ring-1 ring-stone-200 sm:h-32 sm:w-32 sm:text-3xl"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="vt-hero-display text-xl text-stone-950">
+                        <Link
+                          href={profileHref}
+                          className="underline-offset-4 hover:underline"
+                        >
+                          {speaker.name}
+                        </Link>
+                      </h3>
+                      {subtitle ? (
+                        <p className="mt-2 text-sm leading-relaxed text-stone-600">
+                          {subtitle}
+                        </p>
+                      ) : null}
+                    </div>
+                  </article>
+                ) : (
+                  <Link
+                    href={profileHref}
+                    className="vt-speaker-card block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+                  >
+                    <SpeakerTradingCardFace
+                      name={speaker.name}
+                      photo={speaker.photo}
+                      subtitle={subtitle || null}
+                      heading={
+                        <h3 className="text-sm font-semibold leading-tight text-white sm:text-base">
+                          {speaker.name}
+                        </h3>
+                      }
+                    />
+                  </Link>
+                )}
+              </Item>
+            );
+        }))}
       </div>
     </section>
   );

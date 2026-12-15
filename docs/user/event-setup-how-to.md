@@ -140,7 +140,7 @@ its editorial list. Swipe with touch or a trackpad, use Previous/Next, or focus
 the scroller and use Left/Right arrow keys (reversed in right-to-left layouts).
 The decorative bar shows the scroll position. Tab reaches each speaker link and
 brings it into view; clicking a card does not reposition it before the click.
-Reduced motion makes paging instant.
+Paging follows the motion preference below.
 
 Company marquees use one row below 16 usable entries and two counter-scrolling
 rows at 16 or more. People without a photo do not count toward that threshold.
@@ -149,6 +149,14 @@ hovered row does not cancel an explicit pause. Failed portraits disappear and
 failed company logos show the company name in every copy, without changing row
 assignment or loop timing. With reduced motion, the marquee becomes one static,
 wrapping list with every entry shown once and no pause control.
+
+The interaction contract is:
+
+| Setting | Behavior |
+| --- | --- |
+| Reduced-motion paging | instant |
+| Two-row minimum usable entries | 16 |
+| Reduced-motion marquee | static |
 
 ## Configure header and footer navigation
 

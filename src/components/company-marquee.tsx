@@ -58,10 +58,11 @@ function isVectorMark(url: string): boolean {
 }
 
 // Each URL notifies only its copies. Empty-roster subscribers update only at the last failure.
-function imageFailures(items: MarqueeEntry[]) {
+export function imageFailures(items: MarqueeEntry[]) {
   const failed = new Set<string>();
   const remaining = new Set(items.map((entry) => entry.imageUrl));
   const companies = items.some((entry) => entry.kind === 'company');
+  const emptyListeners = new Set<() => void>();
   const listeners = new Map<string | null, Set<() => void>>();
   const subscribe = (url: string | null, callback: () => void) => {
     if (!listeners.has(url)) listeners.set(url, new Set());
@@ -71,14 +72,14 @@ function imageFailures(items: MarqueeEntry[]) {
   return {
     has: (url: string | null) => !!url && failed.has(url),
     subscribe,
-    subscribeEmpty: (callback: () => void) => subscribe(null, callback),
+    subscribeEmpty: (callback: () => void) => { emptyListeners.add(callback); return () => { emptyListeners.delete(callback); }; },
     empty: () => !companies && remaining.size === 0,
     fail: (url: string) => {
       if (failed.has(url)) return;
       failed.add(url);
       remaining.delete(url);
       listeners.get(url)?.forEach((callback) => callback());
-      if (!companies && !remaining.size) listeners.get(null)?.forEach((callback) => callback());
+      if (!companies && !remaining.size) emptyListeners.forEach((callback) => callback());
     },
   };
 }
@@ -104,7 +105,7 @@ function MarqueeItem({
   const checkAlreadyFailed = useCallback(
     (image: HTMLImageElement | null) => {
       if (image && image.complete && image.naturalWidth === 0 && entry.imageUrl) {
-        onFailure(entry.imageUrl);
+        void image.decode?.().catch(() => onFailure(entry.imageUrl!));
       }
     },
     [entry.imageUrl, onFailure],
@@ -271,10 +272,23 @@ export function CompanyMarquee({
   useEffect(() => {
     const element = strip.current;
     const copy = element?.firstElementChild?.firstElementChild;
-    if (!element || !copy || speedSeconds !== undefined) return;
+    if (!element || !copy) return;
+    let previousDistance = copy.getBoundingClientRect().width;
     const measure = () => {
       const distance = copy.getBoundingClientRect().width;
-      if (distance > 0) element.style.setProperty('--marquee-duration', `${distance / 8}s`);
+      if (distance <= 0) return;
+      const seconds = speedSeconds ?? distance / 8;
+      // Retain physical translation, including reverse rows, when CSS timing or width changes.
+      const clocks = [...element.children].map((row) => {
+        const animation = row.getAnimations?.()[0];
+        const duration = Number(animation?.effect?.getTiming().duration);
+        const phase = duration ? Number(animation?.currentTime) % duration / duration : 0;
+        const reverse = (row as HTMLElement).dataset.direction === 'reverse';
+        return { animation, phase: reverse ? 1 - (1 - phase) * previousDistance / distance : phase * previousDistance / distance };
+      });
+      element.style.setProperty('--marquee-duration', `${seconds}s`);
+      for (const { animation, phase } of clocks) if (animation) animation.currentTime = ((phase % 1 + 1) % 1) * seconds * 1000;
+      previousDistance = distance;
     };
     measure();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
@@ -306,8 +320,8 @@ export function CompanyMarquee({
         data-marquee-strip
         style={{ maskImage: 'linear-gradient(90deg, transparent, black 10%, black 90%, transparent)', WebkitMaskImage: 'linear-gradient(90deg, transparent, black 10%, black 90%, transparent)', '--marquee-duration': `${duration}s` } as CSSProperties}
         className="space-y-4 overflow-hidden py-2 sm:space-y-6"
-        onMouseEnter={() => setHovering(true)}
-        onMouseLeave={() => setHovering(false)}
+        onPointerEnter={(event) => { setHovering(event.pointerType === "mouse"); }}
+        onPointerLeave={() => setHovering(false)}
       >
         {rows.map((row, index) => (
           <div
@@ -331,7 +345,7 @@ export function CompanyMarquee({
       </div>
       <div
         data-marquee-controls
-        className="flex h-14 items-center justify-end px-1"
+        className="absolute inset-y-0 end-1 flex items-center"
       >
         <button
           type="button"
@@ -339,7 +353,7 @@ export function CompanyMarquee({
           aria-label={explicitlyPaused ? 'Resume scrolling' : 'Pause scrolling'}
           aria-pressed={explicitlyPaused}
           aria-controls={labelId}
-          className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
+          className={`inline-flex h-11 w-11 min-h-[45px] min-w-[45px] shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
             isBroadside
               ? 'border-stone-300 bg-[#faf9f7]/90 text-stone-600 hover:text-stone-900 focus-visible:outline-stone-600'
               : 'border-white/15 bg-space-900/80 text-white/70 hover:text-white focus-visible:outline-white'
