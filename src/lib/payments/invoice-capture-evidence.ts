@@ -11,6 +11,10 @@ import { isInventorySerializationFailure, runInventoryTransactionWithClient } fr
 const log = createLogger("invoice-capture");
 type Db = Pick<Prisma.TransactionClient, "auditLog">;
 type ReviewDb = Db & Pick<Prisma.TransactionClient, "$executeRaw">;
+/** Settlement and the historical-refund ownership decision share this payment-level lock. */
+export async function lockCapturePayment(tx: Pick<Prisma.TransactionClient, "$executeRaw">, paymentId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${paymentId}, 665))`;
+}
 export const captureId = (paymentId: string) => `stripe-invoice-capture:${paymentId}`;
 const captureSchema = z.object({
   invoiceId: z.string().min(1), ticketInvoiceId: z.string().min(1),
@@ -49,6 +53,11 @@ export async function captureReviewInTransaction(db: ReviewDb, paymentId: string
     ON CONFLICT ("id") DO UPDATE SET "diff" = CASE
       WHEN NOT ${clearDrift} AND "AuditLog"."diff"->'captureDrift' = 'true'::jsonb
       THEN jsonb_build_object('disposition', 'manual_review', 'reason', COALESCE(${reason}::text, 'capture_drift'), 'captureDrift', true)
+      WHEN ${clearDrift} AND ${reason}::text IS NULL AND "AuditLog"."diff"->>'disposition' = 'manual_review'
+        AND ("AuditLog"."diff"->>'reason' IN ('refund_requires_allocation', 'refund_identity_unknown', 'restoration_capacity')
+          OR EXISTS (SELECT 1 FROM "AuditLog" application WHERE application."action" = 'invoice.capture_refund'
+            AND application."entityId" = ${paymentId} AND application."diff"->'applied' = 'true'::jsonb))
+      THEN "AuditLog"."diff" || '{"captureDrift":false}'::jsonb
       ELSE EXCLUDED."diff" END
     `;
   } catch (error) {

@@ -10,7 +10,7 @@ import { stripe, getStripe } from '@/lib/stripe';
 import { refundCapturedPayment } from './rejected-payment-refund';
 import { stripeObjectId } from '@/lib/registration-payment-state';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
-import { captureReview, captureReviewInTransaction, readCapture, recordCapture } from './invoice-capture-evidence';
+import { captureReview, captureReviewInTransaction, lockCapturePayment, readCapture, recordCapture } from './invoice-capture-evidence';
 import { handleInvoiceCaptureRefund } from './invoice-capture-refund';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
@@ -193,9 +193,15 @@ export async function handleTicketInvoiceEvent(event: { id?: string; type: Strip
     });
     return;
   }
-  const paymentId = stripeObjectId(invoice.payments?.data[0]?.payment.payment_intent);
+  const enabled = invoiceDueDateHoldsEnabled();
+  const settledIds = enabled && local.status === 'PAID' ? await prisma.registration.findMany({
+    where: { ticketOrderId: local.ticketOrderId, stripePaymentId: { not: null } }, select: { stripePaymentId: true },
+  }) : [];
+  let paymentId: string | null = null;
   const reviewDrift = async (reason: string) => {
-    if (invoiceDueDateHoldsEnabled() && paymentId) await captureReview(prisma, paymentId, 'capture_drift');
+    if (enabled) for (const id of new Set(settledIds.length ? settledIds.map(row => row.stripePaymentId) : [paymentId])) {
+      if (id) await captureReview(prisma, id, 'capture_drift');
+    }
     return rejectEvidence(reason);
   };
   if (invoice.currency !== local.currency || invoice.amount_paid !== local.amountCents ||
@@ -205,15 +211,17 @@ export async function handleTicketInvoiceEvent(event: { id?: string; type: Strip
   const payment = payments.data[0];
   if (payment.status !== 'paid' || payment.amount_paid !== local.amountCents || payment.currency !== local.currency ||
     payment.payment.type !== 'payment_intent' || !payment.payment.payment_intent) return rejectEvidence('payment_evidence');
+  paymentId = stripeObjectId(payment.payment.payment_intent);
   if (!paymentId) return rejectEvidence('payment_evidence');
+  if (settledIds.some(row => row.stripePaymentId !== paymentId)) return reviewDrift('payment_identity');
   const intent = await stripe.paymentIntents.retrieve(paymentId);
   if (intent.id !== paymentId || intent.status !== 'succeeded' || intent.amount !== local.amountCents ||
     intent.amount_received !== local.amountCents || intent.currency !== local.currency) return reviewDrift('intent_evidence');
-  const enabled = invoiceDueDateHoldsEnabled();
   const chargeId = stripeObjectId(intent.latest_charge);
   const capturedAt = invoice.status_transitions?.paid_at;
   if (enabled && local.status !== 'PAID' && (!chargeId || !Number.isSafeInteger(capturedAt) || !capturedAt || capturedAt <= 0 || capturedAt * 1000 > Date.now() + 60_000)) return reviewDrift('capture_evidence');
   const result = await runInventoryTransactionWithClient(prisma, async tx => {
+    if (enabled) await lockCapturePayment(tx, intent.id);
     const current = await tx.ticketInvoice.findUnique({ where: { id: local.id }, include: { ticketOrder: { include: { registrations: true } } } });
     if (!current || current.ticketOrder.stripeInvoiceId !== invoice.id || current.amountCents !== invoice.amount_paid ||
       current.currency !== invoice.currency) { rejectEvidence('local_evidence_changed'); return null; }

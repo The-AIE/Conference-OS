@@ -7,12 +7,14 @@ import { createMemoryIdempotencyStore } from "@/lib/idempotency";
 import { createMemoryPaymentStateStore, handlePaymentLifecycleEvent } from "@/lib/registration-payment-state";
 import { handleInvoiceCaptureRefund } from "@/lib/payments/invoice-capture-refund";
 
-const mocks = vi.hoisted(() => ({ pending: vi.fn(), group: vi.fn(), error: vi.fn() }));
-vi.mock("@/lib/db", () => ({ prisma: {
-  auditLog: { findUnique: async () => null }, registration: { findFirst: async () => null },
+const mocks = vi.hoisted(() => ({ pending: vi.fn(), group: vi.fn(), error: vi.fn(), capture: vi.fn(), list: vi.fn(), charge: vi.fn(), review: vi.fn() }));
+vi.mock("@/lib/db", () => { const db = {
+  auditLog: { findUnique: mocks.capture }, registration: { findFirst: async () => null },
   pendingRefund: { findFirst: mocks.pending }, groupOrder: { findFirst: mocks.group },
-} }));
+  $executeRaw: mocks.review,
+}; return { prisma: { ...db, $transaction: (work: (tx: typeof db) => unknown) => work(db) } }; });
 vi.mock("@/lib/logger", () => ({ createLogger: () => ({ info: vi.fn(), error: mocks.error }) }));
+vi.mock("@/lib/stripe", () => ({ stripe: { refunds: { list: mocks.list }, charges: { retrieve: mocks.charge } } }));
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
 it.each(["REGISTRATION", "GROUP_ORDER"].flatMap(subjectKind => ["succeeded", "failed", "canceled"].map(status => ({ subjectKind, status }))))
@@ -44,4 +46,18 @@ it("returns group-owned payments without a pending row to the historical resolve
   vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true");
   mocks.pending.mockResolvedValue(null); mocks.group.mockResolvedValue({ id: "group" });
   expect(await handleInvoiceCaptureRefund({ id: "evt_group", type: "refund.updated", data: { object: { id: "re_group", payment_intent: "pi_group" } } })).toBeNull();
+});
+
+it("accepts the ordinary zero-refund capture without creating review", async () => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true");
+  mocks.capture.mockResolvedValue({ action: "invoice.capture", entityType: "StripeCapture", entityId: "pi_clean", diff: {
+    invoiceId: "in_clean", ticketInvoiceId: "invoice", orderId: "order", eventId: "event", paymentId: "pi_clean",
+    chargeId: "ch_clean", amountCents: 2000, currency: "usd", capturedAt: Math.floor(Date.now() / 1000),
+  } });
+  mocks.list.mockResolvedValue({ data: [], has_more: false });
+  mocks.charge.mockResolvedValue({ id: "ch_clean", payment_intent: "pi_clean", amount: 2000, currency: "usd", amount_refunded: 0, refunded: false });
+  expect(await handleInvoiceCaptureRefund({ id: "evt_clean", type: "charge.refunded", data: { object: {
+    id: "ch_clean", payment_intent: "pi_clean",
+  } } })).toMatchObject({ transitions: [], audits: 0 });
+  expect(mocks.review).not.toHaveBeenCalled();
 });
