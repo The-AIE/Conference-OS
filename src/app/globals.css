@@ -234,12 +234,10 @@
   100% { opacity: 0; transform: translate(-250px, 150px) rotate(-35deg); }
 }
 
-/* Company-logo/speaker-portrait marquee ticker. Duration comes from the
-   --marquee-duration custom property set inline by CompanyMarquee's
-   speedSeconds prop (default 220s — up from 150s, per Mark's 2026-08-08
-   follow-up after #1176 shipped bigger, full-color logos: slower reads
-   better at the larger size). The 220s fallback here only covers a caller
-   that renders .public-ticker-track without going through the component. */
+/* Company-logo/speaker-portrait ticker. CompanyMarquee measures loop distance
+   for 8px/s motion. An explicit speedSeconds overrides each row duration.
+   The 220s fallback covers the initial server render and callers that do not
+   provide a measured duration. */
 .public-ticker-track {
   animation: public-ticker var(--marquee-duration, 220s) linear infinite;
   will-change: transform;
@@ -250,6 +248,10 @@
    on hover is a reasonable supplement while the button is the primary control. */
 .public-ticker-track[data-paused="true"] {
   animation-play-state: paused;
+}
+
+.public-ticker-track[data-direction="reverse"] {
+  animation-direction: reverse;
 }
 
 @keyframes public-ticker {
