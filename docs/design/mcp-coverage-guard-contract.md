@@ -447,7 +447,7 @@ implementation must add
     "uppercaseUnderscoreEscape": "%5F -> _; %5f remains literal",
     "privateDirectoryOrder": "prune a raw leading-underscore directory before decoding",
     "directPageNormalization": "normalize the complete app page key independently of interception resolution: ignore empty, route-group, and named-slot segments and a trailing page or route leaf, but retain a marker-prefixed segment that does not end in )",
-    "interceptionDirectInventory": "after resolving a valid interception, independently normalize the direct page key; retain each pathname that lies under organizer with record-specific provenance, require every retained resolved target from its marker source, invent no organizer direct key when only the resolved pathname lies under organizer, and when the pathnames coincide retain one interceptor that still requires a separate canonical companion",
+    "interceptionDirectInventory": "after resolving a valid interception, independently normalize the direct page key; retain each pathname under organizer with record-specific provenance, require every retained resolved target from its marker source, invent no organizer direct key when only the resolved pathname lies under organizer, and when keys coincide retain separate interceptor and direct tuples while still requiring a marker-free canonical companion",
     "optionalCatchAllZeroSegments": "a canonical route and an optional catch-all child at that route have the same specificity and fail",
     "requiredOptionalCatchAllSiblings": "a required and optional catch-all at one parent fail in either insertion order",
     "interceptionMarkerOrder": ["(..)(..)", "(.)", "(..)", "(...)"] ,
@@ -1513,14 +1513,14 @@ page derivation neither changes nor replaces interception resolution.
    and slots consume no climb. Resolve and app-path-normalize the full target
    before filtering for `/organizer`. Thus
    `@modal/(...)(admin)/organizer/x/page.tsx` selects `(...)`; resolved and
-   direct paths coincide at `/organizer/x`, so it contributes one key `x`
-   `interceptor` with `modal` provenance, not a second `slot`. The nested
+   direct paths coincide at `/organizer/x`, but it contributes two records at
+   key `x`: resolved kind `interceptor` and direct kind `slot`, both with
+   source-specific `modal` provenance. The nested
    `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` also selects
    `(...)`: root resolution normalizes `(admin)/organizer/x` to `/organizer/x`
    and key `x` (`interceptor`, slot provenance `modal`), while direct
-   normalization removes both group-shaped segments but retains both ordinary
-   `organizer` segments, yielding `/organizer/organizer/x` and distinct key
-   `organizer/x` (`slot`, `modal`). Neither record may replace the other. Conversely,
+   normalization yields the distinct direct key `organizer/x` (`slot`,
+   `modal`). Neither record may replace the other. Conversely,
    `(admin)/organizer/feed/(.)/photo/page.tsx` contains an entire bare-marker
 segment and emits kind `invalid-interception` rather than silently becoming
 `feed/photo`. The closed mapping is: a climb above the normalized base emits
@@ -1534,7 +1534,9 @@ each invalid source has exactly one kind.
 After interception resolution and direct-page derivation, filter each pathname independently for `/organizer`. A valid marker source may therefore contribute two inventory records: its resolved interception target and directly served page pathname.
 If both lie under `/organizer` with different organizer keys, retain both. If only the direct pathname lies under `/organizer`, retain it even when the target climbs outside. If only the resolved pathname lies under `/organizer`, retain its `interceptor` record with slot lineage, invent no direct organizer key for the marker path, and still require a separate marker-free canonical companion at that resolved key.
 Thus `@modal/(...)organizer/x/page.tsx` contributes only interceptor key `x` with `modal` provenance; its direct normalized pathname is `/(...)organizer/x`, not under `/organizer`.
-If both pathnames normalize to one exact key, retain one resolved `interceptor` record with slot lineage; the coincident direct derivation creates no `slot` record and does not satisfy the required canonical companion.
+If both pathnames normalize to one exact key, do not merge them: retain the
+resolved `interceptor` and direct `slot` records as separate complete tuples.
+The direct tuple does not satisfy the required marker-free canonical companion.
 
 Before exact-key grouping or the manifest join, derive the mandatory records for each marker-valid source and compare by the complete tuple `exactKey`, `sourcePath`, `kind`, and `slot`.
 Every resolved pathname under `/organizer` must contribute that source's own `interceptor` tuple; another canonical or intercepting source with the same exact key cannot satisfy it. Omitting that tuple exits nonzero with exactly `organizer route resolved-key omission: {"exactKey":<resolved-key>,"sourcePath":<source-path>}` for the focused mutation.
@@ -1585,18 +1587,20 @@ malformed fixture therefore emits only this route diagnostic.
    its physical lineage contains a named slot and otherwise `canonical`. A
    marker-free source in a named slot is `slot`; a marker-free source outside
    named slots is `canonical`. Thus one physical source may have different
-   record-specific kinds at two different exact keys. For one exact key only
+   record-specific kinds, including two records at one coincident exact key.
+   For one exact key only
    these configurations pass only after every marker source's mandatory tuple
    has been validated: (A) at most
    one `canonical` plus zero or more `slot` sources, at most one per distinct
-   named slot, and no `interceptor`; or (B) exactly one `canonical`, exactly one
-   `interceptor`, and no `slot` source. The interceptor in (B) must be the exact
+   named slot, and no `interceptor`; or (B) exactly one marker-free `canonical`,
+   exactly one `interceptor`, plus only the interceptor source's own direct
+   `slot` tuple when its direct key coincides. The interceptor in (B) must be the exact
    source/slot tuple derived from its marker-valid source; an equal-key
    canonical or interceptor record from another source cannot substitute. Thus
    canonical plus
    `@modal/(.)...` passes, but adding `@drawer/(.)...` fails with all three
    sources. An interceptor without a separate marker-free canonical companion
-   at that same exact key also fails; neither a coincident direct derivation nor
+   at that same exact key also fails; the retained coincident direct tuple neither merges nor
    a distinct direct `slot` record at another key is that companion. This
    mandatory classification controls if the preceding summary could otherwise
    be read to count a named-slot interceptor twice.
@@ -1702,7 +1706,7 @@ empty inventory, or I/O error is a diagnostic.
 | Any closed input exceeds its byte/entry/depth cap, is truncated, or cannot be read or parsed under its closed schema | Fail with its authority-specific structured diagnostic before partial interpretation; an exact-boundary input continues |
 | Unicode table/authority/signature/version is internally inconsistent under the checked-in key | Fail before normalization; signature verification proves only consistency under that checked-in key, not independent reviewer or tamper authority |
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
-| A valid static or dynamic/catch-all marker source has a resolved or direct organizer pathname | Require that source's own resolved interceptor tuple whenever its resolved pathname is under `/organizer`, independently of equal-key records from other files; retain its distinct direct tuple when the direct pathname is also under `/organizer`. Emit the exact resolved- or direct-key omission diagnostic before exact-key grouping when either mandatory tuple is missing. When only the resolved pathname is under `/organizer`, retain the interceptor without inventing a direct organizer key and still require a separate canonical companion. A coincident derivation retains one interceptor and still requires that companion. |
+| A valid static or dynamic/catch-all marker source has a resolved or direct organizer pathname | Require that source's own resolved interceptor tuple whenever its resolved pathname is under `/organizer`, independently of equal-key records from other files; retain its distinct direct tuple when the direct pathname is also under `/organizer`, even when the keys coincide. Emit the exact resolved- or direct-key omission diagnostic before exact-key grouping when either mandatory tuple is missing. When only the resolved pathname is under `/organizer`, retain the interceptor without inventing a direct organizer key. Every interceptor requires a separate marker-free canonical companion; a coincident direct tuple is not that companion. |
 | Inventory/manifest/binding keys are duplicate, missing, extra, stale, noncanonical, or colliding | Fail the exact-key join with deterministic diagnostics and all provenance |
 | Tool is unknown, effectively denied, unattached, above event-admin, wrong minimum role, missing a parsed default scope, wrong principal/target, or read-only for a write | Fail that route and operation |
 | Exemption rationale is malformed, padded, contains an unpaired surrogate or forbidden raw scalar, is empty after normalization, is an exact/bounded-family placeholder, or is bound to a different route; redirect has those defects, operations, a changed/noncanonical/missing destination, or a cyclic/nonterminal chain | Fail from the sole binding policy source before unsafe normalization; exemptions and redirects never erase tools/gaps |
@@ -1764,7 +1768,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | `(admin)/organizer/events/%5fagenda/page.tsx` | Exact key `events/%5fagenda` passes |
 | `(ops)/organizer/payouts/page.tsx` outside physical admin subtree | Root traversal yields exact key `payouts`; omission fails |
 | `@modal/(...)organizer/x/page.tsx` outside the physical organizer subtree beside canonical `organizer/x/page.tsx`; then remove only the interceptor record or only the canonical companion | Only the resolved pathname lies under `/organizer`, so the marker-bearing source contributes `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"@modal/(...)organizer/x/page.tsx"}`. Its direct normalized marker path contributes no organizer key, and no bogus direct record is invented. The canonical companion makes the exact-key group valid. Removing only the interceptor emits exactly `organizer route resolved-key omission: {"exactKey":"x","sourcePath":"@modal/(...)organizer/x/page.tsx"}`; removing only `organizer/x/page.tsx` emits the existing exact-key collision diagnostic for the uncompanioned interceptor. |
-| Canonical `organizer/x/page.tsx` plus `@modal/(...)(admin)/organizer/x/page.tsx`; separately canonical `organizer/x/page.tsx` plus `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx`; named mutation `remove-only-nested-resolved-interceptor` retains the latter canonical source and direct slot record | Marker-first parsing selects `(...)`. The root source's resolved and direct paths coincide at `x`, so it contributes one `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"@modal/(...)(admin)/organizer/x/page.tsx"}` record and the canonical companion makes that group valid. The nested source contributes `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}` and distinct direct `{"exactKey":"organizer/x","kind":"slot","slot":"modal","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}`. Removing only the nested direct record emits the exact direct-key-omission diagnostic. The named mutation removes only the nested interceptor while leaving canonical `organizer/x/page.tsx` and the direct `organizer/x` slot record; it emits exactly `organizer route resolved-key omission: {"exactKey":"x","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}` and no manifest mismatch. Group-before-marker selection fails the behavior fixture, and removing the canonical companion fails exact-key source validation for interceptor key `x`. |
+| Canonical `organizer/x/page.tsx` plus `@modal/(...)(admin)/organizer/x/page.tsx`; separately canonical `organizer/x/page.tsx` plus `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx`; named mutations `remove-only-root-resolved-interceptor` and `remove-only-nested-resolved-interceptor` | Marker-first parsing selects `(...)`. The root source contributes separate `x` tuples: `interceptor` and direct `slot`, each with its source path and `modal`; canonical plus both passes. The nested source contributes resolved `x` `interceptor` and direct `organizer/x` `slot`; canonical plus both passes. Each named mutation retains the canonical and direct tuple but removes only its source's interceptor, and must emit exactly `organizer route resolved-key omission:` for `x` and that source. Removing the resolved-target derivation branch must fail both mutations. Removing either direct tuple emits its source's exact direct-key omission; removing the canonical companion leaves the interceptor group invalid. |
 | Pin installed `interception-routes`, `get-segment-param`, and `route-regex` excerpts, then remove one or make `(.)[username]` match `[username]` | Evidence/schema fails or behavior fixture fails; interception prefixes remain regex-distinct from canonical dynamic segments. |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
 | `organizer/events/[slug]/edit/page.tsx` and `organizer/events/[slug]/view/page.tsx`; separately put `[id]/edit` and `[...rest]/view`, then `[id]/edit` and `[[...rest]]/view`, under different static parents | The same dynamic sibling plus different static tails is buildable and passes. Each ordinary-dynamic/catch-all pair is also physically separated before the dynamic segment and passes when otherwise unique. This row does not create differing same-kind dynamic siblings or combine required and optional catch-all siblings. |
@@ -1870,79 +1874,60 @@ not merely a helper or call-site string. All route paths below are relative to
 - **Reviewer-key authentication:** before implementation, choose and review authority independent of the mutable key/signature/integrity/table set. The unresolved choices are an independently anchored reviewer-key fingerprint (including its location and owner) or a predecessor-reviewed rotation policy whose predecessor is independently anchored.
   This round chooses neither. Until one is approved, checked-in Ed25519 verification proves only internal consistency under the checked-in key and provides no claimed tamper or reviewer identity authority.
 
+The entries below supersede any implementation-ready or normative wording elsewhere on the same unsettled subject; their affected guard code remains blocked until the stated decision and proof are reviewed.
+
+<a id="open-question-duplicate-reexports"></a>
+- **Duplicate re-exports** ([r4923759560](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4923759560)): split type/value re-exports from one module are current valid input, but duplicate semantics are unspecified. Decide deterministic binding identity and allowed multiplicity; prove the real split form passes and duplicate/ambiguous value mutants fail before guard code.
+<a id="open-question-next-config-allowance"></a>
+- **Real Next config allowance** ([r4924615000](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4924615000)): the closed allowance conflicts with real `NEXT_PUBLIC_APP_ENV` and imported public-cache reads. Decide a narrow exact allowance over the complete file; prove the unmodified file passes and environment/member/cache substitutions fail.
+<a id="open-question-supplied-array-acl"></a>
+- **Supplied-array capability ACL** ([r4924615005](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4924615005)): compatibility reads attachment `acl` while descriptor-only authority forbids it. Decide whether supplied arrays carry canonical descriptors or use a separate compatibility boundary; prove existing callers pass and substituted ACL data cannot authorize.
+<a id="open-question-tools-call-order"></a>
+- **`tools/call` order** ([r4924615008](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4924615008)): the mandated order omits `toolParams` and references `targetEventId` before declaration. Decide the complete executable order; prove valid dispatch and mutations that move parsing or target derivation across authorization fail.
+<a id="open-question-site-content-scope"></a>
+- **Site-content scope authority** ([r4924615011](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4924615011), [r4925692077](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692077)): forbidden descriptor imports force copied literals that can drift from ACL constants/grants. Decide one inspectable shared authority without opening handler imports; prove each literal/grant drift mutation fails both listing and call authorization.
+<a id="open-question-audited-errors"></a>
+- **Audited errors** ([r4924615014](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4924615014)): the closed attachment grammar omits runtime `auditedErrors`, risking public error-dispatch changes. Decide its canonical owner and attachment grammar; prove byte-identical current error dispatch and omission/substitution mutants.
+<a id="open-question-config-reality"></a>
+- **Config excerpt reality** ([r4924615025](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4924615025), [r4925692099](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692099), [r4926841803](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4926841803)): the excerpt invents `legacyRedirects`, has the wrong host regex, and lacks real 40-hex revision validation. Replace it with exact current constructs; prove the full real file passes and redirect/host/revision mutations fail.
+<a id="open-question-acl-summary"></a>
+- **ACL summary derivation** ([r4924615036](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4924615036)): `aclSummary` relies on uninspected `describeMcpAcl`, so advertised requirements can drift. Decide whether to inspect that helper or derive the summary from canonical descriptors; prove advertised output and authorization stay identical under drift mutants.
+<a id="open-question-by-name-shape"></a>
+- **Root `BY_NAME` shape** ([r4925692040](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692040)): existing tests use root fields that conflict with descriptor-only attachments. Decide a compatibility facade or coordinated test/API migration; prove current public behavior and deep immutability while rejecting attachment-owned authorization.
+<a id="open-question-definition-grammar"></a>
+- **Definition grammar** ([r4925692050](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692050)): current venue definitions use `Object.values`, joins, and conditional spreads tied to Prisma-derived values, outside the closed grammar. Decide a bounded evaluable grammar or reviewed frozen fragment; prove real definitions pass without hard-coded generated values and dynamic/unbounded forms fail.
+<a id="open-question-behavior-summary"></a>
+- **Handler-owned behavior summaries** ([r4925692056](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692056), [r4926841772](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4926841772)): imported fragments omit current `behaviorSummary` fields. Decide canonical ownership and allowlisted resolution; prove byte-identical protocol definitions plus omission and conflicting-owner mutants.
+<a id="open-question-docs-route-response"></a>
+- **Docs route response** ([r4925692066](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692066)): the manifest-only rule contradicts the real composite response. Decide which composite fields are authority and which are derived; prove the complete current response remains byte-identical and hidden capability sources fail.
+<a id="open-question-http-entrypoint"></a>
+- **HTTP MCP entry point** ([r4925692071](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692071)): closed inputs omit `src/app/api/mcp/route.ts` and principal/context construction. Decide the narrow entry-point authority and dataflow boundary; prove unauthenticated, cross-event, and principal-substitution mutations fail end to end.
+<a id="open-question-page-extensions-boundary"></a>
+- **`pageExtensions` proof boundary** ([r4925692085](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692085), [r4926841810](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4926841810)): proving one property currently pins unrelated config authority. Choose a narrow fail-closed slice that still catches every supply/override path; prove unrelated config edits pass while alias/spread/wrapper override mutants fail.
+<a id="open-question-default-page-extensions"></a>
+- **Default extension machinery** ([r4925692090](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4925692090)): `PAGE_EXTENSIONS` merely repeats Next defaults. Decide and justify either removing the runtime/config machinery or retaining it as reviewed explicit authority; prove winner selection and drift behavior for the chosen boundary.
+<a id="open-question-normalization-recomposition"></a>
+- **Normalization recomposition** ([r4926841764](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4926841764)): the specified NFD/per-code-point `NFKC_CF` mapping may not yield NFC because mapped sequences are not re-decomposed before composition. Decide a Unicode-conformant whole-string pipeline; prove canonical order and NFC for expansion, combining-mark, and Hangul mutations.
+<a id="open-question-descriptor-aliases"></a>
+- **Redundant descriptor pairs** ([r4926841798](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4926841798)): `write`/`access` and `tier`/`minRole` can disagree across audit, capability, grouping, and docs. Decide one canonical field per concept or enforced equivalence; prove every consumer agrees and each one-field disagreement mutant fails.
+<a id="open-question-unattached-diagnostic"></a>
+- **Unreachable `unattached` diagnostic** ([r4926841825](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4926841825)): authority validation may fail before tool compatibility can emit it. Decide whether unattached is a reachable policy state or remove it from the catalog; prove exact precedence with an unattached fixture.
+<a id="open-question-binary-resource-bounds"></a>
+- **Binary resource bounds** ([r4926841833](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4926841833)): entry/depth semantics cover text/AST/JSON but not Ed25519 `.sig`/`.pub`. Define binary decoding, exact size/entry/depth accounting, and failure precedence; prove at-limit, over-limit, malformed, and trailing-byte fixtures.
+<a id="open-question-noncanonical-redirect-diagnostic"></a>
+- **Noncanonical redirect destination** ([r4926841842](https://github.com/The-AIE/Conference-OS/pull/770#discussion_r4926841842)): the exhaustive redirect catalog has no diagnostic kind for destinations such as `events/%5Fagenda`. Decide the exact kind and validation precedence; prove canonical/lowercase cases and uppercase-escape mutation bytes.
+
 ## One later implementation PR
 
-Implementation remains blocked until this exact-head design receives an
-independent PASS and the reviewer-key authentication Open question is resolved
-by a separately reviewed authority. That review approves only this config
-proof, framework evidence, normalization, schemas, failure behavior, and
-red-first matrix. It does not approve or create a guard, authority, fixture,
-manifest, binding,
-issue-evidence record, or runtime change.
+Implementation is on HOLD until independent review resolves every Open question
+above and updates the affected normative text and red-first matrix. This round
+creates no guard, fixture, manifest, binding, authority, or runtime change.
 
-After those checkpoints, one focused implementation PR may add the literal
-extension module and wrapper-safe config binding, descriptor authority and
-consumer proof, checked-in Next/Unicode evidence and required notices, manifest,
-reviewed bindings, issue evidence, guard plus thin command, focused tests,
-package gate, short contributor rule, and the bounded registry/server migration
-specified above. That migration may change registry construction,
-`toProtocolTools`' declaration, direct-handler export plumbing, and only the
-bounded list/call dispatch, audit, capability, grouping, and manifest consumer
-paths needed to replace attachment-owned fields with canonical descriptor
-reads and the exact authorization-bound handler call. It must preserve the
-exact allowed export surface and byte-identical public behavior; its
-real-current-shape equivalence fixture must be green before any coverage claim.
-Sequence it as red tests, pure seams,
-composition, then checked-in reviewed inventory. Keep one canonical
-normalization/comparison implementation; do not add a generator or second
-policy parser. The red composition unit includes both exact `poison(nextConfig)`
-locations and the positive real-shaped config before implementing the
-protected-binding scan, followed by the fixed-host, `isIP`, staging-member,
-cache-constant, two wrapper-result taint, and reordered-positive mutations. The
-authority unit adds size/depth preflight, canonical structured diagnostics,
-Unicode integrity/signature consistency under the independently authenticated
-reviewer key, exact NFD-map-NFC traces, deep lookup immutability, the content-only
-gate, exact ACL predicate import-use fixtures, the bounded real-handler
-definition-fragment resolver and its name/mutable/reassigned/spread negatives,
-the attachment `write`/ACL/scope substitution and canonical-identity fixtures,
-the authorization-bound dispatch substitutions, the all-direct-canonical-read
-positive, and the exact `tools/list` consumer before any coverage claim. The
-route-normalization unit includes the retained root fixture, the valid
-canonical `organizer/x/page.tsx` plus
-`@modal/(...)organizer/x/page.tsx` resolved-only source classified as
-`interceptor` with key `x`, no invented direct organizer key, its exact
-source-provenance removal mutation, and its missing-canonical-companion
-mutation; the discriminating nested in-organizer `(...)(admin)` marker-first
-fixture with resolved interceptor key `x` and distinct direct slot key
-`organizer/x`; the named mutation that removes only that interceptor while
-retaining the canonical companion and direct slot record and must emit only
-the exact resolved-key-omission diagnostic; the direct-record loss,
-group-before-marker, and missing-canonical-companion mutations; the pre-group
-same-basename extension-winner/removal mutations; the
-three `(.)`/`(..)` prefix classification controls with
-both their resolved targets and distinct pinned `normalizeAppPath` direct-page
-keys, the required only-target failing mutant and exact direct-key-omission
-diagnostic, the named-slot dual-record fixture, the empty/malformed
-dynamic-segment fixtures, all marker-prefixed dynamic/catch-all page/route
-regressions, and the bare `(.)` negative before implementing marker-first,
-direct-page, and dynamic-remainder rules.
-
-The implementation review compares actual artifacts with current route source,
-registered/exposed tools, repository ACL authority, and live issues. It rejects
-redirects represented as another discriminator, gaps lacking route/operation
-evidence, stale/reused evidence revisions, closed/misnamed live issues, or any
-coverage assertion not callable by the pinned event-scoped principal.
-
-Non-goals are adding/removing or semantically changing MCP tools, handler
-bodies, protocol definitions, ACL tiers, roles, scopes,
-runtime route behavior, schema/migrations, workflows, dependencies, secrets,
-environment variables, hosted issue lookups, deployment/repository settings,
-review gates, UI, inspection of handler modules beyond the bounded named
-frozen-fragment declarations, whole-source semantic
-inference, or automatic approval. The explicitly bounded registry/server and
-handler-export-plumbing refactor is in scope; no other runtime refactor is.
-The bounded import/export proof above is what closes uninspected handler
-contribution paths. The
-later PR still says `Refs #190`: a green structural guard proves internal
-completeness, not that every organizer capability is agent-operable or that
-#190 is finished.
+The later focused PR must prove real-current-shape equivalence before coverage
+and implement only reviewed boundaries with one normalization/policy path. It
+must retain both coincident root tuples, both distinct nested tuples, and the
+two named resolved-interceptor mutations specified above.
+Non-goals remain semantic tool/ACL changes, schema, workflows, dependencies,
+secrets, hosted systems, deployment/repository settings, review gates, UI, and
+automatic approval. The later PR says `Refs #190`; a green guard does not
+prove every organizer capability agent-operable or finish #190.
