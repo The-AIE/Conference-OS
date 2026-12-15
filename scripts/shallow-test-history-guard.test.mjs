@@ -91,6 +91,57 @@ test("guard rejects imported and required child-process bindings", () => {
   assert.deepEqual(commandsFor(source), ["show", "cat-file", "log"]);
 });
 
+test("guard resolves callback-local child-process bindings and aliases", () => {
+  const source = `
+    import { execFileSync as importedExecFileSync } from "node:child_process";
+    import * as importedChildProcess from "node:child_process";
+    test("local bindings", () => {
+      const { execFileSync: runShow } = require("node:child_process");
+      runShow("git", ["show", "${PINNED_SHA}:package.json"]);
+      {
+        const childProcess = require("child_process");
+        childProcess["execFileSync"]("git", ["cat-file", "blob", "${PINNED_SHA}:package.json"]);
+      }
+      const runLog = require("node:child_process").execSync;
+      runLog("git log -1 ${PINNED_SHA}");
+      const aliasedExecFileSync = importedExecFileSync;
+      aliasedExecFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+      const namespacedExecFileSync = importedChildProcess.execFileSync;
+      namespacedExecFileSync("git", ["cat-file", "blob", "${PINNED_SHA}:package.json"]);
+      const { execSync: destructuredNamespaceExecSync } = importedChildProcess;
+      destructuredNamespaceExecSync("git log -1 ${PINNED_SHA}");
+    });
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "show",
+    "cat-file",
+    "log",
+    "show",
+    "cat-file",
+    "log",
+  ]);
+});
+
+test("guard respects parameter and local shadowing in each lexical scope", () => {
+  const source = `
+    import { execFileSync, execSync } from "node:child_process";
+    import * as childProcess from "node:child_process";
+    function parameterShadow(execFileSync, childProcess, require) {
+      execFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+      childProcess.execFileSync("git", ["cat-file", "blob", "${PINNED_SHA}:package.json"]);
+      require("node:child_process").execSync("git log -1 ${PINNED_SHA}");
+    }
+    function localShadow() {
+      const execSync = () => {};
+      execSync("git log -1 ${PINNED_SHA}");
+      function execFileSync() {}
+      execFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+    }
+    execFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+  `;
+  assert.deepEqual(commandsFor(source), ["show"]);
+});
+
 test("guard finds history subcommands after supported Git global options", () => {
   const source = `
     import { execFileSync } from "node:child_process";
@@ -116,6 +167,36 @@ test("guard accepts supported Git global options before non-history commands", (
     import { execFileSync } from "node:child_process";
     execFileSync("git", ["--no-pager", "status", "--short"]);
     execFileSync("git", ["-C", ".", "diff", "--stat"]);
+  `;
+  assert.deepEqual(commandsFor(source), []);
+});
+
+test("guard rejects LF and CRLF separators hiding forbidden shell commands", () => {
+  const source = `
+    import { execSync } from "node:child_process";
+    execSync("git status\\n git show ${PINNED_SHA}:package.json");
+    execSync("git status\\r\\n git --no-pager show ${PINNED_SHA}:package.json");
+    execSync("git status\\n git cat-file blob ${PINNED_SHA}:package.json");
+    execSync("git status\\r\\n git -C . cat-file blob ${PINNED_SHA}:package.json");
+    execSync("git status\\n git log -1 ${PINNED_SHA}");
+    execSync("git status\\r\\n git -c core.quotePath=false log -1 ${PINNED_SHA}");
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "malformed-command-string",
+    "malformed-command-string",
+    "malformed-command-string",
+    "malformed-command-string",
+    "malformed-command-string",
+    "malformed-command-string",
+  ]);
+});
+
+test("guard accepts quoted newlines as arguments and a safe status command", () => {
+  const source = `
+    import { execSync } from "node:child_process";
+    execSync("git status 'label\\n git show ${PINNED_SHA}:package.json'");
+    execSync("git status \\\"label\\r\\n git log ${PINNED_SHA}\\\"");
+    execSync("git status --short");
   `;
   assert.deepEqual(commandsFor(source), []);
 });
