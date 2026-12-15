@@ -26,6 +26,7 @@ import { stripe } from '@/lib/stripe';
 import { handleInvoiceCaptureRefund } from '@/lib/payments/invoice-capture-refund';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
 import { captureDiagnostic } from '@/lib/payments/invoice-capture-evidence';
+import { disputeOpenedAlert, pendingRefundFailedAlert } from '@/lib/payments/lifecycle-alerts';
 
 export const STRIPE_WEBHOOK_IDEMPOTENCY_SCOPE = 'stripe.webhook.event';
 
@@ -656,9 +657,7 @@ async function transition(
   action: string,
   extra?: Record<string, unknown>
 ): Promise<void> {
-  if (registration.status === to) {
-    return;
-  }
+  if (registration.status === to) return;
   const from = await ctx.store.applyTransition({
     id: registration.id,
     status: to,
@@ -711,8 +710,9 @@ function mapPartialRefundTarget(
 
 async function restoreIfThisRefundCancelled(
   ctx: ApplyContext,
-  refund: CanonicalRefund
+  refund: CanonicalRefund, charge: CanonicalCharge | null
 ): Promise<void> {
+  if (charge && chargeIsFullyRefunded(charge)) return;
   const applied = await ctx.store.findAudits({ stripeRefundId: refund.id });
   const cancelledByThis = applied.filter(
     (entry) => entry.diff.status === 'CANCELLED'
@@ -772,7 +772,7 @@ async function resolvePendingRefundIfNeeded(
       lastError: refund.failure_reason ?? null,
     });
     if (!resolved) return true;
-    captureDiagnostic('failed', { eventId: ctx.event.id, refundId: refund.id, paymentId: stripeObjectId(refund.payment_intent) }, 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED');
+    pendingRefundFailedAlert(pending, ctx.event.id, refund.id);
     return true;
   }
   // Still pending/requires_action -- nothing to resolve yet; wait for the
@@ -802,7 +802,7 @@ async function applyRefundState(
   }
 
   if (refund && refundIsFailed(refund)) {
-    await restoreIfThisRefundCancelled(ctx, refund);
+    await restoreIfThisRefundCancelled(ctx, refund, charge);
     return;
   }
 
@@ -948,7 +948,7 @@ async function applyDisputeState(
   const moneyHeld = !charge || !chargeIsFullyRefunded(charge);
 
   if (disputeIsOpen(dispute.status)) {
-    captureDiagnostic('dispute_opened', { eventId: ctx.event.id, paymentId: paymentIntentId }, 'PAY_DISPUTE');
+    disputeOpenedAlert(ctx.event.id, paymentIntentId, dispute, registrations);
     for (const row of registrations) {
       if (!LIVE_PAID.has(row.status) || row.status === 'DISPUTED') continue;
       await transition(ctx, row, 'DISPUTED', 'registration.dispute_opened', {

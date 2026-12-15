@@ -22,3 +22,7 @@ it("pins concurrent drift review and terminal refund ordering policy", () => {
 it("pins first-capture refund reconciliation policy", () => {
   expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("After first recording capture ownership, invoice settlement rechecks the exact refund outside the settlement transaction. A refund webhook received before ownership exists does not establish that settlement is safe. A full succeeded refund cancels eligible owned seats once, and settlement with refund cancellation refreshes public remaining-ticket counts once. Replaying those refund webhooks or the paid invoice does not repeat seat transitions or count refreshes.");
 });
+
+it("pins fully refunded restoration and operational alert policy", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Failed or canceled refunds do not restore seats when the authoritative charge is fully refunded, including by another refund. Capture-owned restoration checks charge identity and refund totals outside the seat transaction; unavailable or mismatched evidence requires manual review. Failed pending refunds and opened disputes emit error-level operational alerts with the established reconciliation identifiers and no raw provider error text.");
+});

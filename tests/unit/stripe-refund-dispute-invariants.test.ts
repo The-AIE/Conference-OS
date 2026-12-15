@@ -821,6 +821,102 @@ describe('I5 — out-of-order safety', () => {
   });
 });
 
+describe('refund restoration and operational alert regressions (#665)', () => {
+  it.each(['failed', 'canceled'])('keeps historical pending-A seats cancelled after B fully refunds and A becomes %s', async status => {
+    const store = createMemoryPaymentStateStore([soloReg({ status: 'CANCELLED' })]);
+    // Persisted cancellation from the historical pending-refund handler.
+    await store.createAudit({ action: 'registration.external_refund', entityId: 'reg_solo', diff: {
+      stripeRefundId: 're_1', refundStatus: 'pending', previousStatus: 'CONFIRMED', status: 'CANCELLED',
+    } });
+    const idempotencyStore = createMemoryIdempotencyStore();
+    const charge = chargeFixture();
+    const refunds = { re_1: refundFixture({ status: 'pending' }), re_b: refundFixture({ id: 're_b' }) };
+    const stripe = reader({ charges: { ch_1: charge }, refunds });
+    const deliver = (id: string, eventId: string) => handlePaymentLifecycleEvent({
+      event: eventFixture('refund.updated', { id }, eventId), store, stripe, idempotencyStore,
+    });
+    expect((await deliver('re_1', 'evt_pending')).transitions).toEqual([]);
+    charge.amount_refunded = charge.amount; // Exercise the totals guard even if refunded is false.
+    expect((await deliver('re_b', 'evt_success_b')).transitions).toEqual([]);
+    refunds.re_1.status = status;
+    for (const eventId of ['evt_failed_a', 'evt_failed_a', 'evt_failed_a_again']) {
+      expect((await deliver('re_1', eventId)).transitions).toEqual([]);
+      expect(store.registrations[0].status).toBe('CANCELLED');
+      expect(store.audits).toHaveLength(1);
+    }
+  });
+
+  it.each(['failed', 'canceled'])('restores failed/cancelled A exactly once when money remains: %s', async status => {
+    const store = createMemoryPaymentStateStore([soloReg()]);
+    const charge = chargeFixture();
+    const refund = refundFixture();
+    const stripe = reader({ charges: { ch_1: charge }, refunds: { re_1: refund } });
+    const idempotencyStore = createMemoryIdempotencyStore();
+    const deliver = (eventId: string) => handlePaymentLifecycleEvent({
+      event: eventFixture('refund.updated', { id: 're_1' }, eventId), store, stripe, idempotencyStore,
+    });
+    expect((await deliver('evt_cancel')).transitions).toHaveLength(1);
+    refund.status = status;
+    expect((await deliver('evt_restore')).transitions).toEqual([{ registrationId: 'reg_solo', from: 'CANCELLED', to: 'CONFIRMED' }]);
+    expect((await deliver('evt_restore')).replayed).toBe(true);
+    expect((await deliver('evt_restore_again')).transitions).toEqual([]);
+    expect(store.registrations[0].status).toBe('CONFIRMED');
+    expect(store.audits).toHaveLength(2);
+  });
+
+  it.each(['failed', 'canceled'])('alerts once at error with approved reconciliation context for pending refund %s', async status => {
+    const pending: PendingRefundRecord = { stripeRefundId: 're_1', subjectKind: 'GROUP_ORDER', subjectId: 'order_1', eventId: 'evt_1', status: 'PENDING' };
+    const store = createMemoryPaymentStateStore([soloReg({ status: 'CANCELLED' })], [pending]);
+    const stripe = reader({ charges: { ch_1: chargeFixture() }, refunds: { re_1: refundFixture({
+      status, failure_reason: 'RawProviderTextSentinel', metadata: { registrationId: 'UnrelatedSubjectSentinel', token: 'PrivateTokenSentinel' },
+    }) } });
+    const idempotencyStore = createMemoryIdempotencyStore();
+    for (const eventId of ['evt_alert', 'evt_alert', 'evt_alert_again']) await handlePaymentLifecycleEvent({
+      event: eventFixture('refund.failed', { id: 're_1' }, eventId), store, stripe, idempotencyStore,
+    });
+    expect(routeMocks.logError).toHaveBeenCalledExactlyOnceWith(
+      'Pending refund resolved: FAILED — manual reconciliation required', undefined,
+      { code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED', stripeEventId: 'evt_alert', stripeRefundId: 're_1',
+        subjectKind: 'GROUP_ORDER', subjectId: 'order_1', eventId: 'evt_1', failureReason: 'refund_failed' },
+    );
+    expect(routeMocks.logInfo).not.toHaveBeenCalled();
+    const logs = JSON.stringify([routeMocks.logError.mock.calls, routeMocks.logInfo.mock.calls, routeMocks.logWarn.mock.calls]);
+    for (const sentinel of ['RawProviderTextSentinel', 'UnrelatedSubjectSentinel', 'PrivateTokenSentinel', 'pi_solo', 'reg_solo']) expect(logs).not.toContain(sentinel);
+    expect(store.refundActivities).toHaveLength(1);
+    expect(store.registrations[0].status).toBe('CANCELLED');
+  });
+
+  it('alerts for an opened dispute at error with affected registrations and no unrelated context', async () => {
+    const store = createMemoryPaymentStateStore([soloReg(), soloReg({ id: 'UnrelatedSubjectSentinel', stripePaymentId: 'pi_unrelated' })]);
+    const stripe = reader({ charges: { ch_1: chargeFixture() }, disputes: { dp_1: {
+      ...disputeFixture(), ...{ metadata: { token: 'PrivateTokenSentinel' }, reason: 'RawProviderTextSentinel' },
+    } } });
+    const input = { event: eventFixture('charge.dispute.created', { id: 'dp_1' }, 'evt_dispute_alert'), store, stripe, idempotencyStore: createMemoryIdempotencyStore() };
+    expect((await handlePaymentLifecycleEvent(input)).transitions).toHaveLength(1);
+    expect((await handlePaymentLifecycleEvent(input)).replayed).toBe(true);
+    expect(routeMocks.logError).toHaveBeenCalledExactlyOnceWith(
+      'Stripe dispute opened — registration frozen, not cancelled', undefined,
+      { code: 'PAY_DISPUTE', stripeEventId: 'evt_dispute_alert', paymentIntentId: 'pi_solo', disputeId: 'dp_1',
+        disputeStatus: 'needs_response', registrationIds: ['reg_solo'] },
+    );
+    expect(routeMocks.logInfo).not.toHaveBeenCalled();
+    const logs = JSON.stringify([routeMocks.logError.mock.calls, routeMocks.logInfo.mock.calls, routeMocks.logWarn.mock.calls]);
+    for (const sentinel of ['RawProviderTextSentinel', 'UnrelatedSubjectSentinel', 'PrivateTokenSentinel', 'pi_unrelated']) expect(logs).not.toContain(sentinel);
+    expect(store.registrations.map(row => row.status)).toEqual(['DISPUTED', 'CONFIRMED']);
+  });
+
+  it('keeps successful pending-refund reconciliation and unrelated dispute diagnostics below error', async () => {
+    await apply(eventFixture('refund.updated', { id: 're_1' }), [], reader({
+      charges: { ch_1: chargeFixture() }, refunds: { re_1: refundFixture() },
+    }), createMemoryIdempotencyStore(), [{ stripeRefundId: 're_1', subjectKind: 'REGISTRATION', subjectId: 'reg_solo', eventId: 'evt_1', status: 'PENDING' }]);
+    await apply(eventFixture('charge.dispute.created', { id: 'dp_1' }), [], reader({
+      charges: { ch_1: chargeFixture() }, disputes: { dp_1: disputeFixture() },
+    }));
+    expect(routeMocks.logError).not.toHaveBeenCalled();
+    expect(routeMocks.logInfo.mock.calls.map(call => call[1].classification)).toEqual(['succeeded', 'unrelated_payment']);
+  });
+});
+
 describe('I6 — unknown events are ignored loudly', () => {
   it('does not classify invoice.paid as a known or lifecycle type', () => {
     expect(isKnownStripeWebhookEventType('invoice.paid')).toBe(false);

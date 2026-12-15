@@ -6,11 +6,12 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
-import { createPrismaPaymentStateStore, stripeObjectId, type StripeEventLike, type PaymentLifecycleResult } from "@/lib/registration-payment-state";
+import { chargeIsFullyRefunded, createPrismaPaymentStateStore, stripeObjectId, type StripeEventLike, type PaymentLifecycleResult } from "@/lib/registration-payment-state";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
 import { captureDiagnostic, captureReview, captureReviewInTransaction, readCapture, type InvoiceCapture } from "./invoice-capture-evidence";
+import { pendingRefundFailedAlert } from "./lifecycle-alerts";
 
 const exactRefundSchema = z.object({
   id: z.string().min(1), amount: z.number().int().positive().safe(), currency: z.string().length(3),
@@ -18,6 +19,10 @@ const exactRefundSchema = z.object({
   status: z.enum(["pending", "requires_action", "succeeded", "failed", "canceled"]),
 });
 type ExactRefund = z.infer<typeof exactRefundSchema>;
+const restorationChargeSchema = z.object({
+  id: z.string(), payment_intent: z.unknown().transform(stripeObjectId), currency: z.string(),
+  amount: z.number().int().positive().safe(), amount_refunded: z.number().int().nonnegative().safe(), refunded: z.boolean(),
+});
 type Transitions = PaymentLifecycleResult["transitions"];
 const empty = (): PaymentLifecycleResult => ({ handled: true, replayed: false, transitions: [], audits: 0 });
 
@@ -64,16 +69,28 @@ export async function handleInvoiceCaptureRefund(event: StripeEventLike): Promis
   if (tracked) {
     if (tracked.paymentIntentId !== paymentId) return signal("provider_mismatch", refundId);
     if (["succeeded", "failed", "canceled"].includes(parsed.data.status)) {
-      await createPrismaPaymentStateStore().resolvePendingRefund({ stripeRefundId: refundId,
+      const resolved = await createPrismaPaymentStateStore().resolvePendingRefund({ stripeRefundId: refundId,
         status: parsed.data.status === "succeeded" ? "SUCCEEDED" : "FAILED" });
+      if (resolved && parsed.data.status !== "succeeded") pendingRefundFailedAlert(tracked, event.id, refundId);
       await captureReview(prisma, paymentId, null);
     }
     captureDiagnostic("tracked_refund", { eventId: event.id, refundId, paymentId });
     return empty();
   }
+  // Charge state can veto restoration, never authorize cancellation. Read it before every
+  // database transaction; the exact refund still owns terminal ordering inside the transaction.
+  let fullyRefunded = false;
+  if (["failed", "canceled"].includes(parsed.data.status)) {
+    let charge;
+    try { charge = restorationChargeSchema.safeParse(await stripe.charges.retrieve(capture.data.chargeId)); }
+    catch { return signal("provider_unavailable", refundId); }
+    if (!charge.success || charge.data.id !== capture.data.chargeId || charge.data.payment_intent !== paymentId ||
+      charge.data.amount !== capture.data.amountCents || charge.data.currency !== capture.data.currency) return signal("provider_mismatch", refundId);
+    fullyRefunded = chargeIsFullyRefunded(charge.data);
+  }
   let transitions: Transitions;
   try {
-    transitions = await runInventoryTransactionWithClient(prisma, tx => applyExactRefund(tx, capture.data, parsed.data, event.id));
+    transitions = await runInventoryTransactionWithClient(prisma, tx => applyExactRefund(tx, capture.data, parsed.data, event.id, fullyRefunded));
   } catch (error) {
     captureDiagnostic("application_failed", { eventId: event.id, refundId, paymentId });
     throw error;
@@ -83,7 +100,7 @@ export async function handleInvoiceCaptureRefund(event: StripeEventLike): Promis
 }
 
 /** One reversible transaction owns the refund state, all seats, group state, and transition audits. */
-async function applyExactRefund(tx: Prisma.TransactionClient, expected: InvoiceCapture, refund: ExactRefund, eventId: string): Promise<Transitions> {
+async function applyExactRefund(tx: Prisma.TransactionClient, expected: InvoiceCapture, refund: ExactRefund, eventId: string, fullyRefunded: boolean): Promise<Transitions> {
   const current = await readCapture(tx, expected.paymentId);
   const review = async (reason: string) => { await captureReviewInTransaction(tx, expected.paymentId, reason); return []; };
   if (current.kind !== "valid" || JSON.stringify(current.data) !== JSON.stringify(expected)) return review("capture_changed");
@@ -115,7 +132,7 @@ async function applyExactRefund(tx: Prisma.TransactionClient, expected: InvoiceC
   // Remember a final failure even while drift blocks seat writes, so clearing drift cannot
   // authorize an older success. A matching terminal replay can finish deferred restoration.
   if (captureDrift && !restoring) return [];
-  if (!captureDrift && ((refund.status === "succeeded" && !applied) || (restoring && applied))) {
+  if (!captureDrift && ((refund.status === "succeeded" && !applied) || (restoring && applied && !fullyRefunded))) {
     for (const row of order.registrations) {
       let restore: Prisma.JsonObject | undefined;
       if (restoring) {
