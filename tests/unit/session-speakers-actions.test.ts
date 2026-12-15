@@ -60,7 +60,8 @@ function withRelations(session: SessionRow, include?: Record<string, unknown>) {
     ...session,
     track: null,
     room: null,
-    ...(include?.speakers ? { speakers: speakersFor(session.id) } : {}),
+    ...(include?.speakers ? { speakers: speakersFor(session.id).map((row) =>
+      pick(row, (include.speakers as { select?: Record<string, unknown> }).select)) } : {}),
   };
 }
 
@@ -386,9 +387,38 @@ describe('organizer panel lineup actions', () => {
       id: 'r_grace', sessionId: 'sess_panel', name: 'Grace Hopper', title: null, company: null,
       imageUrl: null, linkedinUrl: null, bio: null, displayOrder: 1, clerkUserId: null, seedBatch: null,
     });
-    await updateSession('evt_1', 'sess_panel', { title: 'Retitled' });
+    const returned = await updateSession('evt_1', 'sess_panel', { title: 'Retitled' });
+    expect(returned).not.toHaveProperty('speakers');
     expect(state.operations).toEqual(['update:session']);
     expect(speakersFor('sess_panel').map((r) => r.id)).toEqual(['r_grace']);
+  });
+
+  it.each([
+    ["speakerName", "name", "Ada Lovelace"],
+    ["speakerTitle", "title", "Host"],
+    ["speakerCompany", "company", "Engines"],
+    ["speakerBio", "bio", "Current biography"],
+    ["speakerPhoto", "imageUrl", "https://example.org/current.jpg"],
+    ["speakerLinkedin", "linkedinUrl", "https://example.org/current"],
+    ["speakerXHandle", null, "ada"],
+  ] as const)('returns the complete imported lineup and refreshes the client merge for %s', async (field, rowField, value) => {
+    const session = seedSession({ speakerTitle: null, speakerCompany: null, speakerPhoto: null });
+    const grace: SpeakerRow = {
+      id: 'r_grace', sessionId: session.id, name: 'Grace Hopper', title: 'Admiral', company: null,
+      imageUrl: null, linkedinUrl: null, bio: null, displayOrder: 0, clerkUserId: null, seedBatch: null,
+    };
+    const ada: SpeakerRow = { ...grace, id: 'r_ada', name: 'Ada Lovelace', displayOrder: 1,
+      title: 'Old', company: 'Old', bio: 'Old', clerkUserId: 'user_ada' };
+    state.speakers.push({ ...grace }, { ...ada });
+    const clientSession = { ...session, speakers: [grace, ada] };
+    const updated = await updateSession('evt_1', session.id, { [field]: value });
+    const expected = [grace, { ...ada, ...(rowField ? { [rowField]: value } : {}) }]
+      .map(({ sessionId: _sessionId, clerkUserId: _clerkUserId, ...row }) => row);
+    expect(updated).toMatchObject({ [field]: value, speakers: expected });
+    // schedule-builder merges the action response over the current session.
+    const merged = [clientSession].map((s) => s.id === session.id ? { ...s, ...updated } : s);
+    expect(merged[0]!.speakers).toEqual(expected);
+    expect(clientSession.speakers).toEqual([grace, ada]);
   });
 
   it('renames an unlinked primary without coSpeakers and preserves the other row and account', async () => {

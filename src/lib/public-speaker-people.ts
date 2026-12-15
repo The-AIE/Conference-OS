@@ -12,6 +12,7 @@ import { publicSpeakerNameKey } from "@/lib/speaker-display";
  */
 
 export type PublicSessionSpeakerRow = {
+  id?: string;
   name: string;
   title?: string | null;
   company?: string | null;
@@ -105,13 +106,23 @@ function mayUseFlatFields(ownerKey: string | null, rowKey: string): boolean {
   return ownerKey === null || ownerKey === rowKey;
 }
 
-/** Named rows, earliest displayOrder first. Equal orders keep input order. */
-export function orderedSpeakerRows(
-  rows: readonly PublicSessionSpeakerRow[] | null | undefined,
-): PublicSessionSpeakerRow[] {
-  return [...(rows ?? [])]
+/** Named rows by displayOrder, then UTF-8 ID bytes (PostgreSQL COLLATE "C"). */
+export function orderedSpeakerRows<T extends PublicSessionSpeakerRow>(
+  rows: readonly T[] | null | undefined,
+): T[] {
+  const encoder = new TextEncoder();
+  return (rows ?? [])
     .filter((row) => usableSpeakerName(row.name))
-    .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
+    .map((row) => ({ row, key: encoder.encode(row.id ?? "") }))
+    .sort((a, b) => {
+      const order = (a.row.displayOrder ?? 0) - (b.row.displayOrder ?? 0);
+      if (order) return order;
+      for (let i = 0; i < Math.min(a.key.length, b.key.length); i++) {
+        if (a.key[i] !== b.key[i]) return a.key[i]! - b.key[i]!;
+      }
+      return a.key.length - b.key.length;
+    })
+    .map(({ row }) => row);
 }
 
 /**

@@ -509,6 +509,11 @@ export async function syncPrimarySpeakerRow(
   });
 }
 
+/** Fields whose writes synchronize the primary lineup row, shared with action response hydration. */
+export function touchesSessionSpeakerFields(patch: Record<string, unknown>): boolean {
+  return Object.keys(patch).some((key) => key in SESSION_PRIMARY_BEFORE_SELECT || key === "speakerXHandle");
+}
+
 /**
  * writeSessionWithSpeakerLinkGuard for a write that may change the flat
  * primary-speaker fields. When it does, the write and the primary-row sync
@@ -523,8 +528,7 @@ export async function writeSessionPrimaryWithLineupSync<T>(
   write: (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => Promise<T>,
   coSpeakers?: readonly CoSpeaker[],
 ): Promise<T> {
-  const touchesSpeakerFields = typeof patch === "boolean" ? patch : Object.keys(patch).some((key) =>
-    key in SESSION_PRIMARY_BEFORE_SELECT || key === "speakerXHandle");
+  const touchesSpeakerFields = typeof patch === "boolean" ? patch : touchesSessionSpeakerFields(patch);
   if (!touchesSpeakerFields && coSpeakers === undefined) {
     return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, write);
   }

@@ -129,6 +129,23 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     expect((await findPublicEventSpeaker(event.slug, "ada"))?.display).toMatchObject({ [displayField]: value });
   });
 
+  it.each([
+    ["speakerName", "name", "Ada"], ["speakerTitle", "title", "Host"],
+    ["speakerCompany", "company", "Engines"], ["speakerBio", "bio", "Current biography"],
+    ["speakerPhoto", "imageUrl", "https://example.org/current.jpg"],
+    ["speakerLinkedin", "linkedinUrl", "https://example.org/current"], ["speakerXHandle", null, "ada"],
+  ] as const)("organizer returns synchronized %s for the schedule client merge", async (field, rowField, value) => {
+    const { event, row, read } = await importedLineup();
+    const before = await read();
+    const returned = await organizerSave(event.id, row.id, { [field]: value });
+    const expected = before.speakers.map(({ sessionId: _sessionId, clerkUserId: _clerkUserId, ...speaker }) => speaker);
+    if (rowField) Object.assign(expected[1]!, { [rowField]: value });
+    expect(returned).toMatchObject({ [field]: value });
+    expect(returned.speakers).toEqual(expected);
+    const client = [before].map((s) => s.id === row.id ? { ...s, ...returned } : s);
+    expect(client[0]!.speakers).toEqual(expected);
+  });
+
   it.each(doors)("%s selects an existing row from a combined label and rolls back a real rename clash", async (door) => {
     const { db, event, row, read } = await importedLineup();
     await db.session.update({ where: { id: row.id }, data: { speakerName: "Ada & Grace", speakerClerkUserId: null } });
@@ -487,13 +504,43 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
 
   it("orders peer sessions and tied lineup rows by PostgreSQL C bytes", async () => {
     const { db, event } = await fixture();
-    const ids = ["𐀀", "\ue000", "a", "B"];
-    await db.session.createMany({ data: ids.map((id) => session(event.id, "Ada", { id })) });
-    await db.sessionSpeaker.createMany({ data: ids.map((id) => ({ id: `row-${id}`, sessionId: "B", name: "Ada", title: id, displayOrder: 0 })) });
-    const profile = await findPublicEventSpeaker(event.slug, "a");
-    expect(profile?.sessions.map(({ id }) => id)).toEqual(["B", "a", "\ue000", "𐀀"]);
-    expect(profile?.sessions[0].speakers.map(({ title }) => title)).toEqual(["B", "a", "\ue000", "𐀀"]);
-    expect((await findPublicEventSpeaker(event.slug, "B"))?.display.jobTitle).toBe("B");
+    await db.$executeRaw`ALTER TABLE "SessionSpeaker" ALTER COLUMN id TYPE text COLLATE "en-x-icu"`;
+    try {
+      const ids = ["𐀀", "\ue000", "a", "B"];
+      await db.session.createMany({ data: ids.map((id) => session(event.id, "Ada", { id })) });
+      await db.sessionSpeaker.createMany({ data: ids.map((id) => ({ id: `row-${id}`, sessionId: "B", name: "Ada", title: id, displayOrder: 0 })) });
+      const profile = await findPublicEventSpeaker(event.slug, "a");
+      expect(profile?.sessions.map(({ id }) => id)).toEqual(["B", "a", "\ue000", "𐀀"]);
+      expect(profile?.sessions[0].speakers.map(({ title }) => title)).toEqual(["B", "a", "\ue000", "𐀀"]);
+      expect((await findPublicEventSpeaker(event.slug, "B"))?.display.jobTitle).toBe("B");
+      for (const key of ["B", "ada"]) {
+        const result = await findPublicEventSpeaker(event.slug, key);
+        expect(result).toMatchObject({ speakerName: "Ada", speakerSlug: "ada", display: { jobTitle: "B" } });
+        expect(result?.sessions.map(({ id }) => id)).toEqual(["B", "a", "\ue000", "\u{10000}"]);
+        expect(result?.sessions[0].speakers.map(({ title }) => title)).toEqual(["B", "a", "\ue000", "\u{10000}"]);
+      }
+    } finally {
+      await db.$executeRaw`ALTER TABLE "SessionSpeaker" ALTER COLUMN id TYPE text COLLATE "default"`;
+    }
+  });
+
+  it("chooses the same tied Ada/Grace identity through Prisma anchors and SQL peers", async () => {
+    const { db, event } = await fixture();
+    await db.$executeRaw`ALTER TABLE "SessionSpeaker" ALTER COLUMN id TYPE text COLLATE "en-x-icu"`;
+    try {
+      await db.session.create({ data: { ...session(event.id, "Ada & Grace", { id: "tied-anchor" }),
+        speakers: { create: [{ id: "a", name: "Grace", title: "Admiral", displayOrder: 0 },
+          { id: "B", name: "Ada", title: "Host", displayOrder: 0 }] } } });
+      for (const key of ["tied-anchor", "ada"]) {
+        reads.length = 0;
+        const result = await findPublicEventSpeaker(event.slug, key);
+        expect(result).toMatchObject({ speakerName: "Ada", speakerSlug: "ada", display: { jobTitle: "Host" } });
+        expect(result?.sessions[0].speakers.map(({ name }) => name)).toEqual(["Ada", "Grace"]);
+        if (key === "tied-anchor") expect(reads).toEqual([{ operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 1 }]);
+      }
+    } finally {
+      await db.$executeRaw`ALTER TABLE "SessionSpeaker" ALTER COLUMN id TYPE text COLLATE "default"`;
+    }
   });
 
   it("uses a changed excluded-session authority before either SQL consumer transfers rows", async () => {

@@ -38,7 +38,7 @@ import {
   type CoSpeakerInput,
 } from '@/lib/session-speakers';
 
-import { writeSessionPrimaryWithLineupSync } from '@/lib/session-speaker-service';
+import { touchesSessionSpeakerFields, writeSessionPrimaryWithLineupSync } from '@/lib/session-speaker-service';
 
 /** Speaker rows returned with a saved session so the schedule can refresh them. */
 const SESSION_SPEAKERS_INCLUDE = {
@@ -427,7 +427,8 @@ export async function updateSession(
     tags: string[];
     /**
      * Panelists or co-presenters after the primary speaker, in order. Omit to
-     * leave the lineup alone; an empty list removes every co-speaker.
+     * preserve lineup order while speaker metadata still refreshes the primary row.
+     * An empty list removes every co-speaker.
      */
     coSpeakers: CoSpeakerInput[];
   }>
@@ -569,7 +570,7 @@ export async function updateSession(
     include: {
       track: true,
       room: true,
-      ...(coSpeakers ? { speakers: SESSION_SPEAKERS_INCLUDE } : {}),
+      ...(coSpeakers !== undefined || touchesSessionSpeakerFields(updateData) ? { speakers: SESSION_SPEAKERS_INCLUDE } : {}),
     },
   });
 

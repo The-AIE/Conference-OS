@@ -116,7 +116,8 @@ dates; sharing their URLs does not unlock the event for another visitor.
 
 Profiles opened through an eligible session ID or the speaker slug use the same
 trimmed display name from the earliest eligible appearance. Session IDs break
-equal-time ties in byte order. The requested session still owns its snapshot
+equal-time ties in UTF-8 byte order. Tied lineup positions also use speaker row
+IDs in UTF-8 byte order, consistently for session links and speaker slugs. The requested session still owns its snapshot
 fields. A combined flat label such as “Ada & Grace” remains distinct from the
 individual named rows “Ada” and “Grace”.
 
@@ -127,6 +128,8 @@ the previous person's account link or row profile fields.
 
 Metadata-only primary speaker edits (title, company, photo, bio, or LinkedIn)
 refresh the primary lineup row through both the organizer editor and MCP.
+Organizer saves return the complete refreshed lineup so the schedule updates
+without a reload.
 Without a co-speaker list, saves preserve every retained row's display order,
 including imports where the primary is not first. Changing a combined label to
 one of its named rows selects that row and keeps the other people. Renaming an
