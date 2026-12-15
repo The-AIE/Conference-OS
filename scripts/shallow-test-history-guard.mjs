@@ -65,10 +65,7 @@ function isChildProcessRequire(node, scope) {
 }
 
 function propertyName(node, sourceFile) {
-  return (
-    stringValue(node) ??
-    (ts.isIdentifier(node) ? node.text : node.getText(sourceFile))
-  );
+  return stringValue(node) ?? node.getText(sourceFile);
 }
 
 function createScope(parent, kind) {
