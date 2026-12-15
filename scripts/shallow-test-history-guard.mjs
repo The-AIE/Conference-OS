@@ -46,89 +46,227 @@ function stringValue(node) {
   return null;
 }
 
-function isChildProcessRequire(node) {
+function bindingInScope(scope, name) {
+  for (let current = scope; current; current = current.parent) {
+    if (current.bindings.has(name)) return current.bindings.get(name);
+  }
+  return null;
+}
+
+function isChildProcessRequire(node, scope) {
   return (
     ts.isCallExpression(node) &&
     ts.isIdentifier(node.expression) &&
     node.expression.text === "require" &&
+    bindingInScope(scope, "require") === null &&
     node.arguments.length === 1 &&
     CHILD_PROCESS_MODULES.has(stringValue(node.arguments[0]))
   );
 }
 
-function collectChildProcessBindings(sourceFile) {
-  const direct = new Map();
-  const namespaces = new Set();
-  for (const statement of sourceFile.statements) {
+function propertyName(node, sourceFile) {
+  if (!node) return null;
+  return (
+    stringValue(node) ??
+    (ts.isIdentifier(node) ? node.text : node.getText(sourceFile))
+  );
+}
+
+function createScope(parent, kind) {
+  return { bindings: new Map(), kind, parent };
+}
+
+function registerOtherBindingNames(name, scope) {
+  if (ts.isIdentifier(name)) {
+    scope.bindings.set(name.text, { kind: "other" });
+    return;
+  }
+  for (const element of name.elements) {
+    if (!ts.isOmittedExpression(element)) registerOtherBindingNames(element.name, scope);
+  }
+}
+
+function registerVariableBinding(declaration, targetScope, lexicalScope, sourceFile) {
+  const { initializer, name } = declaration;
+  if (ts.isIdentifier(name)) {
+    targetScope.bindings.set(
+      name.text,
+      initializer
+        ? { expression: initializer, kind: "expression", scope: lexicalScope }
+        : { kind: "other" },
+    );
+    return;
+  }
+  registerOtherBindingNames(name, targetScope);
+  if (!initializer || !ts.isObjectBindingPattern(name)) return;
+  for (const element of name.elements) {
+    if (element.dotDotDotToken || !ts.isIdentifier(element.name)) continue;
+    const member = propertyName(element.propertyName ?? element.name, sourceFile);
+    targetScope.bindings.set(element.name.text, {
+      expression: initializer,
+      kind: "member",
+      member,
+      scope: lexicalScope,
+    });
+  }
+}
+
+function collectLexicalBindings(sourceFile) {
+  const nodeScopes = new WeakMap();
+  const rootScope = createScope(null, "source");
+
+  const nearestVarScope = (scope) => {
+    let current = scope;
+    while (current.kind !== "function" && current.kind !== "source") {
+      current = current.parent;
+    }
+    return current;
+  };
+
+  const walkBlockContents = (block, scope) => {
+    nodeScopes.set(block, scope);
+    for (const statement of block.statements) walk(statement, scope);
+  };
+
+  const walk = (node, scope) => {
+    nodeScopes.set(node, scope);
     if (
-      ts.isImportDeclaration(statement) &&
-      CHILD_PROCESS_MODULES.has(stringValue(statement.moduleSpecifier)) &&
-      statement.importClause &&
-      !statement.importClause.isTypeOnly
+      ts.isImportDeclaration(node) &&
+      CHILD_PROCESS_MODULES.has(stringValue(node.moduleSpecifier)) &&
+      node.importClause &&
+      !node.importClause.isTypeOnly
     ) {
-      const clause = statement.importClause;
-      if (clause.name) namespaces.add(clause.name.text);
+      const clause = node.importClause;
+      if (clause.name) scope.bindings.set(clause.name.text, { kind: "namespace" });
       if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
-        namespaces.add(clause.namedBindings.name.text);
+        scope.bindings.set(clause.namedBindings.name.text, { kind: "namespace" });
       } else if (clause.namedBindings) {
         for (const specifier of clause.namedBindings.elements) {
           const imported = (specifier.propertyName ?? specifier.name).text;
           if (!specifier.isTypeOnly && SUPPORTED_APIS.has(imported)) {
-            direct.set(specifier.name.text, imported);
+            scope.bindings.set(specifier.name.text, { api: imported, kind: "direct" });
+          } else if (!specifier.isTypeOnly) {
+            scope.bindings.set(specifier.name.text, { kind: "other" });
           }
         }
       }
-      continue;
+      return;
     }
-    if (!ts.isVariableStatement(statement)) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      const initializer = declaration.initializer;
-      if (!initializer) continue;
-      if (isChildProcessRequire(initializer)) {
-        if (ts.isIdentifier(declaration.name)) {
-          namespaces.add(declaration.name.text);
-        } else if (ts.isObjectBindingPattern(declaration.name)) {
-          for (const element of declaration.name.elements) {
-            if (!ts.isIdentifier(element.name)) continue;
-            const imported = element.propertyName
-              ? stringValue(element.propertyName) ?? element.propertyName.getText(sourceFile)
-              : element.name.text;
-            if (SUPPORTED_APIS.has(imported)) direct.set(element.name.text, imported);
-          }
-        }
-      } else if (
-        ts.isIdentifier(declaration.name) &&
-        ts.isPropertyAccessExpression(initializer) &&
-        isChildProcessRequire(initializer.expression) &&
-        SUPPORTED_APIS.has(initializer.name.text)
-      ) {
-        direct.set(declaration.name.text, initializer.name.text);
+
+    if (ts.isFunctionLike(node)) {
+      if (ts.isFunctionDeclaration(node) && node.name) {
+        scope.bindings.set(node.name.text, { kind: "other" });
       }
+      const functionScope = createScope(scope, "function");
+      nodeScopes.set(node, functionScope);
+      if (ts.isFunctionExpression(node) && node.name) {
+        functionScope.bindings.set(node.name.text, { kind: "other" });
+      }
+      for (const parameter of node.parameters) {
+        registerOtherBindingNames(parameter.name, functionScope);
+      }
+      for (const parameter of node.parameters) {
+        if (parameter.initializer) walk(parameter.initializer, functionScope);
+      }
+      if (node.body) {
+        if (ts.isBlock(node.body)) walkBlockContents(node.body, functionScope);
+        else walk(node.body, functionScope);
+      }
+      return;
     }
-  }
-  return { direct, namespaces };
+
+    if (ts.isClassDeclaration(node) && node.name) {
+      scope.bindings.set(node.name.text, { kind: "other" });
+    }
+
+    if (ts.isCatchClause(node)) {
+      const catchScope = createScope(scope, "block");
+      nodeScopes.set(node, catchScope);
+      if (node.variableDeclaration) {
+        registerOtherBindingNames(node.variableDeclaration.name, catchScope);
+      }
+      walkBlockContents(node.block, catchScope);
+      return;
+    }
+
+    if (ts.isBlock(node)) {
+      const blockScope = createScope(scope, "block");
+      walkBlockContents(node, blockScope);
+      return;
+    }
+
+    if (
+      ts.isForStatement(node) ||
+      ts.isForInStatement(node) ||
+      ts.isForOfStatement(node) ||
+      ts.isSwitchStatement(node)
+    ) {
+      const controlScope = createScope(scope, "block");
+      nodeScopes.set(node, controlScope);
+      ts.forEachChild(node, (child) => walk(child, controlScope));
+      return;
+    }
+
+    if (ts.isVariableDeclaration(node)) {
+      const declarationList = node.parent;
+      const targetScope =
+        ts.isVariableDeclarationList(declarationList) &&
+        !(declarationList.flags & ts.NodeFlags.BlockScoped)
+          ? nearestVarScope(scope)
+          : scope;
+      registerVariableBinding(node, targetScope, scope, sourceFile);
+    }
+
+    ts.forEachChild(node, (child) => walk(child, scope));
+  };
+
+  walk(sourceFile, rootScope);
+  return { nodeScopes, rootScope };
 }
 
-function childProcessApi(call, bindings) {
-  const callee = call.expression;
-  if (ts.isIdentifier(callee)) return bindings.direct.get(callee.text) ?? null;
-  if (ts.isPropertyAccessExpression(callee)) {
-    const api = callee.name.text;
-    if (!SUPPORTED_APIS.has(api)) return null;
-    if (ts.isIdentifier(callee.expression) && bindings.namespaces.has(callee.expression.text)) {
-      return api;
-    }
-    if (isChildProcessRequire(callee.expression)) return api;
+function resolvedBinding(binding, seen) {
+  if (!binding || binding.kind === "other") return null;
+  if (binding.kind === "direct" || binding.kind === "namespace") return binding;
+  if (seen.has(binding)) return null;
+  seen.add(binding);
+  if (binding.kind === "expression") {
+    return resolvedExpression(binding.expression, binding.scope, seen);
   }
-  if (ts.isElementAccessExpression(callee)) {
-    const api = stringValue(callee.argumentExpression);
-    if (!api || !SUPPORTED_APIS.has(api)) return null;
-    if (ts.isIdentifier(callee.expression) && bindings.namespaces.has(callee.expression.text)) {
-      return api;
-    }
-    if (isChildProcessRequire(callee.expression)) return api;
+  const object = resolvedExpression(binding.expression, binding.scope, seen);
+  if (object?.kind === "namespace" && SUPPORTED_APIS.has(binding.member)) {
+    return { api: binding.member, kind: "direct" };
   }
   return null;
+}
+
+function resolvedExpression(node, scope, seen = new Set()) {
+  if (ts.isIdentifier(node)) {
+    return resolvedBinding(bindingInScope(scope, node.text), seen);
+  }
+  if (isChildProcessRequire(node, scope)) return { kind: "namespace" };
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const member = ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : stringValue(node.argumentExpression);
+    if (!member || !SUPPORTED_APIS.has(member)) return null;
+    const object = resolvedExpression(node.expression, scope, seen);
+    return object?.kind === "namespace" ? { api: member, kind: "direct" } : null;
+  }
+  if (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isSatisfiesExpression(node)
+  ) {
+    return resolvedExpression(node.expression, scope, seen);
+  }
+  return null;
+}
+
+function childProcessApi(call, scope) {
+  const binding = resolvedExpression(call.expression, scope);
+  return binding?.kind === "direct" ? binding.api : null;
 }
 
 function gitSubcommand(tokens) {
@@ -200,6 +338,7 @@ function tokenizeLiteralCommand(command) {
       started = true;
       continue;
     }
+    if (character === "\r" || character === "\n") return null;
     if (/\s/.test(character)) {
       if (started) tokens.push(token);
       token = "";
@@ -295,11 +434,11 @@ export function findForbiddenTestHistoryCommands(filePath, source) {
     true,
     filePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
-  const bindings = collectChildProcessBindings(sourceFile);
+  const { nodeScopes, rootScope } = collectLexicalBindings(sourceFile);
   const findings = [];
   const visit = (node) => {
     if (ts.isCallExpression(node)) {
-      const api = childProcessApi(node, bindings);
+      const api = childProcessApi(node, nodeScopes.get(node) ?? rootScope);
       const command = api && commandForCall(node, api);
       if (
         command &&
