@@ -533,8 +533,9 @@ In the final form the registry may import handler functions from existing
 modules, but its descriptor input is closed: it has exactly one bound descriptor
 import, `MCP_COVERAGE_DESCRIPTORS` from that authority, and one private
 recursively frozen direct-literal attachment array. Each attachment selects one
-literal descriptor key, retains that canonical descriptor and its canonical
-frozen nested fields by identity, provides one directly imported handler
+literal descriptor key in an exact `descriptor` property, retains that
+canonical descriptor and its canonical frozen nested fields by identity,
+provides one directly imported handler
 function, and builds any non-descriptor definition data only with the closed
 inline recursive-freeze grammar below. Each descriptor entry is attached
 exactly once. Any descriptor-valued import, imported array/definition spread,
@@ -546,7 +547,8 @@ attachments and may not add another descriptor source.
 
 For each attachment, let `K` be the literal object key selected from
 `MCP_COVERAGE_DESCRIPTORS`. Static binding resolution must prove all four
-identities: the attachment's canonical descriptor is that exact `K` property,
+identities: the attachment's exact `descriptor` property is the canonical `K`
+property,
 the recursively frozen `def.name` is the exact string `K`, the key inserted in
 the private lookup is that same `def.name`, and list/call dispatch read that
 same attachment through `BY_NAME.get(requestedName)`. Equality is mandatory,
@@ -559,6 +561,21 @@ The reverse mismatch and any computed, aliased, copied, asserted, or mutated
 name also fail. This proof applies to every attachment, so the descriptor key
 credited by coverage is exactly the name used by `BY_NAME`, `tools/list`, and
 `tools/call`.
+
+The canonical `descriptor` property is the only attachment authority for every
+authorization field. The attachment grammar rejects root or nested substitute
+properties outside that canonical descriptor, plus getters, aliases, imports,
+copies, literals, or computed values for
+`tier`, `noEventTarget`, `siteContentScope`, `requiredScopes`, or `denied`, even
+when their current values equal the descriptor. The accepted list and call
+bodies below must read each such value directly from
+`t.descriptor.<field>` or `tool.descriptor.<field>` on the retained canonical
+descriptor; an intermediate alias is not a direct read. Any new descriptor
+field used to authorize listing or calling is subject to the same rule. The
+guard validates this registry attachment shape before server-consumer parsing
+and before the coverage join. Therefore an attachment-owned authorization
+substitute emits only `unreadable MCP registry consumer authority` and cannot
+also produce a server-consumer or coverage diagnostic.
 
 Import and export closure is part of that proof. In `src/lib/mcp-server.ts`,
 static named imports are allowed only from `./mcp-acl`,
@@ -577,10 +594,12 @@ bound and used only in the statically inspected attachment construction,
 descriptor-independent definition construction, a handler position, or the
 following exact ACL predicate positions. The bindings imported from
 `../mcp-acl` may be called only as
-`isDeniedMcpTool(t.def.name)` and `roleCanReach(role, t.tier)` in
+`isDeniedMcpTool(t.def.name)` and
+`roleCanReach(role, t.descriptor.tier)` in
 `toolsForRole`, and as `isDeniedMcpTool(t.def.name)`,
-`roleCanReach(ctx.role, t.tier)`, and
-`canUseSiteContentTool(ctx, t.siteContentScope)` in `toolsForPrincipal`, with
+`roleCanReach(ctx.role, t.descriptor.tier)`, and
+`canUseSiteContentTool(ctx, t.descriptor.siteContentScope)` in
+`toolsForPrincipal`, with
 the exact bound functions and bodies specified below. No local wrapper, local
 shadow, alias, alternate argument, or other call is accepted. An imported
 binding cannot be spread or used as a descriptor, attachment, or definition.
@@ -645,6 +664,9 @@ leaves. A
 shallow-frozen attachment, shallow copy, copied mutable scope array, copied
 descriptor object, or nested mutable `def` is unsupported consumer authority,
 even when its current scalar values equal the descriptor. In particular,
+an attachment-owned authorization scalar or array is unsupported even inside
+an otherwise recursively frozen attachment; only direct reads through the
+canonical `descriptor` property can authorize a list or call. Separately,
 `export const BY_NAME = new Map(...)`,
 `export const MCP_TOOLS = REGISTRY.map(...)`, an outer-frozen array containing a
 mutable definition, and a facade exposing `entries()` are unsupported. These restrictions mean an allowlisted handler
@@ -654,7 +676,7 @@ descriptor through an import cycle. Thus added tools, removed descriptors, and
 changes to tier, scopes, `noEventTarget`, principal restriction, or other
 covered fields are visible from the bounded closed inputs without loading a
 handler. An allowlisted handler that obtains another attachment through the
-facade cannot shorten its `requiredScopes`, replace or mutate nested `def`
+facade cannot shorten its `descriptor.requiredScopes`, replace or mutate nested `def`
 data, or change any later authorization decision; attempted writes throw in
 the pinned runtime fixture and the subsequent missing-scope call remains
 denied.
@@ -817,7 +839,10 @@ input table, plus the bounded named fragment declarations above. It requires
 ```ts
 export function toolsForRole(role: McpAuthContext["role"]): McpToolDefinition[] {
   return REGISTRY.filter(
-    (t) => !isDeniedMcpTool(t.def.name) && roleCanReach(role, t.tier)
+    (t) =>
+      !t.descriptor.denied &&
+      !isDeniedMcpTool(t.def.name) &&
+      roleCanReach(role, t.descriptor.tier)
   ).map((t) => t.def);
 }
 ```
@@ -831,9 +856,10 @@ identity:
 export function toolsForPrincipal(ctx: McpAuthContext): McpToolDefinition[] {
   return REGISTRY.filter(
     (t) =>
+      !t.descriptor.denied &&
       !isDeniedMcpTool(t.def.name) &&
-      (roleCanReach(ctx.role, t.tier) ||
-        canUseSiteContentTool(ctx, t.siteContentScope))
+      (roleCanReach(ctx.role, t.descriptor.tier) ||
+        canUseSiteContentTool(ctx, t.descriptor.siteContentScope))
   ).map((t) => t.def);
 }
 ```
@@ -853,56 +879,72 @@ The call proof requires the repository's exact site-content exception and
 authorization arguments:
 
 ```ts
+if (tool.descriptor.denied || isDeniedMcpTool(tool.def.name)) {
+  return deniedToolDenial;
+}
 const asSiteContent =
-  tool.tier === "system" && canUseSiteContentTool(ctx, tool.siteContentScope);
-if (isContentOnlyPrincipal(ctx) && tool.tier === "system" && !asSiteContent) {
+  tool.descriptor.tier === "system" &&
+  canUseSiteContentTool(ctx, tool.descriptor.siteContentScope);
+if (
+  isContentOnlyPrincipal(ctx) &&
+  tool.descriptor.tier === "system" &&
+  !asSiteContent
+) {
   return contentOnlyDenial;
 }
 const authz = authorizeToolCall(
-  asSiteContent ? "event" : tool.tier,
+  asSiteContent ? "event" : tool.descriptor.tier,
   ctx,
   targetEventId,
-  { noEventTarget: asSiteContent || tool.noEventTarget === true }
+  { noEventTarget: asSiteContent || tool.descriptor.noEventTarget === true }
 );
 ```
 
-`contentOnlyDenial` above denotes the repository's exact existing return-object
-AST, not a replaceable helper. The proof requires the bound
+`deniedToolDenial` and `contentOnlyDenial` above denote the repository's exact
+existing return-object ASTs, not replaceable helpers. The proof requires the
+direct `tool.descriptor.denied` read, bound
+`isDeniedMcpTool(tool.def.name)` call, and their exact short-circuit denial
+before any path to authorization or dispatch. It also requires the bound
 `isContentOnlyPrincipal(ctx)` call and exact conjunction in this control-flow
 position: after `asSiteContent` is computed, before `authorizeToolCall`, and on
 every path to authorization and dispatch. Returning `false` from the ACL body,
 inverting or deleting the server condition, or moving it after authorization
 or dispatch fails the ACL or server consumer authority respectively. The
 server proof accepts the repository's legal conditional tier and
-`noEventTarget` arguments shown above; it does not require raw descriptor tier
-or raw `noEventTarget` arguments that would reject authorized site content.
+`noEventTarget` arguments shown above. Both raw values are direct canonical
+descriptor property reads inside the reviewed site-content condition rather
+than unconditional authorization arguments that would reject authorized site
+content.
 
-The proof also requires `tools/call` to reject the bound
-`isDeniedMcpTool` result, reject a failed `authorizeToolCall` result before
+The proof also requires `tools/call` to reject direct
+`tool.descriptor.denied` or the bound `isDeniedMcpTool` result, reject a failed
+`authorizeToolCall` result before
 dispatch, and use exactly these expressions in the shown control flow:
 
 ```ts
 const targetEventId = str(toolParams.eventId) ?? null;
 const authz = authorizeToolCall(
-  asSiteContent ? "event" : tool.tier,
+  asSiteContent ? "event" : tool.descriptor.tier,
   ctx,
   targetEventId,
-  { noEventTarget: asSiteContent || tool.noEventTarget === true }
+  { noEventTarget: asSiteContent || tool.descriptor.noEventTarget === true }
 );
-if (!principalHasScopes(ctx, tool.requiredScopes)) {
+if (!principalHasScopes(ctx, tool.descriptor.requiredScopes)) {
   // existing denial object
 }
 ```
 
 The `targetEventId` binding has no other write and is passed unchanged as the
-third authorization argument. `tool.requiredScopes` is the canonical frozen
-attachment field and is passed directly as the second scope argument. `[]`,
+third authorization argument. `tool.descriptor.requiredScopes` is the
+canonical frozen descriptor field and is passed directly as the second scope
+argument. `[]`,
 `undefined`, or a copied scope array is rejected as a scope substitution;
 `ctx.eventId`, `null`, `undefined`, any other constant, a second `str(...)`, or
 any other expression is rejected as a target substitution. Each fails
 `unreadable MCP server consumer authority`. An unconditional tier of `"event"`,
-`"read"`, or `tool.tier`; unconditional `noEventTarget: true`; or
-`noEventTarget: tool.noEventTarget` without the site-content exception fails
+`"read"`, or `tool.descriptor.tier`; unconditional `noEventTarget: true`; or
+`noEventTarget: tool.descriptor.noEventTarget` without the site-content
+exception fails
 `unreadable MCP server consumer authority`. Replacing the list predicate's
 legal `roleCanReach(...) || canUseSiteContentTool(...)` combination with `&&`,
 `|| true`, a reordered widening, or another expression fails `unreadable MCP
@@ -1424,7 +1466,7 @@ empty inventory, or I/O error is a diagnostic.
 | Condition | Required result |
 |---|---|
 | Package/lock/evidence versions or resolved-package integrity are absent, ranged, mismatched, or unsupported; config/authority/evidence is unreadable; wrapper flow or literal binding is ambiguous; a call, method call, mutation, or alias exposes any seed or transitively tainted config value outside the exact allowed chain | Fail with the stable authority or compatibility diagnostic, without executing config or using defaults |
-| Descriptor, selected ACL, or exact consumer authority is missing, unreadable, unsupported, nonliteral, imported outside the closed allowlist, reachable through mutable lookup data, or not statically shared/enforced by the exact list and call consumers | Fail with the affected authority-specific diagnostic without importing a consumer, handler, ACL, database, or environment-reading module |
+| Descriptor, selected ACL, or exact consumer authority is missing, unreadable, unsupported, nonliteral, imported outside the closed allowlist, reachable through mutable lookup data, or not statically shared/enforced by the exact list and call consumers; an attachment owns or aliases any authorization field instead of reading its canonical `descriptor` property | Fail with the affected authority-specific diagnostic without importing a consumer, handler, ACL, database, or environment-reading module; attachment substitutes fail only `unreadable MCP registry consumer authority` before server parsing and the coverage join |
 | Any closed input exceeds its byte/entry/depth cap, is truncated, or cannot be read or parsed under its closed schema | Fail with its authority-specific structured diagnostic before partial interpretation; an exact-boundary input continues |
 | Unicode table bytes/version/digest or the independently pinned integrity authority drift | Fail Unicode authority before normalization; never treat a locally editable table or digest as upstream provenance |
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
@@ -1513,8 +1555,8 @@ not merely a helper or call-site string. All route paths below are relative to
 | Change `isDeniedMcpTool` to return false or remove its bound result from list/call; change `principalHasScopes` to return true or remove its call-gate result | Each ACL-body or consumer mutation fails its exact authority diagnostic; denylist and every-scope enforcement cannot be bypassed independently |
 | Keep current-shape `const targetEventId = str(toolParams.eventId) ?? null` and pass that binding unchanged as the third `authorizeToolCall` argument | The server consumer use-site proof passes and the requested target—not principal context or a constant—reaches the pinned ACL body. |
 | Independently replace the target initializer or authorization argument with `ctx.eventId`, `null`, `undefined`, another constant, a second `str(...)`, or any other expression; separately remove `authorizeToolCall`'s cross-event comparison | Each target substitution fails only `unreadable MCP server consumer authority`; the ACL-body mutation fails only `unreadable ACL authority`. |
-| Keep current-shape `principalHasScopes(ctx, tool.requiredScopes)` and its false-result denial | The server consumer use-site proof passes with the canonical frozen required-scope array. |
-| Independently replace `tool.requiredScopes` with `[]`, `undefined`, a copied array, or another property while every other gate remains exact | Each scope substitution fails only `unreadable MCP server consumer authority`. |
+| Keep the accepted `principalHasScopes(ctx, tool.descriptor.requiredScopes)` and its false-result denial | The server consumer use-site proof passes with the canonical frozen descriptor scope array. |
+| Independently replace `tool.descriptor.requiredScopes` with `[]`, `undefined`, a copied array, an alias, or another property while every other gate remains exact | Each scope substitution fails only `unreadable MCP server consumer authority`. |
 | Change `canUseSiteContentTool` to return true, drop its system-wide/event-tier/scope condition, or bypass its result in list/call | ACL or affected consumer authority fails; site-content authorization cannot widen system tools |
 | Event-tier write with only parsed default scopes; then mark read-only or add `expenses:write` | First passes; each mutation fails mode/scope compatibility |
 | Tool requires `noEventTarget` or content-only principal | Fails event-scoped API-key targeting/principal proof |
@@ -1523,15 +1565,16 @@ not merely a helper or call-site string. All route paths below are relative to
 | Capture the real current registry with exactly 11 top-level `REGISTRY` spreads over all 12 imported `MCP_*_TOOLS` arrays, including `MCP_TRACK_WRITE_TOOLS`, exactly 28 `makeDef(...)` call expressions total—21 direct `REGISTRY` element calls and seven nested in `.map` callbacks within spread elements—exported `new Map(...)` `BY_NAME`, and mapped `MCP_TOOLS`; then perform only the bounded attachment/facade refactor. Independently remove one top-level spread, and omit one entry while preserving every spread and imported array. | The baseline pins all three `makeDef` counts and the byte-identical definition snapshot before refactor; post-refactor definitions, order, handler identities, ACL fields, and list/call results are byte-identical and the closed final AST passes. The removed-spread mutant fails both the exact spread/call-expression census and definition snapshot. The omit-one-entry mutant retains the 11-spread/12-array and 28/21/7 call-expression census and fails the equivalence snapshot. Duplicating one item or retaining one spread, factory result, mutable map, mapped export, or second registry fails `unreadable MCP registry consumer authority`. |
 | Add `import "./extra-tools"` to the server; separately export mutable `BY_NAME = new Map(...)` from the registry while importing a handler module | The first fails `unreadable MCP server consumer authority`; the second fails `unreadable MCP registry consumer authority`; uninspected modules cannot gain a side-effect or mutable-export descriptor admission path |
 | Build a shallow-frozen attachment with copied `requiredScopes`, a shallow-copied descriptor, mutable nested `def`/input-schema data, `def: makeDef(...)`, `def: deepFreeze(makeDef(...))`, or an outer `Object.freeze` around an attachment containing one of those unresolved calls | Each fails `unreadable MCP registry consumer authority`; every lookup-reachable data value must be canonical or proven recursively frozen by the closed inline grammar before insertion |
+| While retaining the canonical descriptor, add any independent literal, import, alias, copy, getter, or attachment-owned substitute for `tier`, `noEventTarget`, `siteContentScope`, `requiredScopes`, or `denied` | Each fixture fails only `unreadable MCP registry consumer authority` before server-consumer parsing and the coverage join, regardless of whether the substitute equals or differs from the descriptor value. |
 | From the real allowlisted `./site-announcement` handler module, import one named description fragment and one named input-schema fragment whose exported `const` initializers and direct local dependencies use the accepted recursive `Object.freeze` literal grammar; use them only in their matching attachment positions | The bounded named-fragment proof passes without inlining those literals into `registry.ts`; the guard reads no unrelated handler declaration and preserves exact fragment identity. |
 | Make either imported definition fragment mutable, reassign it, build it with a spread, alias or assert it, route it through a call or re-export, reference an imported dependency, or otherwise leave its recursive freeze unproven | Each fails only `unreadable MCP registry consumer authority`; allowlisting a handler module does not trust its data exports. |
 | Build `def` and every nested schema object/array with the accepted inline recursive `Object.freeze` grammar; a synthetic allowlisted handler executes `BY_NAME.get(otherName).def.inputSchema.properties.eventId.type = "object"`, then `tools/list` runs again | The attempted write throws, the later protocol output retains the original schema and the same canonical `inputSchema` identity, and the fully frozen construction passes consumer proof |
-| A synthetic allowlisted handler executes `BY_NAME.get(otherName).requiredScopes.length = 0`, then a principal lacking the original scope calls `otherName` | The write throws, and the subsequent call remains denied by the unchanged canonical scope; handler execution cannot mutate later authorization |
-| Run the current-shape `tools/call` body with its exact `asSiteContent`, conditional tier, target and scope expressions, and conditional `noEventTarget`, and the exact sole-body `toolsForPrincipal` declaration with `!denied && (roleCanReach \|\| canUseSiteContentTool)` | Both use-site/function-shape proofs pass while denylist, event targeting, required scopes, content-only restrictions, and site-content authorization remain enforced. Final registry immutability and the no-default protocol mapper remain independently required. |
-| Use the post-refactor exact `toolsForRole` and `toolsForPrincipal` bodies with the three bound `../mcp-acl` predicates `isDeniedMcpTool`, `roleCanReach`, and `canUseSiteContentTool` at only their specified call sites | All three imported predicate bindings and their exact calls pass the registry import-use proof. |
+| A synthetic allowlisted handler executes `BY_NAME.get(otherName).descriptor.requiredScopes.length = 0`, then a principal lacking the original scope calls `otherName` | The write throws, and the subsequent call remains denied by the unchanged canonical descriptor scope; handler execution cannot mutate later authorization |
+| Run the accepted `tools/call` body with every authorization read directly on `tool.descriptor`, including descriptor denial, exact `asSiteContent`, conditional tier, target and scope expressions, and conditional `noEventTarget`; run the exact sole-body `toolsForPrincipal` declaration with direct `!t.descriptor.denied && !isDeniedMcpTool(...) && (roleCanReach \|\| canUseSiteContentTool)` reads | Both use-site/function-shape proofs pass while descriptor denial, denylist, event targeting, required scopes, content-only restrictions, and site-content authorization remain enforced from the canonical descriptor. Final registry immutability and the no-default protocol mapper remain independently required. |
+| Use the post-refactor exact `toolsForRole` and `toolsForPrincipal` bodies with direct canonical descriptor reads for `denied`, `tier`, and `siteContentScope`, and with the three bound `../mcp-acl` predicates `isDeniedMcpTool`, `roleCanReach`, and `canUseSiteContentTool` at only their specified call sites | All descriptor reads, imported predicate bindings, and exact calls pass the registry import-use proof; no attachment-owned authorization value is accepted. |
 | Spread `MCP_READ_TOOLS` into an attachment/registry; separately replace the imported `isDeniedMcpTool` binding with a local same-named function returning `false` while keeping the predicate text unchanged | Each fails only `unreadable MCP registry consumer authority`; neither an imported definition spread nor a false-returning local shadow can satisfy authority. |
-| Replace the call tier conditional independently with unconditional `"event"`, `"read"`, or `tool.tier`; replace `noEventTarget` independently with `true` or only `tool.noEventTarget`; replace the list combination with `roleCanReach && canUseSiteContentTool` or append `\|\| true` | Every call mutation fails `unreadable MCP server consumer authority`; every list mutation fails `unreadable MCP registry consumer authority` |
-| Keep the legal site-content call path: exact `asSiteContent`, conditional tier, and `noEventTarget: asSiteContent \|\| tool.noEventTarget === true` | Passes without requiring raw descriptor arguments; denylist, scope, event-target, content-only, and site-content gates remain mandatory |
+| Replace the call tier conditional independently with unconditional `"event"`, `"read"`, or an attachment field; replace `noEventTarget` independently with `true` or an attachment field; replace the direct descriptor scope or denial read with an alias/copy; replace the list combination with `roleCanReach && canUseSiteContentTool` or append `\|\| true` | Every call mutation fails `unreadable MCP server consumer authority`; every list mutation fails `unreadable MCP registry consumer authority`; the separate attachment-shape precedence fixtures below fail earlier with only the registry diagnostic |
+| Keep the legal site-content call path: exact `asSiteContent`, conditional `tool.descriptor.tier`, and `noEventTarget: asSiteContent \|\| tool.descriptor.noEventTarget === true` | Passes because the raw values are canonical descriptor property accesses within the reviewed condition; descriptor denial, denylist, scope, event-target, content-only, and site-content gates remain mandatory |
 | Change `isContentOnlyPrincipal` to `return false`, invert it, delete its server condition, or move that condition after `authorizeToolCall`; keep all other gates exact | The ACL-body mutation fails `unreadable ACL authority`; deletion, inversion at the call site, or movement fails `unreadable MCP server consumer authority`; the unmodified position between `asSiteContent` and authorization passes |
 | In `tools/list`, use post-refactor `toProtocolTools(toolsForPrincipal(ctx))`; then replace it with `toProtocolTools(MCP_TOOLS)`, `toProtocolTools(toolsForRole(ctx.role))`, or an inline filter over any source while leaving `toolsForPrincipal` exact but unused | Only the bound nested call with the exported no-default mapper passes. Each replacement fails `unreadable MCP server consumer authority`; an identical inline predicate has no escape hatch. |
 | Enumerate the exact predicate survivors from the verified frozen `REGISTRY` and invoke `toolsForPrincipal(ctx)` | Returned object identities and names equal exactly those canonical survivors in registry order, with no extra entry. |
@@ -1559,6 +1602,9 @@ not merely a helper or call-site string. All route paths below are relative to
 | `TBD - later`, `TODO: wire up`, and `n/a for now`; then longer `None...`, `Future-dated...`, `Pending invoices...`, `Later sessions...`, `Not yet finalized...`, navigation, and substantive `TODO label...` rationales | The three bounded placeholder variants fail; substantive cases pass because they match neither the exact set nor closed bounded grammar |
 | Keep root/lock declarations `^5`, resolved TypeScript `5.9.3` with the pinned integrity, and loaded compiler `5.9.3`; then independently change loaded version, resolved version, integrity, root declaration, or lock declaration | Exact reviewed tuple passes before AST parsing. Every mutation emits only `unsupported TypeScript compiler authority` with exactly `loadedVersion`, `lockDeclaration`, `resolvedIntegrity`, `resolvedVersion`, `rootDeclaration` in that order and no source is parsed. |
 | Attach handler fragment `def.name: "update_event"` to `MCP_COVERAGE_DESCRIPTORS.list_events`; then use `list_events` for both | Mismatch fails `unreadable MCP registry consumer authority` before lookup insertion; positive fixture proves descriptor key, frozen `def.name`, `BY_NAME` key, list name, and call name are all `list_events`. |
+| In a fixture whose canonical `MCP_COVERAGE_DESCRIPTORS.list_events` has `tier: "system"`, retain that exact descriptor and `def.name: "list_events"` but add attachment-owned `tier: "event"` | Fails only `unreadable MCP registry consumer authority` before server-consumer parsing or the coverage join; retained descriptor/name identity cannot bless the substituted event tier. |
+| In a separate fixture whose canonical `MCP_COVERAGE_DESCRIPTORS.list_events` has `tier: "event"` and `noEventTarget: false`, retain that exact descriptor and `def.name: "list_events"` but add attachment-owned `tier: "system"` and `noEventTarget: true` | Fails only `unreadable MCP registry consumer authority` before server-consumer parsing or the coverage join; neither substituted scalar is a second authorization authority. |
+| Retain only `descriptor: MCP_COVERAGE_DESCRIPTORS.list_events` and `def.name: "list_events"`; make every accepted authorization read a direct property access: `t.descriptor.denied`, `t.descriptor.tier`, `t.descriptor.siteContentScope`, `tool.descriptor.denied`, `tool.descriptor.tier`, `tool.descriptor.noEventTarget`, `tool.descriptor.siteContentScope`, and `tool.descriptor.requiredScopes` | The registry and server consumer-authority proofs pass, and the coverage join reads the same canonical descriptor for denial, tier, event-target, site-content, and scope policy. No attachment-owned authorization field exists. |
 | Canonical `organizer/events/page.tsx` plus `organizer/events/[[...slug]]/page.tsx`; separately sibling `[...id]` plus `[[...id]]`, in both insertion orders | Canonical/optional pair emits `organizer route URL-shape collision: {"shape":"events","sources":[...]}` because zero segments match. Each required/optional pair emits `invalid organizer dynamic siblings` with kind `required-optional-catch-all`; none passes as distinct shapes. |
 | Canonical `organizer/events/[slug]/page.tsx` plus `organizer/@modal/(.)events/[slug]/page.tsx`; then add `organizer/@drawer/(.)events/[slug]/page.tsx` | The named-slot interceptor is classified only as `interceptor` with slot provenance. Exact canonical-plus-one passes; adding the second produces `organizer route exact-key collision` with all three source objects. |
 | Parse all eight reproduced ACL bodies; then change only one returned `message` string, add a second `.includes` call, or remove the cross-event comparison | Baseline and message-only mutation have identical projected authorization AST and pass. Additional call and removed comparison fail only `unreadable ACL authority`; the complete listed calls are accepted, so unmodified authority never fails the former contradictory one-call rule. |
@@ -1596,8 +1642,9 @@ the reordered positive. The authority unit adds size/depth preflight,
 canonical structured diagnostics, the externally pinned Unicode integrity
 manifest, exact NFD-map-NFC traces, deep lookup immutability, the content-only
 gate, exact ACL predicate import-use fixtures, the bounded real-handler
-definition-fragment resolver and its mutable/reassigned/spread negatives, and
-the exact `tools/list` consumer before any coverage claim. The
+definition-fragment resolver and its mutable/reassigned/spread negatives, the
+two attachment-scalar substitution negatives, the all-direct-canonical-read
+positive, and the exact `tools/list` consumer before any coverage claim. The
 route-normalization unit includes the retained root fixture, the valid
 canonical `organizer/x/page.tsx` plus
 `@modal/(...)organizer/x/page.tsx` source classified as `interceptor` with key
