@@ -102,10 +102,19 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
   let failed = false;
   let historical = false;
   let captured = false;
+  const review = async (...args: Parameters<InvoiceRefundStore["review"]>) => {
+    try { await store.review(...args); } catch {
+      // Preserve the retryable batch failure while still attempting later valid items.
+      failed = true;
+      log.error("Invoice refund diagnostic persistence failed", undefined, {
+        code: "PAY_INVOICE_REFUND_FAILED", reason: "refund_application_failed",
+      });
+    }
+  };
   // Invalid members still get a durable diagnostic; valid identities are sorted and deduplicated.
   const parsed = ids.map(id => stripeObjectId(id, "re"));
   if (parsed.some(id => !id)) {
-    await store.review(`${input.event.id}:invalid`, "refund_identity_invalid");
+    await review(`${input.event.id}:invalid`, "refund_identity_invalid");
     log.error("Invoice refund requires review", undefined, { code: "PAY_REFUND_UNMAPPED", reason: "refund_identity_invalid" });
     failed = true;
   }
@@ -149,7 +158,7 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
     } catch (error) {
       failed = true;
       const reason = error instanceof RefundProblem ? error.reason : "refund_application_failed";
-      await store.review(`${input.event.id}:${refundId}`, reason, capture, candidates);
+      await review(`${input.event.id}:${refundId}`, reason, capture, candidates);
       log.error("Invoice refund requires review", undefined, { code: "PAY_REFUND_UNMAPPED", reason,
         ...(capture ? { ticketInvoiceId: capture.ticketInvoiceId } : {}), candidateRegistrationIds: candidates });
     }

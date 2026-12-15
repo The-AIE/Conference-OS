@@ -72,7 +72,12 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         const exact = await tx.auditLog.findUnique({ where: { id: refundStateId(refund.id) } });
         if (exact && (exact.action !== "invoice.refund_state" || exact.entityId !== capture.ticketInvoiceId)) throw invalid();
         const deliveryId = `invoice-refund-delivery:${eventId}:${refund.id}`;
-        if (await tx.auditLog.findUnique({ where: { id: deliveryId } })) return false;
+        const delivery = await tx.auditLog.findUnique({ where: { id: deliveryId } });
+        if (delivery) {
+          if (delivery.action !== "invoice.refund_delivery" || delivery.entityType !== "TicketInvoice" ||
+            delivery.entityId !== capture.ticketInvoiceId) throw invalid();
+          return false;
+        }
         const rows = await tx.auditLog.findMany({ where: { action: "invoice.refund_state", entityId: capture.ticketInvoiceId } });
         const states = rows.map(row => {
           const state = refundStateSchema.parse(row.diff);
@@ -83,7 +88,8 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         const previous = states.find(state => state.refundId === refund.id);
         if (previous && previous.refundAmountCents !== refund.amount) throw invalid();
         const recordDelivery = (outcomeId: string | null) => tx.auditLog.create({
-          data: auditData(deliveryId, "invoice.refund_delivery", capture.ticketInvoiceId, { outcomeId }),
+          data: { id: deliveryId, actorType: "SYSTEM", actorId: "stripe", action: "invoice.refund_delivery",
+            entityType: "TicketInvoice", entityId: capture.ticketInvoiceId, diff: { outcomeId } },
         });
         // Record even a no-op delivery so it cannot later become a new transition.
         // A tracked terminal failure predating this ledger also vetoes stale success.
@@ -104,8 +110,9 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
         // One immutable consumption key per permitted transition. Unit 3 must claim this
         // outcome transactionally with any future seat effect; this unit claims none.
         const outcomeId = `${stateId}:${next.revision}`;
-        await tx.auditLog.create({ data: auditData(outcomeId, "invoice.refund_outcome", capture.ticketInvoiceId,
-          { ...next, previousStatus: previous?.status ?? null, seatEffect: "none" }) });
+        await tx.auditLog.create({ data: { id: outcomeId, actorType: "SYSTEM", actorId: "stripe", action: "invoice.refund_outcome",
+          entityType: "TicketInvoice", entityId: capture.ticketInvoiceId,
+          diff: { ...next, previousStatus: previous?.status ?? null, seatEffect: "none" } } });
         await recordDelivery(outcomeId);
         const totalId = `invoice-refund-total:${capture.paymentId}`;
         const total = { ...capture, succeededCents, fullyRefunded: succeededCents === capture.amountCents };

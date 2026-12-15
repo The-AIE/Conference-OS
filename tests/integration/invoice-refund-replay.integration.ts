@@ -275,6 +275,33 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
     expect(await f.rows("invoice.refund_outcome")).toEqual([]);
   });
+  it("continues valid batch items even when an earlier diagnostic write fails", async () => {
+    const f = await fixture(); f.a.status = "pending"; f.b.amount = 2000;
+    f.charge.refunds.data.unshift({ id: "bad" });
+    vi.spyOn(f.store, "review").mockRejectedValueOnce(new Error("ProviderSecret private@example.com"));
+    await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
+    expect((await f.rows("invoice.refund_state")).some(row => (row.diff as {refundId: string}).refundId === f.b.id)).toBe(true);
+    expect((await f.rows("invoice.refund_total"))[0].diff).toMatchObject({ fullyRefunded: true });
+    expect(seam.error).toHaveBeenCalledWith("Invoice refund diagnostic persistence failed", undefined,
+      { code: "PAY_INVOICE_REFUND_FAILED", reason: "refund_application_failed" });
+  });
+  it("refuses a delivery receipt assigned to a different invoice", async () => {
+    const f = await fixture(); await f.deliver();
+    const receipt = (await f.rows("invoice.refund_delivery"))[0];
+    await f.db.auditLog.update({ where: { id: receipt.id }, data: { entityId: "another-invoice" } });
+    await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
+    expect(await f.rows("invoice.refund_outcome")).toHaveLength(2);
+  });
+  it("preserves the gated historical full-charge door with an injected store and pending refund", async () => {
+    const f = await fixture(); f.a.status = "pending"; f.charge.refunded = true;
+    vi.spyOn(f.store, "findCapture").mockResolvedValue({ capture: null, historical: true, candidateRegistrationIds: ["legacy-seat"] });
+    const store = createMemoryPaymentStateStore([{ id: "legacy-seat", eventId: "legacy-event", status: "CONFIRMED",
+      stripePaymentId: f.capture.paymentId, paidAmountCents: 2000 }]);
+    await handlePaymentLifecycleEvent({ event: { id: "evt_historical", type: "refund.updated", data: { object: f.a } },
+      store, stripe: f.reader, invoiceRefundStore: f.store, idempotencyStore: createMemoryIdempotencyStore() });
+    expect(store.registrations[0].status).toBe("CANCELLED");
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+  });
   it.each([undefined, "false", "TRUE"])("keeps flag-off legacy bytes and historical full-charge handling for %s", async flag => {
     if (flag === undefined) delete process.env.STRIPE_INVOICE_DUE_DATE_HOLDS; else vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", flag);
     const f = await fixture(); f.a.status = "pending"; f.charge.refunded = true;
