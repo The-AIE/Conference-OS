@@ -6,32 +6,204 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyExactHistoryExceptions,
   findForbiddenTestHistoryCommands,
   scanUnitTestsForPinnedHistory,
 } from "./shallow-test-history-guard.mjs";
 
 const PINNED_SHA = "1".repeat(40);
+const SYNTHETIC_PATH = "tests/unit/middleware-routes.test.ts";
+
+function commandsFor(source) {
+  return findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source).map(
+    ({ command }) => command,
+  );
+}
 
 test("unit tests do not shell out to pinned Git history", () => {
   assert.deepEqual(scanUnitTestsForPinnedHistory(), []);
 });
 
-for (const command of ["show", "cat-file", "log"]) {
-  test(`guard rejects git ${command} in a unit test`, () => {
-    const source = `
-      import { execFileSync } from "node:child_process";
-      const pinned = "${PINNED_SHA}";
-      execFileSync("git", ["${command}", pinned]);
-    `;
-    assert.deepEqual(
-      findForbiddenTestHistoryCommands("tests/unit/mutant.test.ts", source),
-      [
-        {
-          command,
-          line: 4,
-          path: "tests/unit/mutant.test.ts",
-        },
-      ],
+test("guard rejects git show in a unit test", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    const pinned = "${PINNED_SHA}";
+    execFileSync("git", ["show", pinned]);
+  `;
+  assert.deepEqual(commandsFor(source), ["show"]);
+});
+
+test("guard rejects git cat-file in a unit test", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["cat-file", "blob", "${PINNED_SHA}:package.json"]);
+  `;
+  assert.deepEqual(commandsFor(source), ["cat-file"]);
+});
+
+test("guard rejects git log in a unit test", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["log", "-1", "${PINNED_SHA}"]);
+  `;
+  assert.deepEqual(commandsFor(source), ["log"]);
+});
+
+test("guard rejects literal exec and execSync history commands with supported call shapes", () => {
+  const source = `
+    import { exec as run, execSync } from "node:child_process";
+    execSync("git show ${PINNED_SHA}:package.json");
+    execSync("git cat-file blob ${PINNED_SHA}:package.json", { encoding: "utf8" });
+    run("git log -1 ${PINNED_SHA}", { cwd: process.cwd() }, () => {});
+  `;
+  assert.deepEqual(commandsFor(source), ["show", "cat-file", "log"]);
+});
+
+test("guard accepts a literal non-history exec command", () => {
+  const source = `
+    import { execSync } from "node:child_process";
+    execSync("git status --short", { encoding: "utf8" });
+  `;
+  assert.deepEqual(commandsFor(source), []);
+});
+
+test("guard reports only calls through supported child-process bindings", () => {
+  const source = `
+    import { execFileSync as runGit } from "node:child_process";
+    function execFileSync() {}
+    const pinned = "${PINNED_SHA}";
+    expect(runGit).not.toHaveBeenCalledWith("git", ["show", pinned]);
+    execFileSync("git", ["show", pinned]);
+    runGit("git", ["show", pinned]);
+  `;
+  assert.deepEqual(commandsFor(source), ["show"]);
+});
+
+test("guard rejects imported and required child-process bindings", () => {
+  const source = `
+    import * as childProcess from "node:child_process";
+    const { execFileSync: runGit } = require("child_process");
+    const cp = require("node:child_process");
+    childProcess.execFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+    runGit("git", ["cat-file", "blob", "${PINNED_SHA}:package.json"]);
+    cp.execSync("git log -1 ${PINNED_SHA}");
+  `;
+  assert.deepEqual(commandsFor(source), ["show", "cat-file", "log"]);
+});
+
+test("guard finds history subcommands after supported Git global options", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["--no-pager", "show", "${PINNED_SHA}:package.json"]);
+    execFileSync("git", ["--no-pager", "cat-file", "blob", "${PINNED_SHA}:package.json"]);
+    execFileSync("git", ["--no-pager", "log", "-1", "${PINNED_SHA}"]);
+    execFileSync("git", ["-C", ".", "show", "${PINNED_SHA}:package.json"]);
+    execFileSync("git", ["-C", ".", "cat-file", "blob", "${PINNED_SHA}:package.json"]);
+    execFileSync("git", ["-C", ".", "log", "-1", "${PINNED_SHA}"]);
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "show",
+    "cat-file",
+    "log",
+    "show",
+    "cat-file",
+    "log",
+  ]);
+});
+
+test("guard accepts supported Git global options before non-history commands", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["--no-pager", "status", "--short"]);
+    execFileSync("git", ["-C", ".", "diff", "--stat"]);
+  `;
+  assert.deepEqual(commandsFor(source), []);
+});
+
+test("guard fails closed for unknown and malformed Git global options", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["--future-option", "show", "${PINNED_SHA}:package.json"]);
+    execFileSync("git", ["--git-dir"]);
+    execFileSync("git", ["-C", dynamicPath, "log"]);
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "unknown-global-option",
+    "malformed-global-option",
+    "malformed-global-option",
+  ]);
+});
+
+test("an exact justified history exception suppresses only its approved call", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+  `;
+  const findings = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source);
+  const approved = {
+    ...findings[0],
+    justification: "This synthetic entry proves exact exception matching.",
+  };
+  assert.deepEqual(applyExactHistoryExceptions(findings, [approved]), []);
+});
+
+test("history exceptions fail closed when any exact field is mutated", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+  `;
+  const [finding] = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source);
+  const approved = {
+    ...finding,
+    justification: "This synthetic entry proves exact exception matching.",
+  };
+  const mutations = [
+    { ...approved, path: "tests/unit/install-updates-exports.test.ts" },
+    {
+      ...approved,
+      invocation: approved.invocation.replace("execFileSync", "execFile"),
+    },
+    { ...approved, command: "log" },
+    {
+      ...approved,
+      invocation: approved.invocation.replace("package.json", "package-lock.json"),
+    },
+    { ...approved, justification: "" },
+  ];
+  for (const mutation of mutations) {
+    assert.throws(
+      () => applyExactHistoryExceptions([finding], [mutation]),
+      /exact history exception|non-empty justification/,
     );
-  });
-}
+  }
+  for (const changedSource of [
+    source.replaceAll("execFileSync", "execFile"),
+    source.replace('"show"', '"log"'),
+    source.replace("package.json", "package-lock.json"),
+  ]) {
+    const changedFindings = findForbiddenTestHistoryCommands(
+      SYNTHETIC_PATH,
+      changedSource,
+    );
+    assert.throws(
+      () => applyExactHistoryExceptions(changedFindings, [approved]),
+      /exact history exception/,
+    );
+  }
+});
+
+test("a history exception cannot exempt duplicate invocations broadly", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+    execFileSync("git", ["show", "${PINNED_SHA}:package.json"]);
+  `;
+  const findings = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source);
+  const approved = {
+    ...findings[0],
+    justification: "Only the first exact source location is approved.",
+  };
+  assert.deepEqual(applyExactHistoryExceptions(findings, [approved]), [
+    findings[1],
+  ]);
+});
