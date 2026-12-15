@@ -511,3 +511,18 @@ it('requires the actual patch at the shared synchronization boundary', () => {
   expectTypeOf<boolean>().not.toExtend<Patch>();
   expectTypeOf<{ speakerXHandle: string }>().toExtend<Patch>();
 });
+
+
+it('rolls back a same-loose-key strict rename and returns the complete safe organizer conflict', async () => {
+  seedSession({ speakerName: 'Alex Rivera' });
+  const row: SpeakerRow = { id: 'first', sessionId: 'sess_panel', name: 'Alex Rivera', title: null,
+    company: null, imageUrl: null, linkedinUrl: null, bio: null, displayOrder: 7, clerkUserId: 'user_ada', seedBatch: null };
+  state.speakers = [row, { ...row, id: 'other', name: 'Alex R. Rivera', displayOrder: 9, clerkUserId: null }];
+  const before = structuredClone({ sessions: state.sessions, speakers: state.speakers });
+  db.$transaction.mockImplementationOnce(async (callback) => {
+    try { return await callback(db); } catch (error) { Object.assign(state, structuredClone(before)); throw error; }
+  });
+  expect(await updateSession('evt_1', 'sess_panel', { speakerName: 'Alex R. Rivera', speakerTitle: 'Must roll back' }))
+    .toEqual({ code: 'conflict', error: 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.' });
+  expect({ sessions: state.sessions, speakers: state.speakers }).toEqual(before);
+});

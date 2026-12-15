@@ -139,7 +139,9 @@ whole save is rolled back. Remove the conflicting row before that rename.
 Unchanged primary identities remain editable even when an imported lineup contains
 legacy duplicate names; metadata refreshes only the intended primary row. A rename
 to another person already on the lineup is rejected without saving any part of
-the change, and the organizer editor explains how to resolve the conflict.
+the change, and the organizer editor and MCP explain how to resolve the conflict.
+This includes a rename from “Alex Rivera” to “Alex R. Rivera” when the latter
+already has a lineup row: a middle initial distinguishes these identities.
 X handles belong to the session snapshot, so an X-handle-only edit does not rewrite
 the lineup. Direct session reads retain all selected lineup rows; speaker identity
 and profile display use a separate eligible, deterministic ordering.

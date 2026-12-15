@@ -4,6 +4,7 @@
  */
 
 import type { Prisma } from "@prisma/client";
+import type { SPEAKER_FIELDS } from "@/lib/mcp-tools/handlers/speakers";
 import { z } from "zod";
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
@@ -363,17 +364,11 @@ const EXISTING_ROW_SELECT = {
   clerkUserId: true,
 } as const;
 
-/** Session.speaker* as read in the save's transaction before the write. */
-export type SessionPrimaryBefore = {
-  speakerName: string | null;
-  speakerTitle: string | null;
-  speakerCompany: string | null;
-  speakerPhoto: string | null;
-  speakerLinkedin: string | null;
-  speakerBio: string | null;
-};
-
-/** Select for SessionPrimaryBefore. */
+/**
+ * Every MCP speaker field must be selected before synchronization. X handles
+ * belong only to Session; new fields fail typechecking until covered here.
+ * The type-only handler import creates no runtime dependency in this client-safe module.
+ */
 export const SESSION_PRIMARY_BEFORE_SELECT = {
   speakerName: true,
   speakerTitle: true,
@@ -381,7 +376,10 @@ export const SESSION_PRIMARY_BEFORE_SELECT = {
   speakerPhoto: true,
   speakerLinkedin: true,
   speakerBio: true,
-} as const;
+} as const satisfies Record<Exclude<keyof typeof SPEAKER_FIELDS, "speakerXHandle">, true> & Prisma.SessionSelect;
+
+/** Session.speaker* as read in the save's locked transaction before the write. */
+export type SessionPrimaryBefore = Prisma.SessionGetPayload<{ select: typeof SESSION_PRIMARY_BEFORE_SELECT }>;
 
 /**
  * Apply the lineup inside the caller's transaction, after the Session write.

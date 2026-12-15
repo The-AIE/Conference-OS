@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 type SessionRow = {
   id: string;
@@ -56,6 +56,7 @@ const state = vi.hoisted(() => ({
   nextId: 0,
   failAudit: false,
   locks: new Map<string, Promise<void>>(),
+  operations: [] as string[],
 }));
 
 /** Let other in-flight calls run, so missing locks show up as races. */
@@ -71,12 +72,14 @@ const db = vi.hoisted(() => {
     session: {
       findUnique: async ({ where, select }: { where: { id: string }; select?: Record<string, unknown> }) => {
         await yieldTurn();
+        state.operations.push(`${releases ? 'tx' : 'root'}:read:${Object.keys(select ?? {}).sort().join(',')}`);
         const found = state.sessions.find((s) => s.id === where.id);
         return found ? pick(found, select) : null;
       },
       update: async ({ where, data, select }: { where: { id: string }; data: Partial<SessionRow>; select?: Record<string, unknown> }) => {
         await yieldTurn();
         const found = state.sessions.find((s) => s.id === where.id)!;
+        state.operations.push(`${releases ? 'tx' : 'root'}:write`);
         Object.assign(found, data);
         return pick(found, select);
       },
@@ -149,6 +152,7 @@ const db = vi.hoisted(() => {
       if (!/FROM "Session"[\s\S]*FOR UPDATE/.test(text) || !state.sessions.some((s) => s.id === id)) {
         return [];
       }
+      state.operations.push('lock');
       const previous = state.locks.get(id) ?? Promise.resolve();
       let release!: () => void;
       const mine = new Promise<void>((resolve) => (release = resolve));
@@ -197,6 +201,8 @@ import { MCP_TOOLS, toolsForRole } from '@/lib/mcp-tools/registry';
 import { updateSpeaker, updateSession as mcpUpdateSession } from '@/lib/mcp-tools/handlers';
 import { authorizeToolCall, type McpAuthContext } from '@/lib/mcp-acl';
 import { handleMcpRequest } from '@/lib/mcp-server';
+import { SPEAKER_FIELDS } from '@/lib/mcp-tools/handlers/speakers';
+import { SESSION_PRIMARY_BEFORE_SELECT } from '@/lib/session-speakers';
 
 async function receiptCall(name: string, args: Record<string, unknown>) {
   const response = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { ...ctxA, role: 'event_admin' });
@@ -275,6 +281,7 @@ beforeEach(() => {
   state.nextId = 0;
   state.failAudit = false;
   state.locks = new Map();
+  state.operations = [];
 });
 
 describe('session speaker errors through handleMcpRequest', () => {
@@ -676,5 +683,72 @@ describe('primary edits through update_speaker and update_session keep the lineu
     expect(state.speakers.find((r) => r.id === 'r_ada')).toMatchObject({ bio: 'Ada bio' });
     await updateSpeaker({ sessionId: 'sess_flat', speakerTitle: 'CTO' }, ctxA);
     expect(state.speakers.filter((r) => r.sessionId === 'sess_flat')).toEqual([]);
+  });
+});
+
+
+describe('strict rename and synchronized field coverage (#726)', () => {
+  beforeEach(() => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Alex Rivera', speakerClerkUserId: 'private-owner' }));
+    state.speakers.push(
+      speaker({ id: 'primary', sessionId: 'sess_1', name: 'Alex Rivera', displayOrder: 7, clerkUserId: 'private-owner' }),
+      speaker({ id: 'other', sessionId: 'sess_1', name: 'Alex R. Rivera', displayOrder: 9, title: 'Other title' }),
+    );
+  });
+  it.each(['update_speaker', 'update_session'])('%s reports a useful private-safe strict rename collision and rolls back', async (name) => {
+    const before = structuredClone({ sessions: state.sessions, speakers: state.speakers });
+    const response = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+      name, arguments: { sessionId: 'sess_1', speakerName: 'Alex R. Rivera', speakerTitle: 'Must roll back' },
+    } }, { ...ctxA, role: 'event_admin' });
+    expect(response.error).toEqual({ code: -32000, data: { code: 'conflict', status: 409 },
+      message: 'conflict: This speaker is already on the session lineup. Remove that row before making them the primary speaker.' });
+    expect(response.result).toBeUndefined();
+    expect(JSON.stringify(response)).not.toMatch(/Alex|private-owner|sess_1/);
+    expect({ sessions: state.sessions, speakers: state.speakers }).toEqual(before);
+    expect(state.audits).toEqual([]);
+  });
+  it('does not capture a loose-only row when a different strict primary identity is set', async () => {
+    state.speakers = state.speakers.filter((row) => row.id === 'other');
+    const other = structuredClone(state.speakers[0]);
+    await updateSpeaker({ sessionId: 'sess_1', speakerName: 'Alex B. Rivera' }, ctxA);
+    expect(state.speakers.find((row) => row.id === 'other')).toEqual(other);
+    expect(rowsFor('sess_1')).toEqual([['Alex B. Rivera', 0, null], ['Alex R. Rivera', 9, null]]);
+  });
+  it('does not carry imported profile fields or an account link across a strict rename with the same loose key', async () => {
+    state.speakers = state.speakers.filter((row) => row.id === 'primary');
+    state.speakers[0]!.bio = 'Previous person biography';
+    await updateSpeaker({ sessionId: 'sess_1', speakerName: 'Alex B. Rivera' }, ctxA);
+    expect(state.speakers).toEqual([speaker({ id: 'primary', sessionId: 'sess_1', name: 'Alex B. Rivera', displayOrder: 7 })]);
+    expect(state.sessions[0]).toMatchObject({ speakerName: 'Alex B. Rivera', speakerClerkUserId: null });
+  });
+  it('requires every MCP speaker field except the session-owned X handle in the before selection', () => {
+    type Synced = Exclude<keyof typeof SPEAKER_FIELDS, 'speakerXHandle'>;
+    expectTypeOf<keyof typeof SESSION_PRIMARY_BEFORE_SELECT>().toEqualTypeOf<Synced>();
+    expect(Object.keys(SESSION_PRIMARY_BEFORE_SELECT).sort())
+      .toEqual(Object.keys(SPEAKER_FIELDS).filter((key) => key !== 'speakerXHandle').sort());
+  });
+  it.each(Object.keys(SPEAKER_FIELDS).filter((key) => key !== 'speakerXHandle'))('%s locks and selects its prior value before writing and synchronizing', async (field) => {
+    const rowField = { speakerName: 'name', speakerTitle: 'title', speakerCompany: 'company', speakerBio: 'bio',
+      speakerPhoto: 'imageUrl', speakerLinkedin: 'linkedinUrl' }[field];
+    expect(rowField).toBeDefined();
+    const before = structuredClone(state.speakers);
+    const value = field === 'speakerName' ? '  ALEX  Rivera ' : 'https://example.org/current';
+    await updateSpeaker({ sessionId: 'sess_1', [field]: value }, ctxA);
+    expect(state.sessions[0]).toMatchObject({ [field]: value });
+    expect(state.speakers).toEqual([{ ...before[0], [rowField!]: field === 'speakerName' ? value.trim() : value }, before[1]]);
+    const lock = state.operations.indexOf('lock');
+    const read = state.operations.findIndex((op) => op.startsWith('tx:read:') && op.split(':')[2]!.split(',').includes(field));
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(read).toBeGreaterThan(lock);
+    expect(state.operations.indexOf('tx:write')).toBeGreaterThan(read);
+    expect(state.operations).not.toContain('root:write');
+  });
+  it.each([['speakerXHandle', updateSpeaker], ['title', mcpUpdateSession]] as const)('%s stays session-owned without lock, prior-row read or sync', async (field, save) => {
+    const before = structuredClone(state.speakers);
+    await save({ sessionId: 'sess_1', [field]: 'Updated' }, ctxA);
+    expect(state.sessions[0]).toMatchObject({ [field]: 'Updated' });
+    expect(state.speakers).toEqual(before);
+    expect(state.operations).toContain('root:write');
+    expect(state.operations.some((op) => op === 'lock' || op.startsWith('tx:'))).toBe(false);
   });
 });

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { appError, isAppError, toAppError, type ErrorCode } from "../errors";
-import { SessionSpeakerServiceError, type SessionSpeakerErrorCode } from "../session-speaker-service";
+import { SessionSpeakerServiceError, sessionSpeakerActionError, type SessionSpeakerErrorCode } from "../session-speaker-service";
 import { VenueValidationError } from "../services/venue-validation";
 import { AuditWriteError } from "../services/audited-write";
 
@@ -14,7 +14,7 @@ const speakerErrors = {
   internal_error: ["ERR_API_004", "internal_error: The speaker change could not be saved."],
 } satisfies Record<SessionSpeakerErrorCode, [ErrorCode, string]>;
 
-/** Adapt canonical public errors to the existing JSON-RPC envelope for audited writers only. */
+/** Adapt canonical public errors to the existing JSON-RPC envelope for audited writers and speaker conflicts. */
 export function mcpToolError(error: unknown, tool: string) {
   const fallback = appError("ERR_API_004", tool === "create_track" ? { message: "Failed to create track" } : {});
   try {
@@ -24,6 +24,9 @@ export function mcpToolError(error: unknown, tool: string) {
     if ((tool === "create_speaker" || tool === "unlink_speaker_from_session") && error instanceof SessionSpeakerServiceError) {
       const [code, message] = speakerErrors[error.code];
       publicError = appError(code, { message });
+      legacyCode = error.code;
+    } else if ((tool === "update_speaker" || tool === "update_session") && error instanceof SessionSpeakerServiceError && error.code === "conflict") {
+      publicError = appError("ERR_API_006", { message: `conflict: ${sessionSpeakerActionError(error).error}` });
       legacyCode = error.code;
     } else if (venue && error instanceof VenueValidationError) {
       publicError = error.toPublicError();

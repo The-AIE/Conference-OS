@@ -9,6 +9,7 @@ import { prisma } from "@/lib/db";
 import {
   lockSessionForSpeakerLinkSql,
   normalizeSpeakerPersonName,
+  strictSpeakerNameKey,
   writeSessionWithSpeakerLinkGuard,
   type SpeakerLinkClear,
 } from "@/lib/speaker-account-link";
@@ -460,10 +461,13 @@ export async function syncPrimarySpeakerRow(
     }
     return;
   }
-  const row = findPersonRow(rows, before?.speakerName) ?? findPersonRow(rows, primaryName);
-  const primaryKey = normalizeSpeakerPersonName(primaryName);
+  const primaryKey = strictSpeakerNameKey(primaryName);
+  const samePrimary = strictSpeakerNameKey(before?.speakerName) === primaryKey;
+  // Loose legacy row matching is only compatible with an unchanged strict identity.
+  const row = findPrimarySpeakerRow(rows, before?.speakerName)
+    ?? (samePrimary ? findPersonRow(rows, before?.speakerName) : null)
+    ?? findPrimarySpeakerRow(rows, primaryName);
   if (!row) {
-    const samePrimary = normalizeSpeakerPersonName(before?.speakerName ?? "") === primaryKey;
     if (rows.length > 0 && !samePrimary) {
       const firstOrder = Math.min(...rows.map((other) => other.displayOrder));
       await tx.sessionSpeaker.create({
@@ -474,9 +478,9 @@ export async function syncPrimarySpeakerRow(
     return;
   }
   const clash = rows.find(
-    (other) => other.id !== row.id && normalizeSpeakerPersonName(other.name) === primaryKey,
+    (other) => other.id !== row.id && strictSpeakerNameKey(other.name) === primaryKey,
   );
-  if (clash && normalizeSpeakerPersonName(before?.speakerName) !== primaryKey) {
+  if (clash && !samePrimary) {
     // Renaming the primary's row would list this person twice; the throw
     // rolls back the Session write in the same transaction.
     throw new SessionSpeakerServiceError(
@@ -504,7 +508,8 @@ export async function syncPrimarySpeakerRow(
         linkedin: previous.speakerLinkedin,
         bio: previous.speakerBio,
       },
-      normalizeSpeakerPersonName(row.name) === primaryKey,
+      strictSpeakerNameKey(row.name) === primaryKey ||
+        (samePrimary && normalizeSpeakerPersonName(row.name) === normalizeSpeakerPersonName(primaryName)),
     ),
   });
 }

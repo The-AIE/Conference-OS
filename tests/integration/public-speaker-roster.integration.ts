@@ -204,6 +204,33 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     }
   });
 
+  it.each(doors)("%s keeps strict middle-initial identities separate and atomically refuses a collision", async (door) => {
+    const { db, event, row, read } = await importedLineup();
+    await db.session.update({ where: { id: row.id }, data: { speakerName: 'Alex Rivera' } });
+    await db.sessionSpeaker.update({ where: { id: 'ada' }, data: { name: 'Alex Rivera' } });
+    await db.sessionSpeaker.update({ where: { id: 'grace' }, data: { name: 'Alex R. Rivera' } });
+    const before = await read();
+    const saving = save(door, event.id, row.id, { speakerName: 'Alex R. Rivera', speakerTitle: 'Must roll back' });
+    if (door === 'organizer') expect(await saving).toEqual({ code: 'conflict', error: 'This speaker is already on the session lineup. Remove that row before making them the primary speaker.' });
+    else await expect(saving).rejects.toMatchObject({ code: 'conflict' });
+    expect(await read()).toEqual(before);
+    for (const patch of [{ speakerTitle: 'Host' }, { speakerName: ' ALEX  RIVERA ' }]) {
+      await save(door, event.id, row.id, patch);
+      const saved = await read();
+      expect(saved.speakers[0]).toEqual(before.speakers[0]);
+      expect(saved.speakers[1]).toMatchObject({ id: 'ada', title: 'Host', displayOrder: 1, clerkUserId: 'ada-owner' });
+    }
+    const profile = await findPublicEventSpeaker(event.slug, row.id);
+    expect(profile?.sessions[0].speakers.map(({ name }) => name)).toEqual(['Alex R. Rivera', 'ALEX  RIVERA']);
+    // A combined label remains independent, including when its component already has a row.
+    await save(door, event.id, row.id, { speakerName: 'Alex Rivera & Alex R. Rivera' });
+    const combined = await read();
+    expect(combined.speakers.map(({ id, name, displayOrder }) => [id, name, displayOrder]))
+      .toEqual([['grace', 'Alex R. Rivera', 0], ['ada', 'Alex Rivera & Alex R. Rivera', 1]]);
+    await save(door, event.id, row.id, { speakerBio: 'Combined biography' });
+    expect((await read()).speakers[0]).toEqual(combined.speakers[0]);
+  });
+
   it("bounds distinct usable identities in PostgreSQL before transfer across 2,100 duplicate and unrelated rows", async () => {
     const { db, event, input } = await fixture();
     const other = await fixture("other-roster");
