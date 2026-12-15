@@ -7,12 +7,13 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { captureId, captureSchema, type InvoiceCapture } from "./invoice-capture-evidence";
 import { refundSchema, refundStateId, refundStateSchema, refundTransition, sameCapture, validateRefund, type RefundObservation } from "./invoice-refund-outcome";
+import type { PendingRefundRecord } from "@/lib/registration-payment-state";
 import { stripeObjectId } from "./stripe-object-id";
 
 export type RefundReason = "refund_identity_invalid" | "refund_capture_missing" | "refund_provider_failed" | "refund_batch_incomplete" | "refund_application_failed";
-export type CaptureLookup = { capture: InvoiceCapture | null; historical: boolean; candidateRegistrationIds: string[] };
+export type CaptureLookup = { capture: InvoiceCapture | null; tracked?: PendingRefundRecord; historical: boolean; candidateRegistrationIds: string[] };
 export type InvoiceRefundStore = {
-  findCapture(input: { paymentId: string | null; chargeId: string; refundId: string }): Promise<CaptureLookup>;
+  findCapture(input: { paymentId: string | null; chargeId: string; refundId: string; invoiceId?: string | null }): Promise<CaptureLookup>;
   apply(capture: InvoiceCapture, refund: RefundObservation, eventId: string): Promise<boolean>;
   review(key: string, reason: RefundReason, capture?: InvoiceCapture, candidates?: string[]): Promise<void>;
 };
@@ -31,7 +32,7 @@ function auditData(id: string, action: string, entityId: string, diff: Prisma.In
 /** The supplied client is the only database authority, including inside every helper. */
 export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
   return {
-    async findCapture({ paymentId, chargeId, refundId }) {
+    async findCapture({ paymentId, chargeId, refundId, invoiceId }) {
       const pending = await db.pendingRefund.findUnique({ where: { stripeRefundId: refundId } });
       if (paymentId && pending && pending.paymentIntentId !== paymentId) throw invalid();
       const payment = paymentId ?? pending?.paymentIntentId;
@@ -41,6 +42,33 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
       if (capture && (capture.chargeId !== chargeId || (payment && capture.paymentId !== payment))) throw invalid();
       const candidates = payment ? await db.registration.findMany({ where: { stripePaymentId: payment },
         select: { id: true, ticketOrderId: true } }) : [];
+      // PendingRefund owns rejected payments independently of the subject's first payment.
+      // Invoice-owned subjects never enter aggregate historical handling.
+      if (!capture && pending && paymentId) {
+        const select = { id: true, eventId: true, ticketOrderId: true, stripeCheckoutSessionId: true, stripePaymentId: true };
+        const subject = pending.subjectKind === "REGISTRATION" ?
+          await db.registration.findUnique({ where: { id: pending.subjectId }, select }) :
+          await db.groupOrder.findUnique({ where: { id: pending.subjectId }, select });
+        if (!subject || subject.eventId !== pending.eventId) throw invalid();
+        let rejected = !subject.ticketOrderId;
+        if (subject.ticketOrderId) {
+          const order = await db.ticketOrder.findUnique({ where: { id: subject.ticketOrderId },
+            include: { invoice: true, registrations: { select: { stripePaymentId: true } } } });
+          if (!order || order.eventId !== pending.eventId || !order.invoice) throw invalid();
+          const invoicePayment = invoiceId != null && invoiceId === order.stripeInvoiceId;
+          const settled = order.paymentStatus === "PAID" || order.invoice.status === "PAID";
+          const accepted = order.registrations.some(row => row.stripePaymentId === paymentId);
+          // A void invoice may reject settlement before capture evidence exists. A legacy
+          // Checkout payment may also be rejected while invoice seats remain in flight.
+          rejected = !(settled && (invoicePayment || accepted)) && (
+            (!settled && order.invoice.status === "VOID" && (invoiceId == null || invoicePayment)) ||
+            (invoiceId == null && !!subject.stripeCheckoutSessionId &&
+              (pending.subjectKind === "REGISTRATION" || subject.stripePaymentId === paymentId))
+          );
+        }
+        return { capture, tracked: rejected ? pending : undefined, historical: false,
+          candidateRegistrationIds: candidates.map(row => row.id).sort() };
+      }
       return { capture, historical: !capture && candidates.length > 0 && candidates.every(row => !row.ticketOrderId),
         candidateRegistrationIds: candidates.map(row => row.id).sort() };
     },
@@ -92,8 +120,8 @@ export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
             entityType: "TicketInvoice", entityId: capture.ticketInvoiceId, diff: { outcomeId } },
         });
         // Record even a no-op delivery so it cannot later become a new transition.
-        // A tracked terminal failure predating this ledger also vetoes stale success.
-        if ((pending?.status === "FAILED" && !previous && refund.status !== "failed" && refund.status !== "canceled") ||
+        // A tracked terminal failure vetoes stale success even when the ledger lags.
+        if ((pending?.status === "FAILED" && refund.status !== "failed" && refund.status !== "canceled") ||
           !refundTransition(previous?.status ?? null, refund.status)) {
           await recordDelivery(previous ? `${refundStateId(refund.id)}:${previous.revision}` : null);
           return false;

@@ -21,7 +21,7 @@ import { handlePaymentLifecycleEvent } from "@/lib/payments/payment-lifecycle";
 import { createInvoiceRefundStore } from "@/lib/payments/invoice-refund-store";
 import { recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
 import { createMemoryIdempotencyStore } from "@/lib/idempotency";
-import { createMemoryPaymentStateStore } from "@/lib/registration-payment-state";
+import { createMemoryPaymentStateStore, createPrismaPaymentStateStore } from "@/lib/registration-payment-state";
 
 const inTransaction = new AsyncLocalStorage<boolean>();
 describeWithPostgres("invoice refund application and replay (#665 unit 2)", getDb => {
@@ -85,7 +85,7 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
       ticket: await db.ticketType.findUnique({ where: { id: event.ticketTypes[0].id } }) });
     const pending = () => db.pendingRefund.create({ data: { stripeRefundId: a.id, paymentIntentId: capture.paymentId,
       subjectKind: "REGISTRATION", subjectId: order.registrations[0].id, eventId: event.id } });
-    return { db, event, order, capture, a, b, refunds, charge, reader, store, deliver, rows, snapshot, pending,
+    return { db, client, event, order, capture, a, b, refunds, charge, reader, store, deliver, rows, snapshot, pending,
       failWrite: (value: boolean) => { failWrite = value; } };
   }
   it("aggregates distinct exact partials once and produces outcomes without any seat effects", async () => {
@@ -244,6 +244,159 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     expect(seam.log).toHaveBeenCalledWith("Invoice refund requires review", undefined, {
       code: "PAY_REFUND_UNMAPPED", reason: "refund_capture_missing", candidateRegistrationIds: f.order.registrations.map(row => row.id).sort(),
     });
+  });
+  it.each(["succeeded", "pending", "requires_action"])("vetoes stale %s after tracked failure even with an existing pending ledger", async status => {
+    const f = await fixture(); await f.pending(); f.a.status = "pending";
+    await f.deliver(`evt_seed${f.order.id}`, f.a, "refund.updated");
+    await f.db.pendingRefund.update({ where: { stripeRefundId: f.a.id }, data: {
+      status: "FAILED", lastError: "refund_failed", resolvedAt: new Date(),
+    } });
+    const before = { tracked: await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } }),
+      states: await f.rows("invoice.refund_state"), outcomes: await f.rows("invoice.refund_outcome"),
+      totals: await f.rows("invoice.refund_total"), seats: await f.snapshot() };
+    f.a.status = status;
+    const id = `evt_stale${f.order.id}`;
+    await f.deliver(id, f.a, "refund.updated"); await f.deliver(id, f.a, "refund.updated");
+    expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } })).toEqual(before.tracked);
+    expect(await f.rows("invoice.refund_state")).toEqual(before.states);
+    expect(await f.rows("invoice.refund_outcome")).toEqual(before.outcomes);
+    expect(await f.rows("invoice.refund_total")).toEqual(before.totals);
+    expect(await f.snapshot()).toEqual(before.seats);
+    expect(await f.rows("invoice.refund_delivery")).toHaveLength(2);
+    f.a.status = "failed"; await f.deliver(`evt_authoritative${f.order.id}`, f.a, "refund.updated");
+    expect((await f.rows("invoice.refund_state"))[0].diff).toMatchObject({ status: "failed", revision: 2 });
+  });
+  async function rejectedFixture(shape: string) {
+    const f = await fixture();
+    await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    const invoiceOwned = shape.startsWith("invoice");
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: {
+      stripePaymentId: shape === "second-payment" ? "pi_first" : null,
+      status: shape.includes("checkout") ? "PENDING" : "CANCELLED",
+      ...(!invoiceOwned ? { ticketOrderId: null } : {}),
+    } });
+    await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { paymentStatus: "PENDING", paidAt: null } });
+    await f.db.ticketInvoice.update({ where: { id: f.capture.ticketInvoiceId }, data: {
+      status: shape.includes("settlement") ? "VOID" : "OUTSTANDING", paidAt: null,
+    } });
+    if (!shape.includes("settlement") || shape.includes("sparse")) Object.assign(f.charge, { invoice: null });
+    let subjectKind: "REGISTRATION" | "GROUP_ORDER" = "REGISTRATION", subjectId = f.order.registrations[0].id;
+    if (shape.includes("group")) {
+      const group = await f.db.groupOrder.create({ data: {
+        requestKey: randomUUID(), eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id,
+        ticketOrderId: invoiceOwned ? f.order.id : null, purchaserFirstName: "Test", purchaserLastName: "Buyer",
+        purchaserEmail: "buyer@example.com", quantity: 2, unitPriceCents: 1000, amountCents: 2000,
+        paymentMethod: "STRIPE", status: shape.includes("checkout") ? "PENDING" : "CANCELLED", claimExpiresAt: new Date(),
+        stripePaymentId: shape.includes("second-payment") ? "pi_first" : shape.includes("settlement") ? null : f.capture.paymentId,
+        stripeCheckoutSessionId: shape.includes("settlement") ? null : `cs_${f.order.id}`,
+        seats: { create: f.order.registrations.map(row => ({ registrationId: row.id,
+          revokedAt: shape.includes("checkout") ? null : new Date() })) },
+      } });
+      subjectKind = "GROUP_ORDER"; subjectId = group.id;
+    } else if (shape.includes("checkout")) {
+      await f.db.registration.update({ where: { id: subjectId }, data: { stripeCheckoutSessionId: `cs_${f.order.id}` } });
+    }
+    await f.db.pendingRefund.create({ data: { stripeRefundId: f.a.id, paymentIntentId: f.capture.paymentId,
+      subjectKind, subjectId, eventId: f.event.id } });
+    let failActivity = false;
+    const lifecycleClient = new Proxy(f.db, { get(target, key, receiver) {
+      if (key !== "$transaction") {
+        if (inTransaction.getStore()) throw new Error("Root lifecycle client inside transaction");
+        return Reflect.get(target, key, receiver);
+      }
+      return (work: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
+        target.$transaction(tx => inTransaction.run(true, () => work(new Proxy(tx, { get(inner, property, context) {
+          if (property === "domainEvent" && failActivity) throw new Error("private provider detail");
+          return Reflect.get(inner, property, context);
+        } }))));
+    } });
+    const store = createPrismaPaymentStateStore(lifecycleClient);
+    const resolve = vi.spyOn(store, "resolvePendingRefund");
+    const aggregate = vi.spyOn(store, "findByPaymentIntent");
+    const deliver = (id = `evt_tracked${f.order.id}`, type = "refund.updated") => handlePaymentLifecycleEvent({
+      event: { id, type, data: { object: type === "charge.refunded" ? f.charge : f.a } },
+      store, invoiceRefundStore: f.store, stripe: f.reader, idempotencyStore: createMemoryIdempotencyStore(),
+    });
+    const snapshot = async () => ({ seats: await f.db.registration.findMany({ where: { eventId: f.event.id }, orderBy: { id: "asc" } }),
+      groups: await f.db.groupOrder.findMany({ where: { eventId: f.event.id }, include: { seats: true } }), invoice: await f.snapshot() });
+    return { ...f, subjectKind, subjectId, lifecycleStore: store, resolve, aggregate, deliver, snapshot,
+      failActivity: (value: boolean) => { failActivity = value; } };
+  }
+  it.each(["invoice-settlement", "invoice-sparse-settlement", "invoice-group-settlement", "group-rejection", "group-second-payment", "invoice-checkout", "invoice-group-checkout", "second-payment"]
+    .flatMap(shape => ["succeeded", "failed"].map(status => [shape, status])))(
+    "reconciles exact tracked %s %s without invoice outcomes or seat effects", async (shape, status) => {
+        const f = await rejectedFixture(shape), before = await f.snapshot(); f.a.status = status;
+        await f.deliver();
+        expect(f.resolve).toHaveBeenCalledExactlyOnceWith({ stripeRefundId: f.a.id,
+          status: status === "succeeded" ? "SUCCEEDED" : "FAILED", lastError: status === "failed" ? "refund_failed" : null });
+        const tracked = await f.db.pendingRefund.findUniqueOrThrow({ where: { stripeRefundId: f.a.id } });
+        expect(tracked).toMatchObject({ status: status === "succeeded" ? "SUCCEEDED" : "FAILED",
+          lastError: status === "failed" ? "refund_failed" : null, resolvedAt: expect.any(Date) });
+        const activities = await f.db.domainEvent.findMany({ where: { eventId: f.event.id } });
+        expect(activities).toHaveLength(1);
+        expect(activities[0].payload).toMatchObject({ refundStatus: status, stripeRefundId: f.a.id,
+          refundFailureReason: status === "failed" ? "refund_failed" : null });
+        await f.deliver(); await f.deliver(`evt_again${f.order.id}`);
+        expect(await f.db.domainEvent.findMany({ where: { eventId: f.event.id } })).toEqual(activities);
+        expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } })).toEqual(tracked);
+        expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+        expect(await f.rows("invoice.refund_state")).toEqual([]);
+        expect(await f.snapshot()).toEqual(before);
+        expect(f.aggregate).not.toHaveBeenCalled();
+        expect(JSON.stringify(seam.log.mock.calls)).not.toMatch(/ProviderSecret|private@example.com/);
+    });
+  it("rolls back the tracked terminal update when activity persistence fails and retries the same event", async () => {
+    const f = await rejectedFixture("second-payment"), before = await f.snapshot();
+    f.failActivity(true);
+    await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
+    expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } })).toMatchObject({ status: "PENDING", resolvedAt: null });
+    expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
+    f.failActivity(false); await f.deliver(); await f.deliver();
+    expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } })).toMatchObject({ status: "SUCCEEDED", resolvedAt: expect.any(Date) });
+    expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(1);
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+    expect(await f.snapshot()).toEqual(before);
+  });
+  it("reconciles every tracked refund in a charge batch through the injected resolver", async () => {
+    const f = await rejectedFixture("second-payment"), before = await f.snapshot();
+    await f.db.pendingRefund.create({ data: { stripeRefundId: f.b.id, paymentIntentId: f.capture.paymentId,
+      subjectKind: f.subjectKind, subjectId: f.subjectId, eventId: f.event.id } });
+    f.b.status = "failed"; await f.deliver(undefined, "charge.refunded");
+    expect(await f.db.pendingRefund.findMany({ where: { stripeRefundId: { in: [f.a.id, f.b.id] } }, orderBy: { stripeRefundId: "asc" } }))
+      .toMatchObject([{ status: "SUCCEEDED" }, { status: "FAILED" }]);
+    expect(f.resolve).toHaveBeenCalledTimes(2);
+    expect(f.aggregate).not.toHaveBeenCalled(); expect(await f.snapshot()).toEqual(before);
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+  });
+  it.each(["payment", "event", "subject", "invoice-capture"])("rejects tracked %s ownership drift before delegating", async mismatch => {
+    const f = await rejectedFixture("second-payment");
+    if (mismatch === "payment") f.a.payment_intent = "pi_other";
+    if (mismatch === "event") await f.db.pendingRefund.update({ where: { stripeRefundId: f.a.id }, data: { eventId: (await fixture()).event.id } });
+    if (mismatch === "subject") await f.db.pendingRefund.update({ where: { stripeRefundId: f.a.id }, data: { subjectId: "missing" } });
+    if (mismatch === "invoice-capture") {
+      await f.db.registration.update({ where: { id: f.subjectId }, data: { ticketOrderId: f.order.id, stripePaymentId: f.capture.paymentId, stripeCheckoutSessionId: `cs_${f.order.id}` } });
+      await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { paymentStatus: "PAID" } });
+      await f.db.ticketInvoice.update({ where: { id: f.capture.ticketInvoiceId }, data: { status: "PAID" } });
+    }
+    await expect(f.deliver()).rejects.toThrow("Invoice refund processing failed");
+    expect(f.resolve).not.toHaveBeenCalled(); expect(f.aggregate).not.toHaveBeenCalled();
+    expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: f.a.id } })).toMatchObject({ status: "PENDING" });
+    expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
+    if (mismatch === "invoice-capture") expect(await f.db.auditLog.findFirst({ where: { action: "invoice.refund_review",
+      diff: { path: ["reason"], equals: "refund_capture_missing" } } })).not.toBeNull();
+  });
+  it.each([null, undefined])("delegates sparse historical refunds using validated charge payment identity (%s)", async payment => {
+    const f = await rejectedFixture("second-payment");
+    await f.db.pendingRefund.delete({ where: { stripeRefundId: f.a.id } });
+    await f.db.registration.update({ where: { id: f.subjectId }, data: { stripePaymentId: f.capture.paymentId } });
+    f.reader.retrieveRefund.mockResolvedValue({ ...f.a, payment_intent: payment } as typeof f.a);
+    const lookup = await f.store.findCapture({ paymentId: f.capture.paymentId, chargeId: f.capture.chargeId, refundId: f.a.id });
+    expect(lookup.historical).toBe(true);
+    await f.deliver(); expect(f.aggregate).toHaveBeenCalledWith(f.capture.paymentId);
+    expect(await f.rows("invoice.refund_outcome")).toEqual([]);
+    f.a.payment_intent = "pi_other"; f.reader.retrieveRefund.mockResolvedValue(f.a);
+    await expect(f.deliver(`evt_mismatch${f.order.id}`)).rejects.toThrow("Invoice refund processing failed");
+    expect(f.aggregate).toHaveBeenCalledTimes(1);
   });
   it("retrieves every page and exact object in deterministic order", async () => {
     const f = await fixture(); f.charge.refunds.has_more = true;

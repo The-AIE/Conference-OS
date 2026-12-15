@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
 import { createLogger } from "@/lib/logger";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
-import { handlePaymentLifecycleEvent as legacy, type PaymentLifecycleResult } from "@/lib/registration-payment-state";
+import { handlePaymentLifecycleEvent as legacy, createPrismaPaymentStateStore, type PaymentLifecycleResult } from "@/lib/registration-payment-state";
 import { stripeObjectId } from "./stripe-object-id";
 import { refundSchema } from "./invoice-refund-outcome";
 import { createInvoiceRefundStore, type InvoiceRefundStore, type RefundReason } from "./invoice-refund-store";
@@ -102,6 +102,7 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
   let failed = false;
   let historical = false;
   let captured = false;
+  let trackedResolved = false;
   const review = async (...args: Parameters<InvoiceRefundStore["review"]>) => {
     try { await store.review(...args); } catch {
       // Preserve the retryable batch failure while still attempting later valid items.
@@ -131,8 +132,25 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
       const rawCharge = await readCharge(chargeId);
       const chargePayment = stripeObjectId((rawCharge as { payment_intent?: unknown } | null)?.payment_intent, "pi");
       if (stripeObjectId(rawCharge, "ch") !== chargeId || !chargePayment || (paymentId && paymentId !== chargePayment)) problem("refund_identity_invalid");
-      const found = await store.findCapture({ paymentId, chargeId, refundId });
+      const rawInvoice = (rawCharge as { invoice?: unknown }).invoice;
+      const invoiceId = stripeObjectId(rawInvoice, "in");
+      if (rawInvoice != null && !invoiceId) problem("refund_identity_invalid");
+      const found = await store.findCapture({ paymentId: paymentId ?? chargePayment, chargeId, refundId, invoiceId });
       candidates = found.candidateRegistrationIds;
+      if (found.tracked && !found.capture) {
+        if (input.invoiceRefundStore && !input.store) problem("refund_application_failed");
+        const lifecycle = input.store ?? createPrismaPaymentStateStore();
+        const pending = await lifecycle.findPendingRefund(refundId);
+        if (!pending || found.tracked.stripeRefundId !== refundId || pending.stripeRefundId !== refundId || pending.subjectKind !== found.tracked.subjectKind ||
+          pending.subjectId !== found.tracked.subjectId || pending.eventId !== found.tracked.eventId) problem("refund_identity_invalid");
+        // Use the existing atomic terminal/activity resolver, never aggregate seat handling.
+        if (pending.status === "PENDING" && ["succeeded", "failed", "canceled"].includes(refund.status)) {
+          trackedResolved = await lifecycle.resolvePendingRefund({ stripeRefundId: refundId,
+            status: refund.status === "succeeded" ? "SUCCEEDED" : "FAILED",
+            lastError: refund.status === "succeeded" ? null : `refund_${refund.status}` }) || trackedResolved;
+        }
+        continue;
+      }
       if (found.historical) {
         if (input.invoiceRefundStore && !input.store) problem("refund_application_failed");
         // The historical door retains the existing aggregate/full-charge semantics.
@@ -165,6 +183,6 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
   }
   if (failed || (historical && captured)) problem("refund_application_failed");
   if (historical) return legacy(input as Parameters<typeof legacy>[0]);
-  result.replayed = result.audits === 0;
+  result.replayed = result.audits === 0 && !trackedResolved;
   return result;
 }
