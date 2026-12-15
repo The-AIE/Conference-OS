@@ -7,6 +7,8 @@ import type Stripe from 'stripe';
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { stripe, getStripe } from '@/lib/stripe';
+import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
+import { handleInvoiceCaptureSettlement } from './invoice-capture-settlement';
 import { refundCapturedPayment } from './rejected-payment-refund';
 import type { Prisma } from '@prisma/client';
 import { assertDiscountUsable } from '@/lib/discount-usage';
@@ -167,6 +169,7 @@ function rejectEvidence(reason: string) {
 }
 
 export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
+  if (invoiceDueDateHoldsEnabled()) return handleInvoiceCaptureSettlement(event, { mark: markInvoicePaidInTransaction, cancel: cancelInvoiceInTransaction });
   const delivered = event.data.object;
   const local = await prisma.ticketInvoice.findFirst({
     where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
