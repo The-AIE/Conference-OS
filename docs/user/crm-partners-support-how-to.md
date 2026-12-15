@@ -279,7 +279,9 @@ evidence for triage, not authority to grant sponsor status or benefits.
 - **A saved view cannot be created during competing changes:** after bounded
   retries, the message is "Saved view could not be created because another
   change was in progress. Try again." Retry the save. The limit remains 25
-  saved views per event and owner.
+  saved views per event and owner. Creation and its audit entry commit together;
+  if the audit cannot be recorded, the view is not saved. The audit excludes the
+  view name, filters, and sorting values.
 - **A person appears twice:** search source roles and use collision review; do
   not delete a legitimate source record to make the UI cleaner.
 - **An import creates no attendees:** expected—CRM prospects are outreach

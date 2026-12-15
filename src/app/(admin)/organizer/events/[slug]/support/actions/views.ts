@@ -8,6 +8,7 @@
 import type { Prisma } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
+import { safeAuditWrite } from '@/lib/services/audited-write';
 import {
   isPrismaSerializationConflict,
   SERIALIZABLE_CONFLICT,
@@ -101,7 +102,7 @@ export async function saveSupportViewAction(
       };
     }
 
-    // Retry the count and insert together so competing creates cannot exceed the owner quota.
+    // Retry the count, insert, and required audit together so neither write survives a failed attempt.
     // Prisma's PostgreSQL adapter can expose a driver conflict when COMMIT fails.
     const outcome = await withSerializableRetry(async (tx) => {
       const existingCount = await tx.supportSavedView.count({
@@ -121,6 +122,16 @@ export async function saveSupportViewAction(
         },
         select: { id: true },
       });
+      await safeAuditWrite(() => tx.auditLog.create({
+        data: {
+          actorType: 'HUMAN',
+          actorId: clerkUserId,
+          action: 'support.saved_view.create',
+          entityType: 'SupportSavedView',
+          entityId: view.id,
+          diff: { eventId: event.id, shared: Boolean(input.shared) },
+        },
+      }));
       return { limited: false as const, id: view.id };
     }, { classifier: 'driver' }).catch((error: unknown) => {
       if (isPrismaSerializationConflict(error, 'driver')) return { conflict: true as const };
