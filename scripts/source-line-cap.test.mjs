@@ -191,7 +191,7 @@ test("blank and comment-only growth remains allowed", async () => {
 test("#105 schedule track extraction retains its exact lower line cap", async () => {
   const file = "src/app/(admin)/organizer/events/[slug]/schedule/actions.ts";
   const entry = entries.find(entry => entry.path === file);
-  assert.equal(entry.lines, 999);
+  assert.equal(entry.lines, 977);
   const source = readFileSync(path.join(repoRoot, file), "utf8");
   assert.equal(countEffectiveLines(source, file), entry.lines);
   const messages = await maxLinesMessages(`${source}\nvoid 0;`, file);

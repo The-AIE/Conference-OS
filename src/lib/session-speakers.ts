@@ -387,13 +387,13 @@ export const SESSION_PRIMARY_BEFORE_SELECT = {
  * Apply the lineup inside the caller's transaction, after the Session write.
  * Reads the primary as just written, so a rename (and any link it cleared) is
  * already reflected. `before` is the primary read in the same transaction
- * before that write (null for a new session). An omitted co-speaker list retains existing
- * co-speakers while refreshing the primary row.
+ * before that write (null for a new session). Only an explicit lineup uses this
+ * planner; primary-only saves go through syncPrimarySpeakerRow and preserve order.
  */
 export async function syncSessionSpeakerRows(
   tx: Prisma.TransactionClient,
   sessionId: string,
-  coSpeakers: readonly CoSpeaker[] | undefined,
+  coSpeakers: readonly CoSpeaker[],
   before: SessionPrimaryBefore | null,
 ): Promise<void> {
   const session = await tx.session.findUnique({
@@ -428,7 +428,7 @@ export async function syncSessionSpeakerRows(
       bio: session.speakerBio,
       clerkUserId: session.speakerClerkUserId ?? null,
     },
-    coSpeakers ?? coSpeakerRows(existing, before?.speakerName),
+    coSpeakers,
     before?.speakerName ?? null,
     before
       ? {

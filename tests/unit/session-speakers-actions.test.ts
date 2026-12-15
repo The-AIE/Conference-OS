@@ -107,11 +107,11 @@ const db = vi.hoisted(() => {
     },
     sessionSpeaker: {
       findMany: vi.fn(async ({ where }: { where: { sessionId: string } }) => speakersFor(where.sessionId).map((r) => ({ ...r }))),
-      deleteMany: vi.fn(async ({ where }: { where: { sessionId: string; id: { in: string[] } } }) => {
+      deleteMany: vi.fn(async ({ where }: { where: { sessionId: string; id: string | { in: string[] } } }) => {
         state.operations.push('delete:sessionSpeaker');
         const before = state.speakers.length;
         state.speakers = state.speakers.filter(
-          (r) => !(r.sessionId === where.sessionId && where.id.in.includes(r.id)),
+          (r) => !(r.sessionId === where.sessionId && (typeof where.id === "string" ? r.id === where.id : where.id.in.includes(r.id))),
         );
         return { count: before - state.speakers.length };
       }),

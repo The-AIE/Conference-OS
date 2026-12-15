@@ -37,7 +37,7 @@ it('makes fixture delegates honor named rows and eligibility in one complete rea
     ...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES.map((sessionType) => ({ ...base, id: sessionType, sessionType })),
   ];
   const query = await peerQuery();
-  expect(publicSpeakerPeerFake(query, candidates, [event])).toEqual([
+  expect(publicSpeakerPeerFake(query, candidates, [event]).map(({ id }) => ({ id }))).toEqual([
     ...sessions.map(({ id }) => ({ id })), { id: 'row-match' },
   ]);
   for (const change of [{ status: 'DRAFT' }, { status: 'CANCELLED' }, { visibility: 'PRIVATE' }, { scheduleStatus: 'DRAFT' }]) {
@@ -56,4 +56,13 @@ it('fails clearly when a rules parameter is inserted or reordered instead of ret
       values: [...replacement.values, ...query.values.slice(rules.values.length)] };
     expect(() => publicSpeakerPeerFake(mutated, [], [])).toThrow('Unexpected fixture peer SQL contract');
   }
+});
+
+it('accepts harmless SQL whitespace and rejects changed eligibility or bound identity parameters', async () => {
+  const query = await peerQuery();
+  expect(publicSpeakerPeerFake({ sql: query.sql.replace(/\s+/g, ' ').trim(), values: query.values }, [], [])).toEqual([]);
+  expect(() => publicSpeakerPeerFake({ sql: query.sql.replace('s."isPublished" = true', 's."isPublished" = false'), values: query.values }, [], []))
+    .toThrow('Unexpected fixture peer SQL contract');
+  expect(() => publicSpeakerPeerFake({ sql: query.sql, values: [...query.values, 'extra'] }, [], []))
+    .toThrow('Unexpected fixture peer SQL contract');
 });

@@ -138,7 +138,7 @@ const EMAIL_SOURCES: Array<[string, string, string]> = [
  * (`lower(btrim(col, $trim)) = ANY($emails::text[])`) and the Session row lock.
  */
 async function queryRaw(query: { sql: string; values: unknown[] }) {
-  if (query.sql.includes('SELECT s.id FROM "Session" s')) {
+  if (query.sql.includes('input AS')) {
     return publicSpeakerPeerFake(query, tables.session!, tables.event!, tables.sessionSpeaker!);
   }
   if (query.sql.includes('FROM "Session"')) {

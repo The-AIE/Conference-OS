@@ -4,7 +4,7 @@
  */
 import { peopleOnSession, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES, type PublicSpeakerSessionSource } from '@/lib/public-speaker-people';
 import { publicSpeakerNameKey } from '@/lib/speaker-display';
-import { speakerSqlRules } from '@/lib/public-speaker-sql';
+import { speakerPeerQuery, SPEAKER_PEER_PARAMETERS } from '@/lib/public-speaker-sql';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 
 type Row = Record<string, unknown>;
@@ -16,22 +16,16 @@ export function hydratePeerSession(row: Row, speakers?: Row[]): Row {
       Buffer.compare(Buffer.from(String(a.id)), Buffer.from(String(b.id)))) };
 }
 /** Domain oracle for fixture delegates, not an SQL interpreter. Real SQL is covered in PostgreSQL. */
-export function publicSpeakerPeerFake(query: { sql: string; values: unknown[] }, sessions: Row[], events: Row[], speakers?: Row[]) {
-  const rules = speakerSqlRules();
+export function publicSpeakerPeerFake(query: { sql: string; values: unknown[] }, sessions: Row[], events: Row[], speakers?: Row[]): Row[] {
   const fail = () => { throw new Error('Unexpected fixture peer SQL contract'); };
-  if (!query.sql.startsWith(`\nWITH rules AS (${rules.sql})\n`) ||
-    !query.sql.includes('SELECT s.id FROM "Session" s') ||
-    query.values.length !== rules.values.length + 2 ||
-    JSON.stringify(query.values.slice(0, rules.values.length)) !== JSON.stringify(rules.values)) fail();
-  const parameter = (marker: string) => {
-    const parts = query.sql.split(`/* speaker:${marker} */ ?`);
-    if (parts.length !== 2) return fail();
-    const value = query.values[parts[0].split('?').length - 1];
-    if (typeof value !== 'string') return fail();
-    return value;
-  };
-  const eventId = parameter('event');
-  const nameKey = parameter('identity');
+  const eventId = query.values[SPEAKER_PEER_PARAMETERS.eventId];
+  const nameKey = query.values[SPEAKER_PEER_PARAMETERS.nameKey];
+  if (typeof eventId !== 'string' || typeof nameKey !== 'string') return fail();
+  const expected = speakerPeerQuery(eventId, nameKey);
+  // Preserve quoted literals and identifiers; only SQL token whitespace is immaterial.
+  const tokens = (sql: string) => sql.match(/"(?:[^"]|"")*"|'(?:[^']|'')*'|[a-zA-Z_][a-zA-Z_0-9]*|\d+|[^\s]/g)?.join(' ');
+  if (tokens(query.sql) !== tokens(expected.sql) ||
+    JSON.stringify(query.values) !== JSON.stringify(expected.values)) return fail();
   return sessions.filter((row) => {
     const event = events.find((event) => event.id === row.eventId);
     if (!event || row.eventId !== eventId || row.isPublished !== true ||
@@ -46,5 +40,5 @@ export function publicSpeakerPeerFake(query: { sql: string; values: unknown[] },
     return peopleOnSession(source).some((person) => publicSpeakerNameKey(person.name) === nameKey);
   }).sort((a, b) => (a.startTime as Date).getTime() - (b.startTime as Date).getTime() ||
     Buffer.compare(Buffer.from(String(a.id)), Buffer.from(String(b.id))))
-    .map(({ id }) => ({ id }));
+    .map((row) => ({ ...hydratePeerSession(row, speakers), event: events.find((event) => event.id === row.eventId) }));
 }

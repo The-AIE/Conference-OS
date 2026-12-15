@@ -3,12 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
+  queryRaw: vi.fn(),
   sessionFindFirst: vi.fn(),
   sessionFindMany: vi.fn(),
   userProfileFindMany: vi.fn(),
@@ -16,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     event: { findUnique: mocks.eventFindUnique },
     session: { findFirst: mocks.sessionFindFirst, findMany: mocks.sessionFindMany },
     userProfile: { findMany: mocks.userProfileFindMany },
@@ -87,6 +90,8 @@ type SpeakerRow = {
 };
 
 type EventFixture = {
+  id: string;
+  status: string;
   name: string;
   slug: string;
   hashtag: null;
@@ -98,6 +103,7 @@ type EventFixture = {
 };
 
 type SessionFixture = {
+  eventId: string;
   id: string;
   title: string;
   description: null;
@@ -123,6 +129,8 @@ function eventFor(
   scheduleStatus: EventFixture['scheduleStatus'] = 'PUBLISHED',
 ): EventFixture {
   return {
+    id: slug,
+    status: 'PUBLISHED',
     name: 'Example Conf 2026',
     slug,
     hashtag: null,
@@ -139,6 +147,7 @@ function session(
   overrides: Partial<SessionFixture> & Pick<SessionFixture, 'id'>,
 ): SessionFixture {
   return {
+    eventId: slug,
     title: 'Talk',
     description: null,
     sessionType: 'TALK',
@@ -201,6 +210,7 @@ let table: SessionFixture[] = [];
 beforeEach(() => {
   vi.clearAllMocks();
   table = [];
+  mocks.queryRaw.mockImplementation(async (query) => publicSpeakerPeerFake(query, table, table.map(({ event }) => event)));
   mocks.sessionFindFirst.mockImplementation(
     async ({ where }: { where: Where }) => table.find((row) => matches(row, where)) ?? null,
   );

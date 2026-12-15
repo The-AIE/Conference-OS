@@ -260,7 +260,7 @@ export function createFeedbackHarness() {
     const db: Record<string, unknown> = {};
     db.$queryRaw = vi.fn(async (query: { sql: string; values: unknown[] }) => {
       if (h.inTransaction && !transaction) throw new Error("Root query inside transaction");
-      if (!query.sql.includes('SELECT s.id FROM "Session" s')) throw new Error("Unexpected fixture raw query");
+      if (!query.sql.includes('input AS')) throw new Error("Unexpected fixture raw query");
       return publicSpeakerPeerFake(query, h.state.session, h.state.event);
     });
     for (const model of [

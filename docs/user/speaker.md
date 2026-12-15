@@ -124,3 +124,11 @@ When an organizer changes the primary speaker name without sending a co-speaker
 list, the existing primary row follows the new name and snapshot in the same
 save. Other co-speakers remain in the lineup; the replacement does not inherit
 the previous person's account link or row profile fields.
+
+Metadata-only primary speaker edits (title, company, photo, bio, or LinkedIn)
+refresh the primary lineup row through both the organizer editor and MCP.
+Without a co-speaker list, saves preserve every retained row's display order,
+including imports where the primary is not first. Changing a combined label to
+one of its named rows selects that row and keeps the other people. Renaming an
+existing primary row to another person already on the lineup is refused; the
+whole save is rolled back. Remove the conflicting row before that rename.

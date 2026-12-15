@@ -18,6 +18,7 @@ import {
   primaryRowUpdateData,
   SESSION_PRIMARY_BEFORE_SELECT,
   SessionSpeakerInputError,
+  syncSessionSpeakerRows,
   type CoSpeaker,
   type SessionPrimaryBefore,
 } from "@/lib/session-speakers";
@@ -518,10 +519,13 @@ export async function syncPrimarySpeakerRow(
 export async function writeSessionPrimaryWithLineupSync<T>(
   sessionId: string,
   nextSpeakerName: string | null | undefined,
-  touchesSpeakerFields: boolean,
+  patch: Record<string, unknown> | boolean,
   write: (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => Promise<T>,
+  coSpeakers?: readonly CoSpeaker[],
 ): Promise<T> {
-  if (!touchesSpeakerFields) {
+  const touchesSpeakerFields = typeof patch === "boolean" ? patch : Object.keys(patch).some((key) =>
+    key in SESSION_PRIMARY_BEFORE_SELECT || key === "speakerXHandle");
+  if (!touchesSpeakerFields && coSpeakers === undefined) {
     return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, write);
   }
   const writeAndSync = async (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => {
@@ -530,7 +534,8 @@ export async function writeSessionPrimaryWithLineupSync<T>(
       select: SESSION_PRIMARY_BEFORE_SELECT,
     });
     const result = await write(tx, clear);
-    await syncPrimarySpeakerRow(tx, sessionId, before);
+    if (coSpeakers === undefined) await syncPrimarySpeakerRow(tx, sessionId, before);
+    else await syncSessionSpeakerRows(tx, sessionId, coSpeakers, before);
     return result;
   };
   if (nextSpeakerName !== undefined) {

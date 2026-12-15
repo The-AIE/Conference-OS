@@ -29,17 +29,16 @@ import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
 import {
   linkSessionSpeakerByEmail,
-  lockSessionForSpeakerLinkSql,
   unlinkSessionSpeaker,
-  writeSessionWithSpeakerLinkGuard,
 } from '@/lib/speaker-account-link';
 import {
   normalizeCoSpeakers,
   ORGANIZER_SESSION_SPEAKER_SELECT,
-  SESSION_PRIMARY_BEFORE_SELECT,
   syncSessionSpeakerRows,
   type CoSpeakerInput,
 } from '@/lib/session-speakers';
+
+import { writeSessionPrimaryWithLineupSync } from '@/lib/session-speaker-service';
 
 /** Speaker rows returned with a saved session so the schedule can refresh them. */
 const SESSION_SPEAKERS_INCLUDE = {
@@ -551,46 +550,19 @@ export async function updateSession(
     throw error;
   }
 
-  const writeSession = async (
-    tx: Prisma.TransactionClient,
-    clearLink: { speakerClerkUserId?: null }
-  ) => {
-    // Read under the lock, before the write: the planner finds the primary's
-    // row by the name it had, so a rename updates that row in place, and tells
-    // a field the organizer cleared from one that was already blank.
-    const before = coSpeakers !== undefined || data.speakerName !== undefined
-      ? await tx.session.findFirst({
-          where: { id: parsedSessionId, eventId: parsedEventId },
-          select: SESSION_PRIMARY_BEFORE_SELECT,
-        })
-      : null;
-    const updated = await tx.session.updateMany({
-      where: { id: parsedSessionId, eventId: parsedEventId },
-      data: { ...updateData, ...clearLink },
-    });
-    if (updated.count !== 1) {
-      throw new Error('Session not found for this event.');
-    }
-    if (coSpeakers !== undefined || data.speakerName !== undefined) {
-      await syncSessionSpeakerRows(tx, parsedSessionId, coSpeakers, before);
-    }
-  };
-
-  // Clear the account link atomically when replacing the speaker, retaining it for casing or spacing
-  // edits. Lock the Session for lineup changes even without a name write so they serialize with
-  // account linking.
-  if (coSpeakers && data.speakerName === undefined) {
-    await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw(lockSessionForSpeakerLinkSql(parsedSessionId));
-      await writeSession(tx, {});
-    });
-  } else {
-    await writeSessionWithSpeakerLinkGuard(
-      parsedSessionId,
-      data.speakerName,
-      writeSession
-    );
-  }
+  await writeSessionPrimaryWithLineupSync(
+    parsedSessionId,
+    data.speakerName,
+    updateData,
+    async (tx, clearLink) => {
+      const updated = await tx.session.updateMany({
+        where: { id: parsedSessionId, eventId: parsedEventId },
+        data: { ...updateData, ...clearLink },
+      });
+      if (updated.count !== 1) throw new Error('Session not found for this event.');
+    },
+    coSpeakers,
+  );
 
   const session = await prisma.session.findFirstOrThrow({
     where: { id: parsedSessionId, eventId: parsedEventId },

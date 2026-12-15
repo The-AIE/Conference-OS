@@ -7,7 +7,7 @@ import 'server-only';
 import { cache } from 'react';
 import type { NextRequest } from 'next/server';
 import { resolvePublicEventAccess } from '@/lib/public-event-access';
-import { Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
@@ -28,7 +28,7 @@ import {
   publicSpeakerNameKey,
   type SpeakerDisplay,
 } from '@/lib/speaker-display';
-import { speakerSqlRules, speakerNameKeySql, usableSpeakerNameSql, publicSpeakerEligibilitySql } from '@/lib/public-speaker-sql';
+import { speakerPeerQuery } from '@/lib/public-speaker-sql';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 
 const publicSpeakerSessionSelect = {
@@ -234,32 +234,22 @@ function orderSpeakerSessions<T extends { startTime: Date; id: string }>(session
     Buffer.compare(keys.get(a.id)!, keys.get(b.id)!));
 }
 
-/**
- * Select exact identities in one scan, then hydrate only those IDs once. A combined flat label
- * is its own identity: it never aliases the individual rows on a panel with that same flat label.
- */
-async function findSpeakerPeers(eventId: string, name: string | null) {
-  const nameKey = publicSpeakerNameKey(name);
-  const ids = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-WITH rules AS (${speakerSqlRules()})
-SELECT s.id FROM "Session" s JOIN "Event" e ON e.id = s."eventId" CROSS JOIN rules
-WHERE ${publicSpeakerEligibilitySql(eventId)}
- AND EXISTS (SELECT 1 FROM (SELECT 1) seed
-   LEFT JOIN "SessionSpeaker" p ON p."sessionId" = s.id AND ${usableSpeakerNameSql(Prisma.sql`p.name`)}
-   WHERE ${usableSpeakerNameSql(Prisma.sql`coalesce(p.name, s."speakerName")`)}
-   AND ${speakerNameKeySql(Prisma.sql`coalesce(p.name, s."speakerName")`)} = /* speaker:identity */ ${nameKey})
-ORDER BY s."startTime", s.id COLLATE "C"`);
-  if (!ids.length) return [];
-  const peers = await prisma.session.findMany({
-    where: { eventId, id: { in: ids.map(({ id }) => id) }, isPublished: true,
-      sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] } },
-    select: publicSpeakerSessionSelect,
-    orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
-    take: ids.length,
+type SpeakerSession = Prisma.SessionGetPayload<{ select: typeof publicSpeakerSessionSelect }>;
+
+/** Event metadata comes from the anchor; the SQL checks current eligibility in the same snapshot as the peers. */
+async function findSpeakerPeers(anchor: SpeakerSession, name: string | null): Promise<SpeakerSession[]> {
+  const peers = await prisma.$queryRaw<Array<Omit<SpeakerSession, 'event'>>>(
+    speakerPeerQuery(anchor.eventId, publicSpeakerNameKey(name)),
+  );
+  return peers.map((session) => ({ ...session, speakers: session.speakers ?? [], event: anchor.event }));
+}
+
+/** Carry the matched person with its session so display selection cannot lose the identity invariant. */
+function speakerAppearances<T extends PublicSpeakerSessionSource>(sessions: readonly T[], key: string) {
+  return sessions.flatMap((session) => {
+    const person = personOnSession(session, key);
+    return person ? [{ session, person }] : [];
   });
-  // Recheck after hydration: publication or speaker rows may have changed since the ID read.
-  return orderSpeakerSessions(peers.filter((session) => publicSpeakerEvent(session.event) &&
-    sessionInEventWindow(session, session.event) && personOnSession(session, nameKey)));
 }
 
 /**
@@ -281,10 +271,11 @@ async function findPublicEventSpeakerUncached(
   const bySession = await findPublicSpeakerSessionUncached(eventSlug, speakerKey);
   if (bySession) {
     if (!sessionHasSpeakerRows(bySession)) {
-      const published = await findSpeakerPeers(bySession.eventId, bySession.speakerName);
-      if (!published.length) return null;
-      const displayPerson = personOnSession(published[0]!, publicSpeakerNameKey(bySession.speakerName));
-      if (!displayPerson) return null;
+      const appearances = speakerAppearances(await findSpeakerPeers(bySession, bySession.speakerName), publicSpeakerNameKey(bySession.speakerName));
+      const first = appearances[0];
+      if (!first) return null;
+      const published = appearances.map(({ session }) => session);
+      const displayPerson = first.person;
       return {
         speakerName: displayPerson.name,
         speakerSlug: slugify(displayPerson.name),
@@ -297,25 +288,11 @@ async function findPublicEventSpeakerUncached(
     const anchor = peopleOnSession(bySession)[0];
     if (!anchor) return null;
     const strictKey = publicSpeakerNameKey(anchor.name);
-    const peers = await prisma.session.findMany({
-      where: {
-        event: { slug: eventSlug },
-        isPublished: true,
-        sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
-        OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
-      },
-      select: publicSpeakerSessionSelect,
-      orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
-    });
-    const published = orderSpeakerSessions(peers.filter(
-      (session) =>
-        publicSpeakerEvent(session.event) &&
-        sessionInEventWindow(session, bySession.event) &&
-        personOnSession(session, strictKey),
-    ));
-    if (published.length === 0) return null;
-    const displayPerson = personOnSession(published[0]!, strictKey);
-    if (!displayPerson) return null;
+    const appearances = speakerAppearances(await findSpeakerPeers(bySession, anchor.name), strictKey);
+    const first = appearances[0];
+    if (!first) return null;
+    const published = appearances.map(({ session }) => session);
+    const displayPerson = first.person;
     return {
       speakerName: displayPerson.name,
       speakerSlug: slugify(displayPerson.name),
@@ -367,12 +344,15 @@ async function findPublicEventSpeakerUncached(
   );
   if (!anchor) return null;
   const strictKey = publicSpeakerNameKey(anchor.name);
-  const matched = visible.filter((session) => personOnSession(session, strictKey));
-  if (matched.length === 0) return null;
+  const appearances = speakerAppearances(visible, strictKey);
+  const first = appearances[0];
+  if (!first) return null;
+  const matched = appearances.map(({ session }) => session);
+  const displayPerson = first.person;
 
   if (matched.every((session) => !sessionHasSpeakerRows(session))) {
     return {
-      speakerName: personOnSession(matched[0]!, strictKey)!.name,
+      speakerName: displayPerson.name,
       speakerSlug: speakerKey,
       sessions: matched,
       event,
@@ -380,7 +360,6 @@ async function findPublicEventSpeakerUncached(
     };
   }
 
-  const displayPerson = personOnSession(matched[0]!, strictKey) ?? anchor;
   return {
     speakerName: displayPerson.name,
     speakerSlug: speakerKey,

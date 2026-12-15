@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ProfilePage, { generateMetadata } from '@/app/(public)/events/[eventSlug]/speakers/[speakerId]/page';
 import { loadPublicSpeakerRoster } from '@/lib/public-speaker-roster';
+import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
 import type { Prisma } from '@prisma/client';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 
@@ -22,18 +23,23 @@ vi.mock('@/lib/public-speaker-people', async (importOriginal) => {
 });
 const start = new Date('2099-06-01T10:00:00Z');
 const end = new Date('2099-06-01T11:00:00Z');
-const event = { name: 'Roster gathering', timezone: 'UTC', slug: 'flat-speakers', status: 'PUBLISHED', visibility: 'PUBLIC',
+const event = { id: 'event-flat', name: 'Roster gathering', timezone: 'UTC', slug: 'flat-speakers', status: 'PUBLISHED', visibility: 'PUBLIC',
   scheduleStatus: 'PUBLISHED', startDate: start, endDate: end };
 const session = (id: string, speakerName = 'Ada Lovelace') => ({
-  id, title: `Appearance ${id}`, sessionType: 'TALK', eventId: 'event-flat', event, speakerName, speakerTitle: `Owned ${id}`, speakerClerkUserId: null,
+  id, isPublished: true, title: `Appearance ${id}`, sessionType: 'TALK', eventId: 'event-flat', event, speakerName, speakerTitle: `Owned ${id}`, speakerClerkUserId: null,
   startTime: start, endTime: end, speakers: [],
 });
 
 beforeEach(() => vi.resetAllMocks());
+function mockPeers(peers: Array<Record<string, unknown>>) {
+  mocks.raw.mockImplementation(async (query) => publicSpeakerPeerFake(query, peers,
+    peers.map((row) => row.event as Record<string, unknown>)));
+}
+
 
 it('uses one canonical key for either flat entry while preserving each owned snapshot', async () => {
   const peers = [session('first'), session('second', '  ada\t  LOVELACE ')];
-  mocks.raw.mockResolvedValue(peers.map(({ id }) => ({ id })));
+  mockPeers(peers);
   mocks.many.mockResolvedValue(peers);
   for (const own of peers) {
     mocks.first.mockResolvedValue(own);
@@ -44,15 +50,12 @@ it('uses one canonical key for either flat entry while preserving each owned sna
     expect(query.values[4]).toBe('event-flat');
     expect(query.values[5]).toBe('ada lovelace');
     expect(query.values).toHaveLength(6);
-    expect(mocks.many).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { eventId: 'event-flat', id: { in: ['first', 'second'] }, isPublished: true,
-        sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING', 'KEYNOTE'] } }, take: 2,
-    }));
+    expect(mocks.many).not.toHaveBeenCalled();
   }
   expect(mocks.profile).not.toHaveBeenCalled();
 });
 
-it('rechecks changed names, named rows, event privacy and eligibility after hydrating flat peers', async () => {
+it('reads changed names, named rows, event privacy and eligibility in the peer snapshot', async () => {
   const own = session('first');
   const changes = [
     session('changed-name', 'Grace Hopper'),
@@ -64,7 +67,7 @@ it('rechecks changed names, named rows, event privacy and eligibility after hydr
     { ...session('empty-duration'), endTime: start },
   ];
   mocks.first.mockResolvedValue(own);
-  mocks.raw.mockResolvedValue([own, ...changes].map(({ id }) => ({ id })));
+  mocks.raw.mockImplementation(async (query) => [own, ...changes].flatMap((row) => publicSpeakerPeerFake(query, [row], [row.event])));
   mocks.many.mockResolvedValue([own, ...changes]);
   const result = await findPublicEventSpeaker(event.slug, own.id);
   expect(result?.sessions.map(({ id }) => id)).toEqual(['first']);
@@ -72,7 +75,7 @@ it('rechecks changed names, named rows, event privacy and eligibility after hydr
   expect(mocks.profile).not.toHaveBeenCalled();
 });
 
-it('keeps matching named rows through both session IDs and the slug while rejecting stale hydrated identities', async () => {
+it('keeps matching named rows through both session IDs and the slug while rejecting stale identities', async () => {
   const flat = session('first');
   const mixed = { ...session('second', '  ada\tLOVELACE '), speakers: [
     { name: '\u00a0ADA  Lovelace\ufeff', displayOrder: 0, title: 'Row-owned title' },
@@ -80,8 +83,8 @@ it('keeps matching named rows through both session IDs and the slug while reject
   ] };
   const stale = { ...session('stale'), speakers: [{ name: 'Grace Hopper', displayOrder: 0 }] };
   const different = session('different', 'Ada Lovelace Jr');
-  // Simulate candidates that acquired unrelated identities after the SQL read.
-  mocks.raw.mockResolvedValue([flat, mixed, stale, different].map(({ id }) => ({ id })));
+  // Every returned peer is selected and hydrated in the same database snapshot.
+  mockPeers([flat, mixed, stale, different]);
   mocks.many.mockResolvedValue([flat, mixed, stale, different]);
   mocks.event.mockResolvedValue(event);
   for (const [key, own, title] of [
@@ -101,7 +104,10 @@ it('consumes one SQL authority for canonical keys, usable names and public eligi
   for (const file of ['public-speaker-roster', 'public-speaker-session']) {
     const source = readFileSync(`src/lib/${file}.ts`, 'utf8');
     expect(source).toContain("from '@/lib/public-speaker-sql'");
-    for (const authority of ['speakerSqlRules', 'speakerNameKeySql', 'publicSpeakerEligibilitySql', 'usableSpeakerNameSql']) {
+    const authorities = file === 'public-speaker-roster'
+      ? ['speakerSqlRules', 'speakerNameKeySql', 'publicSpeakerEligibilitySql', 'usableSpeakerNameSql']
+      : ['speakerPeerQuery'];
+    for (const authority of authorities) {
       expect(source).toContain(`${authority}(`);
     }
     expect(source).not.toContain('translate(regexp_replace');
@@ -109,22 +115,22 @@ it('consumes one SQL authority for canonical keys, usable names and public eligi
     expect(source).not.toContain("'[A-Za-z0-9]'");
   }
 });
-it('binds the shared excluded types in both SQL consumers and hydration', async () => {
+it('binds the shared excluded types in both SQL consumers', async () => {
   const own = session('first');
   mocks.first.mockResolvedValue(own);
   mocks.many.mockResolvedValue([own]);
-  mocks.raw.mockResolvedValue([{ id: own.id }]);
+  mockPeers([own]);
   await findPublicEventSpeaker(event.slug, own.id);
   const excluded = ['BREAK', 'LUNCH', 'NETWORKING', 'KEYNOTE'];
   expect(mocks.raw.mock.lastCall![0].values).toContainEqual(excluded);
-  expect(mocks.many.mock.lastCall![0].where.sessionType.notIn).toEqual(excluded);
+  expect(mocks.many).not.toHaveBeenCalled();
   mocks.raw.mockResolvedValue([]);
   await loadPublicSpeakerRoster('event-flat');
   expect(mocks.raw.mock.lastCall![0].values).toContainEqual(excluded);
 });
 it('uses the same clean canonical heading, slug, metadata and pull-quote alt for both IDs and the slug', async () => {
   const peers = [session('first', ' Ada Lovelace '), session('second', ' ada\t LOVELACE ')];
-  mocks.raw.mockResolvedValue(peers.map(({ id }) => ({ id })));
+  mockPeers(peers);
   mocks.many.mockResolvedValue(peers);
   mocks.event.mockResolvedValue(event);
   mocks.quotes.mockResolvedValue([{ id: 'quote-fixture', session: { title: 'Appearance first' } }]);
@@ -145,26 +151,21 @@ it('uses the same clean canonical heading, slug, metadata and pull-quote alt for
     for (const peer of peers) expect(html).toContain(`Appearance ${peer.id}`);
   }
 });
-it('loads 1,005 matching peers with one ID query and one hydration query', async () => {
+it('loads 1,005 matching peers in one database query', async () => {
   const peers = Array.from({ length: 1005 }, (_, i) => session(`peer-${String(i).padStart(4, '0')}`));
   mocks.first.mockResolvedValue(peers[0]);
-  mocks.raw.mockImplementation(async () => {
-    if (mocks.raw.mock.calls.length > 1) throw new Error('Repeated peer ID scan');
-    return peers.map(({ id }) => ({ id }));
-  });
-  mocks.many.mockImplementation(async ({ where }) => peers.filter(({ id }) => where.id.in.includes(id)));
+  mockPeers(peers);
   const result = await findPublicEventSpeaker(event.slug, peers[0].id);
   expect(result?.sessions.map(({ id }) => id)).toEqual(peers.map(({ id }) => id));
   expect(mocks.raw).toHaveBeenCalledTimes(1);
-  expect(mocks.many).toHaveBeenCalledTimes(1);
-  expect(mocks.many.mock.lastCall![0].take).toBe(peers.length);
+  expect(mocks.many).not.toHaveBeenCalled();
 });
 
 it('orders all entrypoints by time and C byte order before choosing the canonical appearance', async () => {
   const flat = session('a', ' ada LOVELACE ');
   const first = { ...session('B', ' Ada Lovelace '), speakers: [{ name: ' Ada Lovelace ', title: 'Row title' }] };
   const peers = [session('𐀀'), session('\ue000'), flat, first];
-  mocks.raw.mockResolvedValue(peers.map(({ id }) => ({ id })));
+  mockPeers(peers);
   mocks.many.mockResolvedValue(peers);
   mocks.event.mockResolvedValue(event);
   for (const own of [flat, first, null]) {
@@ -189,7 +190,7 @@ it('encodes each sortable session ID at most once, never once per comparison', a
   } finally { encode.mockRestore(); }
   expect(count).toBeLessThanOrEqual(peers.length);
 });
-it('returns null safely when hydration is empty or the source has no usable identity', async () => {
+it('returns null safely when the peer snapshot is empty or the source has no usable identity', async () => {
   mocks.raw.mockResolvedValue([]);
   mocks.many.mockResolvedValue([]);
   mocks.event.mockResolvedValue(event);
