@@ -85,10 +85,8 @@ A descriptor syntax failure never reports `unreadable extension authority`,
 and a Next config failure never reports a descriptor diagnostic. Defaults are
 never substituted.
 
-The pure result is `{ inventory, diagnostics }`. `inventory` is a
-code-unit-sorted list of normalized route keys with source provenance; one
-valid marker source may contribute both resolved-target and direct-page
-records;
+The pure result is `{ inventory, diagnostics }`. `inventory` is a code-unit-sorted list of normalized route records with source and slot provenance; every marker-valid source whose resolved target lies under `/organizer` must contribute its own resolved-target
+`interceptor` record, independently of any other source with the same exact key, and one marker source may also contribute a distinct direct-page record;
 `diagnostics` is a code-unit-sorted list of stable, path-specific errors. A
 thin command exits zero only when diagnostics are empty. It writes nothing,
 rewrites no manifest, calls no network, and grants no MCP access.
@@ -126,6 +124,7 @@ order; every other string array is deduplicated and code-unit sorted.
 |---|---|---|
 | Unmodeled route or interception | `invalid organizer route:` | `{"kind":<closed-kind>,"sourcePath":<string>}` where `kind` is `ambiguous-interception`, `invalid-dynamic-segment`, `invalid-interception`, `missing-interception-target`, `over-climb`, or `repeated-interception-marker`; interception conditions map byte-identically as specified in the ordered route algorithm below |
 | Direct page-key omission | `organizer route direct-key omission:` | `{"exactKey":<string>,"sourcePath":<string>}` |
+| Resolved interception-key omission | `organizer route resolved-key omission:` | `{"exactKey":<string>,"sourcePath":<string>}` |
 | Exact-key multiplicity | `organizer route exact-key collision:` | `{"exactKey":<string>,"sources":[<source>...]}` |
 | URL-shape or optional-zero collision | `organizer route URL-shape collision:` | `{"shape":<string>,"sources":[<source>...]}` |
 | Next-invalid dynamic siblings | `invalid organizer dynamic siblings:` | `{"kind":<required-optional-catch-all\|slug-name-conflict>,"parent":<string>,"sources":[<source>...]}` |
@@ -448,7 +447,7 @@ implementation must add
     "uppercaseUnderscoreEscape": "%5F -> _; %5f remains literal",
     "privateDirectoryOrder": "prune a raw leading-underscore directory before decoding",
     "directPageNormalization": "normalize the complete app page key independently of interception resolution: ignore empty, route-group, and named-slot segments and a trailing page or route leaf, but retain a marker-prefixed segment that does not end in )",
-    "interceptionDirectInventory": "after resolving a valid interception, independently normalize the direct page key and retain both exact organizer keys with record-specific provenance when they differ; when they coincide retain one interceptor that still requires a separate canonical companion",
+    "interceptionDirectInventory": "after resolving a valid interception, independently normalize the direct page key; retain each pathname that lies under organizer with record-specific provenance, require every retained resolved target from its marker source, invent no organizer direct key when only the resolved pathname lies under organizer, and when the pathnames coincide retain one interceptor that still requires a separate canonical companion",
     "optionalCatchAllZeroSegments": "a canonical route and an optional catch-all child at that route have the same specificity and fail",
     "requiredOptionalCatchAllSiblings": "a required and optional catch-all at one parent fail in either insertion order",
     "interceptionMarkerOrder": ["(..)(..)", "(.)", "(..)", "(...)"] ,
@@ -1223,6 +1222,8 @@ fields in a redirect, are unknown and fail. The deterministic join is by exact
 canonical key only: reject duplicate manifest routes or binding keys before
 joining, then require exactly one binding for every manifest key and no extra
 binding key. Case, Unicode, decoded, or redirect-destination aliases never join.
+This policy join occurs only after source-provenance validation has required each marker-valid source's own resolved/direct inventory tuples.
+Manifest key equality cannot replace that earlier source/slot join or let one canonical source mask another source's omitted interceptor record.
 This catches missing, extra, duplicate, and normalization-collision state
 without manually copying a discriminator or value into the manifest.
 
@@ -1530,27 +1531,17 @@ segment and emits kind `invalid-interception` rather than silently becoming
 to none of those conditions emits `invalid-interception`. These checks occur
 in that order after the bare-marker check and before inventory insertion, so
 each invalid source has exactly one kind.
-After interception resolution and direct-page derivation, filter each pathname
-independently for `/organizer`. A valid marker source may therefore contribute
-two inventory records: its resolved interception target and its directly
-served page pathname. If both are under `/organizer` and have different
-organizer keys, retain both exact keys. If only the direct page pathname is
-under `/organizer`, retain that key even when the interception target climbs
-outside the organizer tree. If both normalize to one exact key, retain one
-resolved `interceptor` record with its slot lineage as provenance; that
-coincident direct derivation does not create a `slot` record or satisfy the
-required canonical companion. A run that cannot retain an otherwise valid,
-distinct direct key must
-exit nonzero with exactly `organizer route direct-key omission:
-{"exactKey":<direct-key>,"sourcePath":<source-path>}`; no manifest, canonical
-companion, or resolved interception key can make that omission green.
-For the nested `(...)(admin)` fixture, suppressing direct `organizer/x` takes
-that exact direct-key-omission route. Suppressing resolved `x` cannot relabel
-the direct record as an interceptor: the pinned manifest/inventory equality
-fails for `x`. Retaining the interceptor but removing its marker-free canonical
-`x` companion emits `organizer route exact-key collision:` with the interceptor
-source provenance; the distinct direct `organizer/x` slot record cannot make
-that group valid.
+After interception resolution and direct-page derivation, filter each pathname independently for `/organizer`. A valid marker source may therefore contribute two inventory records: its resolved interception target and directly served page pathname.
+If both lie under `/organizer` with different organizer keys, retain both. If only the direct pathname lies under `/organizer`, retain it even when the target climbs outside. If only the resolved pathname lies under `/organizer`, retain its `interceptor` record with slot lineage, invent no direct organizer key for the marker path, and still require a separate marker-free canonical companion at that resolved key.
+Thus `@modal/(...)organizer/x/page.tsx` contributes only interceptor key `x` with `modal` provenance; its direct normalized pathname is `/(...)organizer/x`, not under `/organizer`.
+If both pathnames normalize to one exact key, retain one resolved `interceptor` record with slot lineage; the coincident direct derivation creates no `slot` record and does not satisfy the required canonical companion.
+
+Before exact-key grouping or the manifest join, derive the mandatory records for each marker-valid source and compare by the complete tuple `exactKey`, `sourcePath`, `kind`, and `slot`.
+Every resolved pathname under `/organizer` must contribute that source's own `interceptor` tuple; another canonical or intercepting source with the same exact key cannot satisfy it. Omitting that tuple exits nonzero with exactly `organizer route resolved-key omission: {"exactKey":<resolved-key>,"sourcePath":<source-path>}` for the focused mutation.
+Every distinct direct pathname under `/organizer` must likewise contribute its source-specific direct tuple; omitting it exits nonzero with exactly `organizer route direct-key omission: {"exactKey":<direct-key>,"sourcePath":<source-path>}`. No manifest entry, canonical companion, or record from another source can make either omission green.
+
+For the nested `(...)(admin)` fixture, suppressing direct `organizer/x` takes the exact direct-key-omission route. Suppressing only resolved `x` while retaining canonical `organizer/x/page.tsx` and the nested source's direct `organizer/x` slot record emits only the resolved-key-omission diagnostic for key `x` and the nested source path.
+Retaining the interceptor but removing its marker-free canonical `x` companion emits `organizer route exact-key collision:` with interceptor source provenance; the distinct direct `organizer/x` slot record cannot make that group valid.
 
 Before inventory insertion, exact-key grouping, sibling checks, or URL-shape
 derivation, validate every retained target and direct-page segment's dynamic
@@ -1573,9 +1564,10 @@ for a marker-valid organizer source, invalid dynamic grammar has precedence
 over sibling, collision, manifest, binding, and coverage checks. Each focused
 malformed fixture therefore emits only this route diagnostic.
 
-5. Preserve the exact normalized key and provenance for every source, then run
-   two independent checks in this order. **Exact-key source multiplicity:**
-   first group by exact key. One canonical source may
+5. Preserve the exact normalized key and provenance for every source. First validate every mandatory resolved/direct tuple for each marker-valid source as specified above;
+   this source-provenance check is independent of exact-key membership and precedes grouping. Then run two independent checks in this
+   order. **Exact-key source multiplicity:** first group by exact key. One
+   canonical source may
    coexist with sources from distinct named slots, and distinct named slots may
    coexist, but at most one source may occupy any slot. A canonical source may
    instead coexist with one valid intercepting companion for that exact key.
@@ -1594,10 +1586,14 @@ malformed fixture therefore emits only this route diagnostic.
    marker-free source in a named slot is `slot`; a marker-free source outside
    named slots is `canonical`. Thus one physical source may have different
    record-specific kinds at two different exact keys. For one exact key only
-   these configurations pass: (A) at most
+   these configurations pass only after every marker source's mandatory tuple
+   has been validated: (A) at most
    one `canonical` plus zero or more `slot` sources, at most one per distinct
    named slot, and no `interceptor`; or (B) exactly one `canonical`, exactly one
-   `interceptor`, and no `slot` source. Thus canonical plus
+   `interceptor`, and no `slot` source. The interceptor in (B) must be the exact
+   source/slot tuple derived from its marker-valid source; an equal-key
+   canonical or interceptor record from another source cannot substitute. Thus
+   canonical plus
    `@modal/(.)...` passes, but adding `@drawer/(.)...` fails with all three
    sources. An interceptor without a separate marker-free canonical companion
    at that same exact key also fails; neither a coincident direct derivation nor
@@ -1706,7 +1702,7 @@ empty inventory, or I/O error is a diagnostic.
 | Any closed input exceeds its byte/entry/depth cap, is truncated, or cannot be read or parsed under its closed schema | Fail with its authority-specific structured diagnostic before partial interpretation; an exact-boundary input continues |
 | Unicode table/authority/signature/version is internally inconsistent under the checked-in key | Fail before normalization; signature verification proves only consistency under that checked-in key, not independent reviewer or tamper authority |
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
-| A valid static or dynamic/catch-all marker source has distinct direct and resolved organizer keys | Retain both with record-specific slot/interceptor provenance; parse dynamic remainder only after stripping selected marker for kind/name/shape checks, or emit exact direct-key omission; never collapse keys. A coincident derivation retains one interceptor and still requires a separate canonical companion. |
+| A valid static or dynamic/catch-all marker source has a resolved or direct organizer pathname | Require that source's own resolved interceptor tuple whenever its resolved pathname is under `/organizer`, independently of equal-key records from other files; retain its distinct direct tuple when the direct pathname is also under `/organizer`. Emit the exact resolved- or direct-key omission diagnostic before exact-key grouping when either mandatory tuple is missing. When only the resolved pathname is under `/organizer`, retain the interceptor without inventing a direct organizer key and still require a separate canonical companion. A coincident derivation retains one interceptor and still requires that companion. |
 | Inventory/manifest/binding keys are duplicate, missing, extra, stale, noncanonical, or colliding | Fail the exact-key join with deterministic diagnostics and all provenance |
 | Tool is unknown, effectively denied, unattached, above event-admin, wrong minimum role, missing a parsed default scope, wrong principal/target, or read-only for a write | Fail that route and operation |
 | Exemption rationale is malformed, padded, contains an unpaired surrogate or forbidden raw scalar, is empty after normalization, is an exact/bounded-family placeholder, or is bound to a different route; redirect has those defects, operations, a changed/noncanonical/missing destination, or a cyclic/nonterminal chain | Fail from the sole binding policy source before unsafe normalization; exemptions and redirects never erase tools/gaps |
@@ -1726,8 +1722,9 @@ consumer/advertising byte inputs, and only named frozen definition-fragment decl
   or executing a module;
 - `walkAppRoutes(fs, appRoot, extensions)` performs complete traversal;
 - `normalizeRoute(candidate, appRoot, organizerPrefix)` is pure and returns
-  every retained resolved-target and direct-page record or the pinned
-  direct-key-omission diagnostic;
+  every source-specific retained resolved-target and direct-page record or the
+  pinned resolved-key/direct-key omission diagnostic; it never reduces records
+  to exact keys before checking source and slot provenance;
 - `parseCoverage(rawManifest, rawBindings, rawEvidence)` is duplicate-aware and
   returns data only after complete closed-schema validation;
 - `validateCoverage(...)` is pure and receives parsed policies/principal;
@@ -1766,8 +1763,8 @@ not merely a helper or call-site string. All route paths below are relative to
 | `(admin)/organizer/events/%5Fagenda/page.tsx` with manifest `events/_agenda`, then `events/%5Fagenda` | First passes exact key; uppercase escape spelling is noncanonical and fails |
 | `(admin)/organizer/events/%5fagenda/page.tsx` | Exact key `events/%5fagenda` passes |
 | `(ops)/organizer/payouts/page.tsx` outside physical admin subtree | Root traversal yields exact key `payouts`; omission fails |
-| `@modal/(...)organizer/x/page.tsx` outside physical organizer subtree beside canonical `organizer/x/page.tsx` | Valid root interception yields exact key `x`; the marker-bearing source has `interceptor` kind with `modal` slot provenance, and its canonical companion makes the exact-key group valid. |
-| Canonical `organizer/x/page.tsx` plus `@modal/(...)(admin)/organizer/x/page.tsx`; separately canonical `organizer/x/page.tsx` plus `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Marker-first parsing selects `(...)`. The root source's resolved and direct paths coincide at `x`, so it contributes one `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"@modal/(...)(admin)/organizer/x/page.tsx"}` record and the canonical companion makes that group valid. The nested source contributes `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}` and distinct direct `{"exactKey":"organizer/x","kind":"slot","slot":"modal","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}`. Removing either nested record fails (direct loss uses the exact direct-key-omission diagnostic; resolved loss fails the pinned manifest/inventory join), group-before-marker selection fails the behavior fixture, and removing the canonical `organizer/x/page.tsx` companion fails exact-key source validation for interceptor key `x`. |
+| `@modal/(...)organizer/x/page.tsx` outside the physical organizer subtree beside canonical `organizer/x/page.tsx`; then remove only the interceptor record or only the canonical companion | Only the resolved pathname lies under `/organizer`, so the marker-bearing source contributes `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"@modal/(...)organizer/x/page.tsx"}`. Its direct normalized marker path contributes no organizer key, and no bogus direct record is invented. The canonical companion makes the exact-key group valid. Removing only the interceptor emits exactly `organizer route resolved-key omission: {"exactKey":"x","sourcePath":"@modal/(...)organizer/x/page.tsx"}`; removing only `organizer/x/page.tsx` emits the existing exact-key collision diagnostic for the uncompanioned interceptor. |
+| Canonical `organizer/x/page.tsx` plus `@modal/(...)(admin)/organizer/x/page.tsx`; separately canonical `organizer/x/page.tsx` plus `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx`; named mutation `remove-only-nested-resolved-interceptor` retains the latter canonical source and direct slot record | Marker-first parsing selects `(...)`. The root source's resolved and direct paths coincide at `x`, so it contributes one `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"@modal/(...)(admin)/organizer/x/page.tsx"}` record and the canonical companion makes that group valid. The nested source contributes `{"exactKey":"x","kind":"interceptor","slot":"modal","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}` and distinct direct `{"exactKey":"organizer/x","kind":"slot","slot":"modal","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}`. Removing only the nested direct record emits the exact direct-key-omission diagnostic. The named mutation removes only the nested interceptor while leaving canonical `organizer/x/page.tsx` and the direct `organizer/x` slot record; it emits exactly `organizer route resolved-key omission: {"exactKey":"x","sourcePath":"(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx"}` and no manifest mismatch. Group-before-marker selection fails the behavior fixture, and removing the canonical companion fails exact-key source validation for interceptor key `x`. |
 | Pin installed `interception-routes`, `get-segment-param`, and `route-regex` excerpts, then remove one or make `(.)[username]` match `[username]` | Evidence/schema fails or behavior fixture fails; interception prefixes remain regex-distinct from canonical dynamic segments. |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
 | `organizer/events/[slug]/edit/page.tsx` and `organizer/events/[slug]/view/page.tsx`; separately put `[id]/edit` and `[...rest]/view`, then `[id]/edit` and `[[...rest]]/view`, under different static parents | The same dynamic sibling plus different static tails is buildable and passes. Each ordinary-dynamic/catch-all pair is also physically separated before the dynamic segment and passes when otherwise unique. This row does not create differing same-kind dynamic siblings or combine required and optional catch-all siblings. |
@@ -1912,11 +1909,16 @@ the authorization-bound dispatch substitutions, the all-direct-canonical-read
 positive, and the exact `tools/list` consumer before any coverage claim. The
 route-normalization unit includes the retained root fixture, the valid
 canonical `organizer/x/page.tsx` plus
-`@modal/(...)organizer/x/page.tsx` source classified as `interceptor` with key
-`x`, the discriminating nested in-organizer `(...)(admin)` marker-first fixture
-with resolved interceptor key `x` and distinct direct slot key `organizer/x`,
-the loss-of-either-key, group-before-marker, and missing-canonical-companion
-mutations, the pre-group same-basename extension-winner/removal mutations, the
+`@modal/(...)organizer/x/page.tsx` resolved-only source classified as
+`interceptor` with key `x`, no invented direct organizer key, its exact
+source-provenance removal mutation, and its missing-canonical-companion
+mutation; the discriminating nested in-organizer `(...)(admin)` marker-first
+fixture with resolved interceptor key `x` and distinct direct slot key
+`organizer/x`; the named mutation that removes only that interceptor while
+retaining the canonical companion and direct slot record and must emit only
+the exact resolved-key-omission diagnostic; the direct-record loss,
+group-before-marker, and missing-canonical-companion mutations; the pre-group
+same-basename extension-winner/removal mutations; the
 three `(.)`/`(..)` prefix classification controls with
 both their resolved targets and distinct pinned `normalizeAppPath` direct-page
 keys, the required only-target failing mutant and exact direct-key-omission
