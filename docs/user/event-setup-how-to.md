@@ -135,6 +135,21 @@ and register for this event.” Ticket bands retain their supplied body and even
 New or changed primary CTA links require HTTPS or a site path. Existing safe HTTP
 links remain readable and can be kept during unrelated edits.
 
+Featured speakers use a horizontal scroller outside Broadside; Broadside keeps
+its editorial list. Swipe with touch or a trackpad, use Previous/Next, or focus
+the scroller and use Left/Right arrow keys (reversed in right-to-left layouts).
+The progress bar shows the scroll position. Tab reaches each speaker link and
+brings it into view; clicking a card does not reposition it before the click.
+Reduced motion makes paging instant.
+
+Company marquees use one row below 16 usable entries and two counter-scrolling
+rows at 16 or more. People without a photo do not count toward that threshold.
+Pause scrolling stops both rows until Resume scrolling is selected; leaving a
+hovered row does not cancel an explicit pause. Failed portraits disappear and
+failed company logos show the company name in every copy, without changing row
+assignment or loop timing. With reduced motion, the marquee becomes one static,
+wrapping list with every entry shown once and no pause control.
+
 ## Configure header and footer navigation
 
 Use **Operations → Navigation** when the event needs links beyond the standard
