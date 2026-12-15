@@ -33,18 +33,12 @@ import {
 } from '@/lib/speaker-account-link';
 import {
   normalizeCoSpeakers,
-  ORGANIZER_SESSION_SPEAKER_SELECT,
+  ORGANIZER_SESSION_SPEAKERS_INCLUDE as SESSION_SPEAKERS_INCLUDE,
   syncSessionSpeakerRows,
   type CoSpeakerInput,
 } from '@/lib/session-speakers';
 
-import { touchesSessionSpeakerFields, writeSessionPrimaryWithLineupSync } from '@/lib/session-speaker-service';
-
-/** Speaker rows returned with a saved session so the schedule can refresh them. */
-const SESSION_SPEAKERS_INCLUDE = {
-  select: ORGANIZER_SESSION_SPEAKER_SELECT,
-  orderBy: [{ displayOrder: 'asc' as const }, { id: 'asc' as const }],
-};
+import { sessionSpeakerActionError, touchesSessionSpeakerFields, writeSessionPrimaryWithLineupSync } from '@/lib/session-speaker-service';
 
 const log = createLogger("slug-schedule-actions");
 
@@ -551,7 +545,7 @@ export async function updateSession(
     throw error;
   }
 
-  await writeSessionPrimaryWithLineupSync(
+  const failure = await writeSessionPrimaryWithLineupSync(
     parsedSessionId,
     data.speakerName,
     updateData,
@@ -563,14 +557,18 @@ export async function updateSession(
       if (updated.count !== 1) throw new Error('Session not found for this event.');
     },
     coSpeakers,
-  );
+  ).catch(sessionSpeakerActionError);
+  if (failure) {
+    return failure;
+  }
+  const synchronizeLineup = coSpeakers !== undefined || touchesSessionSpeakerFields(updateData);
 
   const session = await prisma.session.findFirstOrThrow({
     where: { id: parsedSessionId, eventId: parsedEventId },
     include: {
       track: true,
       room: true,
-      ...(coSpeakers !== undefined || touchesSessionSpeakerFields(updateData) ? { speakers: SESSION_SPEAKERS_INCLUDE } : {}),
+      ...(synchronizeLineup ? { speakers: SESSION_SPEAKERS_INCLUDE } : {}),
     },
   });
 

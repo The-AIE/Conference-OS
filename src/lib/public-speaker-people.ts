@@ -106,23 +106,33 @@ function mayUseFlatFields(ownerKey: string | null, rowKey: string): boolean {
   return ownerKey === null || ownerKey === rowKey;
 }
 
-/** Named rows by displayOrder, then UTF-8 ID bytes (PostgreSQL COLLATE "C"). */
-export function orderedSpeakerRows<T extends PublicSessionSpeakerRow>(
-  rows: readonly T[] | null | undefined,
-): T[] {
-  const encoder = new TextEncoder();
-  return (rows ?? [])
-    .filter((row) => usableSpeakerName(row.name))
-    .map((row) => ({ row, key: encoder.encode(row.id ?? "") }))
-    .sort((a, b) => {
-      const order = (a.row.displayOrder ?? 0) - (b.row.displayOrder ?? 0);
-      if (order) return order;
-      for (let i = 0; i < Math.min(a.key.length, b.key.length); i++) {
-        if (a.key[i] !== b.key[i]) return a.key[i]! - b.key[i]!;
-      }
-      return a.key.length - b.key.length;
-    })
+const encoder = new TextEncoder();
+/** Missing IDs sort as empty bytes, before any present ID; ties retain input order. */
+export const speakerIdBytes = (id?: string) => encoder.encode(id ?? "");
+export function compareSpeakerIdBytes(a: Uint8Array, b: Uint8Array): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i]! - b[i]!;
+  }
+  return a.length - b.length;
+}
+const orderedLineups = new WeakMap<readonly PublicSessionSpeakerRow[], {
+  source: { row: PublicSessionSpeakerRow; id?: string; name: string; displayOrder?: number | null }[];
+  ordered: PublicSessionSpeakerRow[];
+}>();
+/** Cache the derived eligible order without changing the complete selected lineup. */
+export function orderedSpeakerRows<T extends PublicSessionSpeakerRow>(rows: readonly T[] | null | undefined): T[] {
+  if (!rows) return [];
+  const cached = orderedLineups.get(rows);
+  if (cached && cached.source.length === rows.length && cached.source.every((s, i) =>
+    s.row === rows[i] && s.id === rows[i]!.id && s.name === rows[i]!.name && s.displayOrder === rows[i]!.displayOrder)) {
+    return [...cached.ordered] as T[];
+  }
+  const ordered = rows.filter((row) => usableSpeakerName(row.name))
+    .map((row) => ({ row, key: speakerIdBytes(row.id) }))
+    .sort((a, b) => (a.row.displayOrder ?? 0) - (b.row.displayOrder ?? 0) || compareSpeakerIdBytes(a.key, b.key))
     .map(({ row }) => row);
+  orderedLineups.set(rows, { source: rows.map((row) => ({ row, id: row.id, name: row.name, displayOrder: row.displayOrder })), ordered });
+  return [...ordered];
 }
 
 /**

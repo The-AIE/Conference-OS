@@ -4,14 +4,15 @@
  */
 import { beforeEach, expect, it, vi } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
-import { PrismaClient, type Prisma } from "@prisma/client";
+import { PrismaClient, Prisma } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describeWithPostgres, createSetsidPostgresRunner } from "../helpers/postgres-harness";
 import { loadEventFeaturedSpeakers } from "@/lib/public-preview-queries";
 import { publicSpeakerNameKey, SPEAKER_KEY_UPPER, SPEAKER_KEY_LOWER, SPEAKER_WHITESPACE } from "@/lib/speaker-display";
+import { speakerPeerQuery } from "@/lib/public-speaker-sql";
 import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
-import { directorySpeakerIdentities } from "@/lib/public-speaker-people";
+import { orderedSpeakerRows, directorySpeakerIdentities } from "@/lib/public-speaker-people";
 import { loadEventExplore } from "@/lib/event-explore";
 import ProfilePage, { generateMetadata } from "@/app/(public)/events/[eventSlug]/speakers/[speakerId]/page";
 import SpeakersPage from "@/app/(public)/events/[eventSlug]/speakers/page";
@@ -141,9 +142,11 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     const expected = before.speakers.map(({ sessionId: _sessionId, clerkUserId: _clerkUserId, ...speaker }) => speaker);
     if (rowField) Object.assign(expected[1]!, { [rowField]: value });
     expect(returned).toMatchObject({ [field]: value });
-    expect(returned.speakers).toEqual(expected);
+    if ("error" in returned) throw new Error(returned.error);
+    if (rowField) expect(returned.speakers).toEqual(expected);
+    else expect(returned).not.toHaveProperty('speakers');
     const client = [before].map((s) => s.id === row.id ? { ...s, ...returned } : s);
-    expect(client[0]!.speakers).toEqual(expected);
+    expect(client[0]!.speakers).toEqual(rowField ? expected : before.speakers);
   });
 
   it.each(doors)("%s selects an existing row from a combined label and rolls back a real rename clash", async (door) => {
@@ -154,10 +157,51 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
       .toEqual([["grace", "Grace", 0], ["ada", "Ada", 1]]);
     await db.session.update({ where: { id: row.id }, data: { speakerClerkUserId: "ada-owner" } });
     const before = await read();
-    await expect(save(door, event.id, row.id, { speakerName: " grace  ", speakerTitle: "Must roll back" }))
-      .rejects.toThrow("conflict: Grace is already on this session's lineup. Remove that row before making them the primary speaker.");
+    const saving = save(door, event.id, row.id, { speakerName: " grace  ", speakerTitle: "Must roll back" });
+    if (door === "organizer") expect(await saving).toEqual({ code: 'conflict', error: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." });
+    else await expect(saving).rejects.toThrow("conflict: Grace is already on this session's lineup. Remove that row before making them the primary speaker.");
     expect(await read()).toEqual(before);
     expect((await findPublicEventSpeaker(event.slug, "ada"))?.speakerName).toBe("Ada");
+  });
+
+  it.each(doors)("%s uses the shared field ownership decision with legacy duplicates", async (door) => {
+    const { db, event, row, read } = await importedLineup();
+    await db.sessionSpeaker.create({ data: { sessionId: row.id, name: ' ADA ', displayOrder: 9 } });
+    for (const [field, rowField, value] of [
+      ['speakerName', 'name', 'Ada'], ['speakerTitle', 'title', 'Host'], ['speakerCompany', 'company', 'Engines'],
+      ['speakerPhoto', 'imageUrl', 'https://example.org/new.jpg'], ['speakerLinkedin', 'linkedinUrl', 'https://example.org/new'],
+      ['speakerBio', 'bio', 'New bio'], ['speakerXHandle', null, 'ada'], ['title', null, 'New title'],
+    ] as const) {
+      const before = await read();
+      sql.length = 0;
+      const saving = save(door, event.id, row.id, { [field]: value });
+      if (door === 'mcp-speaker' && field === 'title') {
+        await expect(saving).rejects.toThrow('No speaker fields provided to update');
+      } else {
+        const result = await saving;
+        expect(result).not.toHaveProperty('error');
+        if (door === 'organizer' && rowField) expect(result).toHaveProperty('speakers');
+        else expect(result).not.toHaveProperty('speakers');
+        expect(await read()).toMatchObject({ [field]: value });
+      }
+      expect(sql.filter((statement) => statement.includes('FOR UPDATE'))).toHaveLength(rowField ? 1 : 0);
+      const expected = before.speakers.map((speaker) => speaker.id === 'ada' && rowField ? { ...speaker, [rowField]: value } : speaker);
+      expect((await read()).speakers).toEqual(expected);
+    }
+    // Only the organizer exposes coSpeakers; MCP manages rows with create/unlink_speaker tools.
+    const before = await read();
+    sql.length = 0;
+    if (door === 'organizer') {
+      const result = await organizerSave(event.id, row.id, { coSpeakers: [] });
+      expect(result).toMatchObject({ speakers: [expect.objectContaining({ id: 'ada' })] });
+      expect((await read()).speakers).toEqual([{ ...before.speakers[1], displayOrder: 0 }]);
+      expect(sql.filter((statement) => statement.includes('FOR UPDATE'))).toHaveLength(1);
+    } else {
+      const ctx = { keyId: 'fixture-key', eventId: event.id, scopes: ['mcp'], role: 'speaker_admin' as const };
+      await expect((door === 'mcp-session' ? mcpSave : mcpSpeakerSave)({ sessionId: row.id, coSpeakers: [] }, ctx)).rejects.toThrow(/No .*fields/);
+      expect(await read()).toEqual(before);
+      expect(sql.some((statement) => statement.includes('FOR UPDATE'))).toBe(false);
+    }
   });
 
   it("bounds distinct usable identities in PostgreSQL before transfer across 2,100 duplicate and unrelated rows", async () => {
@@ -469,13 +513,14 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
       peerReadCount = 0; peerReadLimit = 1; peerArguments.length = 0;
       const profile = await findPublicEventSpeaker(event.slug, id);
       expect(profile?.sessions.map((row) => row.id)).toEqual([...ids].reverse());
+      expect(profile?.sessions.every((row) => Array.isArray(row.speakers) && row.speakers.length === 0)).toBe(true);
       expect(reads).toEqual([
         { operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 1005 },
       ]);
       const peerQueries = sql.map((query, index) => ({ query, args: argumentsSize[index] }))
         .filter(({ query }) => query.includes('input AS'));
       expect(peerQueries).toHaveLength(1);
-      expect(peerArguments[0]).toHaveLength(6);
+      expect(peerArguments[0]).toHaveLength(5);
       expect(new Set(profile?.sessions.map((row) => row.id)).size).toBe(1005);
       for (const { query, args } of peerQueries) {
         expect(query).not.toContain('LIMIT');
@@ -484,12 +529,34 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
         expect(Buffer.byteLength(query)).toBeLessThan(2000);
         expect(args.bytes).toBeLessThan(600);
       }
-      expect(peerQueries.map(({ args }) => args.count)).toEqual([6]);
+      expect(peerQueries.map(({ args }) => args.count)).toEqual([5]);
       await mkdir('.audit/778f4', { recursive: true });
       await writeFile('.audit/778f4/peer-query-receipt.json', JSON.stringify({ matches: ids.length,
         unrelated: 2000, reads, queryCount: peerQueries.length, sqlBytes: Buffer.byteLength(peerQueries[0].query),
         parameterCount: peerQueries[0].args.count, parameterBytes: peerQueries[0].args.bytes }, null, 2));
     }
+  });
+
+  it("aggregates speaker JSON only for matched appearances in one statement", async () => {
+    const { db, event } = await fixture();
+    await db.session.createMany({ data: Array.from({ length: 202 }, (_, i) => session(event.id, 'Stale', { id: `work-${i}` })) });
+    await db.sessionSpeaker.createMany({ data: Array.from({ length: 202 }, (_, i) => ({ sessionId: `work-${i}`, name: i < 2 ? 'Ada' : 'Other', displayOrder: 0 })) });
+    const query = speakerPeerQuery(event.id, 'ada');
+    reads.length = 0;
+    expect(await (state.client as typeof db).$queryRaw(query)).toHaveLength(2);
+    expect(reads).toEqual([{ operation: '$queryRaw', rows: 2 }]);
+    type Plan = { Output?: string[]; Plans?: Plan[]; 'Actual Loops': number };
+    const result = await db.$queryRaw<Array<{ 'QUERY PLAN': Array<{ Plan: Plan }> }>>(Prisma.sql`EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) ${query}`);
+    const aggregates: Plan[] = [];
+    const walk = (plan: Plan) => {
+      if (plan.Output?.some((output) => output.includes('jsonb_agg('))) aggregates.push(plan);
+      plan.Plans?.forEach(walk);
+    };
+    walk(result[0]['QUERY PLAN'][0].Plan);
+    expect(aggregates).toHaveLength(1);
+    expect(aggregates[0]['Actual Loops']).toBe(2);
+    await mkdir('.audit/778f6', { recursive: true });
+    await writeFile('.audit/778f6/peer-plan.json', JSON.stringify(result, null, 2));
   });
 
   it.each([1, 99, 100, 101, 200])("returns all %i appearances across former page boundaries with one peer query", async (count) => {
@@ -517,7 +584,7 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
         const result = await findPublicEventSpeaker(event.slug, key);
         expect(result).toMatchObject({ speakerName: "Ada", speakerSlug: "ada", display: { jobTitle: "B" } });
         expect(result?.sessions.map(({ id }) => id)).toEqual(["B", "a", "\ue000", "\u{10000}"]);
-        expect(result?.sessions[0].speakers.map(({ title }) => title)).toEqual(["B", "a", "\ue000", "\u{10000}"]);
+        expect(orderedSpeakerRows(result?.sessions[0].speakers).map(({ title }) => title)).toEqual(["B", "a", "\ue000", "\u{10000}"]);
       }
     } finally {
       await db.$executeRaw`ALTER TABLE "SessionSpeaker" ALTER COLUMN id TYPE text COLLATE "default"`;
@@ -535,7 +602,7 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
         reads.length = 0;
         const result = await findPublicEventSpeaker(event.slug, key);
         expect(result).toMatchObject({ speakerName: "Ada", speakerSlug: "ada", display: { jobTitle: "Host" } });
-        expect(result?.sessions[0].speakers.map(({ name }) => name)).toEqual(["Ada", "Grace"]);
+        expect(orderedSpeakerRows(result?.sessions[0].speakers).map(({ name }) => name)).toEqual(["Ada", "Grace"]);
         if (key === "tied-anchor") expect(reads).toEqual([{ operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 1 }]);
       }
     } finally {

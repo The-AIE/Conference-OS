@@ -4,22 +4,29 @@
  */
 import { peopleOnSession, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES, type PublicSpeakerSessionSource } from '@/lib/public-speaker-people';
 import { publicSpeakerNameKey } from '@/lib/speaker-display';
-import { speakerPeerQuery, SPEAKER_PEER_PARAMETERS } from '@/lib/public-speaker-sql';
+import { speakerPeerQuery, speakerPeerInput } from '@/lib/public-speaker-sql';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 
 type Row = Record<string, unknown>;
 /** A supplied table is authoritative, including an empty table; otherwise use embedded relations. */
 export function hydratePeerSession(row: Row, speakers?: Row[]): Row {
-  return { ...row, speakers: speakers === undefined ? row.speakers : speakers
-    .filter((speaker) => speaker.sessionId === row.id)
-    .sort((a, b) => Number(a.displayOrder ?? 0) - Number(b.displayOrder ?? 0) ||
-      Buffer.compare(Buffer.from(String(a.id)), Buffer.from(String(b.id)))) };
+  const lineup = speakers === undefined ? (row.speakers ?? []) as Row[] : speakers.filter((speaker) => speaker.sessionId === row.id);
+  return { ...row, speakers: [...lineup].sort((a, b) => Number(a.displayOrder ?? 0) - Number(b.displayOrder ?? 0) ||
+    Buffer.compare(Buffer.from(String(a.id ?? '')), Buffer.from(String(b.id ?? '')))) };
 }
 /** Domain oracle for fixture delegates, not an SQL interpreter. Real SQL is covered in PostgreSQL. */
 export function publicSpeakerPeerFake(query: { sql: string; values: unknown[] }, sessions: Row[], events: Row[], speakers?: Row[]): Row[] {
   const fail = () => { throw new Error('Unexpected fixture peer SQL contract'); };
-  const eventId = query.values[SPEAKER_PEER_PARAMETERS.eventId];
-  const nameKey = query.values[SPEAKER_PEER_PARAMETERS.nameKey];
+  const inputs = query.values.flatMap((value) => {
+    if (typeof value !== 'string' || !value.startsWith('{')) return [];
+    try {
+      const input = JSON.parse(value);
+      return typeof input.event_id === 'string' && typeof input.name_key === 'string' &&
+        value === speakerPeerInput(input.event_id, input.name_key) ? [input] : [];
+    } catch { return []; }
+  });
+  if (inputs.length !== 1) return fail();
+  const { event_id: eventId, name_key: nameKey } = inputs[0];
   if (typeof eventId !== 'string' || typeof nameKey !== 'string') return fail();
   const expected = speakerPeerQuery(eventId, nameKey);
   // Preserve quoted literals and identifiers; only SQL token whitespace is immaterial.

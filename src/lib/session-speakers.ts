@@ -471,3 +471,9 @@ export const ORGANIZER_SESSION_SPEAKER_SELECT = {
   displayOrder: true,
   seedBatch: true,
 } as const;
+
+/** Complete, privacy-safe lineup returned to the organizer after a save. */
+export const ORGANIZER_SESSION_SPEAKERS_INCLUDE = {
+  select: ORGANIZER_SESSION_SPEAKER_SELECT,
+  orderBy: [{ displayOrder: "asc" as const }, { id: "asc" as const }],
+};

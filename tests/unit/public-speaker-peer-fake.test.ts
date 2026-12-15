@@ -8,7 +8,7 @@ import { PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES } from '@/lib/public-speaker-peop
 
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import { Prisma } from '@prisma/client';
-import { speakerSqlRules } from '@/lib/public-speaker-sql';
+import { speakerPeerQuery, speakerSqlRules } from '@/lib/public-speaker-sql';
 const mocks = vi.hoisted(() => ({ first: vi.fn(), raw: vi.fn() }));
 vi.mock('@/lib/db', () => ({ prisma: { session: { findFirst: mocks.first }, $queryRaw: mocks.raw } }));
 async function peerQuery() {
@@ -65,4 +65,32 @@ it('accepts harmless SQL whitespace and rejects changed eligibility or bound ide
     .toThrow('Unexpected fixture peer SQL contract');
   expect(() => publicSpeakerPeerFake({ sql: query.sql, values: [...query.values, 'extra'] }, [], []))
     .toThrow('Unexpected fixture peer SQL contract');
+});
+
+
+it('binds named inputs correctly when the production rules builder adds a parameter', async () => {
+  const tag = Prisma.sql;
+  const spy = vi.spyOn(Prisma, 'sql').mockImplementation((strings, ...values) => {
+    const fragment = tag(strings, ...values);
+    return strings[1]?.includes('::text w') ? tag`${fragment}, ${'new rule'}::text extra` : fragment;
+  });
+  try {
+    const query = speakerPeerQuery('fixture', 'ada');
+    expect(query.values).toContain('new rule');
+    const event = { id: 'fixture', status: 'PUBLISHED' };
+    const row = { id: 'match', eventId: event.id, speakerName: 'Ada', isPublished: true, startTime: new Date(0), endTime: new Date(1) };
+    expect(publicSpeakerPeerFake(query, [row], [event])).toEqual([{ ...row, speakers: [], event }]);
+  } finally { spy.mockRestore(); }
+});
+
+
+it('returns the same complete ordered lineup from embedded and separate fixture tables', async () => {
+  const query = await peerQuery();
+  const event = { id: 'fixture', status: 'PUBLISHED' };
+  const speakers = ['a', 'B', '\u{10000}', '\uE000'].map((id) => ({ id, sessionId: 'match', name: id === 'a' ? '---' : 'Ada Lovelace', displayOrder: 0 }));
+  const row = { id: 'match', eventId: event.id, speakerName: 'Stale', isPublished: true, startTime: new Date(0), endTime: new Date(1), speakers };
+  const result = publicSpeakerPeerFake(query, [row], [event]);
+  expect(result).toEqual(publicSpeakerPeerFake(query, [row], [event], speakers));
+  expect((result[0].speakers as typeof speakers).map(({ id }) => id)).toEqual(['B', 'a', '\uE000', '\u{10000}']);
+  expect(row.speakers.map(({ id }) => id)).toEqual(['a', 'B', '\u{10000}', '\uE000']);
 });

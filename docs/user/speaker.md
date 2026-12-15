@@ -135,3 +135,11 @@ including imports where the primary is not first. Changing a combined label to
 one of its named rows selects that row and keeps the other people. Renaming an
 existing primary row to another person already on the lineup is refused; the
 whole save is rolled back. Remove the conflicting row before that rename.
+
+Unchanged primary identities remain editable even when an imported lineup contains
+legacy duplicate names; metadata refreshes only the intended primary row. A rename
+to another person already on the lineup is rejected without saving any part of
+the change, and the organizer editor explains how to resolve the conflict.
+X handles belong to the session snapshot, so an X-handle-only edit does not rewrite
+the lineup. Direct session reads retain all selected lineup rows; speaker identity
+and profile display use a separate eligible, deterministic ordering.

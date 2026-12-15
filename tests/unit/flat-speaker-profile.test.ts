@@ -47,9 +47,8 @@ it('uses one canonical key for either flat entry while preserving each owned sna
     expect(result?.sessions.map(({ id }) => id)).toEqual(['first', 'second']);
     expect(result?.display.jobTitle).toBe(own.speakerTitle);
     const query: Prisma.Sql = mocks.raw.mock.lastCall![0];
-    expect(query.values[4]).toBe('event-flat');
-    expect(query.values[5]).toBe('ada lovelace');
-    expect(query.values).toHaveLength(6);
+    expect(query.values).toContain(JSON.stringify({ event_id: 'event-flat', name_key: 'ada lovelace' }));
+    expect(query.values).toHaveLength(5);
     expect(mocks.many).not.toHaveBeenCalled();
   }
   expect(mocks.profile).not.toHaveBeenCalled();
@@ -181,14 +180,14 @@ it('encodes each sortable session ID at most once, never once per comparison', a
   mocks.first.mockResolvedValue(null);
   mocks.event.mockResolvedValue(event);
   mocks.many.mockResolvedValue(peers);
-  const encode = vi.spyOn(Buffer, 'from');
+  const encode = vi.spyOn(TextEncoder.prototype, 'encode');
   let count: number;
   try {
     const result = await findPublicEventSpeaker(event.slug, 'ada-lovelace');
     count = encode.mock.calls.filter(([value]) => typeof value === 'string' && value.startsWith('peer-')).length;
     expect(result?.sessions.map(({ id }) => id)).toEqual(peers.map(({ id }) => id).sort());
   } finally { encode.mockRestore(); }
-  expect(count).toBeLessThanOrEqual(peers.length);
+  expect(count).toBe(peers.length);
 });
 it('returns null safely when the peer snapshot is empty or the source has no usable identity', async () => {
   mocks.raw.mockResolvedValue([]);

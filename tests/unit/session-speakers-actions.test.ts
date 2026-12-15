@@ -3,7 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+
+import type { writeSessionPrimaryWithLineupSync } from '@/lib/session-speaker-service';
 
 type SpeakerRow = {
   id: string;
@@ -414,10 +416,13 @@ describe('organizer panel lineup actions', () => {
     const updated = await updateSession('evt_1', session.id, { [field]: value });
     const expected = [grace, { ...ada, ...(rowField ? { [rowField]: value } : {}) }]
       .map(({ sessionId: _sessionId, clerkUserId: _clerkUserId, ...row }) => row);
-    expect(updated).toMatchObject({ [field]: value, speakers: expected });
+    expect(updated).toMatchObject({ [field]: value });
+    if ("error" in updated) throw new Error(updated.error);
+    if (rowField) expect(updated.speakers).toEqual(expected);
+    else expect(updated).not.toHaveProperty('speakers');
     // schedule-builder merges the action response over the current session.
     const merged = [clientSession].map((s) => s.id === session.id ? { ...s, ...updated } : s);
-    expect(merged[0]!.speakers).toEqual(expected);
+    expect(merged[0]!.speakers).toEqual(rowField ? expected : [grace, ada]);
     expect(clientSession.speakers).toEqual([grace, ada]);
   });
 
@@ -437,6 +442,44 @@ describe('organizer panel lineup actions', () => {
     await updateSession('evt_1', 'sess_panel', { speakerName: null });
     expect(speakersFor('sess_panel').map(({ name, clerkUserId }) => ({ name, clerkUserId })))
       .toEqual([{ name: 'Grace Hopper', clerkUserId: 'user_grace' }]);
+  });
+
+  it.each([
+    ['speakerTitle', 'title', 'Host'], ['speakerCompany', 'company', 'Engines'],
+    ['speakerPhoto', 'imageUrl', 'https://example.org/new.jpg'],
+    ['speakerLinkedin', 'linkedinUrl', 'https://example.org/new'], ['speakerBio', 'bio', 'New bio'],
+    ['speakerXHandle', null, 'ada'],
+  ] as const)('preserves legacy duplicates on a metadata-only %s save', async (field, rowField, value) => {
+    seedSession({ speakerTitle: null, speakerCompany: null, speakerPhoto: null });
+    const row: SpeakerRow = { id: 'first', sessionId: 'sess_panel', name: 'Ada Lovelace', title: null,
+      company: null, imageUrl: null, linkedinUrl: null, bio: null, displayOrder: 7, clerkUserId: null, seedBatch: null };
+    state.speakers = [row, { ...row, id: 'duplicate', name: ' ADA  LOVELACE ', displayOrder: 9 }];
+    const before = structuredClone(state.speakers);
+    const returned = await updateSession('evt_1', 'sess_panel', { [field]: value });
+    expect(returned).toMatchObject({ [field]: value });
+    expect(state.speakers).toEqual([rowField ? { ...before[0], [rowField]: value } : before[0], before[1]]);
+    if ("error" in returned) throw new Error(returned.error);
+    if (rowField) {
+      expect(returned.speakers).toEqual(state.speakers.map(({ sessionId: _s, clerkUserId: _c, ...row }) => row));
+      expect(state.operations).toEqual(['begin', 'lock:sess_panel', 'update:session', 'update:sessionSpeaker', 'commit']);
+    } else {
+      expect(returned).not.toHaveProperty('speakers');
+      expect(state.operations).toEqual(['update:session']);
+    }
+  });
+
+  it('returns a privacy-safe rename conflict and rolls back the session, links and lineup', async () => {
+    seedSession({ speakerTitle: null, speakerCompany: null, speakerPhoto: null });
+    const row: SpeakerRow = { id: 'first', sessionId: 'sess_panel', name: 'Ada Lovelace', title: null,
+      company: null, imageUrl: null, linkedinUrl: null, bio: null, displayOrder: 7, clerkUserId: 'user_ada', seedBatch: null };
+    state.speakers = [row, { ...row, id: 'other', name: 'Grace Hopper', displayOrder: 9, clerkUserId: null }];
+    const before = structuredClone({ sessions: state.sessions, speakers: state.speakers });
+    db.$transaction.mockImplementationOnce(async (callback) => {
+      try { return await callback(db); } catch (error) { Object.assign(state, structuredClone(before)); throw error; }
+    });
+    expect(await updateSession('evt_1', 'sess_panel', { speakerName: 'Grace Hopper', speakerTitle: 'Host' }))
+      .toEqual({ code: 'conflict', error: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." });
+    expect({ sessions: state.sessions, speakers: state.speakers }).toEqual(before);
   });
 
   it('a panelist who repeats the primary rolls the whole save back', async () => {
@@ -460,4 +503,11 @@ describe('organizer panel lineup actions', () => {
     expect(state.sessions[0]!.title).toBe('Future of agents');
     expect(state.speakers).toEqual([]);
   });
+});
+
+
+it('requires the actual patch at the shared synchronization boundary', () => {
+  type Patch = Parameters<typeof writeSessionPrimaryWithLineupSync>[2];
+  expectTypeOf<boolean>().not.toExtend<Patch>();
+  expectTypeOf<{ speakerXHandle: string }>().toExtend<Patch>();
 });

@@ -218,6 +218,10 @@ export default function ScheduleBuilder({
   ) => {
     try {
       const updated = await updateSession(event.id, sessionId, data);
+      if ('error' in updated) {
+        toast.error(updated.error);
+        return;
+      }
       setSessions((current) =>
         current.map((s) => (s.id === sessionId ? { ...s, ...updated } : s))
       );
@@ -229,11 +233,7 @@ export default function ScheduleBuilder({
         message: error instanceof Error ? error.message : "A client request failed",
         source: "schedule-builder",
       });
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : 'Failed to update session'
-      );
+      toast.error(error instanceof Error && error.message ? error.message : 'Failed to update session');
     }
   };
 

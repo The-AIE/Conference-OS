@@ -476,7 +476,7 @@ export async function syncPrimarySpeakerRow(
   const clash = rows.find(
     (other) => other.id !== row.id && normalizeSpeakerPersonName(other.name) === primaryKey,
   );
-  if (clash) {
+  if (clash && normalizeSpeakerPersonName(before?.speakerName) !== primaryKey) {
     // Renaming the primary's row would list this person twice; the throw
     // rolls back the Session write in the same transaction.
     throw new SessionSpeakerServiceError(
@@ -511,7 +511,7 @@ export async function syncPrimarySpeakerRow(
 
 /** Fields whose writes synchronize the primary lineup row, shared with action response hydration. */
 export function touchesSessionSpeakerFields(patch: Record<string, unknown>): boolean {
-  return Object.keys(patch).some((key) => key in SESSION_PRIMARY_BEFORE_SELECT || key === "speakerXHandle");
+  return Object.keys(patch).some((key) => key in SESSION_PRIMARY_BEFORE_SELECT);
 }
 
 /**
@@ -524,11 +524,11 @@ export function touchesSessionSpeakerFields(patch: Record<string, unknown>): boo
 export async function writeSessionPrimaryWithLineupSync<T>(
   sessionId: string,
   nextSpeakerName: string | null | undefined,
-  patch: Record<string, unknown> | boolean,
+  patch: Record<string, unknown>,
   write: (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => Promise<T>,
   coSpeakers?: readonly CoSpeaker[],
 ): Promise<T> {
-  const touchesSpeakerFields = typeof patch === "boolean" ? patch : touchesSessionSpeakerFields(patch);
+  const touchesSpeakerFields = touchesSessionSpeakerFields(patch);
   if (!touchesSpeakerFields && coSpeakers === undefined) {
     return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, write);
   }
@@ -549,4 +549,12 @@ export async function writeSessionPrimaryWithLineupSync<T>(
     await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
     return writeAndSync(tx, {});
   });
+}
+
+/** Expected organizer conflict, serialized without names or account identifiers. */
+export function sessionSpeakerActionError(error: unknown) {
+  if (error instanceof SessionSpeakerServiceError && error.code === "conflict") {
+    return { code: "conflict" as const, error: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." };
+  }
+  throw error;
 }

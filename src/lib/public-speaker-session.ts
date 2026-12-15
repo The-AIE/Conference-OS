@@ -14,7 +14,8 @@ import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { slugify } from '@/lib/slug';
 import {
   peopleOnSession,
-  orderedSpeakerRows,
+  speakerIdBytes,
+  compareSpeakerIdBytes,
   PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES,
   sessionHasSpeakerRows,
   type PublicSpeakerPerson,
@@ -93,7 +94,6 @@ async function findSpeakerSessionUncached(eventSlug: string, sessionId: string, 
     select: publicSpeakerSessionSelect,
   });
 
-  if (session) session.speakers = orderedSpeakerRows(session.speakers);
   return session &&
     (authorizedEventId
       ? session.eventId === authorizedEventId && session.event.slug === eventSlug && publishedSpeakerEvent(session.event)
@@ -232,9 +232,9 @@ async function resolvePersonDisplay(
 
 /** Encode each ID once to preserve PostgreSQL COLLATE "C", including non-ASCII imports. */
 function orderSpeakerSessions<T extends { startTime: Date; id: string }>(sessions: T[]): T[] {
-  const keys = new Map(sessions.map(({ id }) => [id, Buffer.from(id)]));
+  const keys = new Map(sessions.map(({ id }) => [id, speakerIdBytes(id)]));
   return sessions.sort((a, b) => a.startTime.getTime() - b.startTime.getTime() ||
-    Buffer.compare(keys.get(a.id)!, keys.get(b.id)!));
+    compareSpeakerIdBytes(keys.get(a.id)!, keys.get(b.id)!));
 }
 
 type SpeakerSession = Prisma.SessionGetPayload<{ select: typeof publicSpeakerSessionSelect }>;
@@ -244,7 +244,7 @@ async function findSpeakerPeers(anchor: SpeakerSession, name: string | null): Pr
   const peers = await prisma.$queryRaw<Array<Omit<SpeakerSession, 'event'>>>(
     speakerPeerQuery(anchor.eventId, publicSpeakerNameKey(name)),
   );
-  return peers.map((session) => ({ ...session, speakers: orderedSpeakerRows(session.speakers), event: anchor.event }));
+  return peers.map((session) => ({ ...session, event: anchor.event }));
 }
 
 /** Carry the matched person with its session so display selection cannot lose the identity invariant. */
@@ -337,7 +337,7 @@ async function findPublicEventSpeakerUncached(
     (session) =>
       publicSpeakerEvent(session.event) &&
       sessionInEventWindow(session, event),
-  )).map((session) => ({ ...session, speakers: orderedSpeakerRows(session.speakers) }));
+  ));
   const slugHit = visible.find((session) =>
     peopleOnSession(session).some((person) => slugify(person.name) === speakerKey),
   );

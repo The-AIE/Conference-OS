@@ -32,19 +32,20 @@ export function publicSpeakerEligibilitySql(eventId: string | Prisma.Sql) {
  AND s."startTime" >= e."startDate" AND s."endTime" <= e."endDate" AND s."endTime" > s."startTime"`;
 }
 
-/** Positional wire contract: rules first, then the exact event and identity. */
-export const SPEAKER_PEER_PARAMETERS = { eventId: 4, nameKey: 5 } as const;
-
-/** One snapshot and one round trip, returning only matching public appearances in C-byte order. */
+/** Named inputs travel in one bound value; adding rules cannot shift their meaning. */
+export function speakerPeerInput(eventId: string, nameKey: string) {
+  return JSON.stringify({ event_id: eventId, name_key: nameKey });
+}
+/** Test the name before the correlated JSON subplan hydrates matching appearances. */
 export function speakerPeerQuery(eventId: string, nameKey: string) {
-  return Prisma.sql`WITH rules AS (${speakerSqlRules()}), input AS (SELECT ${eventId}::text event_id,${nameKey}::text name_key)
-SELECT s.id,s."eventId",s.title,s.description,s."sessionType",s."speakerName",s."speakerTitle",s."speakerCompany",s."speakerBio",s."speakerPhoto",s."speakerXHandle",s."speakerLinkedin",s."speakerClerkUserId",s."startTime",s."endTime",p.speakers,
+  return Prisma.sql`WITH rules AS (${speakerSqlRules()}), input AS (SELECT * FROM jsonb_to_record(${speakerPeerInput(eventId, nameKey)}::jsonb) AS i(event_id text,name_key text)),
+lineup AS NOT MATERIALIZED (SELECT id,"sessionId",name,title,company,"imageUrl","linkedinUrl",bio,"displayOrder","clerkUserId" FROM "SessionSpeaker")
+SELECT s.id,s."eventId",s.title,s.description,s."sessionType",s."speakerName",s."speakerTitle",s."speakerCompany",s."speakerBio",s."speakerPhoto",s."speakerXHandle",s."speakerLinkedin",s."speakerClerkUserId",s."startTime",s."endTime",
+(SELECT coalesce(jsonb_agg(to_jsonb(p)-'sessionId' ORDER BY p."displayOrder",p.id COLLATE "C"),'[]'::jsonb) FROM lineup p WHERE p."sessionId"=s.id) speakers,
 (SELECT to_jsonb(r) FROM (SELECT name FROM "Room" WHERE id=s."roomId") r) room,
 (SELECT to_jsonb(c) FROM (SELECT "eventId","firstName","lastName","jobTitle",organization FROM "CfpSubmission" WHERE "sessionId"=s.id) c) "cfpSubmission"
 FROM "Session" s JOIN "Event" e ON e.id=s."eventId" CROSS JOIN rules CROSS JOIN input
-LEFT JOIN LATERAL (SELECT jsonb_agg(p ORDER BY p."displayOrder",p.id COLLATE "C") speakers,
-bool_or(${speakerNameKeySql(Prisma.sql`p.name`)}=name_key) hit
-FROM (SELECT id,name,title,company,"imageUrl","linkedinUrl",bio,"displayOrder","clerkUserId" FROM "SessionSpeaker" WHERE "sessionId"=s.id AND ${usableSpeakerNameSql(Prisma.sql`name`)}) p) p ON true
+LEFT JOIN LATERAL (SELECT bool_or(${speakerNameKeySql(Prisma.sql`name`)}=name_key) hit FROM lineup WHERE "sessionId"=s.id AND ${usableSpeakerNameSql(Prisma.sql`name`)}) p ON true
 WHERE ${publicSpeakerEligibilitySql(Prisma.sql`event_id`)}
 AND coalesce(p.hit,${usableSpeakerNameSql(Prisma.sql`s."speakerName"`)} AND ${speakerNameKeySql(Prisma.sql`s."speakerName"`)}=name_key)
 ORDER BY s."startTime",s.id COLLATE "C"`;
