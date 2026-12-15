@@ -17,7 +17,6 @@ import { HeroBackgroundMedia } from "@/components/hero-background-media";
 import { TrackRecordRibbon } from "@/components/homepage/track-record-ribbon";
 import { PlaceTriangleMap } from "@/components/homepage/place-triangle-map";
 import { TestimonialVideo } from "@/components/homepage/testimonial-video";
-import { verifyCallerGeometry } from "../browser/showcase-callers";
 import { RENDERERS, type HomeRenderContext } from "@/components/homepage-renderers";
 import { renderFeaturedEventHero } from "@/components/homepage/featured-event-hero";
 import { AttendeeOrganizationsMarquee } from "@/app/(public)/events/[eventSlug]/components/landing-sections/_shared";
@@ -200,8 +199,7 @@ it("bounds forty independent image failures and does no roster work on hover", (
   expect(kind).not.toHaveBeenCalled();
 });
 
-it("retains the shared fade in homepage, featured hero and event landing callers", async () => {
-  await verifyCallerGeometry();
+it("retains the shared fade in homepage, featured hero and event landing callers", () => {
   const items = entries(16);
   const ctx = { marqueeItems: items, attendeeOrganizations: items, onFeaturedEventPage: true, featured: { name: "Workshop", slug: "workshop", startDate: new Date("2027-04-18"), endDate: new Date("2027-04-19") }, } as HomeRenderContext;
   function marquee(node: ReactNode): ReactNode {
@@ -213,10 +211,11 @@ it("retains the shared fade in homepage, featured hero and event landing callers
     expect(strip).not.toBeNull();
     const { container, unmount } = render(strip);
     expect(container.querySelector<HTMLElement>("[data-marquee-strip]")!.style.maskImage).toContain("linear-gradient");
+    expect(container.querySelector<HTMLElement>("[data-marquee-controls]")!.className).toContain("absolute");
     expect(container.querySelector("[data-marquee-controls] [aria-controls]")).not.toBeNull();
     unmount();
   }
-}, 30_000);
+});
 
 it("retains a successfully decoded viewBox-only SVG with zero intrinsic width", async () => {
   const element = h(CompanyMarquee, { items: entries(1) }), host = document.createElement("div");

@@ -49,6 +49,7 @@ export async function runShowcase(count = 17, geometryOnly = false) {
         const region = namedRegion("Featured speaker cards");
         const next = page.getByRole("button", { name: "Next Featured speaker cards" });
         const previous = page.getByRole("button", { name: "Previous Featured speaker cards" });
+        assert.equal(await namedRegion("Companies").evaluate((el) => { const before = el.getBoundingClientRect().height, controls = el.querySelector<HTMLElement>("[data-marquee-controls]")!; controls.style.display = "none"; const without = el.getBoundingClientRect().height; controls.style.display = ""; return before - without; }), 0, `${width}px marquee controls must add no external vertical footprint`);
         await expect(next).toBeEnabled();
         assert.deepEqual( await boxes(), serverBoxes, "SSR to measured hydration must not shift geometry", );
         assert.deepEqual(await page.evaluate(() => window.hydrationErrors), []);
