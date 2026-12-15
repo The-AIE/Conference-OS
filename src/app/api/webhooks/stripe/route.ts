@@ -39,7 +39,7 @@ import {
   handlePaymentLifecycleEvent,
   isKnownStripeWebhookEventType,
   isPaymentLifecycleEventType,
-} from '@/lib/registration-payment-state';
+} from '@/lib/payments/payment-lifecycle';
 import {
   rejectedActivityKey,
   rejectedRefundScope,
@@ -591,10 +591,10 @@ export async function POST(request: NextRequest) {
           invalidatePublicTicketRemainingCounts();
         }
       } catch (error) {
-        log.error('Failed to apply Stripe payment lifecycle event', error, {
-          code: 'ERR_API_004',
+        log.error('Failed to apply Stripe payment lifecycle event', process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? undefined : error, {
+          code: process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? 'PAY_INVOICE_REFUND_FAILED' : 'ERR_API_004',
           eventType: event.type,
-          eventId: event.id,
+          ...(process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? {} : { eventId: event.id }),
         });
         return errorResponse('ERR_API_004', {
           message: 'Failed to apply payment lifecycle event',

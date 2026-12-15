@@ -11,7 +11,7 @@
  * with its Stripe event ID.
  */
 
-import type { Prisma, RegistrationStatus } from '@prisma/client';
+import type { Prisma, PrismaClient, RegistrationStatus } from '@prisma/client';
 import {
   ACTIVITY_EVENT_NAMES,
   activityRowId,
@@ -413,10 +413,10 @@ function auditLogCreateData(entry: PaymentAuditRecord) {
   };
 }
 
-export function createPrismaPaymentStateStore(): PaymentStateStore {
+export function createPrismaPaymentStateStore(db: PrismaClient = prisma): PaymentStateStore {
   return {
     async findPendingRefund(stripeRefundId) {
-      const row = await prisma.pendingRefund.findUnique({
+      const row = await db.pendingRefund.findUnique({
         where: { stripeRefundId },
         select: {
           stripeRefundId: true,
@@ -430,7 +430,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
     },
     async resolvePendingRefund({ stripeRefundId, status, lastError }) {
       const resolvedAt = new Date();
-      return prisma.$transaction(async (tx) => {
+      return db.$transaction(async (tx) => {
         const pending = await tx.pendingRefund.findUnique({
           where: { stripeRefundId },
           select: {
@@ -474,7 +474,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async findByPaymentIntent(paymentIntentId) {
-      return prisma.registration.findMany({
+      return db.registration.findMany({
         where: { stripePaymentId: paymentIntentId },
         select: {
           id: true,
@@ -486,18 +486,18 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async updateStatus(id, status) {
-      await prisma.registration.update({
+      await db.registration.update({
         where: { id },
         data: { status },
       });
     },
     async createAudit(entry) {
-      await prisma.auditLog.create({
+      await db.auditLog.create({
         data: auditLogCreateData(entry),
       });
     },
     async applyTransition({ id, status, audit }) {
-      return runInventoryTransactionWithClient(prisma, async (tx) => {
+      return runInventoryTransactionWithClient(db, async (tx) => {
         const current = await tx.registration.findUniqueOrThrow({ where: { id } });
         const restoring = audit.action === 'registration.refund_failed' ||
           (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won');
@@ -529,7 +529,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async findAudits(query) {
-      const rows = await prisma.auditLog.findMany({
+      const rows = await db.auditLog.findMany({
         where: {
           entityType: 'Registration',
           ...(query.entityId ? { entityId: query.entityId } : {}),
