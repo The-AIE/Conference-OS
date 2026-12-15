@@ -22,6 +22,7 @@ import {
   moveSessionOnSchedule,
   scheduleAcceptedTalkOnSchedule,
 } from './actions';
+import { applySessionSave } from './apply-session-save';
 import SessionModal from './components/session-modal';
 import { modalSpeakerAccountId, withSpeakerAccountLink } from './speaker-link-state';
 import TrackModal from './components/track-modal';
@@ -217,12 +218,7 @@ export default function ScheduleBuilder({
       CoSpeakersPayload
   ) => {
     try {
-      const updated = await updateSession(event.id, sessionId, data);
-      setSessions((current) =>
-        current.map((s) => (s.id === sessionId ? { ...s, ...updated } : s))
-      );
-      setSessionModal({ open: false, mode: 'create' });
-      toast.success('Session updated successfully');
+      applySessionSave(await updateSession(event.id, sessionId, data), setSessions, () => setSessionModal({ open: false, mode: 'create' }));
     } catch (error) {
       captureClientError({
         code: "ERR_CLI_002",

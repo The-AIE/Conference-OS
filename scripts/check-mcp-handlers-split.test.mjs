@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
@@ -16,6 +17,7 @@ import {
   APPROVED_TRACK_EXPORTS,
   BARREL_PATH,
   MODULE_LINE_CAP,
+  MODULE_DIR,
   assessParseDiagnostics,
   assertBarrelExportsResolve,
   checkLayout,
@@ -975,4 +977,53 @@ test("the exact #726 legacy CTA context allowance rejects untrusted context, sco
   }
   assert.equal(evaluate(before.replace("const merged", "const staleMerged"), after), "mismatch");
   assert.equal(evaluate(before, `${after}\nconst unapproved = true;`), "mismatch");
+});
+
+test('the exact #726 patch forwarding rejects flags, empty patches, scope changes and stale bases', (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const files = loadWorkspaceFiles(root);
+  assert.equal(evaluateSources(base, files).status, 'ok');
+  for (const [file, legacy] of [
+    ['speakers', 'true'], ['sessions', 'Object.keys(patch).some((key) => key in SPEAKER_FIELDS)'],
+  ]) {
+    const target = `${MODULE_DIR}/${file}.ts`;
+    for (const [before, after] of [
+      ['    patch,\n    (tx', '    false,\n    (tx'],
+      ['    patch,\n    (tx', '    Boolean(patch),\n    (tx'],
+      ['    patch,\n    (tx', '    {},\n    (tx'],
+      ['!eventInScope(ctx, existing.eventId)', 'false'],
+      ['await audit(ctx,', 'void audit(ctx,'],
+    ]) {
+      const mutated = files.map((entry) => entry.name === target ? { ...entry, source: entry.source.replace(before, after) } : entry);
+      assert.notDeepEqual(mutated, files);
+      assert.equal(evaluateSources(base, mutated).status, 'mismatch');
+    }
+    // The guard still accepts its exact historical declaration; the typed service rejects that boolean API.
+    const historical = files.map((entry) => entry.name === target ? {
+      ...entry, source: entry.source.replace('    patch,\n    (tx', `    ${legacy},\n    (tx`),
+    } : entry);
+    assert.equal(evaluateSources(base, historical).status, 'ok');
+    const stale = base.replace(`    ${legacy},\n    (tx`, '    {},\n    (tx');
+    assert.notEqual(stale, base);
+    assert.equal(evaluateSources(stale, files).status, 'mismatch');
+  }
+});
+
+test('the #726 shared speaker field contract rejects table drift and handler-to-core cycles', () => {
+  const name = `${MODULE_DIR}/speakers.ts`;
+  const declaration = (source) => JSON.parse(parseTopLevel(name, source).declarations.find((d) => d.name === 'SPEAKER_FIELDS').text).code;
+  const before = declaration(gitRunner(['show', `origin/main:${name}`]).stdout);
+  const after = declaration(readFileSync(name, 'utf8'));
+  const evaluate = (source) => evaluateSources(before, [{ name, source }]).status;
+  assert.equal(evaluate(after), 'ok');
+  for (const [from, to] of [['speakerTitle', 'speakerFuture'], ['Record<SpeakerField', 'Record<string'], ['str(v)', 'String(v)']]) {
+    const changed = after.replace(from, to);
+    assert.notEqual(changed, after);
+    assert.equal(evaluate(changed), 'mismatch');
+  }
+  const core = readFileSync('src/lib/session-speakers.ts', 'utf8');
+  const tree = ts.createSourceFile('core.ts', core, ts.ScriptTarget.Latest, true);
+  assert.ok(tree.statements.filter(ts.isImportDeclaration).every((node) => !node.moduleSpecifier.text.includes('mcp')));
+  assert.ok(readFileSync(name, 'utf8').includes('import type { SpeakerField } from "../../session-speakers"'));
 });
