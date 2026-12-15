@@ -1,0 +1,25 @@
+{
+  "sha": "8c007250b21944e6010078c3d650d9173fd84ed2",
+  "specifiers": [
+    "./event-access",
+    "./request-id",
+    "@/lib/auth-redirect",
+    "@/lib/clerk-production-keys",
+    "@/lib/custom-domain-core",
+    "@/lib/demo-mode",
+    "@/lib/embed-access",
+    "@/lib/event-access",
+    "@/lib/marketing-attribution",
+    "@/lib/marketing-consent-contract",
+    "@/lib/middleware/attribution",
+    "@/lib/middleware/cache",
+    "@/lib/middleware/custom-domain",
+    "@/lib/middleware/embed",
+    "@/lib/middleware/event-access",
+    "@/lib/middleware/request-id",
+    "@/lib/public-event-access",
+    "@/lib/security-headers",
+    "@clerk/nextjs/server",
+    "next/server"
+  ]
+}

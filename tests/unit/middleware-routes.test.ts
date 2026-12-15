@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
@@ -11,6 +10,7 @@ import { NextRequest } from "next/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { DEMO_SESSION_COOKIE } from "../../src/lib/demo-mode";
+import baseMiddlewareImports from "../fixtures/split-base-surfaces/middleware-imports.json";
 import {
   compilePattern,
   isDemoOrganizerPreviewBypass,
@@ -447,25 +447,10 @@ function importSpecifiers(fileName: string, source: string): Set<string> {
 }
 
 function baseMiddlewareSpecifiers(): Set<string> {
-  let blob = "";
-  try {
-    // Include the split modules from the review base; never read historical
-    // objects outside origin/main or let the working tree expand the allowlist.
-    const modules = execFileSync("git", ["ls-tree", "-r", "--name-only", "origin/main", "src/lib/middleware"], {
-      encoding: "utf8",
-    }).trim().split("\n").filter((name) => name.endsWith(".ts"));
-    blob = ["src/middleware.ts", ...modules].map((name) =>
-      execFileSync("git", ["show", `origin/main:${name}`], { encoding: "utf8" }),
-    ).join("\n");
-  } catch (err) {
-    throw new Error(
-      `cannot read base middleware imports: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  if (!blob.trim()) throw new Error("base middleware.ts blob is empty");
-  const specs = importSpecifiers("base:src/middleware.ts", blob);
+  expect(baseMiddlewareImports.sha).toBe("8c007250b21944e6010078c3d650d9173fd84ed2");
+  const specs = new Set(baseMiddlewareImports.specifiers);
   if (specs.size === 0) {
-    throw new Error("base src/middleware.ts has no imports — cannot evaluate");
+    throw new Error("base middleware import fixture is empty — cannot evaluate");
   }
   return specs;
 }
