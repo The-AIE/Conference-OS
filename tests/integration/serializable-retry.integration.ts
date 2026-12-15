@@ -10,6 +10,7 @@ import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/pos
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
 import { withSerializableRetry } from '@/lib/prisma-retry';
+import { awardKarma } from '@/lib/karma';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 
@@ -97,6 +98,30 @@ describeWithPostgres('bounded Serializable retries (#429)', (getDb) => {
     expect(continued).toBe(false);
     expect((await db.event.findUniqueOrThrow({ where: { id: event.id } })).name).toBe('Activity rollback');
     expect(await db.domainEvent.count({ where: { eventId: event.id } })).toBe(1);
+  });
+  it('one-time karma collisions stop the callback and roll back earlier writes', async () => {
+    const db = getDb().client;
+    state.client = db;
+    const key = `retry-${randomUUID()}`;
+    await db.karmaActivity.create({ data: { key, label: 'Fictional award', points: 5, isActive: true, isOneTime: true } });
+    await awardKarma('fictional-referrer', key);
+    const event = await db.event.create({ data: { name: 'Before karma', slug: randomUUID(), startDate: new Date(), endDate: new Date() } });
+    let continued = false;
+    let attempts = 0;
+    const result = withSerializableRetry(async tx => {
+      attempts++;
+      await tx.event.update({ where: { id: event.id }, data: { name: 'Must roll back' } });
+      // Force the historical pre-check to miss; the real unique index remains the arbiter.
+      const read = vi.spyOn(tx.karmaLedgerEntry, 'findFirst').mockResolvedValueOnce(null);
+      try { await awardKarma('fictional-referrer', key, {}, tx); } finally { read.mockRestore(); }
+      continued = true;
+      await tx.event.count();
+    });
+    await expect(result).rejects.toMatchObject({ code: 'P2002' });
+    expect(attempts).toBe(1);
+    expect(continued).toBe(false);
+    expect((await db.event.findUniqueOrThrow({ where: { id: event.id } })).name).toBe('Before karma');
+    expect(await db.karmaLedgerEntry.count({ where: { activityKey: key } })).toBe(1);
   });
 }, {
   // pg_ctl stops only this cluster, using its recorded postmaster PID.
