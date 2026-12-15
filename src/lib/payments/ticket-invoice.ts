@@ -10,13 +10,16 @@ import { stripe, getStripe } from '@/lib/stripe';
 import { refundCapturedPayment } from './rejected-payment-refund';
 import { stripeObjectId } from '@/lib/registration-payment-state';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
-import { captureReview, captureReviewInTransaction, lockCapturePayment, readCapture, recordCapture } from './invoice-capture-evidence';
+import { captureDiagnostic, captureReview, captureReviewInTransaction, lockCapturePayment, readCapture, recordCapture } from './invoice-capture-evidence';
+import { invoiceSeatCapacity } from "./invoice-capacity";
+import { safeLifecycleError } from "./lifecycle-alerts";
+import { createStripeCanonicalReader } from "@/lib/registration-payment-state";
 import { handleInvoiceCaptureRefund } from './invoice-capture-refund';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import type { Prisma } from '@prisma/client';
 import { assertDiscountUsable } from '@/lib/discount-usage';
-import { runInventoryTransaction, hasActiveInventoryReservation, occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { runInventoryTransaction, hasActiveInventoryReservation } from '@/app/(public)/events/[eventSlug]/register/inventory';
 
 export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient, invoiceId: string, eventId?: string, stripePaymentId?: string) {
   const invoice = await tx.ticketInvoice.findFirst({
@@ -50,7 +53,7 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
   if (invoice.status === 'VOID') throw new Error('Voided invoices cannot be paid');
 
   const now = new Date();
-  const registrations = invoice.ticketOrder.registrations, orderIds = registrations.map(row => row.id);
+  const registrations = invoice.ticketOrder.registrations;
   if (stripePaymentId && (!registrations.length || !Number.isSafeInteger(invoice.amountCents) || invoice.amountCents < 0)) {
     throw new Error('Invoice has no safe per-seat payment allocation');
   }
@@ -63,12 +66,8 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
       await assertDiscountUsable(tx, { eventId: scopedEventId, discountCodeId: registration.discountCodeId, now });
     }
     // Read occupancy even for active holds so expiry races cause serializable retries.
-    const [ticketOccupied, eventOccupied] = await Promise.all([
-      tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { notIn: orderIds } } }),
-      invoice.ticketOrder.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId: scopedEventId }, now), id: { notIn: orderIds } } }),
-    ]);
-    const ticketSoldOut = ticketOccupied + registrations.filter(row => row.ticketTypeId === registration.ticketTypeId).length > registration.ticketType.quantity;
-    if (ticketSoldOut || (invoice.ticketOrder.event.totalCapacity != null && eventOccupied + registrations.length > invoice.ticketOrder.event.totalCapacity)) {
+    const { ticketSoldOut, eventSoldOut } = await invoiceSeatCapacity(tx, scopedEventId, invoice.ticketOrder.event.totalCapacity, registrations, registration, now);
+    if (ticketSoldOut || eventSoldOut) {
       if (stripePaymentId) { await cancelInvoiceInTransaction(tx, invoice.id, 'invoice.reservation_cancelled'); return { alreadyPaid: false, rejected: invoice }; }
       await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED', inventoryExpiresAt: null } });
       await tx.groupOrder.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED' } });
@@ -245,9 +244,12 @@ export async function handleTicketInvoiceEvent(event: { id?: string; type: Strip
   try {
     // Ownership must commit before rechecking refunds: earlier webhooks may already be consumed.
     if (enabled && !('rejected' in result) && !('error' in result) && chargeId) {
-      const refund = await handleInvoiceCaptureRefund({ id: event.id ?? '', type: 'charge.refunded', data: { object: { id: chargeId, payment_intent: intent.id } } });
+      const refund = await handleInvoiceCaptureRefund({ id: event.id ?? '', type: 'charge.refunded', data: { object: { id: chargeId, payment_intent: intent.id } } }, prisma, createStripeCanonicalReader(), true);
       invalidate ||= Boolean(refund?.transitions.length);
     }
+  } catch (error) {
+    captureDiagnostic("application_failed", { eventId: event.id, paymentId: intent.id }, "ERR_API_004", "error", safeLifecycleError(error));
+    return { retry: true };
   } finally {
     if (invalidate) invalidatePublicTicketRemainingCounts();
   }

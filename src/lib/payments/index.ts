@@ -5,3 +5,4 @@
 export { handleTicketInvoiceEvent, markInvoicePaidInTransaction } from "./ticket-invoice";
 export { handleInvoiceCaptureRefund } from "./invoice-capture-refund";
 export { refundCapturedPayment } from "./rejected-payment-refund";
+export { safeLifecycleError } from "./lifecycle-alerts";

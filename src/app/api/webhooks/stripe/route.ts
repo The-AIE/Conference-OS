@@ -6,7 +6,7 @@ import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
-import { handleTicketInvoiceEvent } from '@/lib/payments/ticket-invoice';
+import { handleTicketInvoiceEvent, safeLifecycleError } from '@/lib/payments';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import {
@@ -580,7 +580,7 @@ export async function POST(request: NextRequest) {
     if (['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'].includes(event.type)) {
       const delivered = parseValue(deliveredInvoiceSchema, event.data.object);
       if (delivered instanceof Response) return delivered;
-      await handleTicketInvoiceEvent({ id: event.id, type: event.type, data: { object: delivered } });
+      if ((await handleTicketInvoiceEvent({ id: event.id, type: event.type, data: { object: delivered } }))?.retry) return errorResponse('ERR_API_004', { message: 'Failed to apply payment lifecycle event' });
       return NextResponse.json({ received: true });
     }
 
@@ -590,9 +590,9 @@ export async function POST(request: NextRequest) {
         if (!lifecycle.replayed && lifecycle.transitions.length > 0) {
           invalidatePublicTicketRemainingCounts();
         }
-      } catch {
+      } catch (error) {
         log.error('Failed to apply Stripe payment lifecycle event', undefined, {
-          code: 'ERR_API_004', classification: 'application_failed',
+          code: 'ERR_API_004', classification: 'application_failed', ...safeLifecycleError(error),
           eventType: event.type,
           eventId: /^evt_[a-zA-Z0-9_]{1,200}$/.test(event.id) ? event.id : undefined,
         });

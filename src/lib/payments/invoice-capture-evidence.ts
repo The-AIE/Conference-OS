@@ -27,13 +27,15 @@ const captureSchema = z.object({
 export type InvoiceCapture = z.infer<typeof captureSchema>;
 
 /** Only provider identifiers and fixed classifications may leave the lifecycle boundary. */
-export function captureDiagnostic(classification: string, ids: { eventId?: unknown; refundId?: unknown; paymentId?: unknown } = {}, code = "PAY_INVOICE_CAPTURE") {
+export function captureDiagnostic(classification: string, ids: { eventId?: unknown; refundId?: unknown; paymentId?: unknown; chargeId?: unknown; disputeId?: unknown } = {}, code = "PAY_INVOICE_CAPTURE", level: "info" | "warn" | "error" = "info", context: { amountCents?: number; liveSeatCount?: number; errorName?: string; prismaCode?: string } = {}) {
   const safe: Record<string, string> = {};
   for (const [key, value] of Object.entries(ids)) {
     const id = stripeObjectId(value);
-    if (id && /^(evt|re|pi)_[a-zA-Z0-9_]{1,200}$/.test(id)) safe[key] = id;
+    if (id && /^(evt|re|pi|ch|dp)_[a-zA-Z0-9_]{1,200}$/.test(id)) safe[key] = id;
   }
-  log.info("Payment lifecycle", { code, classification, ...safe });
+  const fields = { code, classification, ...safe, ...context };
+  if (level === "error") log.error("Payment lifecycle", undefined, fields);
+  else log[level]("Payment lifecycle", fields);
 }
 
 export async function captureReview(db: Pick<PrismaClient, "$transaction">, paymentId: string, reason: string | null, clearDrift = false): Promise<void> {

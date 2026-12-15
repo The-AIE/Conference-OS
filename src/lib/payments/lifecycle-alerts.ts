@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { createLogger } from "@/lib/logger";
-import type { CanonicalDispute, LiveRegistration, PendingRefundRecord } from "@/lib/registration-payment-state";
+import type { PendingRefundRecord } from "@/lib/registration-payment-state";
 
 const log = createLogger("stripe-payment-lifecycle");
 
@@ -16,9 +16,14 @@ export function pendingRefundFailedAlert(pending: PendingRefundRecord, stripeEve
   });
 }
 
-export function disputeOpenedAlert(stripeEventId: string, paymentIntentId: string, dispute: CanonicalDispute, registrations: LiveRegistration[]) {
-  log.error("Stripe dispute opened — registration frozen, not cancelled", undefined, {
-    code: "PAY_DISPUTE", stripeEventId, paymentIntentId, disputeId: dispute.id,
-    disputeStatus: dispute.status, registrationIds: registrations.map(row => row.id),
-  });
+/** Fixed classes/codes only: messages, stacks, metadata, and arbitrary error names are private. */
+export function safeLifecycleError(error: unknown) {
+  const value = error && typeof error === "object" ? error as { name?: unknown; code?: unknown } : {};
+  const errorName = typeof value.name === "string" && ["Error", "TypeError", "RangeError", "PrismaClientKnownRequestError", "PrismaClientUnknownRequestError", "PrismaClientValidationError", "PrismaClientInitializationError"].includes(value.name) ? value.name : "UnknownError";
+  return { errorName, ...(typeof value.code === "string" && /^P[12][0-9]{3}$/.test(value.code) ? { prismaCode: value.code } : {}) };
+}
+
+export function safeRefundFailure(reason: unknown): string | null {
+  if (reason == null) return null;
+  return ["insufficient_funds", "lost_or_stolen_card", "expired_or_canceled_card", "charge_for_pending_refund_disputed", "declined", "merchant_request", "unknown"].includes(typeof reason === "string" ? reason : "") ? reason as string : "refund_failed";
 }

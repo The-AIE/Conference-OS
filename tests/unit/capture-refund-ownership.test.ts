@@ -5,6 +5,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createMemoryIdempotencyStore } from "@/lib/idempotency";
 import { createMemoryPaymentStateStore, handlePaymentLifecycleEvent } from "@/lib/registration-payment-state";
+import { safeLifecycleError } from "@/lib/payments/lifecycle-alerts";
 import { handleInvoiceCaptureRefund } from "@/lib/payments/invoice-capture-refund";
 
 const mocks = vi.hoisted(() => ({ pending: vi.fn(), group: vi.fn(), error: vi.fn(), capture: vi.fn(), list: vi.fn(), charge: vi.fn(), review: vi.fn() }));
@@ -12,6 +13,7 @@ vi.mock("@/lib/db", () => { const db = {
   auditLog: { findUnique: mocks.capture }, registration: { findFirst: async () => null },
   pendingRefund: { findFirst: mocks.pending }, groupOrder: { findFirst: mocks.group },
   $executeRaw: mocks.review,
+  $queryRaw: async () => [{ historical: Boolean(await mocks.pending() || await mocks.group()) }],
 }; return { prisma: { ...db, $transaction: (work: (tx: typeof db) => unknown) => work(db) } }; });
 vi.mock("@/lib/logger", () => ({ createLogger: () => ({ info: vi.fn(), error: mocks.error }) }));
 vi.mock("@/lib/stripe", () => ({ stripe: { refunds: { list: mocks.list }, charges: { retrieve: mocks.charge } } }));
@@ -60,4 +62,9 @@ it("accepts the ordinary zero-refund capture without creating review", async () 
     id: "ch_clean", payment_intent: "pi_clean",
   } } })).toMatchObject({ transitions: [], audits: 0 });
   expect(mocks.review).not.toHaveBeenCalled();
+});
+
+it.each(["Error", "PrismaClientKnownRequestError", "private-sentinel@example.com"])("allowlists diagnostic error class %s without error payloads", name => {
+  expect(safeLifecycleError({ name, code: "P2003", message: "PrivateSentinel", stack: "PrivateStackSentinel", metadata: { email: "private-sentinel@example.com" } }))
+    .toEqual({ errorName: name.includes("@") ? "UnknownError" : name, prismaCode: "P2003" });
 });

@@ -253,13 +253,18 @@ describe('oracle classification', () => {
 });
 
 describe('I1 — no valid ticket without held money', () => {
-  it.each(['pending', 'unknown', 'missing'])('full charge totals cannot replace an exact %s refund outcome', async status => {
+  it.each(['pending', 'unknown', 'missing'])('historical aggregate authority respects the exact %s refund outcome', async status => {
     const refund = refundFixture({ status });
     const charge = chargeFixture({ amount_refunded: 12000, refunded: true,
       refunds: status === 'missing' ? undefined : { data: [refund] } });
     const { store, result } = await apply(eventFixture('charge.refunded', { id: charge.id }), [soloReg()],
       reader({ charges: { [charge.id]: charge }, refunds: { [refund.id]: refund } }));
-    expect(store.registrations[0].status).toBe('CONFIRMED');
+    expect(store.registrations[0].status).toBe(status === 'missing' ? 'CANCELLED' : 'CONFIRMED');
+    if (status === 'missing') {
+      expect(result.transitions).toEqual([{ registrationId: 'reg_solo', from: 'CONFIRMED', to: 'CANCELLED' }]);
+      expect(store.audits).toHaveLength(1);
+      return;
+    }
     expect(result.transitions).toEqual([]);
     expect(store.audits).toEqual([]);
   });
@@ -822,6 +827,22 @@ describe('I5 — out-of-order safety', () => {
 });
 
 describe('refund restoration and operational alert regressions (#665)', () => {
+  it.each(['refund', 'dispute', 'unmapped'])('round 6 emits actionable safe %s alerts', async kind => {
+    const refund = refundFixture({ amount: 17, metadata: { registrationId: 'PrivateSentinel@example.com' } });
+    const dispute = disputeFixture({ payment_intent: null, status: 'PrivateSentinel@example.com' });
+    await apply(eventFixture(kind === 'dispute' ? 'charge.dispute.created' : 'refund.updated', { id: kind === 'dispute' ? 'dp_1' : 're_1' }),
+      kind === 'unmapped' ? [soloReg(), soloReg({ id: 'second' })] : [], reader({
+        charges: { ch_1: chargeFixture({ payment_intent: kind === 'dispute' ? null : 'pi_solo' }) },
+        refunds: { re_1: refund }, disputes: { dp_1: dispute },
+      }));
+    const calls = kind === 'unmapped' ? routeMocks.logError.mock.calls : routeMocks.logWarn.mock.calls;
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls)).toContain(kind === 'dispute' ? 'dp_1' : 'pi_solo');
+    if (kind === 'unmapped') expect(JSON.stringify(calls)).toContain('re_1');
+    expect(JSON.stringify([routeMocks.logInfo.mock.calls, calls])).not.toContain('PrivateSentinel');
+    expect(JSON.stringify(calls)).not.toContain('"paymentId":null');
+  });
+
   it.each(['failed', 'canceled'])('keeps historical pending-A seats cancelled after B fully refunds and A becomes %s', async status => {
     const store = createMemoryPaymentStateStore([soloReg({ status: 'CANCELLED' })]);
     // Persisted cancellation from the historical pending-refund handler.
@@ -913,7 +934,8 @@ describe('refund restoration and operational alert regressions (#665)', () => {
       charges: { ch_1: chargeFixture() }, disputes: { dp_1: disputeFixture() },
     }));
     expect(routeMocks.logError).not.toHaveBeenCalled();
-    expect(routeMocks.logInfo.mock.calls.map(call => call[1].classification)).toEqual(['succeeded', 'unrelated_payment']);
+    expect(routeMocks.logInfo.mock.calls.map(call => call[1].classification)).toEqual(['succeeded']);
+    expect(routeMocks.logWarn).toHaveBeenCalledWith('Payment lifecycle', { code: 'PAY_DISPUTE', classification: 'unrelated_payment', paymentId: 'pi_solo', disputeId: 'dp_1' });
   });
 });
 
