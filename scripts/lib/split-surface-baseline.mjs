@@ -42,7 +42,8 @@ export function validateExportSurface(surface, source) {
     throw new Error(`${source}: export surface file must be a non-empty string`);
   }
 
-  const groups = {};
+  /** @type {{ all: string[], values: string[], types: string[] }} */
+  const groups = { all: [], values: [], types: [] };
   for (const key of ["all", "values", "types"]) {
     const names = surface[key];
     if (!Array.isArray(names) || names.length === 0) {
