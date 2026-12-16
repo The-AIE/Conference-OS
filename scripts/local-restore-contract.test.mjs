@@ -135,6 +135,11 @@ function rejectsSemanticMutation(before, after, occurrence) {
 const cleanupFence = `   \`\`\`bash
    node --input-type=module -e 'import { connect } from "node:net";`;
 
+const restoreUrlAssignment =
+  'LOCAL_RESTORE_URL="$(node --input-type=module -e \'const url = new URL(process.env.DATABASE_URL); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href);\')" || exit 1';
+const clearedLibpqSelectors =
+  "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE";
+
 function guideWithSiblingCommandSurface(surface) {
   return mutatedGuide(cleanupFence, `${surface}\n\n${cleanupFence}`);
 }
@@ -156,6 +161,25 @@ test("both production checker entry points invoke the raw-byte contract", () => 
     assert.equal(failures.length, 1);
     assert.equal(failures[0].file, LOCAL_RESTORE_GUIDE);
     assert.equal(failures[0].line, 1);
+  }
+});
+
+test("both production checker entry points invoke semantics after a coordinated byte-copy update", () => {
+  const changed = mutatedGuide(
+    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
+    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    2,
+  );
+  const overrides = new Map([
+    [LOCAL_RESTORE_GUIDE, changed],
+    [LOCAL_RESTORE_REVIEWED_COPY, changed],
+  ]);
+  for (const run of [checkOperationalDocContracts, checkDocumentation]) {
+    const failures = contractViolations(run(root, { readFile: injectedReadFile(overrides) }));
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].file, LOCAL_RESTORE_GUIDE);
+    assert.match(failures[0].detail, /local restore command contract:/);
+    assert.doesNotMatch(failures[0].detail, /whole-guide raw-byte contract/);
   }
 });
 
@@ -185,7 +209,9 @@ test("the committed reviewed copy is byte-identical to the live guide", () => {
 
 test("semantic line parsing accepts a whole-guide CRLF checkout but rejects mixed or bare CR", () => {
   const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
-  assert.equal(checkLocalRestoreSemantics(Buffer.from(guide.replaceAll("\n", "\r\n"))), null);
+  const lfResult = checkLocalRestoreSemantics(Buffer.from(guide));
+  const crlfResult = checkLocalRestoreSemantics(Buffer.from(guide.replaceAll("\n", "\r\n")));
+  assert.deepEqual(crlfResult, lfResult);
 
   for (const mutation of [guide.replace("\n", "\r\n"), guide.replace("\n", "\r")]) {
     const failure = checkLocalRestoreSemantics(Buffer.from(mutation));
@@ -242,6 +268,8 @@ test("all CommonMark command-code surfaces are governed", async (t) => {
     ["tilde shell fence", "   ~~~bash\n   pg_restore --version\n   ~~~"],
     ["long backtick fence", "   ````bash\n   pg_restore --version\n   ````"],
     ["sh info string", "   ```sh\n   pg_restore --version\n   ```"],
+    ["shell info string", "   ```shell\n   pg_restore --version\n   ```"],
+    ["console info string", "   ```console\n   pg_restore --version\n   ```"],
     [
       "short closer does not close a longer fence",
       "   ````bash\n   harmless\n   ```\n   pg_restore --version\n   ````",
@@ -253,6 +281,7 @@ test("all CommonMark command-code surfaces are governed", async (t) => {
     ["four-space indented command", "    pg_restore --version"],
     ["tab-indented command", "\tpg_restore --version"],
     ["mixed space-tab indented command", " \tpg_restore --version"],
+    ["unclosed fence", "   ````shell\n   pg_restore --version"],
   ]) {
     await t.test(label, () => rejectsSiblingCommandSurface(surface));
   }
@@ -279,10 +308,59 @@ test("sibling database create and drop semantics fail closed directly and throug
     ["quote-removed createdb", "create''db conference_os_restore_test"],
     ["createdb wrapped", "bash -c 'createdb conference_os_restore_test'"],
     ["dropdb wrapped", "bash -c 'dropdb conference_os_local'"],
+    ["quote-removed dropdb in a later block", "drop''db conference_os_local"],
+    ["uppercase dropdb", "DROPDB conference_os_local"],
+    ["uppercase path-qualified dropdb", "/usr/bin/DROPDB conference_os_local"],
+    ["mixed-case restore", "Pg_ReStOrE --version"],
+    ["uppercase psql write", 'PSQL --command="DROP DATABASE conference_os_local"'],
+    ["path-qualified psql write", '/usr/bin/psql --command="DROP DATABASE conference_os_local"'],
   ]) {
     await t.test(label, () =>
       rejectsSiblingCommandSurface(`   \`\`\`bash\n   ${command}\n   \`\`\``),
     );
+  }
+});
+
+test("the restore server URL uses parsed URL semantics and preserves a normal Prisma query", () => {
+  const previous = 'LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"';
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
+  assert.equal(guide.includes(restoreUrlAssignment), true);
+  assert.equal(checkLocalRestoreSemantics(Buffer.from(guide)), null);
+  const suffixMutation = Buffer.from(guide.replace(restoreUrlAssignment, previous));
+  assert.notDeepEqual(suffixMutation, Buffer.from(guide));
+  assert.notEqual(checkLocalRestoreSemantics(suffixMutation), null);
+
+  const source = new URL("postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public");
+  source.pathname = "/conference_os_restore_test";
+  assert.equal(
+    source.href,
+    "postgresql://conference_os:local@127.0.0.1:55432/conference_os_restore_test?schema=public",
+  );
+});
+
+test("restore, verification, create, and cleanup consumers clear ambient libpq selectors", () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
+  const section = guide.slice(
+    guide.indexOf("## Upgrade and restore a local install"),
+    guide.indexOf("## 3. Upgrade a self-hosted install"),
+  );
+  assert.equal(section.split(clearedLibpqSelectors).length - 1, 6);
+
+  for (const selector of [
+    "PGHOST",
+    "PGHOSTADDR",
+    "PGPORT",
+    "PGDATABASE",
+    "PGUSER",
+    "PGPASSWORD",
+    "PGSERVICE",
+    "PGSERVICEFILE",
+  ]) {
+    const mutation = section.replaceAll(clearedLibpqSelectors, clearedLibpqSelectors.replace(` ${selector}`, ""));
+    assert.notEqual(mutation, section);
+    const wholeGuide = Buffer.from(guide.replace(section, mutation));
+    const failure = checkLocalRestoreSemantics(wholeGuide);
+    assert.notEqual(failure, null, `${selector} removal must fail closed`);
   }
 });
 
@@ -297,17 +375,14 @@ test("local pg_restore cannot target the source database", () => {
   );
   assert.notDeepEqual(mutated, guide, "restore-target mutation must change the guide");
   const partialFailure = checkLocalRestoreContract(mutated, guide);
-  assert.equal(partialFailure?.line, 132);
+  const firstChangedLine = original.slice(0, original.indexOf("conference_os_restore_test")).split("\n").length;
+  assert.equal(partialFailure?.line, firstChangedLine);
   assert.match(
     partialFailure?.detail ?? "",
     /any edit to the guide requires reviewing and updating the committed copy in the same PR/,
   );
   const failure = checkLocalRestoreContract(mutated, mutated);
-  assert.equal(failure?.line, 198);
-  assert.equal(
-    failure?.detail,
-    'local restore command contract: pg_restore target "conference_os_local" must be separate from source database "conference_os_local"',
-  );
+  assert.match(failure?.detail ?? "", /^local restore command contract:/);
 });
 
 test("local cleanup cannot drop the source database", () => {
@@ -321,17 +396,35 @@ test("local cleanup cannot drop the source database", () => {
   );
   assert.notDeepEqual(mutated, guide, "cleanup-target mutation must change the guide");
   const partialFailure = checkLocalRestoreContract(mutated, guide);
-  assert.equal(partialFailure?.line, 230);
+  const changedLine = original.slice(0, original.indexOf('dropdb --maintenance-db=')).split("\n").length;
+  assert.equal(partialFailure?.line, changedLine);
   assert.match(
     partialFailure?.detail ?? "",
     /any edit to the guide requires reviewing and updating the committed copy in the same PR/,
   );
   const failure = checkLocalRestoreContract(mutated, mutated);
-  assert.equal(failure?.line, 230);
-  assert.equal(
-    failure?.detail,
-    'local restore command contract: cleanup dropdb target "conference_os_local" must equal disposable restore target "conference_os_restore_test" and must not equal source database "conference_os_local"',
-  );
+  assert.match(failure?.detail ?? "", /^local restore command contract:/);
+});
+
+test("source, restore, and cleanup database invariants are pinned directly", () => {
+  for (const [before, after, occurrence] of [
+    [
+      'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+      'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/not_the_source"',
+      3,
+    ],
+    [
+      'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
+      'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/not_the_restore"',
+      2,
+    ],
+    [
+      'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+      'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" not_the_restore || exit 1',
+    ],
+  ]) {
+    rejectsSemanticMutation(before, after, occurrence);
+  }
 });
 
 test("all local database URL consumers reject query options that can change effective database selection", async (t) => {
@@ -406,6 +499,38 @@ test("the governed restore and cleanup blocks reject every additional command or
   }
 });
 
+test("governed-command tokenizer diagnostics are reached by in-place mutations", async (t) => {
+  const restore =
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1';
+  const next =
+    'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1';
+  for (const [label, before, after, diagnostic] of [
+    ["command substitution", restore, restore.replace("pg_restore", "$(printf pg_restore)"), /command substitution/],
+    ["redirection", restore, restore.replace(" --exit-on-error", " >restore.log --exit-on-error"), /redirection/],
+    ["shell operator", restore, restore.replace(" --exit-on-error", " && true --exit-on-error"), /shell operator/],
+    ["unknown command", restore, restore.replace("pg_restore", "unknown_restore"), /unknown command/],
+    ["ANSI-C quoting", restore, restore.replace("pg_restore", () => "$'pg_restore'"), /ANSI-C quoting/],
+    ["positional expansion", restore, restore.replace("pg_restore", '"$1"'), /positional expansion/],
+    ["globbing", restore, restore.replace("pg_restore", "pg_*restore"), /globbing/],
+    ["tilde expansion", restore, restore.replace("pg_restore", "~/bin/pg_restore"), /tilde expansion/],
+    ["wrapper", restore, restore.replace("pg_restore", "env pg_restore"), /wrapper/],
+    ["interpreter", restore, restore.replace("pg_restore", "python -c pass"), /interpreter/],
+    [
+      "line continuation",
+      `${restore}\n   ${next}`,
+      `${restore.slice(0, -10)} \\\n   ${next}`,
+      /line continuation/,
+    ],
+  ]) {
+    await t.test(label, () => {
+      const failure = checkLocalRestoreSemantics(mutatedGuide(before, after));
+      assert.notEqual(failure, null);
+      assert.match(failure.detail, diagnostic);
+      assert.doesNotMatch(failure.detail, /must contain exactly the documented commands/);
+    });
+  }
+});
+
 test("cleanup accepts only the exact documented argv and resolved disposable target", async (t) => {
   const command =
     'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1';
@@ -438,6 +563,6 @@ test("a large adversarial restore block stays bounded and fails closed", () => {
   );
   assert.equal(
     failure?.detail,
-    "local restore command contract: cannot safely model local command: restore block must contain exactly the documented commands",
+    "local restore command contract: cannot safely model local command: command block exceeds 4,096-line limit",
   );
 });

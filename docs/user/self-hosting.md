@@ -127,6 +127,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
@@ -146,6 +147,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE
    test -n "${DATABASE_URL:-}" || exit 1
    ```
 
@@ -167,6 +169,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    test -r "$PGPASSFILE" || exit 1
@@ -187,13 +190,14 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
    test -r "$PGPASSFILE" || exit 1
    if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi
    createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1
-   LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"
+   LOCAL_RESTORE_URL="$(node --input-type=module -e 'const url = new URL(process.env.DATABASE_URL); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href);')" || exit 1
    test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_restore_test' || exit 1
    pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1
    SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1
@@ -206,6 +210,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
    test -r "$PGPASSFILE" || exit 1
@@ -223,6 +228,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    test -r "$PGPASSFILE" || exit 1

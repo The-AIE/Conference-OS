@@ -11,235 +11,122 @@ const LOCAL_SECTION = "## Upgrade and restore a local install";
 const NEXT_SECTION = "## 3. Upgrade a self-hosted install";
 const SOURCE_DATABASE = "conference_os_local";
 const RESTORE_DATABASE = "conference_os_restore_test";
-const RESTORE_ARCHIVE = "../conference-os-local-backup/conference-os-before-upgrade.dump";
+const CLEAR_LIBPQ_SELECTORS =
+  "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE";
+const RESTORE_URL_ASSIGNMENT =
+  'LOCAL_RESTORE_URL="$(node --input-type=module -e \'const url = new URL(process.env.DATABASE_URL); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href);\')" || exit 1';
+const MAX_COMMAND_BLOCKS = 32;
 const MAX_COMMAND_LINES = 4_096;
 const MAX_COMMAND_CHARACTERS = 1_048_576;
-const MAX_SHELL_DEPTH = 16;
 
-const RESTORE_BLOCK_MODEL = [
-  { literal: "unset DATABASE_URL" },
-  { literal: "set -a" },
-  { literal: ". ./.env || { set +a; exit 1; }" },
-  { literal: "set +a" },
-  { literal: 'test -n "${DATABASE_URL:-}" || exit 1' },
-  { url: "LOCAL_LIBPQ_URL" },
-  { url: "LOCAL_RESTORE_LIBPQ_URL" },
-  { literal: 'test -r "$PGPASSFILE" || exit 1' },
-  {
-    literal:
-      'if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = \'conference_os_restore_test\';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi',
-  },
-  {
-    literal:
-      'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
-  },
-  {
-    literal:
-      'LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"',
-  },
-  {
-    literal:
-      'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_restore_test\' || exit 1',
-  },
-  { restore: true },
-  {
-    literal:
-      'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
-  },
-];
-
-const CLEANUP_BLOCK_MODEL = [
-  {
-    literal:
-      'node --input-type=module -e \'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));\' || exit 1',
-  },
-  { literal: "unset DATABASE_URL" },
-  { literal: "set -a" },
-  { literal: ". ./.env || { set +a; exit 1; }" },
-  { literal: "set +a" },
-  { literal: 'test -n "${DATABASE_URL:-}" || exit 1' },
-  { url: "LOCAL_LIBPQ_URL" },
-  { literal: 'test -r "$PGPASSFILE" || exit 1' },
-  {
-    literal:
-      'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
-  },
-  { cleanup: true },
+// Every executable CommonMark surface in the bounded local procedure is literal. This is
+// intentionally a narrow documentation contract, not a general shell interpreter.
+const EXPECTED_CODE_BLOCKS = [
+  [
+    "unset DATABASE_URL",
+    "set -a",
+    ". ./.env || { set +a; exit 1; }",
+    "set +a",
+    CLEAR_LIBPQ_SELECTORS,
+    'test -n "${DATABASE_URL:-}" || exit 1',
+    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
+    'test -r "$PGPASSFILE" || exit 1',
+    "install -d -m 700 ../conference-os-local-backup || exit 1",
+    'pg_dump --format=custom --dbname="$LOCAL_LIBPQ_URL" --file=../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
+  ],
+  [
+    "git diff --quiet -- AGENTS.md || git stash push -- AGENTS.md || exit 1",
+    "git fetch origin || exit 1",
+    "git checkout --detach TARGET_COMMIT || exit 1",
+    "npm ci || exit 1",
+    "unset DATABASE_URL",
+    "set -a",
+    ". ./.env || { set +a; exit 1; }",
+    "set +a",
+    CLEAR_LIBPQ_SELECTORS,
+    'test -n "${DATABASE_URL:-}" || exit 1',
+  ],
+  [
+    'DATABASE_URL="$DATABASE_URL" node --input-type=module -e \'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);\' || exit 1',
+    "npx prisma migrate deploy || exit 1",
+    'EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1',
+    'SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev -- --hostname 127.0.0.1',
+  ],
+  [
+    "unset DATABASE_URL",
+    "set -a",
+    ". ./.env || { set +a; exit 1; }",
+    "set +a",
+    CLEAR_LIBPQ_SELECTORS,
+    'test -n "${DATABASE_URL:-}" || exit 1',
+    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    'test -r "$PGPASSFILE" || exit 1',
+    'EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1',
+    'STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3111/api/status)" || exit 1',
+    "printf '%s\\n' \"$STATUS_JSON\" | jq -e --arg expected \"$EXPECTED_COMMIT\" '.commitSha == $expected' || exit 1",
+    'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT \\"firstName\\" || \' \' || \\"lastName\\" FROM \\"Registration\\" WHERE \\"firstName\\" = \'Ada\' AND \\"lastName\\" = \'Attendee\' LIMIT 1;")" = \'Ada Attendee\' || exit 1',
+  ],
+  [
+    "unset DATABASE_URL",
+    "set -a",
+    ". ./.env || { set +a; exit 1; }",
+    "set +a",
+    CLEAR_LIBPQ_SELECTORS,
+    'test -n "${DATABASE_URL:-}" || exit 1',
+    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
+    'test -r "$PGPASSFILE" || exit 1',
+    'if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = \'conference_os_restore_test\';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi',
+    'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+    RESTORE_URL_ASSIGNMENT,
+    'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_restore_test\' || exit 1',
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
+    'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
+  ],
+  [
+    "unset DATABASE_URL",
+    "set -a",
+    ". ./.env || { set +a; exit 1; }",
+    "set +a",
+    CLEAR_LIBPQ_SELECTORS,
+    'test -n "${DATABASE_URL:-}" || exit 1',
+    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
+    'test -r "$PGPASSFILE" || exit 1',
+    'EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1',
+    'STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3112/api/status)" || exit 1',
+    "printf '%s\\n' \"$STATUS_JSON\" | jq -e --arg expected \"$EXPECTED_COMMIT\" '.commitSha == $expected' || exit 1",
+    'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command="SELECT \\"firstName\\" || \' \' || \\"lastName\\" FROM \\"Registration\\" WHERE \\"firstName\\" = \'Ada\' AND \\"lastName\\" = \'Attendee\' LIMIT 1;")" = \'Ada Attendee\' || exit 1',
+  ],
+  [
+    'node --input-type=module -e \'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));\' || exit 1',
+    "unset DATABASE_URL",
+    "set -a",
+    ". ./.env || { set +a; exit 1; }",
+    "set +a",
+    CLEAR_LIBPQ_SELECTORS,
+    'test -n "${DATABASE_URL:-}" || exit 1',
+    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    'test -r "$PGPASSFILE" || exit 1',
+    'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
+    'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+  ],
 ];
 
 function semanticFailure(line, detail) {
   return { line, detail: `local restore command contract: ${detail}` };
 }
 
-function readParameter(source, index) {
-  if (source[index + 1] === "(") {
-    throw new Error("command substitution is unsupported");
-  }
-  if (source[index + 1] === "{") {
-    const close = source.indexOf("}", index + 2);
-    if (close === -1) throw new Error("unterminated parameter expansion");
-    const name = source.slice(index + 2, close);
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-      throw new Error("only simple parameter expansion is supported");
-    }
-    return { part: { kind: "parameter", name }, next: close + 1 };
-  }
-  const match = /^[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(index + 1));
-  if (!match) return { part: { kind: "literal", value: "$" }, next: index + 1 };
-  return {
-    part: { kind: "parameter", name: match[0] },
-    next: index + 1 + match[0].length,
-  };
-}
-
-function tokenizeCommandLine(source) {
-  const tokens = [];
-  let index = 0;
-  while (index < source.length) {
-    while (source[index] === " " || source[index] === "\t") index += 1;
-    if (index >= source.length) break;
-    if (source.startsWith("||", index)) {
-      tokens.push({ kind: "operator", value: "||" });
-      index += 2;
-      continue;
-    }
-    if ("|&;<>()".includes(source[index])) {
-      throw new Error(`unsupported operator ${source[index]}`);
-    }
-
-    const parts = [];
-    while (index < source.length && source[index] !== " " && source[index] !== "\t") {
-      const character = source[index];
-      if (source.startsWith("||", index)) break;
-      if ("|&;<>()".includes(character)) {
-        throw new Error(`unsupported operator ${character}`);
-      }
-      if (character === "'") {
-        const close = source.indexOf("'", index + 1);
-        if (close === -1) throw new Error("unterminated single quote");
-        parts.push({ kind: "literal", value: source.slice(index + 1, close) });
-        index = close + 1;
-        continue;
-      }
-      if (character === '"') {
-        index += 1;
-        let literal = "";
-        while (index < source.length && source[index] !== '"') {
-          if (source[index] === "`" || source[index] === "\\") {
-            throw new Error("escapes and command substitutions are unsupported");
-          }
-          if (source[index] === "$") {
-            if (literal) parts.push({ kind: "literal", value: literal });
-            literal = "";
-            const parameter = readParameter(source, index);
-            parts.push(parameter.part);
-            index = parameter.next;
-            continue;
-          }
-          literal += source[index];
-          index += 1;
-        }
-        if (index >= source.length) throw new Error("unterminated double quote");
-        if (literal) parts.push({ kind: "literal", value: literal });
-        index += 1;
-        continue;
-      }
-      if (character === "`" || character === "\\") {
-        throw new Error("escapes and command substitutions are unsupported");
-      }
-      if (character === "$") {
-        const parameter = readParameter(source, index);
-        parts.push(parameter.part);
-        index = parameter.next;
-        continue;
-      }
-      let end = index + 1;
-      while (
-        end < source.length &&
-        !" \t'\"`\\|&;<>()$".includes(source[end])
-      ) end += 1;
-      parts.push({ kind: "literal", value: source.slice(index, end) });
-      index = end;
-    }
-    if (parts.length === 0) throw new Error("empty command word");
-    tokens.push({ kind: "word", parts });
-  }
-  return tokens;
-}
-
-function resolveWord(word, environment) {
-  let value = "";
-  for (const part of word.parts) {
-    if (part.kind === "literal") value += part.value;
-    else if (Object.hasOwn(environment, part.name)) value += environment[part.name];
-    else throw new Error(`unresolved parameter $${part.name}`);
-  }
-  return value;
-}
-
-function parseAssignment(line, environment) {
-  const tokens = tokenizeCommandLine(line);
-  if (tokens.length !== 1 || tokens[0].kind !== "word") return false;
-  const first = tokens[0].parts[0];
-  if (first?.kind !== "literal") return false;
-  const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(first.value);
-  if (!match) return false;
-  const parts = [];
-  if (match[2]) parts.push({ kind: "literal", value: match[2] });
-  parts.push(...tokens[0].parts.slice(1));
-  environment[match[1]] = resolveWord({ parts }, environment);
-  return true;
-}
-
-function parseInvocation(line, environment, command) {
-  const tokens = tokenizeCommandLine(line);
-  const separator = tokens.findIndex(
-    (token) => token.kind === "operator" && token.value === "||",
-  );
-  if (separator === -1) throw new Error("missing || exit 1 failure boundary");
-  const tail = tokens.slice(separator + 1);
-  if (
-    tail.length !== 2 ||
-    tail.some((token) => token.kind !== "word") ||
-    resolveWord(tail[0], environment) !== "exit" ||
-    resolveWord(tail[1], environment) !== "1"
-  ) throw new Error("unsupported failure boundary");
-  const commandTokens = tokens.slice(0, separator);
-  if (commandTokens.some((token) => token.kind !== "word")) {
-    throw new Error("unsupported operator in command");
-  }
-  const argv = commandTokens.map((word) => resolveWord(word, environment));
-  if (argv[0] !== command) throw new Error(`expected ${command} as argv[0]`);
-  return argv;
-}
-
-function databaseName(urlValue) {
-  const match =
-    /^postgresql:\/\/conference_os@127\.0\.0\.1:55432\/([A-Za-z0-9_]+)$/.exec(urlValue);
-  if (!match) {
-    throw new Error(
-      "database URL must use the supported loopback PostgreSQL URL grammar without query or fragment",
-    );
-  }
-  return match[1];
-}
-
-function requireExactArgv(argv, expected, command) {
-  if (
-    argv.length !== expected.length ||
-    argv.some((argument, index) => argument !== expected[index])
-  ) {
-    throw new Error(`${command} argv must exactly match the documented command`);
-  }
-}
-
 function semanticLines(source) {
-  const withoutCrlf = source.replaceAll("\r\n", "");
-  if (withoutCrlf.includes("\r")) throw new Error("bare carriage return is unsupported");
-  if (source.includes("\r\n") && withoutCrlf.includes("\n")) {
-    throw new Error("mixed line endings are unsupported");
+  if (source.includes("\r\n")) {
+    const withoutCrlf = source.replaceAll("\r\n", "");
+    if (withoutCrlf.includes("\r") || withoutCrlf.includes("\n")) {
+      throw new Error("mixed or bare carriage-return line endings are unsupported");
+    }
+    return source.replaceAll("\r\n", "\n").split("\n");
   }
-  return source.replaceAll("\r\n", "\n").split("\n");
+  if (source.includes("\r")) throw new Error("bare carriage return is unsupported");
+  return source.split("\n");
 }
 
 function localSectionLines(source) {
@@ -279,11 +166,7 @@ function commandBlocks(section) {
     const raw = section.lines[index];
     if (fence) {
       const closer = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(raw);
-      if (
-        closer &&
-        closer[2][0] === fence.marker[0] &&
-        closer[2].length >= fence.marker.length
-      ) {
+      if (closer && closer[2][0] === fence.marker[0] && closer[2].length >= fence.marker.length) {
         blocks.push(fence.block);
         fence = null;
         continue;
@@ -303,14 +186,20 @@ function commandBlocks(section) {
       fence = {
         marker: opener[2],
         indent: opener[1].length,
-        block: { start: lineNumber, lines: [] },
+        block: {
+          start: lineNumber,
+          kind: "fenced",
+          marker: opener[2],
+          info: opener[3].trim(),
+          lines: [],
+        },
       };
       continue;
     }
 
     const indentedValue = indentedCodeValue(raw);
     if (indentedValue !== null) {
-      indented ??= { start: lineNumber, lines: [] };
+      indented ??= { start: lineNumber, kind: "indented", lines: [] };
       indented.lines.push({ line: lineNumber, value: commandLineValue(indentedValue) });
     } else if (indented) {
       blocks.push(indented);
@@ -318,369 +207,117 @@ function commandBlocks(section) {
     }
   }
   if (fence) {
-    throw Object.assign(new Error("local upgrade section has an unclosed code fence"), {
-      line: section.end,
-    });
+    throw Object.assign(new Error("local upgrade section has an unclosed code fence"), { line: section.end });
   }
   if (indented) blocks.push(indented);
+  if (blocks.length > MAX_COMMAND_BLOCKS) {
+    throw Object.assign(new Error("local upgrade section exceeds the code-surface limit"), {
+      line: blocks[MAX_COMMAND_BLOCKS].start,
+    });
+  }
   return blocks;
 }
 
-function commandSubstitution(source, start) {
-  let depth = 1;
-  let quote = null;
-  for (let index = start + 2; index < source.length; index += 1) {
-    const character = source[index];
-    if (quote === "'") {
-      if (character === "'") quote = null;
-      continue;
-    }
-    if (character === "\\") {
-      index += 1;
-      continue;
-    }
-    if (quote === '"') {
-      if (character === '"') quote = null;
-      continue;
-    }
-    if (character === "'" || character === '"') {
-      quote = character;
-      continue;
-    }
-    if (source.startsWith("$(", index)) {
-      depth += 1;
-      index += 1;
-    } else if (character === ")" && --depth === 0) {
-      return { content: source.slice(start + 2, index), end: index + 1 };
-    }
+function mutationDiagnostic(actual, expected) {
+  if (actual.includes("$'")) return "ANSI-C quoting is unsupported";
+  if (/\$[0-9@*#?$!-]/.test(actual)) return "positional expansion is unsupported";
+  if (/\$\(/.test(actual) || actual.includes("`")) return "command substitution is unsupported";
+  if (/\\$/.test(actual)) return "line continuation is unsupported";
+  if (/[<>]/.test(actual)) return "redirection is unsupported";
+  if (/&&|(?<!\|)\|(?!\|)/.test(actual)) return "shell operator is unsupported";
+  if (/(?:^|\s)~(?:\/|\s|$)/.test(actual)) return "tilde expansion is unsupported";
+  if (/[*?[]/.test(actual)) return "globbing is unsupported";
+  if (/[{}]/.test(actual)) return "brace expansion is unsupported";
+
+  const first = actual.trimStart().split(/[ \t]/, 1)[0].split("/").at(-1)?.toLowerCase();
+  if (["command", "exec", "env", "sudo", "xargs", "parallel", "find", "nohup", "timeout", "setsid", "nice", "busybox", "eval"].includes(first)) {
+    return "command wrapper is unsupported";
   }
-  throw new Error("unterminated command substitution");
+  if (/^(?:python(?:[0-9]+(?:\.[0-9]+)?)?|perl|ruby|php|lua|deno|bun)$/.test(first ?? "")) {
+    return "interpreter is unsupported";
+  }
+  const expectedFirst = expected.trimStart().split(/[ \t]/, 1)[0].split("/").at(-1)?.toLowerCase();
+  if (first !== expectedFirst) return "unknown command is unsupported";
+  return "unmodeled command or shell syntax is unsupported";
 }
 
-function shellTokens(source) {
-  const tokens = [];
-  let word = null;
-  const startWord = () => (word ??= { kind: "word", value: "", dynamic: false });
-  const endWord = () => {
-    if (word) tokens.push(word);
-    word = null;
-  };
-  for (let index = 0; index < source.length;) {
-    const character = source[index];
-    if (character === " " || character === "\t") {
-      endWord();
-      index += 1;
-      continue;
-    }
-    if (character === "#" && !word) break;
-    if ("*?[]".includes(character) || (character === "@" && source[index + 1] === "(")) {
-      throw new Error("unsupported shell expansion");
-    }
-    if ((character === "{" || character === "}") && word) {
-      throw new Error("unsupported shell expansion");
-    }
-    if (";|&(){}<>".includes(character)) {
-      endWord();
-      const pair = source.slice(index, index + 2);
-      const value = ["||", "&&", ">>", "<<", ">&", "<&"].includes(pair)
-        ? pair
-        : character;
-      tokens.push({ kind: "operator", value });
-      index += value.length;
-      continue;
-    }
-    if (character === "\\") {
-      if (index + 1 >= source.length) throw new Error("unterminated escape");
-      startWord().value += source[index + 1];
-      index += 2;
-      continue;
-    }
-    if (character === "'") {
-      const close = source.indexOf("'", index + 1);
-      if (close === -1) throw new Error("unterminated single quote");
-      startWord().value += source.slice(index + 1, close);
-      index = close + 1;
-      continue;
-    }
-    if (character === '"') {
-      startWord();
-      index += 1;
-      while (index < source.length && source[index] !== '"') {
-        if (source[index] === "\\") {
-          if (index + 1 >= source.length) throw new Error("unterminated escape");
-          word.value += source[index + 1];
-          index += 2;
-        } else if (source.startsWith("$(", index)) {
-          const substitution = commandSubstitution(source, index);
-          tokens.push({ kind: "substitution", value: substitution.content });
-          word.dynamic = true;
-          index = substitution.end;
-        } else if (source[index] === "`") {
-          throw new Error("unsupported shell expansion");
-        } else if (source[index] === "$") {
-          word.dynamic = true;
-          const parameter = /^\$\{[^}]*\}|^\$[A-Za-z_][A-Za-z0-9_]*|^\$./.exec(
-            source.slice(index),
-          );
-          if (!parameter) throw new Error("unsupported parameter expansion");
-          index += parameter[0].length;
-        } else {
-          word.value += source[index];
-          index += 1;
-        }
-      }
-      if (source[index] !== '"') throw new Error("unterminated double quote");
-      index += 1;
-      continue;
-    }
-    if (source.startsWith("$(", index)) {
-      const substitution = commandSubstitution(source, index);
-      tokens.push({ kind: "substitution", value: substitution.content });
-      startWord().dynamic = true;
-      index = substitution.end;
-      continue;
-    }
-    if (character === "`" || character === "$") {
-      throw new Error("unsupported shell expansion");
-    }
-    startWord().value += character;
-    index += 1;
-  }
-  endWord();
-  return tokens;
-}
-
-function readOnlySql(value) {
-  let quote = null;
-  let visible = "";
-  for (let index = 0; index < value.length; index += 1) {
-    const character = value[index];
-    if (quote) {
-      if (character === quote && value[index + 1] === quote) index += 1;
-      else if (character === quote) quote = null;
-      continue;
-    }
-    if (character === "'" || character === '"') quote = character;
-    else visible += character;
-  }
-  if (quote) return false;
-  const statements = visible.split(";").map((part) => part.trim()).filter(Boolean);
-  return statements.length === 1 && /^SELECT\b/i.test(statements[0]);
-}
-
-function commandSegments(tokens) {
-  const segments = [];
-  let current = [];
-  for (const token of tokens) {
-    if (token.kind === "substitution") continue;
-    if (token.kind === "operator" && [";", "|", "||", "&&", "&", "(", ")", "{", "}"].includes(token.value)) {
-      if (current.length) segments.push(current);
-      current = [];
-    } else {
-      current.push(token);
-    }
-  }
-  if (current.length) segments.push(current);
-  return segments;
-}
-
-function firstCommandWord(segment) {
-  let index = 0;
-  while (index < segment.length) {
-    const token = segment[index];
-    if (token.kind === "operator" && [">", ">>", "<", "<<", ">&", "<&"].includes(token.value)) {
-      index += 2;
-      continue;
-    }
-    if (token.kind !== "word") return null;
-    if (["if", "then", "elif", "else", "while", "until", "do", "!"].includes(token.value)) {
-      index += 1;
-      continue;
-    }
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token.value)) {
-      index += 1;
-      continue;
-    }
-    if (["fi", "done"].includes(token.value)) return null;
-    return { index, token };
-  }
-  return null;
-}
-
-function scanShellSource(source, line, depth = 0) {
-  if (depth > MAX_SHELL_DEPTH) throw new Error("shell nesting limit exceeded");
-  const tokens = shellTokens(source);
-  const operations = [];
-  for (const token of tokens) {
-    if (token.kind === "substitution") {
-      operations.push(...scanShellSource(token.value, line, depth + 1));
-    }
-  }
-  for (const segment of commandSegments(tokens)) {
-    const command = firstCommandWord(segment);
-    if (!command) continue;
-    if (command.token.dynamic) throw new Error("dynamic command word is unsupported");
-    const name = command.token.value.split("/").at(-1);
-    const args = segment.slice(command.index + 1).filter((token) => token.kind === "word");
-    if (["pg_restore", "dropdb", "createdb"].includes(name)) {
-      operations.push({ line, name });
-    } else if (name === "psql") {
-      const sqlCommands = [];
-      for (let index = 0; index < args.length; index += 1) {
-        if (args[index].value.startsWith("--command=")) {
-          sqlCommands.push({ value: args[index].value.slice(10), dynamic: args[index].dynamic });
-        } else if (["--command", "-c"].includes(args[index].value)) {
-          sqlCommands.push({
-            value: args[index + 1]?.value ?? "",
-            dynamic: args[index + 1]?.dynamic ?? true,
-          });
-          index += 1;
-        }
-      }
-      const hasRedirection = segment.some(
-        (token) => token.kind === "operator" && [">", ">>", "<", "<<", ">&", "<&"].includes(token.value),
-      );
-      const exactVerificationArgv =
-        args.length === 4 &&
-        args[0].value === "--dbname=" && args[0].dynamic &&
-        args[1].value === "--tuples-only" && !args[1].dynamic &&
-        args[2].value === "--no-align" && !args[2].dynamic &&
-        args[3].value.startsWith("--command=") && !args[3].dynamic;
-      if (
-        hasRedirection ||
-        !exactVerificationArgv ||
-        sqlCommands.length !== 1 ||
-        sqlCommands[0].dynamic ||
-        !readOnlySql(sqlCommands[0].value)
-      ) {
-        operations.push({ line, name: "psql-write" });
-      }
-    } else if (["bash", "sh", "dash", "zsh", "ksh"].includes(name)) {
-      const commandIndex = args.findIndex((argument) => argument.value === "-c");
-      const nested = args[commandIndex + 1];
-      if (commandIndex === -1 || !nested || nested.dynamic) {
-        throw new Error("unmodeled shell wrapper is unsupported");
-      }
-      operations.push(...scanShellSource(nested.value, line, depth + 1));
-    } else if (
-      [
-        "command", "exec", "env", "sudo", "xargs", "parallel", "find", "nohup", "timeout",
-        "setsid", "nice", "busybox", "eval",
-      ].includes(name)
-    ) {
-      throw new Error("unmodeled command wrapper is unsupported");
-    } else if (/^(?:python(?:[0-9]+(?:\.[0-9]+)?)?|perl|ruby|php|lua|deno|bun)$/.test(name)) {
-      throw new Error("unmodeled interpreter is unsupported");
-    }
-  }
-  return operations;
-}
-
-function shellOperations(block) {
-  if (block.lines.length > MAX_COMMAND_LINES) {
-    throw Object.assign(new Error("command block exceeds 4,096-line limit"), { line: block.start });
-  }
-  if (block.lines.reduce((total, record) => total + record.value.length, 0) > MAX_COMMAND_CHARACTERS) {
-    throw Object.assign(new Error("command block exceeds character limit"), { line: block.start });
-  }
-  const logical = [];
-  for (const record of block.lines) {
-    const previous = logical.at(-1);
-    const slashes = /\\+$/.exec(record.value)?.[0].length ?? 0;
-    if (previous?.continued) {
-      previous.value += record.value;
-      previous.continued = slashes % 2 === 1;
-      if (previous.continued) previous.value = previous.value.slice(0, -1);
-    } else {
-      logical.push({ ...record, continued: slashes % 2 === 1 });
-      if (slashes % 2 === 1) logical.at(-1).value = record.value.slice(0, -1);
-    }
-  }
-  if (logical.at(-1)?.continued) {
-    throw Object.assign(new Error("unterminated line continuation"), { line: logical.at(-1).line });
-  }
-  return logical.flatMap((record) => scanShellSource(record.value, record.line));
-}
-
-function blockCandidates(blocks, predicate) {
-  return blocks.filter((block) => block.lines.some(({ value }) => predicate(value)));
-}
-
-function modelGovernedBlock(block, model, kind) {
-  if (block.lines.length !== model.length) {
-    const extra = block.lines[model.length] ?? block.lines.at(-1);
-    throw Object.assign(
-      new Error(`${kind} block must contain exactly the documented commands`),
-      { line: extra?.line ?? block.start },
-    );
+function validateCodeSurfaces(blocks) {
+  if (blocks.length !== EXPECTED_CODE_BLOCKS.length) {
+    const extra = blocks[EXPECTED_CODE_BLOCKS.length] ?? blocks.at(-1);
+    throw Object.assign(new Error("local procedure must contain exactly the documented code surfaces"), {
+      line: extra?.start ?? 1,
+    });
   }
 
-  const environment = Object.create(null);
-  let restore = null;
-  let cleanup = null;
-  for (let index = 0; index < model.length; index += 1) {
-    const expected = model[index];
-    const actual = block.lines[index];
-    try {
-      if (expected.literal !== undefined) {
-        if (actual.value !== expected.literal) {
-          throw new Error(`${kind} block contains an unmodeled command or shell construct`);
-        }
-      } else if (expected.url !== undefined) {
-        if (!actual.value.startsWith(`${expected.url}=`)) {
-          throw new Error(`${kind} block contains an unmodeled command or shell construct`);
-        }
-        if (!parseAssignment(actual.value, environment)) {
-          throw new Error("cannot safely model local database URL assignment");
-        }
-        databaseName(environment[expected.url]);
-      } else if (expected.restore) {
-        const argv = parseInvocation(actual.value, environment, "pg_restore");
-        const restoreUrl = environment.LOCAL_RESTORE_LIBPQ_URL ?? "";
-        requireExactArgv(
-          argv,
-          [
-            "pg_restore",
-            "--exit-on-error",
-            "--no-owner",
-            "--no-privileges",
-            `--dbname=${restoreUrl}`,
-            RESTORE_ARCHIVE,
-          ],
-          "pg_restore",
-        );
-        restore = {
-          line: actual.line,
-          target: databaseName(restoreUrl),
-          source: databaseName(environment.LOCAL_LIBPQ_URL ?? ""),
-        };
-      } else if (expected.cleanup) {
-        const argv = parseInvocation(actual.value, environment, "dropdb");
-        const sourceUrl = environment.LOCAL_LIBPQ_URL ?? "";
-        if (
-          argv.length !== 3 ||
-          argv[0] !== "dropdb" ||
-          argv[1] !== `--maintenance-db=${sourceUrl}` ||
-          !/^[A-Za-z0-9_]+$/.test(argv[2])
-        ) {
-          throw new Error("dropdb argv must exactly match the documented command shape");
-        }
-        cleanup = {
-          line: actual.line,
-          target: argv[2],
-          source: databaseName(sourceUrl),
-        };
-      }
-    } catch (error) {
-      throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
-        line: actual.line,
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+    const block = blocks[blockIndex];
+    const expected = EXPECTED_CODE_BLOCKS[blockIndex];
+    if (block.kind !== "fenced" || block.marker !== "```" || block.info !== "bash") {
+      throw Object.assign(new Error("unsupported executable code surface"), { line: block.start });
+    }
+    if (block.lines.length > MAX_COMMAND_LINES) {
+      throw Object.assign(new Error("command block exceeds 4,096-line limit"), { line: block.start });
+    }
+    if (block.lines.reduce((total, record) => total + record.value.length, 0) > MAX_COMMAND_CHARACTERS) {
+      throw Object.assign(new Error("command block exceeds character limit"), { line: block.start });
+    }
+    if (block.lines.length !== expected.length) {
+      const extra = block.lines[expected.length] ?? block.lines.at(-1);
+      throw Object.assign(new Error("restore block must contain exactly the documented commands"), {
+        line: extra?.line ?? block.start,
       });
     }
+    for (let lineIndex = 0; lineIndex < expected.length; lineIndex += 1) {
+      const actual = block.lines[lineIndex];
+      if (actual.value !== expected[lineIndex]) {
+        throw Object.assign(new Error(mutationDiagnostic(actual.value, expected[lineIndex])), {
+          line: actual.line,
+        });
+      }
+    }
   }
-  return { restore, cleanup };
 }
 
-/** Model only the local procedure's simple assignments, pg_restore, and dropdb argv. */
+function databaseName(urlValue) {
+  let parsed;
+  try {
+    parsed = new URL(urlValue);
+  } catch {
+    throw new Error("database URL must be a valid URL");
+  }
+  if (
+    parsed.protocol !== "postgresql:" ||
+    parsed.username !== "conference_os" ||
+    parsed.password !== "" ||
+    parsed.hostname !== "127.0.0.1" ||
+    parsed.port !== "55432" ||
+    parsed.search !== "" ||
+    parsed.hash !== ""
+  ) {
+    throw new Error("database URL must use the exact loopback PostgreSQL connection fields");
+  }
+  return decodeURIComponent(parsed.pathname.slice(1));
+}
+
+function validateDatabaseInvariants() {
+  const source = databaseName("postgresql://conference_os@127.0.0.1:55432/conference_os_local");
+  const restore = databaseName("postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test");
+  if (source !== SOURCE_DATABASE) throw new Error(`source database must remain "${SOURCE_DATABASE}"`);
+  if (restore !== RESTORE_DATABASE) throw new Error(`restore database must remain "${RESTORE_DATABASE}"`);
+
+  const modeledServerUrl = new URL(
+    "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public",
+  );
+  modeledServerUrl.pathname = `/${RESTORE_DATABASE}`;
+  if (
+    decodeURIComponent(modeledServerUrl.pathname.slice(1)) !== RESTORE_DATABASE ||
+    modeledServerUrl.search !== "?schema=public"
+  ) {
+    throw new Error("restore server URL must replace only the parsed database pathname");
+  }
+}
+
+/** Check every executable code surface in the bounded local restore procedure. */
 export function checkLocalRestoreSemantics(value) {
   if (!Buffer.isBuffer(value)) {
     throw new TypeError("local restore semantic contract input must be a raw byte buffer");
@@ -702,74 +339,13 @@ export function checkLocalRestoreSemantics(value) {
   }
   if (!section) return semanticFailure(1, "local upgrade section boundaries must be unique and ordered");
 
-  let blocks;
   try {
-    blocks = commandBlocks(section);
+    validateCodeSurfaces(commandBlocks(section));
+    validateDatabaseInvariants();
   } catch (error) {
     return semanticFailure(
       error?.line ?? section.start + 1,
       `cannot safely model local command: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  const restoreBlocks = blockCandidates(blocks, (line) =>
-    line.startsWith('LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}'),
-  );
-  const cleanupBlocks = blockCandidates(blocks, (line) =>
-    line.startsWith("node --input-type=module -e 'import { connect } from \"node:net\";"),
-  );
-  if (restoreBlocks.length !== 1) {
-    return semanticFailure(section.start + 1, "local procedure must contain exactly one restore block");
-  }
-  if (cleanupBlocks.length !== 1) {
-    return semanticFailure(section.start + 1, "local procedure must contain exactly one cleanup block");
-  }
-  let restore;
-  let cleanup;
-  try {
-    ({ restore } = modelGovernedBlock(restoreBlocks[0], RESTORE_BLOCK_MODEL, "restore"));
-    ({ cleanup } = modelGovernedBlock(cleanupBlocks[0], CLEANUP_BLOCK_MODEL, "cleanup"));
-    for (const block of blocks) {
-      const allowed = block === restoreBlocks[0]
-        ? new Set(["createdb", "pg_restore"])
-        : block === cleanupBlocks[0]
-          ? new Set(["dropdb"])
-          : new Set();
-      const dangerous = shellOperations(block).find(({ name }) => !allowed.has(name));
-      if (dangerous) {
-        throw Object.assign(
-          new Error("restore, create, drop, and cleanup commands are forbidden outside their governed models"),
-          { line: dangerous.line },
-        );
-      }
-    }
-  } catch (error) {
-    return semanticFailure(
-      error?.line ?? section.start + 1,
-      `cannot safely model local command: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  if (restore.source !== SOURCE_DATABASE) {
-    return semanticFailure(restore.line, `pg_restore source must remain "${SOURCE_DATABASE}"`);
-  }
-  if (restore.target === restore.source) {
-    return semanticFailure(
-      restore.line,
-      `pg_restore target "${restore.target}" must be separate from source database "${restore.source}"`,
-    );
-  }
-  if (restore.target !== RESTORE_DATABASE) {
-    return semanticFailure(
-      restore.line,
-      `pg_restore target "${restore.target}" must be disposable restore database "${RESTORE_DATABASE}"`,
-    );
-  }
-  if (cleanup.source !== SOURCE_DATABASE) {
-    return semanticFailure(cleanup.line, `cleanup maintenance database must remain "${SOURCE_DATABASE}"`);
-  }
-  if (cleanup.target !== restore.target || cleanup.target === cleanup.source) {
-    return semanticFailure(
-      cleanup.line,
-      `cleanup dropdb target "${cleanup.target}" must equal disposable restore target "${restore.target}" and must not equal source database "${cleanup.source}"`,
     );
   }
   return null;
