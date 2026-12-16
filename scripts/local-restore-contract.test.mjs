@@ -132,6 +132,19 @@ function rejectsSemanticMutation(before, after, occurrence) {
   assert.match(failure.detail, /^local restore command contract:/);
 }
 
+const cleanupFence = `   \`\`\`bash
+   node --input-type=module -e 'import { connect } from "node:net";`;
+
+function guideWithSiblingCommandSurface(surface) {
+  return mutatedGuide(cleanupFence, `${surface}\n\n${cleanupFence}`);
+}
+
+function rejectsSiblingCommandSurface(surface) {
+  const failure = checkLocalRestoreSemantics(guideWithSiblingCommandSurface(surface));
+  assert.notEqual(failure, null, `command surface must fail closed: ${surface}`);
+  assert.match(failure.detail, /^local restore command contract:/);
+}
+
 test("both production checker entry points invoke the raw-byte contract", () => {
   const changed = changedByte(fixture, 0);
   const overrides = new Map([
@@ -168,6 +181,75 @@ test("the committed reviewed copy is byte-identical to the live guide", () => {
   assert.deepEqual(live, reviewed);
   assert.equal(checkLocalRestoreContract(live, reviewed), null);
   assert.equal(checkLocalRestoreSemantics(live), null);
+});
+
+test("semantic line parsing accepts a whole-guide CRLF checkout but rejects mixed or bare CR", () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
+  assert.equal(checkLocalRestoreSemantics(Buffer.from(guide.replaceAll("\n", "\r\n"))), null);
+
+  for (const mutation of [guide.replace("\n", "\r\n"), guide.replace("\n", "\r")]) {
+    const failure = checkLocalRestoreSemantics(Buffer.from(mutation));
+    assert.notEqual(failure, null);
+    assert.match(failure.detail, /^local restore command contract:/);
+  }
+});
+
+test("command lines strip only ASCII indentation and reject non-ASCII edge whitespace", () => {
+  const restore =
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1';
+  const asciiIndented = mutatedGuide(`   ${restore}`, `  ${restore}`);
+  assert.equal(checkLocalRestoreSemantics(asciiIndented), null);
+
+  for (const edge of [`\u00a0${restore}`, `${restore}\u00a0`]) {
+    rejectsSemanticMutation(`   ${restore}`, `   ${edge}`);
+  }
+});
+
+test("quote removal, escapes, continuations, and substitutions cannot hide restore commands", async (t) => {
+  for (const [label, command] of [
+    ["adjacent quotes", "pg_''restore --version"],
+    ["backslash escape", "pg_\\restore --version"],
+    ["line continuation", "pg_\\\n   restore --version"],
+    ["command substitution", "$(echo pg_rest)ore --version"],
+    ["wrapped adjacent quotes", "bash -c \"pg_''restore --version\""],
+  ]) {
+    await t.test(label, () =>
+      rejectsSiblingCommandSurface(`   \`\`\`bash\n   ${command}\n   \`\`\``),
+    );
+  }
+});
+
+test("all CommonMark command-code surfaces are governed", async (t) => {
+  for (const [label, surface] of [
+    ["tilde shell fence", "   ~~~bash\n   pg_restore --version\n   ~~~"],
+    ["long backtick fence", "   ````bash\n   pg_restore --version\n   ````"],
+    ["sh info string", "   ```sh\n   pg_restore --version\n   ```"],
+    [
+      "short closer does not close a longer fence",
+      "   ````bash\n   harmless\n   ```\n   pg_restore --version\n   ````",
+    ],
+    [
+      "mismatched marker does not close a fence",
+      "   ~~~bash\n   harmless\n   ```\n   pg_restore --version\n   ~~~",
+    ],
+    ["four-space indented command", "    pg_restore --version"],
+  ]) {
+    await t.test(label, () => rejectsSiblingCommandSurface(surface));
+  }
+});
+
+test("sibling database create and drop semantics fail closed directly and through wrappers", async (t) => {
+  for (const [label, command] of [
+    ["psql drop", 'psql --command="DROP DATABASE conference_os_local"'],
+    ["psql create", 'psql --command="CREATE DATABASE conference_os_restore_test"'],
+    ["createdb direct", "createdb conference_os_restore_test"],
+    ["createdb wrapped", "bash -c 'createdb conference_os_restore_test'"],
+    ["dropdb wrapped", "bash -c 'dropdb conference_os_local'"],
+  ]) {
+    await t.test(label, () =>
+      rejectsSiblingCommandSurface(`   \`\`\`bash\n   ${command}\n   \`\`\``),
+    );
+  }
 });
 
 test("local pg_restore cannot target the source database", () => {
