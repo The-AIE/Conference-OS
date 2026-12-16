@@ -142,6 +142,13 @@ const importMutant = async (source, name = "local-restore-contract") => {
   const absolute = source.replace('from "dotenv"', `from "${import.meta.resolve("dotenv")}"`).replace(/^import (.*?) from (["'])(\.\.?\/[^"']+)\2/gm, (_, specifier, quote, path) => `import ${specifier} from ${quote}${new URL(path, new URL(`./lib/${name}.mjs`, import.meta.url)).href}${quote}`);
   return import(`data:text/javascript;base64,${Buffer.from(absolute).toString("base64")}`);
 };
+const moduleUrl = (source, base, overrides = {}) => `data:text/javascript;base64,${Buffer.from(source.replace(/^import ([\s\S]*?) from (['"])([^'"\n]+)\2/gm, (match, names, quote, specifier) => specifier.startsWith(".") ? `import ${names} from ${quote}${overrides[specifier] ?? new URL(specifier, base).href}${quote}` : match)).toString("base64")}`;
+
+async function checkerWithParser(parser) {
+  const contract = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
+  const parserUrl = moduleUrl(parser, new URL("./lib/markdown-surfaces.mjs", import.meta.url));
+  return import(moduleUrl(contract.replace('from "dotenv"', `from "${import.meta.resolve("dotenv")}"`), new URL("./lib/local-restore-contract.mjs", import.meta.url), { "./markdown-surfaces.mjs": parserUrl }));
+}
 
 function guideWithSiblingCommandSurface(surface) {
   const heading = "## Upgrade and restore a local install";
@@ -893,7 +900,6 @@ test("shared parser and role enforcement mutations retain every earlier negative
   const contract = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
   const front = readFileSync(new URL("./check-front-door-docs.mjs", import.meta.url), "utf8");
   const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
-  const moduleUrl = (source, base, overrides = {}) => `data:text/javascript;base64,${Buffer.from(source.replace(/^import ([\s\S]*?) from (['"])([^'"\n]+)\2/gm, (match, names, quote, specifier) => specifier.startsWith(".") ? `import ${names} from ${quote}${overrides[specifier] ?? new URL(specifier, base).href}${quote}` : match)).toString("base64")}`;
   const cases = [
     ["substring comment opening", parser.replace("if (!/^ {0,3}</.test(line)) return null;", "if (!line.includes('<')) return null;").replace("body.startsWith('<!--')", "body.includes('<!--')"), guideWithSiblingCommandSurface("Notes <!--\n\n```bash\npg_restore --version\n```\n\n-->"), false],
     ["list paragraph short circuit", parser.replace("    let htmlLine =", "    if (paragraphOpen && stack.length && line.trim()) { states.push({}); continue; }\n    let htmlLine ="), guideWithSiblingCommandSurface("- prose\n  ~~~bash\n  pg_restore --version\n  ~~~"), false],
@@ -936,6 +942,46 @@ test("exact-head review: list separators cannot hide subsequent indented code", 
     rejectsSiblingCommandSurface(`> - paragraph\n>   ${separator}\n>       pg_restore --version`);
   }
 });
+
+test("round-eight list-marker fences expose governed commands with or without a closer", () => {
+  for (const [label, surface] of [
+    ["omitted closer", "- ```bash\n  dropdb conference_os_local"],
+    ["content-column closer", "- ```bash\n  dropdb conference_os_local\n  ```"],
+    ["later marker closer", "- ```bash\n  dropdb conference_os_local\n- ```"],
+  ]) {
+    const failure = checkLocalRestoreSemantics(guideWithSiblingCommandSurface(surface));
+    assert.notEqual(failure, null, label);
+    assert.match(failure.detail, /^local restore command contract:/);
+  }
+  assert.equal(checkLocalRestoreSemantics(guideWithSiblingCommandSurface("- inert prose\n  continued prose")), null);
+});
+
+test("round-eight thematic-break precedence retains parent-relative code", () => {
+  for (const separator of ["- - -", "* * *", "-\t-\t-"]) {
+    rejectsSiblingCommandSurface(`- paragraph\n  ${separator}\n      dropdb conference_os_local`);
+  }
+  assert.equal(
+    checkLocalRestoreSemantics(guideWithSiblingCommandSurface("- paragraph\n  + + +\n      dropdb conference_os_local")),
+    null,
+  );
+});
+
+test("round-eight container-aware classifications are mutation-proven", async () => {
+  const parser = readFileSync(new URL("./lib/markdown-surfaces.mjs", import.meta.url), "utf8");
+  const rawFence = parser.replace("const opening = fenceMarker(surfaceLine, 0);", "const opening = fenceMarker(line, base);");
+  const listFirst = parser.replace("const thematicAtContainer = activeLine != null && isThematicBreak(activeLine);", "const thematicAtContainer = false;");
+  assert.notEqual(rawFence, parser);
+  assert.notEqual(listFirst, parser);
+  const rawFenceChecker = await checkerWithParser(rawFence);
+  const listFirstChecker = await checkerWithParser(listFirst);
+  const fenceInput = guideWithSiblingCommandSurface("- ```bash\n  dropdb conference_os_local");
+  const thematicInput = guideWithSiblingCommandSurface("- paragraph\n  - - -\n      dropdb conference_os_local");
+  assert.notEqual(checkLocalRestoreSemantics(fenceInput), null);
+  assert.equal(rawFenceChecker.checkLocalRestoreSemantics(fenceInput), null);
+  assert.notEqual(checkLocalRestoreSemantics(thematicInput), null);
+  assert.equal(listFirstChecker.checkLocalRestoreSemantics(thematicInput), null);
+});
+
 test("exact-head review: setext section boundaries participate in uniqueness", () => {
   const title = "Upgrade and restore a local install";
   const changed = mutatedGuide(`## ${title}`, `${title}\n---\n\n\`\`\`bash\npg_restore --version\n\`\`\`\n\n## ${title}`);
