@@ -264,6 +264,10 @@ const predicateSubject = (text) => {
   return match?.[1]?.trim() ?? semanticSubject(text);
 };
 const isPredicateContinuation = (text) => /^(?:they|it|these|those)\s+\S+|^\S+\s+(?:(?:all|every)\b|(?:on|through|by|to|from|with|for|as|at|into|over|under)\b|(?<!\/api)\/admin\b)/i.test(text.trim());
+const matrixComplementSubject = (text) => {
+  const complement = text.match(/^(?:it|this|that)\s+(?:is|was)\s+(?:not|never)\s+\S+\s+(.+)$/i)?.[1]?.trim();
+  return complement && predicateSubject(complement) ? complement : null;
+};
 const addSemanticScope = (scopes, seen, text, sentence, start = 0, kind = 'predicate') => {
   const normalized = text.replace(/^(?:and|or|but|then),?\s+/i, '').trim();
   if (!normalized) return;
@@ -320,6 +324,8 @@ const semanticScopes = (candidate) => {
         const text = predicate.text.replace(/^(?:and|or|but|then),?\s+/i, '').trim();
         const start = predicate.start + predicate.text.indexOf(text);
         if (text !== reminderRelativeBase) addSemanticScope(scopes, seen, text, sentence, start);
+        const complementSubject = matrixComplementSubject(text);
+        if (complementSubject) addSemanticScope(scopes, seen, complementSubject, sentence, start + text.indexOf(complementSubject));
         if (/^\s*(?:the\s+)?middleware\s*$/i.test(text)) middlewareSubject = text;
         if (middlewareSubject && /\b(?:protects?|guards?|handles?)\b/i.test(text)) {
           addSemanticScope(scopes, seen, `${middlewareSubject} ${text}`, sentence);
@@ -360,7 +366,7 @@ const overlapsAllowance = (matcher, context, start, end) => {
   matcher.lastIndex = 0;
   for (let match = matcher.exec(context); match; match = matcher.exec(context)) {
     const allowanceEnd = match.index + match[0].length;
-    if (match.index < end && allowanceEnd > start) return true;
+    if (match.index <= start && allowanceEnd > start) return true;
     if (match[0].length === 0) matcher.lastIndex += 1;
   }
   return false;
@@ -395,12 +401,7 @@ export function matchesRule(rule, current, next, nextExempt, scopeCache = new Ma
     return scopes.some((scope) => {
       const allowanceScope = rule.allowanceScope === 'predicate' ? { ...scope, context: scope.text, start: 0, end: scope.text.length } : scope;
       const semanticAllowance = rule.id === 'cron-ownership' ? () => {
-        const meetupAssertion = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+)?(?:also\s+)?(?:(?:a|the)\s+)?daily Inngest function\b/i.test(scope.text);
-        const meetupNegated = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:(?:is\s+)?(?:not(?:\s+ever)?|never)|isn['’]t)\s+(?:also\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\s+function\b/i.test(scope.text)
-          || /\b(?:do not|never|false that)\b[^.;!?]{0,100}\b(?:Meetup sync|meetup\/sync)\b[^.;!?]{0,60}\bdaily Inngest function\b/i.test(scope.text);
-        if (meetupNegated) return true;
-        if (meetupAssertion) return false;
-        if (/\b(?:all|every)\s+(?:scheduled\s+(?:work|jobs?)|crons?)\b/i.test(scope.text) && /\breminders?\b/i.test(scope.text)) return false;
+        if (/\b(?:Meetup sync|meetup\/sync)\b/i.test(scope.text) && /\b(?:(?:is\s+)?(?:not(?:\s+ever)?|never)|isn['’]t)\s+(?:also\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\s+function\b/i.test(scope.text)) return true;
         if (scope.kind === 'relative-adjunct' && /\bonly\b/i.test(scope.text)) return false;
         const reminderLocal = /\bscheduled\s+(?:work|jobs?)\b/i.test(scope.text) && /\breminders?\b/i.test(scope.text) && !/\b(?:Meetup sync|meetup\/sync)\b/i.test(scope.text) && !/\b(?:all|every)\b/i.test(scope.text);
         if (reminderLocal) return true;
