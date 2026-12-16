@@ -230,3 +230,22 @@ test('#726 schedule save extraction retains its exact lower line cap', async () 
   assert.equal(messages.length, 1);
   assert.equal(messages[0].severity, 2);
 });
+
+test('retry hardening baseline reductions still reject growth and stale counts (#429)', async () => {
+  for (const filePath of [
+    'src/app/(admin)/organizer/events/[slug]/projects/actions.ts',
+    'src/app/(admin)/organizer/events/[slug]/settings/sections/event-details.tsx',
+    'src/app/(admin)/organizer/events/[slug]/sponsorship/actions.ts',
+  ]) {
+    const entry = entries.find((row) => row.path === filePath);
+    assert.ok(entry);
+    const source = readFileSync(path.join(repoRoot, filePath), 'utf8');
+    assert.equal(countEffectiveLines(source, filePath), entry.lines);
+    const messages = await maxLinesMessages(`${source}\nvoid 0;`, filePath);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].severity, 2);
+    const stale = entries.map((row) => row.path === filePath ? { ...row, lines: row.lines + 1 } : row);
+    const audit = auditSourceLineBaseline({ root: repoRoot, entries: stale, inventory: auditCurrentBaseline().inventory });
+    assert.ok(audit.problems.some((problem) => problem.includes(filePath)));
+  }
+});

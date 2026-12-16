@@ -78,11 +78,11 @@ export async function createMilestoneAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: milestone.id } };
-  } catch (error) {
-    log.error('createMilestoneAction failed:', error);
+  } catch {
+    log.error('createMilestoneAction failed:');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to create milestone',
+      error: 'Failed to create milestone',
     };
   }
 }
@@ -130,11 +130,11 @@ export async function updateMilestoneAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true };
-  } catch (error) {
-    log.error('updateMilestoneAction failed:', error);
+  } catch {
+    log.error('updateMilestoneAction failed:');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to update milestone',
+      error: 'Failed to update milestone',
     };
   }
 }
@@ -171,11 +171,11 @@ export async function deleteMilestoneAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true };
-  } catch (error) {
-    log.error('deleteMilestoneAction failed:', error);
+  } catch {
+    log.error('deleteMilestoneAction failed:');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to delete milestone',
+      error: 'Failed to delete milestone',
     };
   }
 }
@@ -239,11 +239,11 @@ export async function rescheduleTaskDatesAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true };
-  } catch (error) {
-    log.error('rescheduleTaskDatesAction failed:', error);
+  } catch {
+    log.error('rescheduleTaskDatesAction failed:');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to reschedule task',
+      error: 'Failed to reschedule task',
     };
   }
 }

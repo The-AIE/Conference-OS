@@ -1127,9 +1127,8 @@ export async function applySpeakerPackTemplateAction(
       success: true,
       message: `Applied speaker pack (${result.created} items)`,
     };
-  } catch (error) {
-    // eslint-disable-next-line no-console -- the failure log is asserted by tests.
-    console.error('applySpeakerPackTemplateAction failed:', error);
+  } catch {
+    log.error('applySpeakerPackTemplateAction failed:');
     return { success: false, error: 'Failed to apply template' };
   }
 }
@@ -1164,9 +1163,8 @@ export async function generateSponsorDeliverablesAction(
       success: true,
       message: `Generated ${result.created} deliverable(s) from ${result.templates} template(s)`,
     };
-  } catch (error) {
-    // eslint-disable-next-line no-console -- the failure log is asserted by tests.
-    console.error('generateSponsorDeliverablesAction failed:', error);
+  } catch {
+    log.error('generateSponsorDeliverablesAction failed:');
     return { success: false, error: 'Failed to generate deliverables' };
   }
 }

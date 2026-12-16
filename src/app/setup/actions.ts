@@ -11,7 +11,7 @@ import { auth } from "@clerk/nextjs/server";
 import { requireAdmin, requireAuth } from "@/lib/auth";
 import { requireAuthorized } from "@/lib/authz";
 import { prisma } from "@/lib/db";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, SerializableConflictError } from "@/lib/prisma-retry";
 import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
 import { EULA_VERSION, isEulaAcceptanceSatisfied } from "@/lib/legal/eula";
 import {
@@ -215,7 +215,7 @@ export type SaveFirstRunOrgIdentityInput = {
 
 export type SaveFirstRunOrgIdentityResult =
   | { ok: true }
-  | { ok: false; errors?: OrganizationFieldErrors; message?: string };
+  | { ok: false; errors?: OrganizationFieldErrors; message?: string; code?: "ERR_API_006"; status?: 409 };
 
 /**
  * Step 2 of the first-run wizard: org identity (name, tagline, logo).
@@ -266,8 +266,9 @@ export async function saveFirstRunOrgIdentity(
         });
         await ensureSponsorDealPipeline(tx, created.id);
       }
-    });
+    }, { exhaustion: "typed" });
   } catch (error) {
+    if (error instanceof SerializableConflictError) return error.result;
     const code = (error as { code?: string })?.code;
     if (code === "P2021") {
       return {

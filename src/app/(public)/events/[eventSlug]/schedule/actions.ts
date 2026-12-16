@@ -325,7 +325,7 @@ export async function signUpForSession(
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: error.message };
     }
-    log.error('signUpForSession failed:', error);
+    log.error('signUpForSession failed:');
     return {
       success: false,
       error: 'Sign-up failed. Please try again.',
@@ -486,7 +486,7 @@ export async function cancelSessionSignup(
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: error.message };
     }
-    log.error('cancelSessionSignup failed:', error);
+    log.error('cancelSessionSignup failed:');
     return {
       success: false,
       error: 'Could not cancel sign-up. Please try again.',

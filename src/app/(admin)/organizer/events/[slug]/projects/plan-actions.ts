@@ -153,8 +153,8 @@ export async function acknowledgePlanFigureAction(
     });
     revalidatePlanPaths(slug, figure.plan.projectId);
     return { success: true, data: { value: resolved.value } };
-  } catch (error) {
-    log.error('acknowledgePlanFigureAction failed:', error);
+  } catch {
+    log.error('acknowledgePlanFigureAction failed:');
     return { success: false, error: 'Failed to acknowledge figure' };
   }
 }
@@ -208,8 +208,8 @@ export async function markPlanOfRecordAction(
       revalidatePlanPaths(slug, projectId);
     }
     return { success: true };
-  } catch (error) {
-    log.error('markPlanOfRecordAction failed:', error);
+  } catch {
+    log.error('markPlanOfRecordAction failed:');
     return { success: false, error: 'Failed to mark plan of record' };
   }
 }
@@ -248,8 +248,8 @@ export async function supersedeTaskAction(
 
     revalidatePath(`/organizer/events/${slug}/projects/${projectId}`);
     return { success: true };
-  } catch (error) {
-    log.error('supersedeTaskAction failed:', error);
+  } catch {
+    log.error('supersedeTaskAction failed:');
     return { success: false, error: 'Failed to supersede task' };
   }
 }
@@ -317,8 +317,8 @@ export async function recordPlanDocumentAction(
     });
     revalidatePlanPaths(slug, plan.projectId);
     return { success: true, data: { id: doc.id } };
-  } catch (error) {
-    log.error('recordPlanDocumentAction failed:', error);
+  } catch {
+    log.error('recordPlanDocumentAction failed:');
     return { success: false, error: 'Failed to record document' };
   }
 }

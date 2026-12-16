@@ -342,8 +342,8 @@ export async function createProjectFromPlaybookAction(
         milestoneCount: plan.milestoneCount,
       },
     };
-  } catch (error) {
-    log.error('createProjectFromPlaybookAction failed:', error);
+  } catch {
+    log.error('createProjectFromPlaybookAction failed:');
     return {
       success: false,
       error: 'Failed to create from Playbook',
@@ -470,8 +470,8 @@ export async function saveProjectAsTemplateAction(
         skippedUndated: derived.skippedUndated,
       },
     };
-  } catch (error) {
-    log.error('saveProjectAsTemplateAction failed:', error);
+  } catch {
+    log.error('saveProjectAsTemplateAction failed:');
     return { success: false, error: 'Failed to save project as template' };
   }
 }
@@ -579,8 +579,8 @@ export async function previewPlaybookAction(
         })),
       },
     };
-  } catch (error) {
-    log.error('previewPlaybookAction failed:', error);
+  } catch {
+    log.error('previewPlaybookAction failed:');
     return {
       success: false,
       error: 'Preview failed',
@@ -829,8 +829,8 @@ export async function previewPlaybookReanchorAction(
       success: true,
       data: toPreviewData(computed.proposal),
     };
-  } catch (error) {
-    log.error('previewPlaybookReanchorAction failed:', error);
+  } catch {
+    log.error('previewPlaybookReanchorAction failed:');
     return { success: false, error: 'Re-anchor preview failed' };
   }
 }
@@ -994,8 +994,8 @@ export async function applyPlaybookReanchorAction(
         shiftedMilestones: txResult.shiftedMilestones,
       },
     };
-  } catch (error) {
-    log.error('applyPlaybookReanchorAction failed:', error);
+  } catch {
+    log.error('applyPlaybookReanchorAction failed:');
     return { success: false, error: 'Failed to re-anchor Playbook dates' };
   }
 }

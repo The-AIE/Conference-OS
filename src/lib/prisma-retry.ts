@@ -15,11 +15,26 @@ export const SERIALIZABLE_CONFLICT = {
   status: ERROR_CODES.ERR_API_006.httpStatus,
 } as const;
 
+/** Opt-in, privacy-safe proof that the retry runner exhausted its attempt budget. */
+export class SerializableConflictError extends Error {
+  readonly result = {
+    ok: false,
+    code: SERIALIZABLE_CONFLICT.code,
+    status: SERIALIZABLE_CONFLICT.status,
+    message: SERIALIZABLE_CONFLICT.error,
+  } as const;
+  readonly code = SERIALIZABLE_CONFLICT.code;
+  readonly status = SERIALIZABLE_CONFLICT.status;
+  constructor() { super(SERIALIZABLE_CONFLICT.error); }
+}
+
 /**
  * Pass optional maxWait and timeout overrides to Prisma transactions while preserving Prisma
  * defaults when either is omitted.
  */
 export type SerializableRetryOptions = {
+  /** Preserve legacy error identity unless a client boundary needs typed exhaustion. */
+  exhaustion?: "typed";
   /** Existing contended paths retain their bounded attempt budgets. */
   attempts?: 3 | 4 | 5;
   /** Driver conflicts are opt-in for inventory and public session signup. */
@@ -44,11 +59,18 @@ export async function withSerializableRetry<T>(
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   options?: SerializableRetryOptions,
 ): Promise<T> {
-  return retrySerializationConflict(() => prisma.$transaction(fn, {
-    isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-    ...(options?.timeout !== undefined ? { timeout: options.timeout } : {}),
-    ...(options?.maxWait !== undefined ? { maxWait: options.maxWait } : {}),
-  }), error => isPrismaSerializationConflict(error, options?.classifier), options?.attempts);
+  try {
+    return await retrySerializationConflict(() => prisma.$transaction(fn, {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      ...(options?.timeout !== undefined ? { timeout: options.timeout } : {}),
+      ...(options?.maxWait !== undefined ? { maxWait: options.maxWait } : {}),
+    }), error => isPrismaSerializationConflict(error, options?.classifier), options?.attempts);
+  } catch (error) {
+    if (options?.exhaustion === "typed" && isPrismaSerializationConflict(error, options.classifier)) {
+      throw new SerializableConflictError();
+    }
+    throw error;
+  }
 }
 
 /** Strict by default; driver mode recognizes bounded PostgreSQL/Prisma adapter cause chains. */

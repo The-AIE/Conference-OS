@@ -87,8 +87,8 @@ export async function saveOrganizerEmailSettings(
 
     revalidatePath(`/organizer/events/${event.slug}/settings`);
     return { success: true, settings };
-  } catch (error) {
-    log.error("Failed to save organizer email notifications", error);
+  } catch {
+    log.error("Failed to save organizer email notifications");
     return {
       success: false,
       error: "Failed to save email notification settings",

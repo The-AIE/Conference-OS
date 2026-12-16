@@ -742,15 +742,15 @@ export async function purchaseAddOn(
       throw new Error(`${addOn.name} is sold out.`);
     }
     return tx.eventSponsorAddOn.create({ data: { eventSponsorId, addOnId } });
-  });
+  }, { exhaustion: "typed" });
 
   // Refresh fulfillment checklist so add-on-granted benefits appear immediately.
   // Do not fail the purchase if checklist materialization errors — the claim
   // already committed; organizer can re-open the sponsor row to rebuild rows.
   try {
     await getEffectiveBenefitsForEventSponsor(eventId, eventSponsorId);
-  } catch (err) {
-    log.error("purchaseAddOn: checklist refresh failed after claim", err);
+  } catch {
+    log.error("purchaseAddOn: checklist refresh failed after claim");
   }
   return purchase;
 }
@@ -977,7 +977,7 @@ export async function holdBooth(eventId: string, eventSponsorId: string, boothId
       throw new Error(`Booth ${booth.boothNumber} was just taken. Pick another.`);
     }
     return tx.boothSpace.findFirstOrThrow({ where: { id: boothId, eventId } });
-  });
+  }, { exhaustion: "typed" });
 }
 
 /** Confirm the held booth → ASSIGNED, and denormalize onto EventSponsor. */
@@ -1209,7 +1209,7 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
       data: { eventId, sponsorId: sponsor.id, tierId: tier.id },
       include: { sponsor: true, tier: true },
     });
-  });
+  }, { exhaustion: "typed" });
 }
 
 export async function setSponsorPaid(eventId: string, eventSponsorId: string, paid: boolean) {
@@ -1452,7 +1452,7 @@ export async function allocateCompTickets(
         });
       }
       return created;
-    }
+    }, { exhaustion: "typed" }
   );
 
   const usage = await getCompTicketUsage(es.id);
