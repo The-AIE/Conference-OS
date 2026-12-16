@@ -20,7 +20,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/authz', () => ({ requireAuthorized: mocks.requireAuthorized }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
-vi.mock('@/lib/prisma-retry', () => ({
+vi.mock('@/lib/prisma-retry', async original => ({
+  ...await original<typeof import('@/lib/prisma-retry')>(),
   withSerializableRetry: mocks.withSerializableRetry,
 }));
 

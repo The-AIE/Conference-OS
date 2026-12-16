@@ -11,7 +11,7 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import type { NavPlacement, Prisma } from '@prisma/client';
-import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
+import { withSerializableRetry, SerializableConflictError } from "@/lib/prisma-retry";
 import { prisma } from '@/lib/db';
 import { DEFAULT_SITE_FOOTER_LEGAL_LINKS } from '@/lib/nav-items';
 import { validateNavHref } from '@/lib/nav-href-validate';
@@ -704,7 +704,7 @@ export async function commitSiteFooterReplacement(
         const after = await readEffectiveSiteFooter(tx);
         if (options?.audit) await options.audit(tx, { before, after });
         return after;
-      }
+      }, { exhaustion: "typed" }
     );
     revalidateSiteFooterPaths();
     if (touchesOrg) invalidateOrgRootBranding();
@@ -713,7 +713,7 @@ export async function commitSiteFooterReplacement(
     if (error instanceof SiteFooterWriteError) {
       return { ok: false, error: error.message };
     }
-    if (isPrismaSerializationConflict(error)) {
+    if (error instanceof SerializableConflictError) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',

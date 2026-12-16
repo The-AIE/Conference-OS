@@ -12,7 +12,7 @@
 
 import { revalidatePath } from 'next/cache';
 import type { NavPlacement, NavScope, Prisma } from '@prisma/client';
-import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
+import { withSerializableRetry, SerializableConflictError } from "@/lib/prisma-retry";
 import { requireAdmin } from '@/lib/auth';
 import { validateNavHref } from '@/lib/nav-href-validate';
 import {
@@ -100,7 +100,7 @@ export async function upsertNavItem(
           return updateExisting(tx, input.id, { label, href, external: input.external, visible: input.visible });
         }
         return createNew(tx, input, { label, href });
-      }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -108,7 +108,7 @@ export async function upsertNavItem(
     }
     return result;
   } catch (error) {
-    if (isPrismaSerializationConflict(error)) {
+    if (error instanceof SerializableConflictError) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',
@@ -287,7 +287,7 @@ export async function deleteNavItem(
         // Cascades to children via the schema's parentId FK (onDelete: Cascade).
         await tx.navItem.delete({ where: { id } });
         return { ok: true, scope: item.scope, eventSlug };
-      }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -298,7 +298,7 @@ export async function deleteNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isPrismaSerializationConflict(error)) {
+    if (error instanceof SerializableConflictError) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',
@@ -485,7 +485,7 @@ export async function materializeEventHeaderNav(input: {
         }
 
         return { ok: true, scope: 'EVENT', eventSlug: event.slug };
-      }
+      }, { exhaustion: "typed" }
     );
 
     if (result.ok) {
@@ -494,7 +494,7 @@ export async function materializeEventHeaderNav(input: {
     }
     return result;
   } catch (error) {
-    if (isPrismaSerializationConflict(error)) {
+    if (error instanceof SerializableConflictError) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',
@@ -544,7 +544,7 @@ export async function moveNavItem(
 
         const eventSlug = await resolveEventSlug(tx, item.scope, item.eventId);
         return { ok: true, scope: item.scope, eventSlug };
-      }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -555,7 +555,7 @@ export async function moveNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isPrismaSerializationConflict(error)) {
+    if (error instanceof SerializableConflictError) {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -649,7 +649,7 @@ export async function reorderNavSiblings(
 
         const eventSlug = await resolveEventSlug(tx, first.scope, first.eventId);
         return { ok: true, scope: first.scope, eventSlug };
-      }
+      }, { exhaustion: "typed" }
     );
 
     if (result.ok) {
@@ -661,7 +661,7 @@ export async function reorderNavSiblings(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isPrismaSerializationConflict(error)) {
+    if (error instanceof SerializableConflictError) {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -804,14 +804,14 @@ async function commitFooterMaterialization(
   run: (tx: TxClient) => Promise<TxResult>
 ): Promise<NavItemActionResult> {
   try {
-    const result = await withSerializableRetry(run);
+    const result = await withSerializableRetry(run, { exhaustion: "typed" });
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
       return { ok: true };
     }
     return result;
   } catch (error) {
-    if (isPrismaSerializationConflict(error)) {
+    if (error instanceof SerializableConflictError) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',

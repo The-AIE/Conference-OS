@@ -6,7 +6,7 @@
  */
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, SerializableConflictError } from "@/lib/prisma-retry";
 import { revalidatePath } from "next/cache";
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import type { EventFormat, EventStatus, EventType } from "@prisma/client";
@@ -22,7 +22,7 @@ import {
 
 export type { ScheduleOnDateChange };
 
-export type UpdateEventDetailsResult =
+export type UpdateEventDetailsResult = SerializableConflictError['result']
   | {
       status: 'updated';
       event: {
@@ -206,8 +206,12 @@ export async function updateEventDetails(
       where: { id: eventId },
       data: validatedData,
     });
+  }, { exhaustion: "typed" }).catch((error: unknown) => {
+    if (error instanceof SerializableConflictError) return error.result;
+    throw error;
   });
 
+  if (result.status === 409) return result;
   if (result.status === 'needs_seeded_confirmation') {
     return result;
   }

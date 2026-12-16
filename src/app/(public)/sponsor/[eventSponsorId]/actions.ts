@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { isPrismaSerializationConflict, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
+import { sponsorshipActionFailure, type SponsorshipActionResult as ActionResult } from '@/lib/services/sponsorship-action-result';
+import { appError } from '@/lib/errors';
 import { createLogger } from "@/lib/logger";
 import { requireAuthOrDemoEventSponsor } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
@@ -24,20 +25,10 @@ const log = createLogger("sponsor-eventsponsorid-actions");
 
 const DEMO_MUTATION_ERROR = 'Demo preview cannot change this sponsorship.';
 
-interface ActionResult {
-  success: boolean;
-  error?: string;
-  code?: string;
-  status?: number;
-}
 
 function fail(error: unknown): ActionResult {
-  if (isPrismaSerializationConflict(error)) return { success: false, ...SERIALIZABLE_CONFLICT };
-  log.error('Sponsor portal action failed:', error);
-  return {
-    success: false,
-    error: error instanceof Error ? error.message : 'Something went wrong',
-  };
+  log.error('Sponsor portal action failed:');
+  return sponsorshipActionFailure(error);
 }
 
 /**
@@ -46,7 +37,7 @@ function fail(error: unknown): ActionResult {
  */
 async function authorize(eventSponsorId: string) {
   const user = await getCurrentUserOrTestIdentity();
-  if (!user) throw new Error('Sign in to manage your sponsorship.');
+  if (!user) throw appError('ERR_AUTH_001', { message: 'Sign in to manage your sponsorship.' });
 
   // Admins may open any sponsorship. Everyone else is loaded only when the
   // row's sponsorId is their own, so a signed-in non-owner does not receive
@@ -56,13 +47,13 @@ async function authorize(eventSponsorId: string) {
       where: { id: eventSponsorId },
       include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
     });
-    if (!es) throw new Error('Sponsorship not found.');
+    if (!es) throw appError('ERR_API_001', { message: 'Sponsorship not found.' });
     return { user, es };
   }
 
   const sponsor = await sponsorship.sponsorForUser(user.id, user.email);
   if (!sponsor) {
-    throw new Error('You do not have access to this sponsorship.');
+    throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
   }
 
   const es = await prisma.eventSponsor.findFirst({
@@ -70,7 +61,7 @@ async function authorize(eventSponsorId: string) {
     include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
   });
   if (!es) {
-    throw new Error('You do not have access to this sponsorship.');
+    throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
   }
 
   // Demo Mode: reject mutations against demo-enabled events.
@@ -167,7 +158,7 @@ export async function releaseMyBoothAction(eventSponsorId: string, boothId: stri
       where: { id: boothId, eventId: es.event.id, eventSponsorId },
     });
     if (!booth) {
-      throw new Error('That booth is not yours to release.');
+      throw appError('ERR_API_001', { message: 'That booth is not yours to release.' });
     }
     await sponsorship.releaseBooth(es.event.id, boothId);
     refresh(eventSponsorId, es.event.slug);
@@ -276,7 +267,7 @@ export async function deleteOfferAction(eventSponsorId: string, offerId: string)
       select: { id: true },
     });
     if (!offer) {
-      throw new Error('Offer not found.');
+      throw appError('ERR_API_001', { message: 'Offer not found.' });
     }
     await sponsorship.deleteOffer(es.event.id, offerId);
     refresh(eventSponsorId, es.event.slug);
@@ -330,7 +321,7 @@ export async function deleteAssetAction(eventSponsorId: string, assetId: string)
       select: { id: true },
     });
     if (!asset) {
-      throw new Error('Asset not found.');
+      throw appError('ERR_API_001', { message: 'Asset not found.' });
     }
     await sponsorship.deleteAsset(es.event.id, assetId);
     refresh(eventSponsorId, es.event.slug);
@@ -417,7 +408,7 @@ export async function revokeCompTicketAction(
       select: { id: true },
     });
     if (!seat) {
-      throw new Error('Pass not found for this sponsorship.');
+      throw appError('ERR_API_001', { message: 'Pass not found for this sponsorship.' });
     }
     await sponsorship.revokeCompTicket(es.event.id, compTicketId);
     refresh(eventSponsorId, es.event.slug);
@@ -446,7 +437,7 @@ export async function markCompTicketSentAction(
       select: { id: true },
     });
     if (!seat) {
-      throw new Error('Pass not found for this sponsorship.');
+      throw appError('ERR_API_001', { message: 'Pass not found for this sponsorship.' });
     }
     await sponsorship.markCompTicketSent(es.event.id, compTicketId);
     refresh(eventSponsorId, es.event.slug);

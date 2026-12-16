@@ -13,11 +13,13 @@ import {
   normalizeOrganizationInput,
   validateOrganizationInput,
 } from '@/lib/organization';
-import { withSerializableRetry } from '@/lib/prisma-retry';
+import { withSerializableRetry, SerializableConflictError } from '@/lib/prisma-retry';
 import { ensureSponsorDealPipeline } from '@/lib/crm/ensure-sponsor-pipeline';
 
 export interface SaveOrganizationResult {
   ok: boolean;
+  code?: "ERR_API_006";
+  status?: 409;
   /** Field-level errors so the form can mark the offending input. */
   errors?: OrganizationFieldErrors;
   /** Set only when something failed that is not attributable to one field. */
@@ -75,8 +77,9 @@ export async function saveOrganization(
         });
         await ensureSponsorDealPipeline(tx, created.id);
       }
-    });
+    }, { exhaustion: "typed" });
   } catch (error) {
+    if (error instanceof SerializableConflictError) return error.result;
     const code = (error as { code?: string })?.code;
     if (code === 'P2021') {
       return {

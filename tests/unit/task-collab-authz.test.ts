@@ -249,11 +249,9 @@ describe('provider file cleanup on removal (finding 2)', () => {
     mocks.recordActivity.mockRejectedValue(new Error('activity outage'));
     const result = await deleteTaskAttachmentAction('acme-2027', 'event_1', 'att_1');
     expect(result.success).toBe(true);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('activity record lost'),
-      'att_1',
-      'activity outage'
-    );
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(errorSpy.mock.calls[0][0]))).toMatchObject({ message: 'Task attachment-removed activity record lost (attachment already deleted, no retry queue exists):' });
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toMatch(/att_1|activity outage/);
     errorSpy.mockRestore();
   });
 });
@@ -334,11 +332,9 @@ describe('note persistence + bookkeeping (findings 11–12)', () => {
     mocks.recordActivity.mockRejectedValue(new Error('activity outage'));
     const result = await addTaskNoteAction('acme-2027', 'event_1', 'task_1', 'hello');
     expect(result.success).toBe(true);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('activity record lost'),
-      'note_1',
-      'activity outage'
-    );
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(errorSpy.mock.calls[0][0]))).toMatchObject({ message: 'Task note activity record lost (note already saved, no retry queue exists):' });
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toMatch(/note_1|activity outage/);
     errorSpy.mockRestore();
   });
 
@@ -349,11 +345,9 @@ describe('note persistence + bookkeeping (findings 11–12)', () => {
     });
     const result = await addTaskNoteAction('acme-2027', 'event_1', 'task_1', 'hello');
     expect(result).toEqual({ success: true, data: { id: 'note_1' } });
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('refreshBoard (revalidatePath) failed'),
-      'note_1',
-      'revalidate boom'
-    );
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(errorSpy.mock.calls[0][0]))).toMatchObject({ message: 'refreshBoard (revalidatePath) failed after note persisted:' });
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toMatch(/note_1|revalidate boom/);
     errorSpy.mockRestore();
   });
 });
