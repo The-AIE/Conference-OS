@@ -490,3 +490,95 @@ test("projection validation preserves required child-process destructuring", () 
     'const { [key]: invoke } = require("child_process");',
   ]) assertStableRefusal(source, "binding");
 });
+
+test("global-object provenance survives aliases and transparent wrappers", () => {
+  for (const base of ['(0, globalThis)', 'global', '(global)', '((0, global))']) {
+    assertRefused("invocation", `${base}.Function("return 1")();`);
+    assertRefused("invocation", `${base}.eval("private fixture text");`);
+  }
+  for (const source of [
+    'const root = globalThis; const compile = root.Function; compile("return 1")();',
+    'const root = (0, global); root["Func" + "tion"]("return 1")();',
+    'const { Function: compile } = global; compile("return 1")();',
+    'globalThis[key]("private fixture text");',
+    'const root = global; root.Function = replacement; root.Function("plain");',
+    'globalThis.Function = replacement; globalThis.Function("plain")();',
+    'global.eval = replacement; global.eval("plain");',
+    'globalThis = replacement; globalThis.Function("plain")();',
+    'function local(global) { global.Function("plain"); } local(globalThis);',
+    'let root = globalThis; root = other; root.Function("plain");',
+  ]) assert.ok(findingsFor(source).length > 0, source);
+  for (const source of [
+    'function local(global) { global.Function("plain"); global.eval("plain"); }',
+    'const global = local; global.Function("plain");',
+    'const text = "global.Function"; console.log(text);',
+    'globalThis.console.log("plain");',
+  ]) assert.deepEqual(findingsFor(source), [], source);
+});
+
+test("ordinary constructor acquisition retains code-generation provenance", () => {
+  for (const base of ['Object', '(0, Object)', '(() => {})', '(function () {})',
+    'unknown', '({})', '[]', '"text"', 'Object.getPrototypeOf(() => {})']) {
+    assertRefused("invocation", `${base}.constructor("require('child_process').execFileSync('git',['show','HEAD:file'])")();`);
+  }
+  for (const source of [
+    'const compile = Object["constr" + "uctor"]; compile("return 1")();',
+    'const ordinary = Object; const compile = ordinary.constructor; compile("return 1")();',
+    'const { constructor: compile } = Object; compile("return 1")();',
+    'Object.constructor.call(null, "return 1")();',
+    'Object.constructor.bind(null, "return 1")();',
+    'Reflect.apply(Object.constructor, null, ["return 1"])();',
+    'function ordinary() {} ordinary.constructor("return 1")();',
+    'Object[key]("return 1")();',
+    'Reflect.get(Object, "constructor")("return 1")();',
+    'const reflection = Reflect; reflection.get(Object, "constructor")("return 1")();',
+    'globalThis.Reflect.get(Object, "constructor")("return 1")();',
+    'const { [key]: compile } = Object; compile("return 1")();',
+    'const { ["constr" + "uctor"]: compile } = Object; compile("return 1")();',
+  ]) assert.ok(findingsFor(source).length > 0, source);
+  assert.deepEqual(findingsFor('const text = "constructor"; console.log(text);'), []);
+});
+
+test("process and module loader paths share module and capability classification", () => {
+  for (const loader of ['process.getBuiltinModule', 'process.mainModule.require',
+    'module.require', 'globalThis.process.getBuiltinModule', 'global.process.mainModule.require',
+    '(0, process).getBuiltinModule', 'process["get" + "BuiltinModule"]',
+    '(process.mainModule)["require"]']) {
+    assertRefused("git", `${loader}("child_process").execFileSync("git", ["show", "HEAD:file"]);`);
+    assertRefused("git", `${loader}("child_process").execFileSync("git", ["log"]);`);
+    assert.deepEqual(findingsFor(`${loader}("node:child_process").execFileSync("git", ["status"]);`), []);
+  }
+  for (const source of [
+    'const root = process; const load = root.getBuiltinModule; load("child_process").execSync("git log");',
+    'const { getBuiltinModule: load } = process; const cp = load("node:child_process"); cp.execSync("git log");',
+    'const mod = process.mainModule; const load = mod.require; load("child_process").execSync("git log");',
+    'const { require: load } = module; load("child_process").execSync("git log");',
+  ]) assertRefused("git", source);
+  for (const source of [
+    'process[key](name).execSync("git log");',
+    'process.mainModule[key](name).execSync("git log");',
+    'module[key](name).execSync("git log");',
+    'process.otherLoader(name).execSync("git log");',
+    'process.getBuiltinModule = other; process.getBuiltinModule(name).execSync("git log");',
+    'const load = process.getBuiltinModule; load.call(process, name).execSync("git log");',
+    'function local(process) { process.getBuiltinModule(name).execSync("git log"); }',
+    'unknown(name).execSync("git log");',
+  ]) assert.ok(findingsFor(source).length > 0, source);
+});
+
+test("unproved loader arguments fail closed before downstream chaining", () => {
+  for (const loader of ['process.getBuiltinModule', 'process.mainModule.require', 'module.require']) {
+    for (const argument of ['["child","_process"].join("")', 'name', 'getName()',
+      'flag ? "node:fs" : "child_process"', '...names', '']) {
+      const source = `${loader}(${argument})`;
+      assertRefused("loader", `${source};`);
+      assertRefused("loader", `${source}.execSync("git log");`);
+      assertRefused("loader", `${source}.anything().unknown();`);
+      assert.deepEqual(findingsFor(`${source};`), findingsFor(`${source};`));
+    }
+    assert.deepEqual(findingsFor(`${loader}("node:fs").readFileSync("file");`), []);
+    assertRefused("git", `${loader}("child" + "_process").execSync("git log");`);
+    assertRefused("loader", `const name = "child_process"; ${loader}(name, extra);`);
+    assertRefused("loader", `let name = "node:fs"; ${loader}(name);`);
+  }
+});

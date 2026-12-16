@@ -281,10 +281,20 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
   const isConstant = (declaration) =>
     ts.isVariableDeclaration(declaration) &&
     (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
-  const isGlobal = (node, name) =>
-    ts.isIdentifier(node) &&
-    node.text === name &&
-    !symbol(node)?.declarations?.length;
+  const globalShadows = new Map();
+  const isGlobal = (node, name) => {
+    if (!ts.isIdentifier(node) || node.text !== name) return false;
+    const key = symbol(node);
+    if (!key) return true;
+    // JS assignment/expando declarations are mutations, not lexical shadows.
+    // Cache per symbol so repeated global writes cannot rescan all declarations.
+    if (!globalShadows.has(key)) {
+      globalShadows.set(key, (key.declarations ?? []).some((declaration) =>
+        !ts.isIdentifier(declaration) && !ts.isBinaryExpression(declaration)
+      ));
+    }
+    return !globalShadows.get(key);
+  };
   const moduleValue = (name) =>
     MODULES.has(name) ? tagged("module", { name }) : UNKNOWN;
   const propertyName = (node, seen) =>
@@ -293,6 +303,27 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
       : evaluate(node.argumentExpression, seen);
 
   function member(base, name) {
+    // Classify provenance before call syntax, so aliases and projections agree.
+    if (base?.tag === "global-object") {
+      if (["globalThis", "global"].includes(name)) return base;
+      if (["Function", "eval"].includes(name)) return tagged("code");
+      if (name === "Reflect") return tagged("reflection");
+      if (name === "process") return tagged("process-object");
+      if (name === "module") return tagged("module-object");
+      if (name === "require") return tagged("loader");
+      if (name === UNKNOWN) return tagged("unproved-loader");
+    }
+    if (base?.tag === "process-object") {
+      if (name === "getBuiltinModule") return tagged("loader");
+      if (name === "mainModule") return tagged("module-object");
+      return tagged("unproved-loader");
+    }
+    if (base?.tag === "module-object") {
+      return tagged(name === "require" ? "loader" : "unproved-loader");
+    }
+    if (base?.tag === "reflection") {
+      return tagged(name === "apply" ? "reflect" : "code");
+    }
     if (base?.tag === "module") {
       if (["module", "node:module"].includes(base.name)) {
         return name === "createRequire" ? tagged("factory") : tagged("unproved-loader");
@@ -309,6 +340,13 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     if (base?.tag === "api" && ["bind", "call", "apply"].includes(name)) {
       return tagged("wrapper", { name, api: base });
     }
+    // Existing capabilities already refuse unsupported projections at the use.
+    // For other values, a constructor might be Function (or lead to Function).
+    if (!isCapability(base) && name === "constructor") return tagged("code");
+    if (!isCapability(base) && (
+      name === UNKNOWN || ["require", "getBuiltinModule"].includes(name) ||
+      ARGV_APIS.has(name) || SHELL_APIS.has(name)
+    )) return tagged("unproved-loader");
     return UNKNOWN;
   }
 
@@ -419,6 +457,10 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
       if (isGlobal(node, "undefined")) return undefined;
       if (isGlobal(node, "require")) return tagged("loader");
       if (isGlobal(node, "eval") || isGlobal(node, "Function")) return tagged("code");
+      if (isGlobal(node, "globalThis") || isGlobal(node, "global")) return tagged("global-object");
+      if (isGlobal(node, "process")) return tagged("process-object");
+      if (isGlobal(node, "module")) return tagged("module-object");
+      if (isGlobal(node, "Reflect")) return tagged("reflection");
       const declarations = symbol(node)?.declarations ?? [];
       if (declarations.length !== 1) return UNKNOWN;
       const declaration = declarations[0];
@@ -456,12 +498,16 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
         !declaration.dotDotDotToken &&
         !declaration.initializer
       ) {
+        const name = declaration.propertyName ?? declaration.name;
         return member(
           evaluate(declaration.parent.parent.initializer, seen),
-          (declaration.propertyName ?? declaration.name).text,
+          ts.isComputedPropertyName(name) ? evaluate(name.expression, seen) : name.text,
         );
       }
       return UNKNOWN;
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+      return evaluate(node.right, seen);
     }
     if (
       ts.isBinaryExpression(node) &&
@@ -508,15 +554,6 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
       ts.isElementAccessExpression(node)
     ) {
       const name = propertyName(node, seen);
-      if (isGlobal(node.expression, "Reflect") && name === "apply") {
-        return tagged("reflect");
-      }
-      if (
-        isGlobal(unwrap(node.expression), "globalThis") &&
-        ["Function", "eval"].includes(name)
-      ) {
-        return tagged("code");
-      }
       return member(evaluate(node.expression, seen), name);
     }
     if (ts.isCallExpression(node)) {
@@ -641,6 +678,8 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     }
     if (ts.isPropertyAccessExpression(parent) && parent.name === node) return;
     if (ts.isImportDeclaration(parent) || ts.isImportSpecifier(parent)) return;
+    if (ts.isBinaryExpression(parent) &&
+      parent.operatorToken.kind === ts.SyntaxKind.CommaToken && parent.right === node) return;
     if (
       ts.isParenthesizedExpression(parent) ||
       ts.isAsExpression(parent) ||
@@ -654,6 +693,9 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
         ts.isElementAccessExpression(parent)) &&
       parent.expression === node
     ) {
+      // Ordinary named global properties (e.g. console) are not capabilities.
+      if (value.tag === "global-object" && evaluate(parent) === UNKNOWN &&
+        typeof propertyName(parent) === "string") return;
       if (parent.questionDotToken || !isCapability(evaluate(parent))) {
         report(parent, "invocation");
       }
@@ -673,6 +715,10 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
         return;
       }
       const name = parent.name;
+      if (ts.isIdentifier(name) && symbol(name)?.declarations?.length !== 1) {
+        report(node, "binding");
+        return;
+      }
       if (
         ts.isIdentifier(name) ||
         (ts.isObjectBindingPattern(name) &&
