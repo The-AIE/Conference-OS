@@ -101,6 +101,10 @@ function renderedMarkdown(lines) {
     const parsed = containerLine(raw);
 
     if (rawHtml) {
+      if (rawHtml.endsOnBlank && parsed.value.trim() === "") {
+        rawHtml = null;
+        continue;
+      }
       if (rawHtml.code) {
         rawHtml.block.lines.push({ line: lineNumber, value: commandLineValue(parsed.value) });
       }
@@ -152,6 +156,24 @@ function renderedMarkdown(lines) {
         listContinuation = null;
       }
     }
+
+    const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(value);
+    if (opener && !(opener[2][0] === "`" && opener[3].includes("`"))) {
+      finishIndented();
+      fence = {
+        marker: opener[2],
+        indent: opener[1].length,
+        containerCount: parsed.containers.length,
+        block: {
+          start: lineNumber,
+          kind: "fenced",
+          marker: opener[2],
+          info: opener[3].trim(),
+          lines: [],
+        },
+      };
+      continue;
+    }
     const commentStart = value.indexOf("<!--");
     if (commentStart !== -1) {
       finishIndented();
@@ -176,25 +198,7 @@ function renderedMarkdown(lines) {
       finishIndented();
       const tag = inertHtml[1].toLowerCase();
       const closer = new RegExp(`</${tag}[ \\t]*>`, "i");
-      if (!closer.test(value)) rawHtml = { code: false, closer };
-      continue;
-    }
-
-    const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(value);
-    if (opener && !(opener[2][0] === "`" && opener[3].includes("`"))) {
-      finishIndented();
-      fence = {
-        marker: opener[2],
-        indent: opener[1].length,
-        containerCount: parsed.containers.length,
-        block: {
-          start: lineNumber,
-          kind: "fenced",
-          marker: opener[2],
-          info: opener[3].trim(),
-          lines: [],
-        },
-      };
+      if (!closer.test(value)) rawHtml = { code: false, closer, endsOnBlank: true };
       continue;
     }
 
@@ -380,7 +384,7 @@ function roleMatches(role, line) {
     );
   }
   if (role === "driver-identity") {
-    return /^DATABASE_URL="\$LOCAL_RESTORE_URL" node --input-type=module -e 'import \{ createPrismaClient \} from "\.\/scripts\/lib\/prisma-client\.mjs"; const db = createPrismaClient\(process\.env\.DATABASE_URL\); try \{ const \[target\] = await db\.\$queryRawUnsafe\("SELECT current_database\(\) AS database, current_user AS username, inet_server_addr\(\)::text AS hostname, inet_server_port\(\)::text AS port"\); if \(target\?\.hostname !== "127\.0\.0\.1" \|\| target\?\.port !== "55432" \|\| target\?\.username !== "conference_os" \|\| target\?\.database !== "conference_os_restore_test"\) process\.exitCode = 1; \} finally \{ await db\.\$disconnect\(\); \}' \|\| exit 1$/.test(
+    return /^DATABASE_URL="\$LOCAL_RESTORE_URL" node --input-type=module -e 'import \{ createPrismaClient \} from "\.\/scripts\/lib\/prisma-client\.mjs"; const db = createPrismaClient\(process\.env\.DATABASE_URL\); try \{ const \[target\] = await db\.\$queryRawUnsafe\("SELECT current_database\(\) AS database, current_user AS username, host\(inet_server_addr\(\)\) AS hostname, inet_server_port\(\)::text AS port"\); if \(target\?\.hostname !== "127\.0\.0\.1" \|\| target\?\.port !== "55432" \|\| target\?\.username !== "conference_os" \|\| target\?\.database !== "conference_os_restore_test"\) process\.exitCode = 1; \} finally \{ await db\.\$disconnect\(\); \}' \|\| exit 1$/.test(
       line,
     );
   }
@@ -403,9 +407,21 @@ function roleDiagnostic(role, actual) {
   return `documented ${role} command is missing or malformed`;
 }
 
+function blockMatchesRoleOutline(block, roles) {
+  return Boolean(roles) &&
+    block.kind === "fenced" &&
+    block.marker === "```" &&
+    block.info === "bash" &&
+    block.lines.length === roles.length &&
+    block.lines.every((line, index) => roleMatches(roles[index], line.value));
+}
+
 function validateCodeSurfaces(blocks) {
   if (blocks.length !== COMMAND_ROLES.length) {
-    const extra = blocks[COMMAND_ROLES.length] ?? blocks.at(-1);
+    const mismatchIndex = blocks.findIndex(
+      (block, index) => !blockMatchesRoleOutline(block, COMMAND_ROLES[index]),
+    );
+    const extra = blocks[mismatchIndex === -1 ? COMMAND_ROLES.length : mismatchIndex] ?? blocks.at(-1);
     throw Object.assign(new Error("local procedure must contain exactly the documented code surfaces"), {
       line: extra?.start ?? 1,
     });
