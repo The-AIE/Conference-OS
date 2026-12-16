@@ -11,6 +11,58 @@ const LOCAL_SECTION = "## Upgrade and restore a local install";
 const NEXT_SECTION = "## 3. Upgrade a self-hosted install";
 const SOURCE_DATABASE = "conference_os_local";
 const RESTORE_DATABASE = "conference_os_restore_test";
+const RESTORE_ARCHIVE = "../conference-os-local-backup/conference-os-before-upgrade.dump";
+
+const RESTORE_BLOCK_MODEL = [
+  { literal: "unset DATABASE_URL" },
+  { literal: "set -a" },
+  { literal: ". ./.env || { set +a; exit 1; }" },
+  { literal: "set +a" },
+  { literal: 'test -n "${DATABASE_URL:-}" || exit 1' },
+  { url: "LOCAL_LIBPQ_URL" },
+  { url: "LOCAL_RESTORE_LIBPQ_URL" },
+  { literal: 'test -r "$PGPASSFILE" || exit 1' },
+  {
+    literal:
+      'if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = \'conference_os_restore_test\';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi',
+  },
+  {
+    literal:
+      'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+  },
+  {
+    literal:
+      'LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"',
+  },
+  {
+    literal:
+      'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_restore_test\' || exit 1',
+  },
+  { restore: true },
+  {
+    literal:
+      'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
+  },
+];
+
+const CLEANUP_BLOCK_MODEL = [
+  {
+    literal:
+      'node --input-type=module -e \'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));\' || exit 1',
+  },
+  { literal: "unset DATABASE_URL" },
+  { literal: "set -a" },
+  { literal: ". ./.env || { set +a; exit 1; }" },
+  { literal: "set +a" },
+  { literal: 'test -n "${DATABASE_URL:-}" || exit 1' },
+  { url: "LOCAL_LIBPQ_URL" },
+  { literal: 'test -r "$PGPASSFILE" || exit 1' },
+  {
+    literal:
+      'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
+  },
+  { cleanup: true },
+];
 
 function semanticFailure(line, detail) {
   return { line, detail: `local restore command contract: ${detail}` };
@@ -159,22 +211,23 @@ function parseInvocation(line, environment, command) {
 }
 
 function databaseName(urlValue) {
-  let parsed;
-  try {
-    parsed = new URL(urlValue);
-  } catch {
-    throw new Error("database URL is invalid");
+  const match =
+    /^postgresql:\/\/conference_os@127\.0\.0\.1:55432\/([A-Za-z0-9_]+)$/.exec(urlValue);
+  if (!match) {
+    throw new Error(
+      "database URL must use the supported loopback PostgreSQL URL grammar without query or fragment",
+    );
   }
-  if (parsed.protocol !== "postgresql:" || !/^\/[A-Za-z0-9_]+$/.test(parsed.pathname)) {
-    throw new Error("database URL must have one literal PostgreSQL database path");
-  }
-  return parsed.pathname.slice(1);
+  return match[1];
 }
 
-function optionValue(argv, name) {
-  const matches = argv.filter((argument) => argument.startsWith(`${name}=`));
-  if (matches.length !== 1) throw new Error(`expected exactly one ${name}= option`);
-  return matches[0].slice(name.length + 1);
+function requireExactArgv(argv, expected, command) {
+  if (
+    argv.length !== expected.length ||
+    argv.some((argument, index) => argument !== expected[index])
+  ) {
+    throw new Error(`${command} argv must exactly match the documented command`);
+  }
 }
 
 function localSectionLines(source) {
@@ -183,6 +236,110 @@ function localSectionLines(source) {
   const ends = lines.flatMap((line, index) => line === NEXT_SECTION ? [index] : []);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] <= starts[0]) return null;
   return { lines, start: starts[0] + 1, end: ends[0] };
+}
+
+function fencedBashBlocks(section) {
+  const blocks = [];
+  let block = null;
+  for (let index = section.start; index < section.end; index += 1) {
+    const lineNumber = index + 1;
+    const line = section.lines[index].replace(/^ {0,3}/, "");
+    if (/^```bash[ \t]*$/.test(line)) {
+      if (block) throw Object.assign(new Error("nested bash fence is unsupported"), { line: lineNumber });
+      block = { start: lineNumber, lines: [] };
+      continue;
+    }
+    if (/^```[ \t]*$/.test(line) && block) {
+      blocks.push(block);
+      block = null;
+      continue;
+    }
+    if (block) block.lines.push({ line: lineNumber, value: line.trim() });
+  }
+  if (block) {
+    throw Object.assign(new Error("local upgrade section has an unclosed bash fence"), {
+      line: section.end,
+    });
+  }
+  return blocks;
+}
+
+function blockCandidates(blocks, predicate) {
+  return blocks.filter((block) => block.lines.some(({ value }) => predicate(value)));
+}
+
+function modelGovernedBlock(block, model, kind) {
+  if (block.lines.length !== model.length) {
+    const extra = block.lines[model.length] ?? block.lines.at(-1);
+    throw Object.assign(
+      new Error(`${kind} block must contain exactly the documented commands`),
+      { line: extra?.line ?? block.start },
+    );
+  }
+
+  const environment = Object.create(null);
+  let restore = null;
+  let cleanup = null;
+  for (let index = 0; index < model.length; index += 1) {
+    const expected = model[index];
+    const actual = block.lines[index];
+    try {
+      if (expected.literal !== undefined) {
+        if (actual.value !== expected.literal) {
+          throw new Error(`${kind} block contains an unmodeled command or shell construct`);
+        }
+      } else if (expected.url !== undefined) {
+        if (!actual.value.startsWith(`${expected.url}=`)) {
+          throw new Error(`${kind} block contains an unmodeled command or shell construct`);
+        }
+        if (!parseAssignment(actual.value, environment)) {
+          throw new Error("cannot safely model local database URL assignment");
+        }
+        databaseName(environment[expected.url]);
+      } else if (expected.restore) {
+        const argv = parseInvocation(actual.value, environment, "pg_restore");
+        const restoreUrl = environment.LOCAL_RESTORE_LIBPQ_URL ?? "";
+        requireExactArgv(
+          argv,
+          [
+            "pg_restore",
+            "--exit-on-error",
+            "--no-owner",
+            "--no-privileges",
+            `--dbname=${restoreUrl}`,
+            RESTORE_ARCHIVE,
+          ],
+          "pg_restore",
+        );
+        restore = {
+          line: actual.line,
+          target: databaseName(restoreUrl),
+          source: databaseName(environment.LOCAL_LIBPQ_URL ?? ""),
+        };
+      } else if (expected.cleanup) {
+        const argv = parseInvocation(actual.value, environment, "dropdb");
+        const sourceUrl = environment.LOCAL_LIBPQ_URL ?? "";
+        if (
+          argv.length !== 3 ||
+          argv[0] !== "dropdb" ||
+          argv[1] !== `--maintenance-db=${sourceUrl}` ||
+          !/^[A-Za-z0-9_]+$/.test(argv[2])
+        ) {
+          throw new Error("dropdb argv must exactly match the documented command shape");
+        }
+        cleanup = {
+          line: actual.line,
+          target: argv[2],
+          source: databaseName(sourceUrl),
+        };
+      }
+    } catch (error) {
+      throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+        line: actual.line,
+      });
+    }
+  }
+  return { restore, cleanup };
 }
 
 /** Model only the local procedure's simple assignments, pg_restore, and dropdb argv. */
@@ -199,56 +356,49 @@ export function checkLocalRestoreSemantics(value) {
   const section = localSectionLines(source);
   if (!section) return semanticFailure(1, "local upgrade section boundaries must be unique and ordered");
 
-  const environment = Object.create(null);
-  let fence = false;
-  let restore = null;
-  let cleanup = null;
-  for (let index = section.start; index < section.end; index += 1) {
-    const lineNumber = index + 1;
-    const line = section.lines[index].replace(/^ {0,3}/, "");
-    if (/^```bash[ \t]*$/.test(line)) {
-      if (fence) return semanticFailure(lineNumber, "nested bash fence is unsupported");
-      fence = true;
-      continue;
-    }
-    if (/^```[ \t]*$/.test(line)) {
-      fence = false;
-      continue;
-    }
-    if (!fence) continue;
-    const trimmed = line.trim();
-    try {
-      if (/^(?:LOCAL_LIBPQ_URL|LOCAL_RESTORE_LIBPQ_URL)=/.test(trimmed)) {
-        if (!parseAssignment(trimmed, environment)) {
-          return semanticFailure(lineNumber, "cannot safely model local database URL assignment");
-        }
-      } else if (/^pg_restore(?:[ \t]|$)/.test(trimmed)) {
-        if (restore) return semanticFailure(lineNumber, "local procedure must contain exactly one pg_restore command");
-        const argv = parseInvocation(trimmed, environment, "pg_restore");
-        if (!argv.includes("--exit-on-error")) throw new Error("pg_restore must include --exit-on-error");
-        const target = databaseName(optionValue(argv, "--dbname"));
-        const sourceName = databaseName(environment.LOCAL_LIBPQ_URL ?? "");
-        restore = { line: lineNumber, target, source: sourceName };
-      } else if (/^dropdb(?:[ \t]|$)/.test(trimmed)) {
-        if (cleanup) return semanticFailure(lineNumber, "local procedure must contain exactly one cleanup dropdb command");
-        const argv = parseInvocation(trimmed, environment, "dropdb");
-        const sourceName = databaseName(optionValue(argv, "--maintenance-db"));
-        const positional = argv.filter((argument, position) =>
-          position > 0 && !argument.startsWith("--")
-        );
-        if (positional.length !== 1) throw new Error("dropdb must have exactly one literal target");
-        cleanup = { line: lineNumber, target: positional[0], source: sourceName };
-      }
-    } catch (error) {
+  let blocks;
+  try {
+    blocks = fencedBashBlocks(section);
+  } catch (error) {
+    return semanticFailure(
+      error?.line ?? section.start + 1,
+      `cannot safely model local command: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const restoreBlocks = blockCandidates(blocks, (line) =>
+    line.startsWith('LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}'),
+  );
+  const cleanupBlocks = blockCandidates(blocks, (line) =>
+    line.startsWith("node --input-type=module -e 'import { connect } from \"node:net\";"),
+  );
+  if (restoreBlocks.length !== 1) {
+    return semanticFailure(section.start + 1, "local procedure must contain exactly one restore block");
+  }
+  if (cleanupBlocks.length !== 1) {
+    return semanticFailure(section.start + 1, "local procedure must contain exactly one cleanup block");
+  }
+  for (const block of blocks) {
+    if (block === restoreBlocks[0] || block === cleanupBlocks[0]) continue;
+    const dangerous = block.lines.find(({ value }) => /\b(?:pg_restore|dropdb)\b/.test(value));
+    if (dangerous) {
       return semanticFailure(
-        lineNumber,
-        `cannot safely model local command: ${error instanceof Error ? error.message : String(error)}`,
+        dangerous.line,
+        "restore and cleanup commands are forbidden outside their governed blocks",
       );
     }
   }
-  if (fence) return semanticFailure(section.end, "local upgrade section has an unclosed bash fence");
-  if (!restore) return semanticFailure(section.start + 1, "local procedure must contain exactly one pg_restore command");
-  if (!cleanup) return semanticFailure(section.start + 1, "local procedure must contain exactly one cleanup dropdb command");
+
+  let restore;
+  let cleanup;
+  try {
+    ({ restore } = modelGovernedBlock(restoreBlocks[0], RESTORE_BLOCK_MODEL, "restore"));
+    ({ cleanup } = modelGovernedBlock(cleanupBlocks[0], CLEANUP_BLOCK_MODEL, "cleanup"));
+  } catch (error) {
+    return semanticFailure(
+      error?.line ?? section.start + 1,
+      `cannot safely model local command: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   if (restore.source !== SOURCE_DATABASE) {
     return semanticFailure(restore.line, `pg_restore source must remain "${SOURCE_DATABASE}"`);
   }
