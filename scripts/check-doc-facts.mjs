@@ -40,7 +40,7 @@ const NO_VERCEL_CRONS = VERCEL_FACTS.cronPaths.length > 0 ? String.raw`\bvercel\
 const CRON_OWNERSHIP_PATTERNS = [
   new RegExp(NO_VERCEL_CRONS, 'i'),
   /\bscheduled (?:work|jobs?) (?:runs?|is run) only (?:on|through|by) \**Inngest\b[^.;!?\n]*?(?=,\s+(?:and\s+)?scheduled\b|[.;!?\n]|$)/i,
-  /\bscheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) \**Inngest\b[^.;!?\n]*?(?=,\s+(?:and\s+)?scheduled\b|[.;!?\n]|$)/i,
+  /\bscheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) \**Inngest\b[^.;!?\n]*?(?=,\s+(?:(?:and|but)\s+)?(?:for\b[^,.;!?\n]{0,80}\b)?Vercel Cron\b[^,.;!?\n]{0,40}\b(?:is used|runs?|handles?|owns?|triggers?)\b|,\s+(?:and\s+)?scheduled\b|[.;!?\n]|$)/i,
   /\b(?:not )?all (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i,
   /\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b.{0,30}\b(?:scheduled (?:work|jobs?)|crons?)\b/i,
 ];
