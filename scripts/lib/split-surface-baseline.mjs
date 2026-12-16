@@ -5,12 +5,13 @@
 
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { REPOSITORY_LOCATION_VARS } from "./pinned-history.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const LIMIT = 32 * 1024 * 1024;
+const REHEARSAL_REPOSITORY = "https://github.com/The-AIE/Conference-OS";
 
 function assertRelativePath(name) {
   if (typeof name !== "string" || !name || path.isAbsolute(name) || name.split("/").some(part => !part || part === "." || part === "..") || /[\x00-\x1f\\]/.test(name)) {
@@ -29,9 +30,50 @@ function run(repoRoot, command, args, source, options = {}) {
   return result.stdout;
 }
 
+function decodeMountPath(value) {
+  return value.replace(/\\(040|011|012|134)/g, (_, code) => ({ "040": " ", "011": "\t", "012": "\n", "134": "\\" })[code]);
+}
+
+function readOnlyMount(mountInfo, sourceRoot) {
+  const matches = mountInfo.split("\n").filter(Boolean).filter(line => {
+    const fields = line.split(" - ", 1)[0].split(" ");
+    return fields.length >= 6 && decodeMountPath(fields[4]) === sourceRoot && fields[5].split(",").includes("ro");
+  });
+  return matches.length === 1;
+}
+
+/** Pinned rehearsal workflows mount the runner checkout read-only at /source,
+ * then copy it to mutable /work. The read-only Git directory is the authority:
+ * PR code can change /work before Vitest, but cannot substitute its source ref.
+ */
+function resolveRehearsalBase(repoRoot, options, diagnostic) {
+  const injected = options.rehearsalAuthority;
+  if (!injected && path.resolve(repoRoot) !== "/work") return null;
+  const sourceRoot = injected?.sourceRoot ?? "/source";
+  const mountInfo = injected?.mountInfo ?? readFileSync("/proc/self/mountinfo", "utf8");
+  if (realpathSync(sourceRoot) !== sourceRoot || path.resolve(repoRoot) === sourceRoot || !readOnlyMount(mountInfo, sourceRoot)) throw new Error("invalid rehearsal mount");
+  const top = run(sourceRoot, "git", ["rev-parse", "--show-toplevel"], diagnostic, options).trim();
+  if (top !== sourceRoot) throw new Error("invalid rehearsal repository root");
+  const repository = run(sourceRoot, "git", ["config", "--get", "remote.origin.url"], diagnostic, options).trim().replace(/\.git$/, "");
+  if (repository !== REHEARSAL_REPOSITORY) throw new Error("repository mismatch");
+  const checkedOut = run(sourceRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
+  const workHead = run(repoRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
+  if (!SHA.test(checkedOut) || workHead !== checkedOut) throw new Error("checkout mismatch");
+  const refs = run(sourceRoot, "git", ["for-each-ref", "--format=%(refname)%09%(objectname)", "refs/remotes/pull"], diagnostic, options).trim().split("\n").filter(Boolean);
+  if (refs.length !== 1) throw new Error("pull ref mismatch");
+  const ref = /^(refs\/remotes\/pull\/[1-9][0-9]*\/merge)\t([0-9a-f]{40})$/.exec(refs[0]);
+  if (!ref || ref[2] !== checkedOut) throw new Error("pull ref mismatch");
+  const commit = run(sourceRoot, "git", ["cat-file", "commit", checkedOut], diagnostic, options);
+  const parents = commit.split("\n\n", 1)[0].split("\n").filter(line => line.startsWith("parent ")).map(line => line.slice(7));
+  if (parents.length !== 2 || !parents.every(parent => SHA.test(parent))) throw new Error("merge parent mismatch");
+  for (const oid of [checkedOut, ...parents]) run(sourceRoot, "git", ["cat-file", "-e", `${oid}^{commit}`], diagnostic, options);
+  return { sha: parents[0], head: parents[1], authority: `runner read-only PR merge The-AIE/Conference-OS:${ref[1]}` };
+}
+
 /** Resolve authority once per read, then use only immutable object IDs.
- * CI event data is supplied by the runner; local PR metadata comes from gh's
- * checked-out-branch lookup (including its upstream selection for forks).
+ * CI event data is supplied by the runner; rehearsals use the runner checkout's
+ * read-only pull-merge ref; local PR metadata comes from gh's checked-out-branch
+ * lookup (including its upstream selection for forks).
  * Never use an ambient remote-tracking ref or branch-owned fallback fixture.
  */
 export function resolveSplitBase(repoRoot, options = {}) {
@@ -73,13 +115,18 @@ export function resolveSplitBase(repoRoot, options = {}) {
         authority = `runner default-branch ${env.GITHUB_EVENT_NAME} ${env.GITHUB_REPOSITORY}`;
       } else throw new Error("unsupported runner event");
     } else {
-      const pr = JSON.parse(run(repoRoot, "gh", ["pr", "view", "--json", "baseRefOid,headRefOid,url"], diagnostic, options));
-      sha = pr.baseRefOid;
-      head = pr.headRefOid;
-      if (!SHA.test(head)) throw new Error("invalid PR head");
-      // Allows local, unpushed commits atop the PR head, never an unrelated PR.
-      run(repoRoot, "git", ["merge-base", "--is-ancestor", head, "HEAD"], diagnostic, options);
-      authority = `GitHub PR ${pr.url}`;
+      const rehearsal = resolveRehearsalBase(repoRoot, options, diagnostic);
+      if (rehearsal) {
+        ({ sha, head, authority } = rehearsal);
+      } else {
+        const pr = JSON.parse(run(repoRoot, "gh", ["pr", "view", "--json", "baseRefOid,headRefOid,url"], diagnostic, options));
+        sha = pr.baseRefOid;
+        head = pr.headRefOid;
+        if (!SHA.test(head)) throw new Error("invalid PR head");
+        // Allows local, unpushed commits atop the PR head, never an unrelated PR.
+        run(repoRoot, "git", ["merge-base", "--is-ancestor", head, "HEAD"], diagnostic, options);
+        authority = `GitHub PR ${pr.url}`;
+      }
     }
     if (!SHA.test(sha) || !SHA.test(head)) throw new Error("invalid commit identity");
     run(repoRoot, "git", ["cat-file", "-e", `${sha}^{commit}`], diagnostic, options);

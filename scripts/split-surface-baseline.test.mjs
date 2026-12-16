@@ -5,9 +5,11 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import test from "node:test";
 import path from "node:path";
+import { load } from "js-yaml";
 import * as baseline from "./lib/split-surface-baseline.mjs";
 import { publicSurface as dataSurface } from "./check-data-subject-rights-split.mjs";
 import { publicSurface as installSurface } from "./check-install-updates-split.mjs";
@@ -26,8 +28,7 @@ const MIDDLEWARE = [
 
 // Register cleanup before initialization, so even a failed Git operation is covered.
 function fixture(t) {
-  mkdirSync(path.join(process.cwd(), ".audit"), { recursive: true });
-  const dir = mkdtempSync(path.join(process.cwd(), ".audit/split-surface-baseline-"));
+  const dir = mkdtempSync(path.join(tmpdir(), "split-surface-baseline-"));
   t.after(() => {
     rmSync(dir, { recursive: true, force: true });
     assert.equal(existsSync(dir), false, "fixture cleanup must remove the entire repository");
@@ -59,6 +60,119 @@ function fixture(t) {
   const provenance = { sha: pin, file: "src/monolith.ts", derive: dataSurface };
   return { dir, git, write, commit, base, pin, frozen, options, event, provenance };
 }
+
+test("disposable repositories stay outside the repository status and glob surface", (t) => {
+  const repositoryRoot = process.cwd();
+  const status = execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=all"], { cwd: repositoryRoot, encoding: "utf8" });
+  const f = fixture(t);
+  const relative = path.relative(repositoryRoot, f.dir);
+  assert.ok(relative === ".." || relative.startsWith(`..${path.sep}`), `${f.dir} must be outside ${repositoryRoot}`);
+  assert.equal(execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=all"], { cwd: repositoryRoot, encoding: "utf8" }), status);
+  const visible = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: repositoryRoot, encoding: "utf8" })
+    .split("\n").filter(Boolean).map(name => path.resolve(repositoryRoot, name));
+  assert.ok(!visible.some(name => name === f.dir || name.startsWith(`${f.dir}${path.sep}`)));
+});
+
+function prepareRehearsalMerge(f) {
+  f.write("topic.txt", "topic\n");
+  const head = f.commit();
+  f.git("checkout", "main");
+  f.git("merge", "--no-ff", "topic", "-m", "rehearsal merge");
+  return head;
+}
+
+function rehearsalFixture(t) {
+  const f = fixture(t);
+  const head = prepareRehearsalMerge(f);
+  const merge = f.git("rev-parse", "HEAD");
+  f.git("update-ref", "refs/remotes/pull/1/merge", merge);
+  f.git("remote", "add", "origin", "https://github.com/The-AIE/Conference-OS.git");
+  const work = path.join(f.dir, "work");
+  f.git("clone", "--no-local", f.dir, work);
+  const bin = path.join(f.dir, ".git/rehearsal-bin");
+  mkdirSync(bin, { recursive: true });
+  const git = path.join(bin, "git");
+  if (!existsSync(git)) symlinkSync(execFileSync("which", ["git"], { encoding: "utf8" }).trim(), git);
+  const options = {
+    env: { PATH: bin },
+    rehearsalAuthority: {
+      sourceRoot: f.dir,
+      mountInfo: `1 0 0:1 / ${f.dir} ro,nosuid - ext4 fixture ro\n`,
+    },
+  };
+  const workGit = (...args) => execFileSync("git", args, { cwd: work, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, encoding: "utf8" }).trim();
+  return { ...f, head, merge, work, workGit, options };
+}
+
+test("rehearsal authority works without GITHUB variables, gh, credentials, or network", (t) => {
+  const f = rehearsalFixture(t);
+  assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.work, f.options).files, MIDDLEWARE);
+  for (const fixturePath of FIXTURES) {
+    assert.deepEqual(baseline.loadAnchoredExportSurface(f.work, fixturePath, f.provenance, f.options).surface, SURFACE);
+  }
+});
+
+for (const fault of ["missing mount", "writable mount", "wrong repository", "missing pull ref", "substituted pull ref", "substituted checkout", "substituted merge object"]) {
+  test(`rehearsal authority fails closed: ${fault}`, (t) => {
+    const f = rehearsalFixture(t);
+    if (fault === "missing mount") f.options.rehearsalAuthority.mountInfo = "";
+    if (fault === "writable mount") f.options.rehearsalAuthority.mountInfo = f.options.rehearsalAuthority.mountInfo.replace(" ro,", " rw,");
+    if (fault === "wrong repository") f.git("remote", "set-url", "origin", "https://github.com/other/project.git");
+    if (fault === "missing pull ref") f.git("update-ref", "-d", "refs/remotes/pull/1/merge");
+    if (fault === "substituted pull ref") f.git("update-ref", "refs/remotes/pull/1/merge", f.base);
+    if (fault === "substituted checkout") f.workGit("checkout", "--detach", f.base);
+    if (fault === "substituted merge object") {
+      f.git("update-ref", "refs/heads/main", f.base);
+      f.git("update-ref", "refs/remotes/pull/1/merge", f.base);
+      f.workGit("checkout", "--detach", f.base);
+    }
+    assert.throws(() => baseline.readOriginMainMiddlewareSources(f.work, f.options), /SPLIT_BASE_UNAVAILABLE/);
+  });
+}
+
+const REHEARSAL_WORKFLOWS = [
+  "neon-rehearsal-cow-v2.yml",
+  "neon-rehearsal-cow-v3.yml",
+  "neon-rehearsal-cow-complete.yml",
+];
+
+function assertRehearsalAuthorityContract(doc) {
+  assert.deepEqual(doc.jobs.rehearse.env, {
+    DATABASE_URL: "${{ needs.provision.outputs.database_url }}",
+    NODE_OPTIONS: "--max-old-space-size=6144",
+  });
+  const run = doc.jobs.rehearse.steps.find(step => step.run?.includes("docker run"))?.run;
+  assert.equal(typeof run, "string");
+  assert.match(run, /--mount "type=bind,source=\$GITHUB_WORKSPACE,target=\/source,readonly" --workdir \/work/);
+  assert.match(run, /--env DATABASE_URL --env NODE_OPTIONS/);
+  assert.match(run, /cp -R --no-preserve=ownership \/source\/\. \/work\//);
+  assert.doesNotMatch(run, /--env (?:GITHUB_|SPLIT_)|\bgh\b/);
+}
+
+test("all containerized rehearsal workflows expose only the read-only runner checkout as split authority", () => {
+  for (const name of REHEARSAL_WORKFLOWS) {
+    const doc = load(readFileSync(path.join(".github/workflows", name), "utf8"));
+    assertRehearsalAuthorityContract(doc);
+  }
+});
+
+test("rehearsal workflow contract rejects missing, writable, or substituted authority mounts", () => {
+  for (const name of REHEARSAL_WORKFLOWS) {
+    const original = load(readFileSync(path.join(".github/workflows", name), "utf8"));
+    for (const mutate of [
+      run => run.replace(",readonly", ""),
+      run => run.replace("target=/source", "target=/other"),
+      run => run.replace("--workdir /work", "--workdir /source"),
+      run => run.replace("cp -R --no-preserve=ownership /source/. /work/", ""),
+      run => run.replace("--env DATABASE_URL", "--env GITHUB_TOKEN --env DATABASE_URL"),
+    ]) {
+      const changed = structuredClone(original);
+      const step = changed.jobs.rehearse.steps.find(item => item.run?.includes("docker run"));
+      step.run = mutate(step.run);
+      assert.throws(() => assertRehearsalAuthorityContract(changed));
+    }
+  }
+});
 
 for (const fixturePath of FIXTURES) {
   test(`${fixturePath} is byte-anchored to current origin/main`, (t) => {
