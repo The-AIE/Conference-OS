@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { mapDatabaseError } from '@/lib/errors';
+import { AppError, mapDatabaseError } from '@/lib/errors';
+import { DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { SerializableConflictError, SERIALIZABLE_CONFLICT } from '@/lib/prisma-retry';
 
 export interface SponsorshipActionResult {
@@ -17,6 +18,11 @@ export function sponsorshipActionFailure(error: unknown): SponsorshipActionResul
   if (error instanceof SerializableConflictError) return { success: false, ...SERIALIZABLE_CONFLICT };
   const database = mapDatabaseError(error);
   if (database) return { success: false, error: database.message, code: database.code };
-  // Preserve existing service validation and authorization messages.
-  return { success: false, error: error instanceof Error ? error.message : 'Something went wrong' };
+  // Only explicitly public, typed validation/auth failures may supply client copy.
+  if (error instanceof AppError && error.exposeMessage &&
+      (error.code === 'ERR_API_001' || error.code === 'ERR_AUTH_001' || error.code === 'ERR_AUTH_002')) {
+    return { success: false, error: error.message };
+  }
+  if (error instanceof DemoModeMutationError) return { success: false, error: error.message };
+  return { success: false, error: 'Something went wrong' };
 }

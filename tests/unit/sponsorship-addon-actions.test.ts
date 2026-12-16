@@ -10,6 +10,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { appError } from '@/lib/errors';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
@@ -212,7 +213,7 @@ describe('createAddOnAction', () => {
   });
 
   it('surfaces requireAdmin failures without writing', async () => {
-    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    mocks.requireAdmin.mockRejectedValueOnce(appError('ERR_AUTH_002', { message: 'Unauthorized' }));
     const result = await createAddOnAction('ai-space-jam', 'event_1', {
       name: 'X',
       price: 0,
@@ -267,7 +268,7 @@ describe('deleteAddOnAction', () => {
 
   it('surfaces in-use delete errors from the service', async () => {
     mocks.deleteAddOn.mockRejectedValueOnce(
-      new Error('Cannot delete: 2 sponsor(s) have purchased this add-on.')
+      appError('ERR_API_001', { message: 'Cannot delete: 2 sponsor(s) have purchased this add-on.' })
     );
     const result = await deleteAddOnAction('ai-space-jam', 'addon_1');
     expect(result.success).toBe(false);

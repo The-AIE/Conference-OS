@@ -47,12 +47,20 @@ calls.push(
   ['CRM sponsor templates', () => generateSponsorDeliverablesAction('event', 'sponsor'), 'Failed to generate deliverables'],
 );
 beforeEach(() => { vi.resetAllMocks(); m.active = false; });
+async function expectRejectedPath(name: string, failure: Error) {
+  const path = name === 'applyPlaybookReanchorAction' ? m.transaction : m.read;
+  expect(path, `${name} must reach its rejected database path`).toHaveBeenCalledTimes(1);
+  await expect(path.mock.results[0].value).rejects.toBe(failure);
+  if (path === m.read) expect(path).toHaveBeenCalledWith(expect.objectContaining({ where: { slug: 'event' } }));
+}
 it.each(calls)('%s returns fixed copy and logs only a bounded marker for nested diagnostics', async (_name, call, message) => {
-  m.read.mockRejectedValue(diagnostic());
-  m.transaction.mockRejectedValue(diagnostic());
+  const failure = diagnostic();
+  m.read.mockRejectedValue(failure);
+  m.transaction.mockRejectedValue(failure);
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const result = await call();
+    await expectRejectedPath(_name, failure);
     expect(result).toEqual({ success: false, error: message });
     expect(JSON.stringify([result, m.log.mock.calls, consoleError.mock.calls])).not.toContain(canary);
     expect(m.log).toHaveBeenCalledTimes(1);
@@ -84,4 +92,18 @@ it.each([
   expect(m.transaction).toHaveBeenCalledTimes(1);
   expect(m.effect).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(m.log.mock.calls)).not.toContain(canary);
+});
+
+it('rejects a diagnostic proof when argument handling short-circuits the database path', async () => {
+  const failure = diagnostic();
+  m.read.mockRejectedValue(failure);
+  m.transaction.mockRejectedValue(failure);
+  // An invalid argument returns before the event read; it cannot prove diagnostic privacy.
+  const status = 'INVALID';
+  const result = await projects.moveTaskAction('event', 'event', 'project', 'task', status as unknown as 'TODO', ['task']);
+  expect(result).toEqual({ success: false, error: 'Invalid status' });
+  expect(m.log).not.toHaveBeenCalled();
+  expect(m.transaction).not.toHaveBeenCalled();
+  expect(m.effect).not.toHaveBeenCalled();
+  await expect(expectRejectedPath('moveTaskAction', failure)).rejects.toThrow('must reach its rejected database path');
 });
