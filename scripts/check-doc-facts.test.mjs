@@ -51,6 +51,60 @@ test('semantic scanner stays bounded across repeated long scheduler input', () =
   const claims = `${'Background context '.repeat(400)}All scheduled jobs run on Inngest.`;
   assert.deepEqual(scanText(claims).map(({ ruleId }) => ruleId), ['cron-ownership']);
 });
+test('middleware binds admin only to its own protection predicate', () => {
+  const truths = [
+    'The /organizer routes are protected by middleware, and the old /admin path retired.',
+    'The /organizer routes are protected by middleware, and the old /admin path was retired.',
+    'The /organizer routes protected by middleware, and old /admin path was retired.',
+    'The /organizer routes protected by middleware, and old /admin path is retired.',
+    'The /organizer routes are protected by middleware, and the old /admin path redirected.',
+    'The /organizer routes are protected by middleware, and the old /admin path redirects.',
+    'The /organizer routes are protected by middleware, which replaced /admin.',
+    'Middleware protects /organizer, replaced /admin, staff.',
+    'The /organizer routes are protected middleware, and the old /admin path redirects.',
+  ];
+  for (const truth of truths) assert.deepEqual(docScan(truth), [], truth);
+  for (const claim of ['The /admin routes, protected by middleware, require session.', 'The old /admin path is protected middleware.']) {
+    assert.deepEqual(docScan(claim).map(({ ruleId }) => ruleId), ['documentation-middleware-routes'], claim);
+  }
+});
+test('appositive predicates stay bounded and inherit only their outer subject', () => {
+  assertCronTruths(['We audited all crons, including old ones, then used Inngest.', 'We audited all crons, then used Inngest.']);
+  assertCronClaims([
+    'Scheduled work, runs only on Inngest, covers reminders.',
+    'Scheduled work, which runs only on Inngest, covers reminders.',
+    'Scheduled jobs, run only on Inngest, cover reminders.',
+    'Scheduled jobs, which run only on Inngest, cover reminders.',
+    'The guide, which says scheduled work runs only on Inngest, is outdated.',
+  ]);
+});
+test('cron qualifiers are decided from their bounded predicate', () => {
+  assertCronTruths([
+    'Meetup sync never daily Inngest function.',
+    'Meetup sync not ever daily Inngest function.',
+    'Meetup sync is not daily Inngest function.',
+    'Scheduled work runs on Inngest for reminders today.',
+    'Scheduled work runs on Inngest for reminders.',
+    'Scheduled work runs on Inngest, which handles reminders.',
+    'Scheduled work runs on Inngest, which is our worker, for reminders.',
+    'Scheduled work runs only on Inngest for reminders.',
+    'Scheduled work runs on Inngest — Vercel Cron handles Meetup sync.',
+    'Scheduled work runs on Inngest and Vercel Cron handles Meetup sync.',
+  ]);
+  assertCronClaims(['All scheduled jobs run on Inngest.', 'Scheduled work runs only on Inngest.', 'Meetup sync is daily Inngest function.']);
+});
+test('predicate-only continuations inherit a bounded subject across colon and dash', () => {
+  assertCronClaims([
+    'All scheduled jobs: they run on Inngest.',
+    'All crons: run on Inngest.',
+    'All scheduled jobs — they run on Inngest.',
+    'All crons — run on Inngest.',
+    'All scheduled jobs run on Inngest.',
+    'All crons run on Inngest.',
+    'Inngest owns every scheduled job: confirmed today.',
+  ]);
+  assertCronTruths(['We audited crons: moved reminders Inngest.', 'We audited crons — moved reminders Inngest.']);
+});
 test('review boundary matrix keeps retired claims local to their semantic span', () => {
   const cases = [
     { finding: 1, scan: docScan, claim: 'The page is protected by middleware (`src/proxy.ts:12` at `/admin`.', truth: 'Middleware protects `/organizer`; see `src/proxy.ts:12` at `/admin` for the redirect.' },

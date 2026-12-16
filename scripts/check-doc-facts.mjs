@@ -254,6 +254,18 @@ const splitRanges = (text, boundary) => {
   if (start < text.length) ranges.push({ start, end: text.length, text: text.slice(start).trim() });
   return ranges.filter(({ text: part }) => part);
 };
+const semanticSubject = (text) => {
+  const match = text.match(/(?:^|\s)((?:the\s+)?(?:(?:old\s+)?(?<!\/api)\/admin\b(?:\s+(?:routes?|paths?|pages?))?|(?:all|every)\s+(?:scheduled\s+(?:work|jobs?)|crons?)|scheduled\s+(?:work|jobs?)|(?:the\s+)?(?:Meetup sync|meetup\/sync)))[\s,]*$/i);
+  return match?.[1]?.trim() ?? null;
+};
+const isBareSubject = (text, subject) => subject !== null && text.trim().toLowerCase() === subject.toLowerCase();
+const addSemanticScope = (scopes, seen, text, sentence, start = 0) => {
+  const normalized = text.replace(/^(?:and|but),?\s+/i, '').trim();
+  if (!normalized) return;
+  const scope = { text: normalized, context: normalized, sentence: sentence.text, start: 0, end: normalized.length, sourceStart: start };
+  const key = `${scope.sentence}\u001f${scope.start}\u001f${scope.end}\u001f${scope.text}`;
+  if (!seen.has(key)) { seen.add(key); scopes.push(scope); }
+};
 const semanticScopes = (candidate) => {
   const normalized = normalizeRendered(candidate);
   const isCitation = (content) => /^\s*see\b/i.test(content) || /^\s*`?[\w./-]+\.(?:mdx?|mjs|tsx?|jsx?|json|ya?ml|prisma)(?::\d+(?:-\d+)?)?`?(?:\s+at\s+\S+)?\s*$/i.test(content);
@@ -269,34 +281,66 @@ const semanticScopes = (candidate) => {
   } while (flattened !== previous);
   flattened = flattened.replace(/\s+/g, ' ');
   const unbalanced = (normalized.match(/\(/g)?.length ?? 0) !== (normalized.match(/\)/g)?.length ?? 0);
-  const appositivesJoined = flattened.replace(/,\s*((?:which|who|including)\b[^,]*),/gi, ' $1 ').replace(/\s+/g, ' ');
-  const variants = [...new Set(unbalanced ? [normalized] : hasCitation ? [flattened] : [normalized, flattened, appositivesJoined])];
+  const variants = [...new Set(unbalanced ? [normalized] : hasCitation ? [flattened] : [normalized, flattened])];
   const scopes = [];
   const seen = new Set();
   for (const variant of variants) {
     const sentences = splitRanges(variant, /[.!?](?:["'”’)}\]]*)?(?=\s+|$)|\s+\/\s+|\|/g);
     let meetupSeen = false;
     for (const sentence of sentences) {
+      if (/\bmiddleware\b/i.test(sentence.text) && /\b(?:protected|guarded|handled)\b/i.test(sentence.text) && /\([^.!?]*(?:\bsee\s+)?(?:[\w./-]+\.)+(?:mdx?|mjs|tsx?|jsx?|json|ya?ml|prisma)(?::\d+(?:-\d+)?)?[^.!?]*(?<!\/api)\/admin\b/i.test(sentence.text)) {
+        addSemanticScope(scopes, seen, sentence.text, sentence);
+      }
+      for (const match of sentence.text.matchAll(/([^,]+),\s*([^,]+),\s*([^,]+)/g)) {
+        const prefix = match[1].trim();
+        const interior = match[2].trim();
+        const suffix = match[3].trim();
+        const subject = semanticSubject(prefix);
+        addSemanticScope(scopes, seen, interior.replace(/^(?:which|who)\s+/i, ''), sentence, match.index + match[1].length + 1);
+        if (subject) addSemanticScope(scopes, seen, `${subject} ${interior.replace(/^(?:which|who|including)\s+/i, '')}`, sentence);
+        if (isBareSubject(prefix, subject)) addSemanticScope(scopes, seen, `${subject} ${suffix}`, sentence);
+        else if (/^for\s+reminders?\b/i.test(suffix)) addSemanticScope(scopes, seen, `${prefix} ${suffix}`, sentence);
+      }
+      const trailingRelative = sentence.text.match(/^(.+?),\s*(?:which|who)\s+(.+)$/i);
+      const reminderRelativeBase = trailingRelative && /\breminders?\b/i.test(trailingRelative[2]) && !/\b(?:Meetup sync|meetup\/sync)\b/i.test(trailingRelative[2]) ? trailingRelative[1].trim() : null;
+      if (trailingRelative && /\breminders?\b/i.test(trailingRelative[2]) && !/\b(?:Meetup sync|meetup\/sync)\b/i.test(trailingRelative[2])) {
+        addSemanticScope(scopes, seen, `${trailingRelative[1]} for reminders`, sentence);
+      }
+      let previousPredicate = null;
       let middlewarePredicate = null;
       let middlewareSubject = null;
       const predicates = splitRanges(sentence.text, /,\s*|;\s*|:\s*|\s+[—–]\s*|\s+-\s+|\s+(?:and|but)\s*,?\s*|[()]/gi);
       for (const predicate of predicates) {
         const text = predicate.text.replace(/^(?:and|but),?\s+/i, '').trim();
         const start = predicate.start + predicate.text.indexOf(text);
-        const scope = { text, context: sentence.text, start, end: start + text.length };
-        const key = `${scope.context}\u001f${scope.start}\u001f${scope.end}\u001f${scope.text}`;
-        if (!seen.has(key)) { seen.add(key); scopes.push(scope); }
+        if (text !== reminderRelativeBase) addSemanticScope(scopes, seen, text, sentence, start);
         if (/^\s*(?:the\s+)?middleware\s*$/i.test(text)) middlewareSubject = text;
-        if (/\bmiddleware\b[^,;:—–]{0,100}\b(?:protects?|guards?|handles?|protected|guarded|handled)\b|\b(?:protected|guarded|handled)\b[^,;:—–]{0,100}\bmiddleware\b/i.test(text)) middlewarePredicate = text;
-        else if (middlewareSubject && /\b(?:protects?|guards?|handles?)\b/i.test(text)) {
-          middlewarePredicate = `${middlewareSubject} ${text}`;
-          scopes.push({ text: middlewarePredicate, context: middlewarePredicate, start: 0, end: middlewarePredicate.length });
+        if (middlewareSubject && /\b(?:protects?|guards?|handles?)\b/i.test(text)) {
+          addSemanticScope(scopes, seen, `${middlewareSubject} ${text}`, sentence);
+          middlewareSubject = null;
         }
-        else if (middlewarePredicate && /(?<!\/api)\/admin\b/i.test(text) && !/\b(?:redirects?|is|are|protects?|guards?|handles?)\b/i.test(text)) scopes.push({ text: `${middlewarePredicate} ${text}`, context: `${middlewarePredicate} ${text}`, start: 0, end: middlewarePredicate.length + text.length + 1 });
+        if (/\bmiddleware\b/i.test(text) && /\b(?:protects?|guards?|handles?)\b/i.test(text)) middlewarePredicate = text;
+        const previousSubject = previousPredicate && semanticSubject(previousPredicate);
+        if (previousSubject && isBareSubject(previousPredicate, previousSubject)) {
+          addSemanticScope(scopes, seen, `${previousSubject} ${text}`, sentence);
+          if (/^(?:all|every)\b/i.test(previousSubject)) {
+            addSemanticScope(scopes, seen, `${previousSubject} ${text.replace(/^they\s+/i, '')}`, sentence);
+          }
+        }
+        if (middlewarePredicate && /^(?:(?:the|an?)\s+)?(?<!\/api)\/admin\b(?:\s+(?:routes?|paths?|pages?))?$/i.test(text)) {
+          addSemanticScope(scopes, seen, `${middlewarePredicate} ${text}`, sentence);
+        }
         const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(text);
         const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+(?:also|still|currently))?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(text);
         if (hasMeetup) meetupSeen = true;
-        if (inheritsMeetup) scopes.push({ text: `Meetup sync ${text}`, context: `Meetup sync ${text}`, start: 0, end: text.length + 12 });
+        if (inheritsMeetup) addSemanticScope(scopes, seen, `Meetup sync ${text}`, sentence);
+        previousPredicate = text;
+      }
+      if (/\bscheduled\s+(?:work|jobs?)\b/i.test(sentence.text) && /\breminders?\b/i.test(sentence.text) && /\b(?:all|every)\s+(?:other\s+)?scheduled\s+(?:work|jobs?)\b/i.test(sentence.text)) {
+        addSemanticScope(scopes, seen, sentence.text, sentence);
+      }
+      if (/\bscheduled\s+(?:work|jobs?)\b/i.test(sentence.text) && /\breminders?\b/i.test(sentence.text) && /\b(?:Meetup sync|meetup\/sync)\b/i.test(sentence.text) && !/\bVercel Cron\b/i.test(sentence.text)) {
+        addSemanticScope(scopes, seen, sentence.text, sentence);
       }
     }
   }
@@ -312,13 +356,13 @@ const overlapsAllowance = (matcher, context, start, end) => {
   }
   return false;
 };
-const hasUnallowedMatch = (matcher, allowance, scope) => {
+const hasUnallowedMatch = (matcher, allowance, scope, semanticAllowance = null) => {
   if (!matcher) return false;
   matcher.lastIndex = 0;
   for (let match = matcher.exec(scope.text); match; match = matcher.exec(scope.text)) {
     const start = scope.start + match.index;
     const end = start + match[0].length;
-    if (!overlapsAllowance(allowance, scope.context, start, end)) return true;
+    if (!overlapsAllowance(allowance, scope.context, start, end) && !semanticAllowance?.(match)) return true;
     if (match[0].length === 0) matcher.lastIndex += 1;
   }
   return false;
@@ -332,9 +376,22 @@ export function matchesRule(rule, current, next, nextExempt, scopeCache = new Ma
       scopes = semanticScopes(candidate);
       scopeCache.set(candidate, scopes);
     }
+    const meetupVercelSibling = (scope) => scopes.some((other) => {
+      if (other.sentence !== scope.sentence || other === scope || other.sourceStart <= scope.sourceStart) return false;
+      const combined = `${scope.text} and ${other.text}`;
+      compiled.allowance.lastIndex = 0;
+      return compiled.allowance.test(combined);
+    });
     return scopes.some((scope) => {
       const allowanceScope = rule.allowanceScope === 'predicate' ? { ...scope, context: scope.text, start: 0, end: scope.text.length } : scope;
-      return hasUnallowedMatch(compiled.line, compiled.lineAllowance, scope) || compiled.patterns.some(({ matcher, honorAllowance }) => hasUnallowedMatch(matcher, honorAllowance ? compiled.allowance : null, allowanceScope));
+      const semanticAllowance = rule.id === 'cron-ownership' ? () => {
+        if (/\b(?:Meetup sync|meetup\/sync)\b/i.test(scope.text) && /\b(?:(?:is\s+)?(?:not(?:\s+ever)?|never)|isn['’]t)\s+(?:also\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\s+function\b/i.test(scope.text)) return true;
+        const reminderLocal = /\bscheduled\s+(?:work|jobs?)\b/i.test(scope.text) && /\breminders?\b/i.test(scope.text) && !/\b(?:Meetup sync|meetup\/sync)\b/i.test(scope.text) && !/\b(?:all|every)\b/i.test(scope.text);
+        if (reminderLocal) return true;
+        const nonExclusive = !/\b(?:only|all|every)\b/i.test(scope.text);
+        return nonExclusive && /\bscheduled\s+(?:work|jobs?)\b/i.test(scope.text) && meetupVercelSibling(scope);
+      } : null;
+      return hasUnallowedMatch(compiled.line, compiled.lineAllowance, scope, semanticAllowance) || compiled.patterns.some(({ matcher, honorAllowance }) => hasUnallowedMatch(matcher, honorAllowance ? compiled.allowance : null, allowanceScope, semanticAllowance));
     });
   };
   if (violates(current)) return true;
