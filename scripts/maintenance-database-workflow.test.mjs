@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { load } from "js-yaml";
 
 const workflow = readFileSync(".github/workflows/neon-rehearsal-cow-v2.yml", "utf8");
+const legacyWorkflow = readFileSync(".github/workflows/neon-rehearsal-cow.yml", "utf8");
 const dependency = "scripts/lib/maintenance-database-policy.mjs";
 function pinBlocks(source) {
   const blocks = source.split(/\n      - /).filter(block => block.includes('cp scripts/neon-rehearsal-rollback.mjs '));
@@ -168,6 +169,19 @@ test("v2 rehearsal checkout supplies main history without persistent credentials
 test("v2 rehearsal history contract rejects shallow checkout and persistent credentials", () => {
   for (const patch of [{ "fetch-depth": 1 }, { "fetch-depth": undefined }, { "persist-credentials": true }]) {
     const doc = load(workflow);
+    const checkout = doc.jobs.rehearse.steps.find(step => step.with?.ref === "refs/pull/${{ github.event.pull_request.number }}/merge");
+    Object.assign(checkout.with, patch);
+    assert.throws(() => assertRehearsalHistory(doc));
+  }
+});
+
+test("legacy rehearsal checkout supplies immutable split-baseline objects without credentials", () => {
+  assertRehearsalHistory(load(legacyWorkflow));
+});
+
+test("legacy rehearsal history contract rejects shallow checkout and persistent credentials", () => {
+  for (const patch of [{ "fetch-depth": 1 }, { "fetch-depth": undefined }, { "persist-credentials": true }]) {
+    const doc = load(legacyWorkflow);
     const checkout = doc.jobs.rehearse.steps.find(step => step.with?.ref === "refs/pull/${{ github.event.pull_request.number }}/merge");
     Object.assign(checkout.with, patch);
     assert.throws(() => assertRehearsalHistory(doc));

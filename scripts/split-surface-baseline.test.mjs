@@ -207,7 +207,18 @@ test("a genuine depth-one clone requires and accepts explicitly fetched split pr
   const f = fixture(t);
   const clone = path.join(f.dir, "shallow");
   f.git("clone", "--depth", "1", "--branch", "main", `file://${f.dir}`, clone);
+  const originalGitDir = process.env.GIT_DIR;
+  const originalGitWorkTree = process.env.GIT_WORK_TREE;
+  process.env.GIT_DIR = path.join(f.dir, ".git");
+  process.env.GIT_WORK_TREE = f.dir;
+  t.after(() => {
+    if (originalGitDir === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = originalGitDir;
+    if (originalGitWorkTree === undefined) delete process.env.GIT_WORK_TREE;
+    else process.env.GIT_WORK_TREE = originalGitWorkTree;
+  });
   const git = (...args) => execFileSync("git", ["-C", clone, ...args], { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+  assert.equal(git("rev-parse", "--show-toplevel"), clone);
   assert.equal(git("rev-parse", "--is-shallow-repository"), "true");
   assert.deepEqual(baseline.readOriginMainMiddlewareSources(clone, f.options).files, MIDDLEWARE);
   assert.throws(() => baseline.loadAnchoredExportSurface(clone, FIXTURES[0], f.provenance, f.options), /SPLIT_PROVENANCE.*fetch the pinned split commit/);
@@ -240,6 +251,38 @@ test("default-branch push uses runner commit authority and rejects branch pushes
   f.write(".git/event.json", JSON.stringify(event));
   assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, f.options), /SPLIT_BASE_UNAVAILABLE/);
 });
+
+for (const eventName of ["schedule", "workflow_dispatch"]) {
+  test(`default-branch ${eventName} binds the immutable checkout and rejects substituted authority`, (t) => {
+    const f = fixture(t);
+    const event = { repository: { full_name: "upstream/project", default_branch: "main" } };
+    if (eventName === "workflow_dispatch") event.ref = "main";
+    f.options.env.GITHUB_EVENT_NAME = eventName;
+    f.options.env.GITHUB_REF = "refs/heads/main";
+    f.options.env.GITHUB_SHA = f.base;
+    f.write(".git/event.json", JSON.stringify(event));
+
+    f.git("update-ref", "refs/remotes/origin/main", f.pin);
+    assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
+
+    for (const mutate of [
+      () => { f.options.env.GITHUB_REPOSITORY = "other/project"; },
+      () => { f.options.env.GITHUB_REF = "refs/heads/release"; },
+      () => { f.options.env.GITHUB_SHA = "origin/main"; },
+      () => { f.options.env.GITHUB_SHA = f.pin; },
+      () => { event.repository.default_branch = "release"; },
+      ...(eventName === "workflow_dispatch" ? [() => { event.ref = "release"; }] : []),
+    ]) {
+      const savedOptions = structuredClone(f.options);
+      const savedEvent = structuredClone(event);
+      mutate();
+      f.write(".git/event.json", JSON.stringify(event));
+      assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, f.options), /SPLIT_BASE_UNAVAILABLE/);
+      f.options.env = savedOptions.env;
+      Object.assign(event, savedEvent);
+    }
+  });
+}
 
 test("local PR metadata selects upstream base and permits unpushed descendants only", (t) => {
   const f = fixture(t);
