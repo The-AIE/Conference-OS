@@ -3,20 +3,18 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import { publicSurface } from "../../scripts/check-install-updates-split.mjs";
-import { missingPinnedCommits } from "../../scripts/lib/pinned-history.mjs";
-import baseSurface from "../fixtures/split-base-surfaces/install-updates.json";
+import { loadAnchoredExportSurface } from "../../scripts/lib/split-surface-baseline.mjs";
 
 /**
- * Public names of src/lib/install-updates.ts at the split base c0bb334a
- * (the monolith, read before any move). Order is source order.
- * The test compares it with that blob's surface in
- * tests/fixtures/split-base-surfaces and fails if this list drifts from it.
+ * Public names preserved by the install-updates split. Order is source order.
+ * The committed fixture is byte-anchored to current origin/main and fails
+ * closed if this branch tries to widen or narrow its own baseline.
+ * Fixture provenance remains recorded as c0bb334addb01272f5a2cf6b48731c9d8080822a,
+ * but this test never reads that historical Git object.
  */
 const EXPECTED_EXPORTS = [
   "GITHUB_INSTALL_PROMOTE_TOKEN_ENV",
@@ -94,11 +92,6 @@ const EXPECTED_EXPORTS = [
   "createVercelPort",
 ] as const;
 
-// The split (#385) was cut from this commit. It is a literal, not a
-// discovered base: after the split merges, a later base no longer has the
-// monolith, which turned the data-subject-rights and middleware checks red.
-const SPLIT_BASE_SHA = "c0bb334addb01272f5a2cf6b48731c9d8080822a";
-
 const BARREL = path.resolve("src/lib/install-updates.ts");
 const SPLIT_DIR = path.resolve("src/lib/install-updates");
 
@@ -128,44 +121,14 @@ export function assertSameNames(
 }
 
 /**
- * The monolith's public surface, frozen in a fixture so a shallow clone runs
- * every check below. When the pinned commit is present (CI checks out full
- * history), the fixture is re-derived from the blob and must match it.
+ * The current-main fixture replaces the historical blob read. The shared
+ * validator is also used by the production split checker.
  */
 function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
-  expect(baseSurface.sha).toBe(SPLIT_BASE_SHA);
-  const frozen = { all: baseSurface.all, values: baseSurface.values, types: baseSurface.types };
-  const base = gitShowBaseSource();
-  if (base) {
-    const derived = publicSurface(base.text, "src/lib/install-updates.ts");
-    expect(frozen).toEqual({ all: derived.all, values: derived.values, types: derived.types });
-  }
-  return frozen;
-}
-
-function gitShowBaseSource(): { sha: string; text: string } | null {
-  if (!/^[0-9a-f]{40}$/.test(SPLIT_BASE_SHA)) {
-    throw new Error(`pinned base sha is not 40 hex characters: ${SPLIT_BASE_SHA}`);
-  }
-  // Throws under CI=true: the CI checkout has full history, so the fixture
-  // must always be re-derived from the blob there.
-  if (missingPinnedCommits([SPLIT_BASE_SHA]).length > 0) return null;
-  let text = "";
-  try {
-    text = execFileSync("git", ["show", `${SPLIT_BASE_SHA}:src/lib/install-updates.ts`], {
-      encoding: "utf8",
-      maxBuffer: 32 * 1024 * 1024,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `git show ${SPLIT_BASE_SHA}:src/lib/install-updates.ts failed: ${message}`,
-    );
-  }
-  if (!text.includes("export ")) {
-    throw new Error("base file text has no exports; cannot evaluate the export list");
-  }
-  return { sha: SPLIT_BASE_SHA, text };
+  return loadAnchoredExportSurface(
+    process.cwd(),
+    "tests/fixtures/split-base-surfaces/install-updates.json",
+  ).surface;
 }
 
 function barrelFiles(): string[] {

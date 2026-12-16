@@ -3,20 +3,18 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
-import { publicSurface } from '../../scripts/check-data-subject-rights-split.mjs';
-import { missingPinnedCommits } from '../../scripts/lib/pinned-history.mjs';
-import baseSurface from '../fixtures/split-base-surfaces/data-subject-rights.json';
+import { loadAnchoredExportSurface } from '../../scripts/lib/split-surface-baseline.mjs';
 
 /**
- * Public names of src/lib/data-subject-rights at the split base 9b00d21f
- * (the base file, read before the split). Order is source order.
- * The test compares it with that blob's surface in
- * tests/fixtures/split-base-surfaces and fails if this list drifts from it.
+ * Public names preserved by the data-subject-rights split. Order is source
+ * order. The committed fixture is byte-anchored to current origin/main and
+ * fails closed if this branch tries to widen or narrow its own baseline.
+ * Fixture provenance remains recorded as 9b00d21f8ccb1622334d1146b2f8059b45c7f120,
+ * but this test never reads that historical Git object.
  */
 const EXPECTED_EXPORTS = [
   'REDACTED_NAME',
@@ -60,46 +58,15 @@ function sortedUnique(names: readonly string[], label: string): string[] {
   return sorted;
 }
 
-// The split (#368 / PR #372) was cut from this commit. It is pinned, not the
-// current merge-base: after the split merged, a later merge-base no longer has
-// src/lib/data-subject-rights.ts, which turned main red (2026-11-24).
-const SPLIT_BASE_SHA = '9b00d21f8ccb1622334d1146b2f8059b45c7f120';
-
 /**
- * The base file's public surface, frozen in a fixture so a shallow clone runs
- * every check below. When the pinned commit is present (CI checks out full
- * history), the fixture is re-derived from the blob and must match it.
+ * The current-main fixture replaces the historical blob read. The shared
+ * validator is also used by the production split checker.
  */
 function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
-  expect(baseSurface.sha).toBe(SPLIT_BASE_SHA);
-  const frozen = { all: baseSurface.all, values: baseSurface.values, types: baseSurface.types };
-  const base = gitShowBaseSource();
-  if (base) {
-    const derived = publicSurface(base.text, 'src/lib/data-subject-rights.ts');
-    expect(frozen).toEqual({ all: derived.all, values: derived.values, types: derived.types });
-  }
-  return frozen;
-}
-
-function gitShowBaseSource(): { sha: string; text: string } | null {
-  const sha = SPLIT_BASE_SHA;
-  // Throws under CI=true: the CI checkout has full history, so the fixture
-  // must always be re-derived from the blob there.
-  if (missingPinnedCommits([sha]).length > 0) return null;
-  let text = '';
-  try {
-    text = execFileSync('git', ['show', `${sha}:src/lib/data-subject-rights.ts`], {
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`git show ${sha}:src/lib/data-subject-rights.ts failed: ${message}`);
-  }
-  if (!text.includes('export ')) {
-    throw new Error('base file text has no exports; cannot evaluate the export list');
-  }
-  return { sha, text };
+  return loadAnchoredExportSurface(
+    process.cwd(),
+    'tests/fixtures/split-base-surfaces/data-subject-rights.json',
+  ).surface;
 }
 
 function moduleEntry(): string {

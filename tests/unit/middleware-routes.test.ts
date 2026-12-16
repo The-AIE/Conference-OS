@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
@@ -11,6 +10,7 @@ import { NextRequest } from "next/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { DEMO_SESSION_COOKIE } from "../../src/lib/demo-mode";
+import { readOriginMainMiddlewareSources } from "../../scripts/lib/split-surface-baseline.mjs";
 import {
   compilePattern,
   isDemoOrganizerPreviewBypass,
@@ -447,21 +447,11 @@ function importSpecifiers(fileName: string, source: string): Set<string> {
 }
 
 function baseMiddlewareSpecifiers(): Set<string> {
-  let blob = "";
-  try {
-    // Include the split modules from the review base; never read historical
-    // objects outside origin/main or let the working tree expand the allowlist.
-    const modules = execFileSync("git", ["ls-tree", "-r", "--name-only", "origin/main", "src/lib/middleware"], {
-      encoding: "utf8",
-    }).trim().split("\n").filter((name) => name.endsWith(".ts"));
-    blob = ["src/middleware.ts", ...modules].map((name) =>
-      execFileSync("git", ["show", `origin/main:${name}`], { encoding: "utf8" }),
-    ).join("\n");
-  } catch (err) {
-    throw new Error(
-      `cannot read base middleware imports: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  // Derive the allowlist only from current origin/main. The shared reader's
+  // independent script test pins every Git path, byte, and attribution.
+  const blob = readOriginMainMiddlewareSources(process.cwd()).files
+    .map(({ source }) => source)
+    .join("\n");
   if (!blob.trim()) throw new Error("base middleware.ts blob is empty");
   const specs = importSpecifiers("base:src/middleware.ts", blob);
   if (specs.size === 0) {

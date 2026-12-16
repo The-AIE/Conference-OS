@@ -27,6 +27,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { isMainModule } from "./lib/is-main.mjs";
+import { validateExportSurface } from "./lib/split-surface-baseline.mjs";
 
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
@@ -268,7 +269,7 @@ export function publicSurface(text, fileName) {
   if (all.length === 0) {
     throw new Error(`${fileName} has no inline exports; cannot evaluate the public surface`);
   }
-  return { all, values, types };
+  return validateExportSurface({ all, values, types }, fileName);
 }
 
 /**

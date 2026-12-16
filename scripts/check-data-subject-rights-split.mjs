@@ -27,6 +27,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { isMainModule } from "./lib/is-main.mjs";
+import { validateExportSurface } from "./lib/split-surface-baseline.mjs";
 
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
@@ -256,7 +257,7 @@ export function publicSurface(text, fileName) {
       values.push(declaration.name);
     }
   }
-  return { all, values, types };
+  return validateExportSurface({ all, values, types }, fileName);
 }
 
 /**
