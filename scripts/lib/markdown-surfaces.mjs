@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { MAX_SEMANTIC_INPUT_BYTES } from "./input-bounds.mjs";
 import { indentationColumns, listItemIndent, markdownLineRecords, referenceLineView } from "../markdown-anchor-contracts.mjs";
 function stripColumns(line, columns) {
   let index = 0, used = 0;
@@ -80,7 +81,7 @@ function renderedHtmlTags(text, states) {
 }
 
 export function parseMarkdown(text) {
-  if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error('Markdown exceeds 2 MiB');
+  if (Buffer.byteLength(text) > MAX_SEMANTIC_INPUT_BYTES) throw new Error('Markdown exceeds 2 MiB');
   const lines = text.split('\n');
   // Bound container prefixes before shared reference/continuation analysis.
   for (const raw of lines) {

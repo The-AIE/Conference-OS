@@ -871,7 +871,7 @@ test("round-seven role rejection does not depend on shell diagnostic classificat
 test("round-seven reload isolation, inventory, and independent identity have inert removal proofs", async () => {
   const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
   const { CHECK_ENV_FILES, LIBPQ_SELECTORS, assertLocalEnvironmentText, assertLocalEnvironment } = localRestoreContract;
-  for (const selector of [...LIBPQ_SELECTORS, "PGFUTURESELECTOR"]) {
+  for (const selector of LIBPQ_SELECTORS) {
     assert.throws(() => assertLocalEnvironmentText(`export ${selector}="inert"`));
     assert.throws(() => assertLocalEnvironment({ [selector]: "" }));
     if (LIBPQ_SELECTORS.includes(selector)) rejectsSemanticMutation(clearedLibpqSelectors, clearedLibpqSelectors.split(" ").filter((key) => key !== selector).join(" "));
@@ -884,7 +884,7 @@ test("round-seven reload isolation, inventory, and independent identity have ine
   for (const suffix of ["?host=203.0.113.10", "?sslmode=require"]) rejectsSemanticMutation('55432/conference_os_restore_test"', `55432/conference_os_restore_test${suffix}"`, 2);
   rejectsSemanticMutation('LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"', 'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@203.0.113.10:55432/conference_os_restore_test"', 2);
   const implementation = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
-  const mutant = await importMutant(implementation.replace('key.startsWith("PG")', 'false'));
+  const mutant = await importMutant(implementation.replace("LIBPQ_SELECTOR_SET.has(key)", "false"));
   const removed = await importMutant(implementation.replace("PGSSLCERT PGSSLKEY", "PGSSLKEY"));
   assert.ok(LIBPQ_SELECTORS.includes("PGSSLCERT"));
   assert.equal(removed.LIBPQ_SELECTORS.includes("PGSSLCERT"), false);
@@ -893,6 +893,93 @@ test("round-seven reload isolation, inventory, and independent identity have ine
   assert.doesNotThrow(() => mutant.assertLocalEnvironmentText("PGOPTIONS=inert"));
   assert.throws(() => localRestoreContract.resolveLocalRestoreUrl("x".repeat(8193)));
   assert.throws(() => assertLocalEnvironmentText("x".repeat(2 * 1024 * 1024 + 1)));
+});
+
+test("round-nine inherited environment rejects only explicit libpq selectors with bounded key-only diagnostics", () => {
+  const { assertLocalEnvironment } = localRestoreContract;
+  for (const selector of [
+    "PGHOST",
+    "PGSERVICEFILE",
+    "PGOPTIONS",
+    "PGSSLMODE",
+    "PGCONNECT_TIMEOUT",
+    "PGCLIENTENCODING",
+  ]) {
+    const privateValue = `private-value-for-${selector}`;
+    assert.throws(
+      () => assertLocalEnvironment({ [selector]: privateValue }),
+      (error) => {
+        assert.equal(error.message, `local environment contains libpq selectors: ${selector}`);
+        assert.doesNotMatch(error.message, /private-value/);
+        return true;
+      },
+    );
+  }
+
+  for (const unrelated of ["PGDATA", "PG_COLOR", "PGBIN"]) {
+    assert.doesNotThrow(() => assertLocalEnvironment({ [unrelated]: "inert" }), unrelated);
+  }
+
+  const selectors = { PGUSER: "private-value-for-user", PGHOST: "private-value-for-host", PGSSLMODE: "private-value-for-mode" };
+  assert.throws(
+    () => assertLocalEnvironment(selectors),
+    (error) => {
+      assert.equal(error.message, "local environment contains libpq selectors: PGHOST, PGSSLMODE, PGUSER");
+      assert.doesNotMatch(error.message, /private-value/);
+      return true;
+    },
+  );
+  assert.throws(
+    () => assertLocalEnvironment(Object.fromEntries(Object.entries(selectors).reverse())),
+    { message: "local environment contains libpq selectors: PGHOST, PGSSLMODE, PGUSER" },
+  );
+});
+
+test("round-nine every safety-critical psql invocation disables user startup files", () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
+  const reviewed = readFileSync(new URL(`../${LOCAL_RESTORE_REVIEWED_COPY}`, import.meta.url), "utf8");
+  assert.equal(guide, reviewed, "the authoritative guide and reviewed fixture must remain byte-identical");
+  const procedure = guide.match(/## Upgrade and restore a local install([\s\S]*?)## 3\. Upgrade a self-hosted install/)?.[1];
+  assert.ok(procedure);
+  const safetyCriticalPsql = procedure.split("\n").filter((line) => line.includes("psql "));
+  assert.equal(safetyCriticalPsql.length, 5);
+  for (const line of safetyCriticalPsql) assert.match(line, /psql --no-psqlrc --dbname=/);
+  for (let occurrence = 1; occurrence <= safetyCriticalPsql.length; occurrence += 1) {
+    rejectsSemanticMutation("psql --no-psqlrc", "psql", occurrence);
+  }
+});
+
+test("round-nine one dependency-free exported byte bound governs all semantic consumers", async () => {
+  const boundsUrl = new URL("./lib/input-bounds.mjs", import.meta.url);
+  const { MAX_SEMANTIC_INPUT_BYTES } = await import(boundsUrl);
+  const { parseMarkdown } = await import("./lib/markdown-surfaces.mjs");
+  const contractSource = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
+  const markdownSource = readFileSync(new URL("./lib/markdown-surfaces.mjs", import.meta.url), "utf8");
+  const boundsSource = readFileSync(boundsUrl, "utf8");
+
+  assert.equal(MAX_SEMANTIC_INPUT_BYTES, 2 * 1024 * 1024);
+  assert.doesNotMatch(boundsSource, /^import /m, "the shared bound must remain dependency-free");
+  for (const source of [contractSource, markdownSource]) {
+    assert.match(source, /from ["']\.\/input-bounds\.mjs["']/);
+    assert.doesNotMatch(source, /2\s*\*\s*1024\s*\*\s*1024/);
+  }
+
+  const atLimit = "x".repeat(MAX_SEMANTIC_INPUT_BYTES);
+  assert.doesNotThrow(() => localRestoreContract.assertLocalEnvironmentText(atLimit));
+  assert.throws(
+    () => localRestoreContract.assertLocalEnvironmentText(`${atLimit}x`),
+    { message: "environment input exceeds 2 MiB" },
+  );
+  assert.doesNotThrow(() => parseMarkdown(atLimit));
+  assert.throws(() => parseMarkdown(`${atLimit}x`), { message: "Markdown exceeds 2 MiB" });
+  assert.notEqual(
+    checkLocalRestoreSemantics(Buffer.alloc(MAX_SEMANTIC_INPUT_BYTES))?.detail,
+    "local restore command contract: guide exceeds the 2 MiB semantic-input limit",
+  );
+  assert.equal(
+    checkLocalRestoreSemantics(Buffer.alloc(MAX_SEMANTIC_INPUT_BYTES + 1))?.detail,
+    "local restore command contract: guide exceeds the 2 MiB semantic-input limit",
+  );
 });
 
 test("shared parser and role enforcement mutations retain every earlier negative boundary", async (t) => {

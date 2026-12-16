@@ -181,7 +181,7 @@ Keep environment files unchanged throughout these steps. Each phase rejects libp
    EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
    STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3111/api/status)" || exit 1
    printf '%s\n' "$STATUS_JSON" | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
-   test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
+   test "$(psql --no-psqlrc --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
    ```
 
    `/api/status` reports the running commit only when the server was started with the `SOURCE_COMMIT` shown in these upgrade steps; otherwise it reports the package version.
@@ -201,7 +201,7 @@ Keep environment files unchanged throughout these steps. Each phase rejects libp
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
    test -r "$PGPASSFILE" || exit 1
-   if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi
+   if test "$(psql --no-psqlrc --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi
    createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1
    LOCAL_RESTORE_URL="$(node --input-type=module -e 'import { resolveLocalRestoreUrl } from "./scripts/lib/local-restore-contract.mjs"; try { process.stdout.write(resolveLocalRestoreUrl(process.env.DATABASE_URL)); } catch { process.exit(1); }')" || exit 1
    DATABASE_URL="$LOCAL_RESTORE_URL" node --input-type=module -e 'import { createPrismaClient } from "./scripts/lib/prisma-client.mjs"; const db = createPrismaClient(process.env.DATABASE_URL); try { const [target] = await db.$queryRawUnsafe("SELECT current_database() AS database, current_user AS username, host(inet_server_addr()) AS hostname, inet_server_port()::text AS port"); if (target?.hostname !== "127.0.0.1" || target?.port !== "55432" || target?.username !== "conference_os" || target?.database !== "conference_os_restore_test") process.exitCode = 1; } finally { await db.$disconnect(); }' || exit 1
@@ -225,7 +225,7 @@ Keep environment files unchanged throughout these steps. Each phase rejects libp
    EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
    STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3112/api/status)" || exit 1
    printf '%s\n' "$STATUS_JSON" | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
-   test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
+   test "$(psql --no-psqlrc --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
    ```
 
    After both checks succeed, return to the restore-server terminal and stop it with Ctrl-C. Wait for that command to exit, then run this cleanup block in the second terminal. It first confirms port `3112` is closed and then drops exactly the disposable restore database. After a failed restore, inspect the partial restore and use this same recovery block before retrying step 5; it never drops `conference_os_local`:
@@ -241,7 +241,7 @@ Keep environment files unchanged throughout these steps. Each phase rejects libp
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    test -r "$PGPASSFILE" || exit 1
-   test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_local' || exit 1
+   test "$(psql --no-psqlrc --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_local' || exit 1
    dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1
    ```
 

@@ -4,6 +4,7 @@
  */
 
 import { parse } from "dotenv";
+import { MAX_SEMANTIC_INPUT_BYTES } from "./input-bounds.mjs";
 import { parseMarkdown } from "./markdown-surfaces.mjs";
 
 export const LOCAL_RESTORE_GUIDE = "docs/user/self-hosting.md";
@@ -22,23 +23,25 @@ export const LIBPQ_SELECTORS = Object.freeze((
   "PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT " +
   "PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE"
 ).split(" "));
+const LIBPQ_SELECTOR_SET = new Set(LIBPQ_SELECTORS);
 export const CLEAR_LIBPQ_SELECTORS = `unset ${LIBPQ_SELECTORS.join(" ")}`;
 export function assertLocalEnvironmentText(text) {
-  if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("environment input exceeds 2 MiB");
-  // Fail closed even for empty or unknown PG selectors. The password file is
-  // retained by the shell and dotenv's non-overriding assignment semantics.
+  if (Buffer.byteLength(text) > MAX_SEMANTIC_INPUT_BYTES) throw new Error("environment input exceeds 2 MiB");
+  // Fail closed for inventoried selectors even when their value is empty. The
+  // password file is retained by the shell and dotenv's non-overriding
+  // assignment semantics.
   assertLocalEnvironment(parse(text));
 }
 export function assertLocalEnvironment(environment) {
+  const selectors = Object.keys(environment).filter((key) => LIBPQ_SELECTOR_SET.has(key)).sort();
+  if (selectors.length > 0) throw new Error(`local environment contains libpq selectors: ${selectors.join(", ")}`);
   if (environment.NODE_ENV && !["development", "production", "test"].includes(environment.NODE_ENV)) throw new Error("unsupported environment mode");
   for (const key of Object.keys(environment)) {
     if (key.startsWith("DOTENV_CONFIG_")) throw new Error("environment loader overrides are unsupported");
-    if (key.startsWith("PG") && key !== "PGPASSFILE") throw new Error("local environment contains a libpq selector");
   }
 }
 export const CHECK_ENV_FILES = 'node --input-type=module -e \'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }\' || exit 1';
 export const DRIVER_URL_ASSIGNMENT = 'LOCAL_RESTORE_URL="$(node --input-type=module -e \'import { resolveLocalRestoreUrl } from "./scripts/lib/local-restore-contract.mjs"; try { process.stdout.write(resolveLocalRestoreUrl(process.env.DATABASE_URL)); } catch { process.exit(1); }\')" || exit 1';
-const MAX_SEMANTIC_INPUT_BYTES = 2 * 1024 * 1024;
 
 // This is an outline of semantic roles, not a second copy of the reviewed commands.
 const COMMAND_ROLES = [
@@ -129,7 +132,7 @@ function roleMatches(role, line) {
     restore: 'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
     "start-restore": 'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
     "closed-port": 'node --input-type=module -e \'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));\' || exit 1',
-    "source-identity": 'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
+    "source-identity": 'test "$(psql --no-psqlrc --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
     "drop-restore": 'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
   };
   if (Object.hasOwn(exact, role)) return line === exact[role];
@@ -138,7 +141,7 @@ function roleMatches(role, line) {
     return urlAssignment(line, "LOCAL_RESTORE_LIBPQ_URL", RESTORE_DATABASE);
   }
   if (role === "restore-absence") {
-    return /^if test "\$\(psql --dbname="\$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';"\)" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying\." >&2; exit 1; fi$/.test(
+    return /^if test "\$\(psql --no-psqlrc --dbname="\$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';"\)" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying\." >&2; exit 1; fi$/.test(
       line,
     );
   }
@@ -150,7 +153,7 @@ function roleMatches(role, line) {
   if (role === "source-registration" || role === "restore-registration") {
     const variable = role === "source-registration" ? "LOCAL_LIBPQ_URL" : "LOCAL_RESTORE_LIBPQ_URL";
     return line ===
-      `test "$(psql --dbname="$${variable}" --tuples-only --no-align --command="SELECT \\"firstName\\" || ' ' || \\"lastName\\" FROM \\"Registration\\" WHERE \\"firstName\\" = 'Ada' AND \\"lastName\\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1`;
+      `test "$(psql --no-psqlrc --dbname="$${variable}" --tuples-only --no-align --command="SELECT \\"firstName\\" || ' ' || \\"lastName\\" FROM \\"Registration\\" WHERE \\"firstName\\" = 'Ada' AND \\"lastName\\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1`;
   }
   return false;
 }
