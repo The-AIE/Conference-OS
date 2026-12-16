@@ -4,6 +4,7 @@
  */
 
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
+import { Prisma } from '@prisma/client';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { KNOWN_LIMITS } from '@/lib/data-subject-rights/inventory';
@@ -218,8 +219,11 @@ describe('unwired data-subject foundations', () => {
 
   it('fails closed on a missing or malformed ledger read', async () => {
     await expect(claimSubjectLedger({} as never, EMAIL)).rejects.toThrow(/cannot read DataSubjectRequest/);
-    await expect(claimSubjectLedger({ dataSubjectRequest: { findMany: async () => null } } as never, EMAIL))
-      .rejects.toThrow(/did not return a list/);
+    const failure = new Prisma.PrismaClientKnownRequestError('Ledger read failed', {
+      code: 'P2024', clientVersion: Prisma.prismaVersion.client,
+    });
+    const db = { dataSubjectRequest: { findMany: async () => { throw failure; } } } satisfies Parameters<typeof claimSubjectLedger>[0];
+    await expect(claimSubjectLedger(db, EMAIL)).rejects.toBe(failure);
   });
 });
 

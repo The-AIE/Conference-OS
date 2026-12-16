@@ -17,7 +17,7 @@ export async function readErasureRows(db: DataSubjectDb, model: string, ids: rea
   for (let offset = 0; offset < sorted.length; offset += 100) {
     const where = { id: { in: sorted.slice(offset, offset + 100) } };
     const args = { where, orderBy: { id: "asc" as const } };
-    let batch: unknown;
+    let batch: ErasureRow[];
     switch (model) {
       case "Registration": batch = await db.registration.findMany(args); break;
       case "RegistrationAnswer": batch = await db.registrationAnswer.findMany(args); break;
@@ -78,10 +78,9 @@ export async function readErasureRows(db: DataSubjectDb, model: string, ids: rea
       case "VolunteerWaiverAcceptance": batch = await db.volunteerWaiverAcceptance.findMany(args); break;
       default: throw new Error("Unknown erasure reader");
     }
-    if (!Array.isArray(batch)) throw new Error("Invalid erasure read");
     const seen = new Set<string>();
     for (const row of batch) {
-      if (!row || typeof row.id !== "string" || !where.id.in.includes(row.id) || seen.has(row.id)) throw new Error("Invalid erasure row");
+      if (!where.id.in.includes(row.id) || seen.has(row.id)) throw new Error("Invalid erasure row");
       seen.add(row.id); rows.push(row);
     }
   }

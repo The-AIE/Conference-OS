@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { DataSubjectRequest } from '@prisma/client';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { normalizeSubjectEmail } from './email-identity';
 export { normalizeSubjectEmail, isValidSubjectEmail } from './email-identity';
@@ -233,16 +234,8 @@ export function isFixedRequestNote(value: string | null | undefined): value is s
     typeof note === 'string' ? base === note : base === value && note.test(base));
 }
 
-type LedgerRow = {
-  id: string;
-  subjectEmail: string;
-  status: string;
-  type: string;
-  updatedAt?: Date;
-  notes?: string | null;
-  resultUrl?: string | null;
-  requestedByClerkId?: string | null;
-};
+type LedgerRow = Pick<DataSubjectRequest, 'id' | 'subjectEmail' | 'status' | 'type'> &
+  Partial<Pick<DataSubjectRequest, 'updatedAt' | 'notes' | 'resultUrl' | 'requestedByClerkId'>>;
 
 type LedgerEmailMatch =
   | string
@@ -270,11 +263,6 @@ async function readLedger(db: LedgerDb, where: LedgerWhere): Promise<LedgerRow[]
     );
   }
   const rows = await findMany({ where });
-  if (!Array.isArray(rows)) {
-    throw new Error(
-      'DataSubjectRequest.findMany did not return a list; refusing to treat the subject as new',
-    );
-  }
   return rows;
 }
 
