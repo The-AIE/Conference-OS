@@ -13,6 +13,8 @@ import {
   LOCAL_RESTORE_GUIDE,
   LOCAL_RESTORE_REVIEWED_COPY,
   checkLocalRestoreContract,
+  checkLocalRestoreSemantics,
+  compareLocalRestoreBytes,
 } from "./lib/local-restore-contract.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -35,7 +37,7 @@ function changedByte(bytes, index, replacement = 0x58) {
 
 function rejected(live, reviewed = fixture) {
   assert.notDeepEqual(live, reviewed, "mutation must change the reviewed bytes");
-  const failure = checkLocalRestoreContract(live, reviewed);
+  const failure = compareLocalRestoreBytes(live, reviewed);
   assert.notEqual(failure, null);
   assert.match(failure.detail, /any edit to the guide requires reviewing and updating the committed copy in the same PR/);
   assert.doesNotMatch(failure.detail, /SHA-256|digest/i);
@@ -59,7 +61,7 @@ function injectedReadFile(overrides = new Map()) {
 }
 
 test("raw-byte comparator accepts exact bytes and rejects changes before, inside, and after the former section", () => {
-  assert.equal(checkLocalRestoreContract(fixture, Buffer.from(fixture)), null);
+  assert.equal(compareLocalRestoreBytes(fixture, Buffer.from(fixture)), null);
   for (const index of [fixture.indexOf("Before"), fixture.indexOf("literal"), fixture.indexOf("After")]) {
     rejected(changedByte(fixture, index));
   }
@@ -143,4 +145,53 @@ test("the committed reviewed copy is byte-identical to the live guide", () => {
   const reviewed = readFileSync(new URL(`../${LOCAL_RESTORE_REVIEWED_COPY}`, import.meta.url));
   assert.deepEqual(live, reviewed);
   assert.equal(checkLocalRestoreContract(live, reviewed), null);
+  assert.equal(checkLocalRestoreSemantics(live), null);
+});
+
+test("local pg_restore cannot target the source database", () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
+  const original = guide.toString("utf8");
+  const mutated = Buffer.from(
+    original.replaceAll(
+      'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
+      'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    ),
+  );
+  assert.notDeepEqual(mutated, guide, "restore-target mutation must change the guide");
+  const partialFailure = checkLocalRestoreContract(mutated, guide);
+  assert.equal(partialFailure?.line, 132);
+  assert.match(
+    partialFailure?.detail ?? "",
+    /any edit to the guide requires reviewing and updating the committed copy in the same PR/,
+  );
+  const failure = checkLocalRestoreContract(mutated, mutated);
+  assert.equal(failure?.line, 198);
+  assert.equal(
+    failure?.detail,
+    'local restore command contract: pg_restore target "conference_os_local" must be separate from source database "conference_os_local"',
+  );
+});
+
+test("local cleanup cannot drop the source database", () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
+  const original = guide.toString("utf8");
+  const mutated = Buffer.from(
+    original.replace(
+      'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+      'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local || exit 1',
+    ),
+  );
+  assert.notDeepEqual(mutated, guide, "cleanup-target mutation must change the guide");
+  const partialFailure = checkLocalRestoreContract(mutated, guide);
+  assert.equal(partialFailure?.line, 230);
+  assert.match(
+    partialFailure?.detail ?? "",
+    /any edit to the guide requires reviewing and updating the committed copy in the same PR/,
+  );
+  const failure = checkLocalRestoreContract(mutated, mutated);
+  assert.equal(failure?.line, 230);
+  assert.equal(
+    failure?.detail,
+    'local restore command contract: cleanup dropdb target "conference_os_local" must equal disposable restore target "conference_os_restore_test" and must not equal source database "conference_os_local"',
+  );
 });
