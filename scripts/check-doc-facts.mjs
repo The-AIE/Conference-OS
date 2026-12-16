@@ -144,11 +144,11 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+)?(?:also\s+)?(?:(?:a|the)\s+)?daily Inngest function\b/i, lineAllowPattern: /\b(?:do not|never|not|false that)\b[^.;!?]{0,100}\b(?:Meetup sync|meetup\/sync)\b[^.;!?]{0,60}\bdaily Inngest function\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b/i, pattern: CRON_OWNERSHIP_PATTERNS[0].pattern, patterns: CRON_OWNERSHIP_PATTERNS, allowPattern: /\b(?:not|never|false that|do not|should never claim)\b[^,;:()—–.!?]{0,100}\b(?:all|every) (?:scheduled (?:work|jobs?)|crons?)\b[^,;:()—–.!?]{0,40}?\bInngest\b|\bInngest\b[^,;:()—–.!?]{0,30}\b(?:does not|doesn['’]t)\s+(?:handle|own|run)s?\s+(?:all|every)\b[^,;:()—–.!?]{0,30}?\b(?:scheduled (?:work|jobs?)|crons?)\b|\b(?:all|every) (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^,;:()—–.!?]{0,30}?\bInngest\b|(?<!\bAll )(?<!\bEvery )\bscheduled (?:work|jobs?)\b[^.;!?]{0,100}\bInngest\b(?![^.;!?]{0,100}\b(?:all|every)\b)[^.;!?]{0,100}(?:\band,?\s+(?:on\s+)?Vercel Cron\s+for Meetup sync\b|\b(?:and,?\s+(?:on\s+)?Vercel Cron|but\s+(?:for Meetup sync\s+)?Vercel Cron)\b[^,;:—–.!?]{0,40}\b(?:is used|runs?|handles?|owns?|triggers?)\b)|\bscheduled (?:work|jobs?)\s+(?:runs?|is run)\s+(?:on|through|by)\s+Inngest\s+for reminders(?:,\s*not Vercel Cron)?(?=\s*(?:[.;!?]|$))|\bscheduled (?:work|jobs?)\s+(?:runs?|is run)\s+(?:on|through|by)\s+Inngest,?\s*(?:which|who)\s+(?:is|was)\b[^,]*,?\s+for reminders(?=\s*(?:[.;!?]|$))/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
+  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+)?(?:also\s+)?(?:(?:a|the)\s+)?daily Inngest function\b/i, lineAllowPattern: /\b(?:do not|never)\s+(?:describe|claim|say)\s+(?:the\s+)?(?:Meetup sync|meetup\/sync)\b(?:\s+as|\s+is)?\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bfalse that\s+(?:the\s+)?(?:Meetup sync|meetup\/sync)\b\s+(?:is\s+)?(?:(?:a|the)\s+)?daily Inngest function\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b/i, pattern: CRON_OWNERSHIP_PATTERNS[0].pattern, patterns: CRON_OWNERSHIP_PATTERNS, allowPattern: /\b(?:not|never|false that|do not|should never claim)\b[^,;:()—–.!?]{0,100}\b(?:all|every) (?:scheduled (?:work|jobs?)|crons?)\b[^,;:()—–.!?]{0,40}?\bInngest\b|\bInngest\b[^,;:()—–.!?]{0,30}\b(?:does not|doesn['’]t)\s+(?:handle|own|run)s?\s+(?:all|every)\b[^,;:()—–.!?]{0,30}?\b(?:scheduled (?:work|jobs?)|crons?)\b|\b(?:all|every) (?:scheduled (?:work|jobs?)|crons?) (?:(?:is|are)(?:\s+not|n['’]t)|(?:does|do)\s+not\s+run)\b[^,;:()—–.!?]{0,30}?\bInngest\b|(?<!\bAll )(?<!\bEvery )\bscheduled (?:work|jobs?)\b[^.;!?]{0,100}\bInngest\b(?![^.;!?]{0,100}\b(?:all|every)\b)[^.;!?]{0,100}(?:\band,?\s+(?:on\s+)?Vercel Cron\s+for Meetup sync\b|\b(?:and,?\s+(?:on\s+)?Vercel Cron|but\s+(?:for Meetup sync\s+)?Vercel Cron)\b[^,;:—–.!?]{0,40}\b(?:is used|runs?|handles?|owns?|triggers?)\b)|\bscheduled (?:work|jobs?)\s+(?:runs?|is run)\s+(?:on|through|by)\s+Inngest\s+for reminders(?:,\s*not Vercel Cron)?(?=\s*(?:[.;!?]|$))|\bscheduled (?:work|jobs?)\s+(?:runs?|is run)\s+(?:on|through|by)\s+Inngest,?\s*(?:which|who)\s+(?:is|was)\b[^,]*,?\s+for reminders(?=\s*(?:[.;!?]|$))/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
-  { id: 'documentation-middleware-routes', multiline: true, clauseScoped: true, allowanceScope: 'predicate', pattern: /\bmiddleware\b[^;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^;\n]{0,100}(?<!\/api)\/admin\b(?!\s+(?:path\s+)?redirects?\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:(?:is|are)\s+)?(?:protected|guarded|handled)\s+(?:by\s+)?(?:the\s+)?middleware\b|\b(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b[^;\n]{0,100}(?<!\/api)\/admin\b(?!\s+(?:path\s+)?redirects?\b)/i, allowPattern: /\bmiddleware\b[^;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^;\n]{0,100}(?<!\/api)\/admin\b|\b(?:not|never|no longer)\s+(?:(?:the|an?)\s+)?(?<!\/api)\/admin\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:is|are)\s+(?:not|never)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-middleware-routes', multiline: true, clauseScoped: true, allowanceScope: 'predicate', pattern: /\bmiddleware\b[^;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:(?:is|are)\s+)?(?:protected|guarded|handled)\s+(?:by\s+)?(?:the\s+)?middleware\b|\b(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b[^;\n]{0,100}(?<!\/api)\/admin\b/i, allowPattern: /\bmiddleware\b[^;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^;\n]{0,100}(?<!\/api)\/admin\b|\b(?:not|never|no longer)\s+(?:(?:the|an?)\s+)?(?<!\/api)\/admin\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:is|are)\s+(?:not|never)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
   { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
   { id: 'documentation-schema-facts', pattern: /`sold`.{0,50}[Ii]ncremented on purchase|`espTagId`.{0,50}(?:[Tt]ag )?[Aa]pplied in ESP on purchase|`reviewedBy`.{0,50}Clerk user ID of reviewer|`keyHash`.{0,50}SHA-256|\bdirection\b.{0,50}[`"']?push[`"']?.{0,20}[`"']?pull\b|\brecordType\b.{0,50}[`"']?registration\b|\bstatus\b.{0,50}[`"']?success[`"']?.{0,20}[`"']?failed\b|\bdiscountCodeId\b.{0,50}[Aa]ssigned on approval\b/, message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.' },
 ]; export const FILE_RULES = new Map([['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }]]);
@@ -263,7 +263,8 @@ const predicateSubject = (text) => {
   const match = text.match(/^\s*((?:the\s+)?(?:middleware|Inngest|(?:old\s+)?(?<!\/api)\/admin\b(?:\s+(?:routes?|paths?|pages?))?|(?:all|every)\s+(?:scheduled\s+(?:work|jobs?)|crons?)|scheduled\s+(?:work|jobs?)|(?:Meetup sync|meetup\/sync)))\b/i);
   return match?.[1]?.trim() ?? semanticSubject(text);
 };
-const isPredicateContinuation = (text) => /^(?:they|it|these|those)\s+\S+|^\S+\s+(?:(?:all|every)\b|(?:on|through|by|to|from|with|for|as|at|into|over|under)\b|(?<!\/api)\/admin\b)/i.test(text.trim());
+const isPredicateContinuation = (text) => /^(?:they|it|these|those)\s+\S+|^(?:also\s+)?(?:protects?|guards?|handles?|owns?|runs?)\b|^\S+\s+(?:(?:all|every)\b|(?:on|through|by|to|from|with|for|as|at|into|over|under)\b|(?<!\/api)\/admin\b)/i.test(text.trim());
+const isQuantifiedOwnershipContinuation = (text) => /^(?!\s*(?:not|never|do\s+not|does\s+not)\b)\s*(?:(?:they|these|those)\s+)?(?:(?:also\s+)?(?:run|runs)\s+(?:on|through|by)\s+Inngest\b|(?:are|is)\s+(?:Inngest\b|(?:an?\s+)?Inngest\s+functions?\b))/i.test(text);
 const matrixComplementSubject = (text) => {
   const complement = text.match(/^(?:it|this|that)\s+(?:is|was)\s+(?:not|never)\s+\S+\s+(.+)$/i)?.[1]?.trim();
   return complement && predicateSubject(complement) ? complement : null;
@@ -278,19 +279,30 @@ const addSemanticScope = (scopes, seen, text, sentence, start = 0, kind = 'predi
 const semanticScopes = (candidate) => {
   const normalized = normalizeRendered(candidate);
   const isCitation = (content) => /^\s*see\b/i.test(content) || /^\s*`?[\w./-]+\.(?:mdx?|mjs|tsx?|jsx?|json|ya?ml|prisma)(?::\d+(?:-\d+)?)?`?(?:\s+at\s+\S+)?\s*$/i.test(content);
-  let flattened = normalized;
+  let withoutParentheticals = normalized;
+  let routeFragments = normalized;
   let hasCitation = false;
   let previous;
   do {
-    previous = flattened;
-    flattened = flattened.replace(/\(([^()]*)\)/g, (_match, content) => {
+    previous = withoutParentheticals;
+    withoutParentheticals = withoutParentheticals.replace(/\(([^()]*)\)/g, (_match, content) => {
       if (isCitation(content)) { hasCitation = true; return ' '; }
-      return ` ${content} `;
+      if (/^\s*and,?\s+on\s+Vercel Cron\s+for\s+Meetup sync\s*$/i.test(content)) return ` ${content} `;
+      return ' ';
     });
-  } while (flattened !== previous);
-  flattened = flattened.replace(/\s+/g, ' ');
+  } while (withoutParentheticals !== previous);
+  do {
+    previous = routeFragments;
+    routeFragments = routeFragments.replace(/\(([^()]*)\)/g, (_match, content) => {
+      if (/^\s*(?:(?:the|an?|old)\s+)*(?<!\/api)\/admin(?:\s+(?:routes?|paths?|pages?))?\s*$/i.test(content)) return ` ${content} `;
+      if (/^\s*and,?\s+on\s+Vercel Cron\s+for\s+Meetup sync\s*$/i.test(content)) return ` ${content} `;
+      return ' ';
+    });
+  } while (routeFragments !== previous);
+  withoutParentheticals = withoutParentheticals.replace(/\s+/g, ' ');
+  routeFragments = routeFragments.replace(/\s+/g, ' ');
   const unbalanced = (normalized.match(/\(/g)?.length ?? 0) !== (normalized.match(/\)/g)?.length ?? 0);
-  const variants = [...new Set(unbalanced ? [normalized] : hasCitation ? [flattened] : [normalized, flattened])];
+  const variants = [...new Set(unbalanced ? [normalized] : hasCitation ? [withoutParentheticals] : [normalized, withoutParentheticals, routeFragments])];
   const scopes = [];
   const seen = new Set();
   for (const variant of variants) {
@@ -319,7 +331,7 @@ const semanticScopes = (candidate) => {
       let previousPredicate = null;
       let middlewarePredicate = null;
       let middlewareSubject = null;
-      const predicates = splitRanges(sentence.text, /,\s*|;\s*|:\s*|\s+[—–]\s*|\s+-\s+|\s+(?:and|or|but|then|since|because)\s*,?\s*|[()]/gi);
+      const predicates = splitRanges(sentence.text, /,\s*|;\s*|:\s*|\s+[—–]\s*|\s+-\s+|\s+(?:and|or|but|then|since|because|although)\s*,?\s*|[()]/gi);
       for (const predicate of predicates) {
         const text = predicate.text.replace(/^(?:and|or|but|then),?\s+/i, '').trim();
         const start = predicate.start + predicate.text.indexOf(text);
@@ -335,7 +347,7 @@ const semanticScopes = (candidate) => {
         const previousSubject = previousPredicate && predicateSubject(previousPredicate.text);
         const sharesSubject = previousSubject && isPredicateContinuation(text) && (
           isBareSubject(previousPredicate.text, previousSubject) || /\b(?:and|or|but)\b/i.test(previousPredicate.separator)
-        );
+        ) && (!/^(?:all|every)\b/i.test(previousSubject) || isQuantifiedOwnershipContinuation(text));
         if (sharesSubject) {
           addSemanticScope(scopes, seen, `${previousSubject} ${text}`, sentence);
           if (/^(?:all|every)\b/i.test(previousSubject)) {
@@ -394,6 +406,7 @@ export function matchesRule(rule, current, next, nextExempt, scopeCache = new Ma
     }
     const meetupVercelSibling = (scope) => scopes.some((other) => {
       if (other.sentence !== scope.sentence || other === scope || other.sourceStart <= scope.sourceStart) return false;
+      if (!/\bVercel Cron\b/i.test(other.text) || !/\b(?:Meetup sync|meetup\/sync)\b/i.test(other.text)) return false;
       const combined = `${scope.text} and ${other.text}`;
       compiled.allowance.lastIndex = 0;
       return compiled.allowance.test(combined);
