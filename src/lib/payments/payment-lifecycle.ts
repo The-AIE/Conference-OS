@@ -8,7 +8,7 @@ import { stripe } from "@/lib/stripe";
 import { createLogger } from "@/lib/logger";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
 import { handlePaymentLifecycleEvent as legacy, createPrismaPaymentStateStore, type PaymentLifecycleResult } from "@/lib/registration-payment-state";
-import { stripeObjectId } from "./stripe-object-id";
+import { stripeDisputeId, stripeObjectId } from "./stripe-object-id";
 import { refundSchema } from "./invoice-refund-outcome";
 import { createInvoiceRefundStore, type InvoiceRefundStore, type RefundReason } from "./invoice-refund-store";
 import type { InvoiceCapture } from "./invoice-capture-evidence";
@@ -18,6 +18,7 @@ export { isKnownStripeWebhookEventType, isPaymentLifecycleEventType } from "@/li
 type Reader = {
   retrieveRefund(id: string): Promise<unknown>;
   retrieveCharge(id: string): Promise<unknown>;
+  listInvoicePayments?(paymentId: string): Promise<unknown>;
   listRefunds?(chargeId: string, after?: string): Promise<unknown>;
 };
 type Input = Omit<Parameters<typeof legacy>[0], "stripe"> & {
@@ -42,6 +43,7 @@ function defaultReader(): Reader {
   return {
     retrieveRefund: id => stripe.refunds.retrieve(id),
     retrieveCharge: id => stripe.charges.retrieve(id),
+    listInvoicePayments: payment_intent => stripe.invoicePayments.list({ payment: { type: "payment_intent", payment_intent }, limit: 2 }),
     listRefunds: (charge, after) => stripe.refunds.list({ charge, limit: 100, ...(after ? { starting_after: after } : {}) }),
   };
 }
@@ -66,14 +68,17 @@ export async function handlePaymentLifecycleEvent(input: Input): Promise<Payment
     try {
       if (input.store && !input.invoiceDisputeStore) throw new Error("Dispute store required");
       const store = input.invoiceDisputeStore ?? createInvoiceDisputeStore(prisma);
-      const id = stripeObjectId(input.event.data.object, "dp");
+      const id = stripeDisputeId(input.event.data.object);
       if (!id) throw new Error("Dispute identity invalid");
       const reader = input.stripe ?? { ...defaultReader(), retrieveDispute: (id: string) => stripe.disputes.retrieve(id) };
       if (!reader.retrieveDispute) throw new Error("Dispute reader required");
       const dispute = disputeSchema.parse(await reader.retrieveDispute(id));
       const chargeId = stripeObjectId(dispute.charge, "ch");
       if (dispute.id !== id || !chargeId) throw new Error("Dispute identity invalid");
-      const result = await store.apply(dispute, await reader.retrieveCharge(chargeId), input.event.id);
+      const charge = await reader.retrieveCharge(chargeId);
+      const paymentId = stripeObjectId((charge as { payment_intent?: unknown } | null)?.payment_intent, "pi");
+      const payments = paymentId && reader.listInvoicePayments ? await reader.listInvoicePayments(paymentId) : null;
+      const result = await store.apply(dispute, charge, input.event.id, input.event.type, payments);
       if (!result) return applyLegacy(input);
       await publish(input, result.transitions);
       return result;

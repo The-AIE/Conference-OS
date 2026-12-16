@@ -57,6 +57,7 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
       retrieveDispute: vi.fn(),
       listRefunds: vi.fn(async () => network({ data: charge.refunds.data, has_more: false })),
     };
+    const stateWrites: Prisma.JsonValue[] = [];
     let failWrite = false;
     const client = new Proxy(db, { get(target, key, receiver) {
       if (key !== "$transaction") {
@@ -66,7 +67,15 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
       return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => {
         expect(options).toMatchObject({ isolationLevel: "Serializable" });
         return target.$transaction(tx => inTransaction.run(true, () => work(new Proxy(tx, { get(inner, property, context) {
-          if (property !== "auditLog" || !failWrite) return Reflect.get(inner, property, context);
+          if (property !== "auditLog") return Reflect.get(inner, property, context);
+          if (!failWrite) return new Proxy(inner.auditLog, { get(audit, method, receiver) {
+            if (method === "upsert") return async (args: Prisma.AuditLogUpsertArgs) => {
+              const row = await audit.upsert(args);
+              if (row.action === "invoice.refund_state") stateWrites.push(row.diff);
+              return row;
+            };
+            return Reflect.get(audit, method, receiver);
+          } });
           return new Proxy(inner.auditLog, { get(audit, method, receiver) {
             if (method === "upsert" || method === "create") return () => { throw new Error("private@example.com ProviderSecret"); };
             return Reflect.get(audit, method, receiver);
@@ -85,7 +94,7 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
       ticket: await db.ticketType.findUnique({ where: { id: event.ticketTypes[0].id } }) });
     const pending = () => db.pendingRefund.create({ data: { stripeRefundId: a.id, paymentIntentId: capture.paymentId,
       subjectKind: "REGISTRATION", subjectId: order.registrations[0].id, eventId: event.id } });
-    return { db, client, event, order, capture, a, b, refunds, charge, reader, store, deliver, rows, snapshot, pending,
+    return { db, client, stateWrites, event, order, capture, a, b, refunds, charge, reader, store, deliver, rows, snapshot, pending,
       failWrite: (value: boolean) => { failWrite = value; } };
   }
   it("aggregates distinct exact partials once and produces outcomes without any seat effects", async () => {
@@ -232,6 +241,31 @@ describeWithPostgres("invoice refund application and replay (#665 unit 2)", getD
     f.a.charge = sibling.chargeId; f.a.payment_intent = sibling.paymentId;
     await expect(f.deliver(`evt_takeover${f.order.id}`, f.a, "refund.updated")).rejects.toThrow("Invoice refund processing failed");
     expect(await f.rows("invoice.refund_outcome")).toEqual(before);
+  });
+  it("rejects refund takeover even when both refunds fit the sibling capture", async () => {
+    const f = await fixture(); f.capture.amountCents = f.charge.amount = f.charge.amount_captured = 1000;
+    f.a.amount = f.b.amount = 400;
+    await f.db.auditLog.update({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` }, data: { diff: f.capture } });
+    const sibling = { ...f.capture, paymentId: `pi_room${f.order.id}`, chargeId: `ch_room${f.order.id}` };
+    await f.db.$transaction(tx => recordCapture(tx, sibling));
+    f.b.charge = sibling.chargeId; f.b.payment_intent = sibling.paymentId;
+    f.reader.retrieveCharge.mockImplementation(async (...[id]: string[]) => ({ ...f.charge, id,
+      payment_intent: id === sibling.chargeId ? sibling.paymentId : f.capture.paymentId }));
+    await f.deliver(`evt_first${f.order.id}`, f.a, "refund.updated");
+    await f.deliver(`evt_second${f.order.id}`, f.b, "refund.updated");
+    const states = await f.rows("invoice.refund_state"), outcomes = await f.rows("invoice.refund_outcome");
+    expect(f.a.amount + f.b.amount).toBeLessThan(sibling.amountCents);
+    expect(states.find(row => row.id === `invoice-refund-state:${f.a.id}`)?.diff).toMatchObject({ paymentId: f.capture.paymentId, refundAmountCents: 400 });
+    const writes = [...f.stateWrites];
+    f.a.charge = sibling.chargeId; f.a.payment_intent = sibling.paymentId;
+    await expect(f.deliver(`evt_roomtakeover${f.order.id}`, f.a, "refund.updated")).rejects.toThrow("Invoice refund processing failed");
+    // Reject before any state transfer, not incidentally at the duplicate outcome insert.
+    expect(f.stateWrites).toEqual(writes);
+    expect(await f.rows("invoice.refund_state")).toEqual(states); expect(await f.rows("invoice.refund_outcome")).toEqual(outcomes);
+    expect((await f.rows("invoice.refund_total")).map(row => row.diff)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ paymentId: f.capture.paymentId, succeededCents: 400, fullyRefunded: false }),
+      expect.objectContaining({ paymentId: sibling.paymentId, succeededCents: 400, fullyRefunded: false }),
+    ]));
   });
   it("serializes overlapping distinct events without duplicate outcomes", async () => {
     const f = await fixture();
