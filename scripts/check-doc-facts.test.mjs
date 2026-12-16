@@ -7,6 +7,30 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVercelFacts, readOptionalText, scanText, isExempt } from './check-doc-facts.mjs';
 const docScan = (text) => scanText(text, DOCUMENTATION_RULES, { honorExemptions: false }); const assertCronClaims = (claims) => { for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); }; const assertCronTruths = (truths) => { for (const truth of truths) assert.equal(scanText(truth).length, 0, truth); };
+test('review boundary matrix keeps retired claims local to their semantic span', () => {
+  const cases = [
+    { finding: 1, scan: docScan, claim: 'The page is protected by middleware (`src/proxy.ts:12` at `/admin`.', truth: 'Middleware protects `/organizer`; see `src/proxy.ts:12` at `/admin` for the redirect.' },
+    { finding: 2, scan: docScan, claim: 'The page is protected by middleware (see src/proxy.ts:12 at /admin. A later note (is unrelated).', truth: 'The page is protected by middleware (see src/proxy.ts:12). A later note mentions /admin (as a redirect).' },
+    { finding: 3, scan: docScan, claim: 'The /admin route is protected by middleware.', truths: ['The /admin route is not protected by middleware.', 'The /admin route is never protected by middleware.'] },
+    { finding: 4, scan: docScan, claim: 'The /admin page is protected by middleware; see src/proxy.ts.', truth: 'The page is protected by middleware (see src/proxy.ts:12). Visitors to /admin are redirected.' },
+    { finding: 5, scan: scanText, claim: 'All crons use Inngest because scheduled work runs on Inngest for reminders.', truth: 'Scheduled work runs on Inngest for reminders.' },
+    { finding: 6, scan: scanText, claim: 'Scheduled work runs on Inngest for reminders, Meetup sync, and billing jobs.', truth: 'Reminder jobs run on Inngest; Meetup sync uses Vercel Cron.' },
+    { finding: 7, scan: docScan, claim: 'According to the routing guide, middleware protects the /admin route.', truth: 'The routing guide mentions middleware and the /admin redirect.' },
+    { finding: 8, scan: docScan, claims: ['The page is handled by middleware (`docs/routes.mdx:12-20` at `/admin`.', 'The page is handled by middleware (`config/routes.json:12-20`) at `/admin`.', 'The page is handled by middleware (`config/routes.yml:12-20`) at `/admin`.', 'The page is handled by middleware (`prisma/schema.prisma:12-20`) at `/admin`.'], truth: 'The page is handled by middleware (`config/routes.prisma:12-20`). The /admin path redirects.' },
+    { finding: 9, scan: docScan, claim: 'Middleware guards `/speaker`, `/sponsor`, and `/admin` routes (DOCUMENTATION.mdx).', truth: 'Middleware guards `/speaker`; `/admin` is never guarded by middleware (DOCUMENTATION.mdx).' },
+  ];
+
+  for (const { finding, scan, claim, claims = [claim], truth, truths = [truth] } of cases) {
+    for (const retiredClaim of claims) {
+      assert.deepEqual(
+        scan(`Context.\n${retiredClaim}`).map(({ line, ruleId }) => ({ line, ruleId })),
+        [{ line: 2, ruleId: finding >= 5 && finding <= 6 ? 'cron-ownership' : 'documentation-middleware-routes' }],
+        `finding ${finding} claim: ${retiredClaim}`,
+      );
+    }
+    for (const control of truths) assert.deepEqual(scan(`Context.\n${control}`), [], `finding ${finding} control: ${control}`);
+  }
+});
 test('unmatched source citations preserve route-claim boundaries', () => {
   const truths = [
     'The /organizer page is handled by middleware (notes! Inspect scripts/foo.mjs:42 at /admin.',
