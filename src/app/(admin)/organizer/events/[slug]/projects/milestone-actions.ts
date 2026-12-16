@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -79,10 +80,10 @@ export async function createMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: milestone.id } };
   } catch (error) {
-    log.error('createMilestoneAction failed:', error);
+    log.error('createMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to create milestone',
+      error: 'Failed to create milestone',
     };
   }
 }
@@ -131,10 +132,10 @@ export async function updateMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('updateMilestoneAction failed:', error);
+    log.error('updateMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to update milestone',
+      error: 'Failed to update milestone',
     };
   }
 }
@@ -172,10 +173,10 @@ export async function deleteMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('deleteMilestoneAction failed:', error);
+    log.error('deleteMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to delete milestone',
+      error: 'Failed to delete milestone',
     };
   }
 }
@@ -240,10 +241,10 @@ export async function rescheduleTaskDatesAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('rescheduleTaskDatesAction failed:', error);
+    log.error('rescheduleTaskDatesAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to reschedule task',
+      error: 'Failed to reschedule task',
     };
   }
 }
