@@ -22,7 +22,14 @@ function assertRelativePath(name) {
 function run(repoRoot, command, args, source, options = {}) {
   const env = { ...process.env, ...options.env, GIT_NO_REPLACE_OBJECTS: "1", NO_COLOR: "1" };
   for (const name of REPOSITORY_LOCATION_VARS) delete env[name];
-  const result = spawnSync(command, args, {
+  let commandArgs = args;
+  if (options.gitSafeDirectory !== undefined) {
+    if (command !== "git" || options.gitSafeDirectory !== repoRoot || path.resolve(repoRoot) !== repoRoot) {
+      throw new Error(`${source}: invalid Git safe-directory scope`);
+    }
+    commandArgs = ["-c", `safe.directory=${repoRoot}`, ...args];
+  }
+  const result = spawnSync(command, commandArgs, {
     cwd: repoRoot, env, input: options.input, encoding: options.binary ? undefined : "utf8",
     maxBuffer: LIMIT, timeout: 30_000,
   });
@@ -52,21 +59,25 @@ function resolveRehearsalBase(repoRoot, options, diagnostic) {
   const sourceRoot = injected?.sourceRoot ?? "/source";
   const mountInfo = injected?.mountInfo ?? readFileSync("/proc/self/mountinfo", "utf8");
   if (realpathSync(sourceRoot) !== sourceRoot || path.resolve(repoRoot) === sourceRoot || !readOnlyMount(mountInfo, sourceRoot)) throw new Error("invalid rehearsal mount");
-  const top = run(sourceRoot, "git", ["rev-parse", "--show-toplevel"], diagnostic, options).trim();
+  // Git rejects the runner-owned bind mount when the pinned container runs as
+  // root. Trust only this already validated read-only path, and only through
+  // per-process `-c`; never persist config or configure a wildcard directory.
+  const sourceOptions = { ...options, gitSafeDirectory: sourceRoot };
+  const top = run(sourceRoot, "git", ["rev-parse", "--show-toplevel"], diagnostic, sourceOptions).trim();
   if (top !== sourceRoot) throw new Error("invalid rehearsal repository root");
-  const repository = run(sourceRoot, "git", ["config", "--get", "remote.origin.url"], diagnostic, options).trim().replace(/\.git$/, "");
+  const repository = run(sourceRoot, "git", ["config", "--get", "remote.origin.url"], diagnostic, sourceOptions).trim().replace(/\.git$/, "");
   if (repository !== REHEARSAL_REPOSITORY) throw new Error("repository mismatch");
-  const checkedOut = run(sourceRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
+  const checkedOut = run(sourceRoot, "git", ["rev-parse", "HEAD"], diagnostic, sourceOptions).trim();
   const workHead = run(repoRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
   if (!SHA.test(checkedOut) || workHead !== checkedOut) throw new Error("checkout mismatch");
-  const refs = run(sourceRoot, "git", ["for-each-ref", "--format=%(refname)%09%(objectname)", "refs/remotes/pull"], diagnostic, options).trim().split("\n").filter(Boolean);
+  const refs = run(sourceRoot, "git", ["for-each-ref", "--format=%(refname)%09%(objectname)", "refs/remotes/pull"], diagnostic, sourceOptions).trim().split("\n").filter(Boolean);
   if (refs.length !== 1) throw new Error("pull ref mismatch");
   const ref = /^(refs\/remotes\/pull\/[1-9][0-9]*\/merge)\t([0-9a-f]{40})$/.exec(refs[0]);
   if (!ref || ref[2] !== checkedOut) throw new Error("pull ref mismatch");
-  const commit = run(sourceRoot, "git", ["cat-file", "commit", checkedOut], diagnostic, options);
+  const commit = run(sourceRoot, "git", ["cat-file", "commit", checkedOut], diagnostic, sourceOptions);
   const parents = commit.split("\n\n", 1)[0].split("\n").filter(line => line.startsWith("parent ")).map(line => line.slice(7));
   if (parents.length !== 2 || !parents.every(parent => SHA.test(parent))) throw new Error("merge parent mismatch");
-  for (const oid of [checkedOut, ...parents]) run(sourceRoot, "git", ["cat-file", "-e", `${oid}^{commit}`], diagnostic, options);
+  for (const oid of [checkedOut, ...parents]) run(sourceRoot, "git", ["cat-file", "-e", `${oid}^{commit}`], diagnostic, sourceOptions);
   return { sha: parents[0], head: parents[1], authority: `runner read-only PR merge The-AIE/Conference-OS:${ref[1]}` };
 }
 

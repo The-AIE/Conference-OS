@@ -4,7 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -20,6 +20,7 @@ const FIXTURES = [
 ];
 const SURFACE = { all: ["id", "keep", "Shape"], values: ["id", "keep"], types: ["Shape"] };
 const MONOLITH = "export function id() {}\nexport const keep = true;\nexport type Shape = string;\n";
+const REHEARSAL_IMAGE = "node:22-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e";
 const MIDDLEWARE = [
   { name: "src/middleware.ts", source: "export const route = '/original';\n" },
   { name: "src/lib/middleware/nested/rules.ts", source: "export const rule = true;\n" },
@@ -104,6 +105,30 @@ function rehearsalFixture(t) {
   return { ...f, head, merge, work, workGit, options };
 }
 
+function containerRehearsalFixture(t) {
+  const f = fixture(t);
+  chmodSync(f.dir, 0o755);
+  for (const name of ["scripts/lib/pinned-history.mjs", "scripts/lib/split-surface-baseline.mjs"]) {
+    f.write(name, readFileSync(name, "utf8"));
+  }
+  const head = f.commit();
+  f.git("checkout", "main");
+  f.git("merge", "--no-ff", "topic", "-m", "container rehearsal merge");
+  const merge = f.git("rev-parse", "HEAD");
+  f.git("update-ref", "refs/remotes/pull/1/merge", merge);
+  f.git("remote", "add", "origin", "https://github.com/The-AIE/Conference-OS.git");
+  return { ...f, head, merge };
+}
+
+function dockerIsAvailable() {
+  try {
+    execFileSync("docker", ["info"], { stdio: "ignore", timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 test("rehearsal authority works without GITHUB variables, gh, credentials, or network", (t) => {
   const f = rehearsalFixture(t);
   assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.work, f.options).files, MIDDLEWARE);
@@ -112,11 +137,39 @@ test("rehearsal authority works without GITHUB variables, gh, credentials, or ne
   }
 });
 
-for (const fault of ["missing mount", "writable mount", "wrong repository", "missing pull ref", "substituted pull ref", "substituted checkout", "substituted merge object"]) {
+test("pinned rehearsal container narrowly trusts the runner-owned read-only source", { skip: !dockerIsAvailable() }, (t) => {
+  const f = containerRehearsalFixture(t);
+  const configBefore = readFileSync(path.join(f.dir, ".git/config"));
+  const script = [
+    "set -euo pipefail",
+    "test \"$(stat -c %u /source)\" != \"$(id -u)\"",
+    "! env | grep -q '^GITHUB_'",
+    "! command -v gh >/dev/null 2>&1",
+    "! git -C /source rev-parse --show-toplevel >/dev/null 2>/tmp/dubious.err",
+    "grep -q 'dubious ownership' /tmp/dubious.err",
+    "cp -R --no-preserve=ownership /source/. /work/",
+    "env -i PATH=\"$PATH\" HOME=/tmp NO_COLOR=1 node --input-type=module -e 'import { resolveSplitBase } from \"./scripts/lib/split-surface-baseline.mjs\"; console.log(JSON.stringify(resolveSplitBase(\"/work\")))'",
+  ].join("\n");
+  const result = spawnSync("docker", [
+    "run", "--rm", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--network", "none",
+    "--mount", `type=bind,source=${f.dir},target=/source,readonly`, "--workdir", "/work",
+    REHEARSAL_IMAGE, "bash", "-euo", "pipefail", "-c", script,
+  ], { encoding: "utf8", maxBuffer: 1024 * 1024, timeout: 120_000 });
+  assert.equal(result.status, 0, `container failed\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    sha: f.base,
+    source: `runner read-only PR merge The-AIE/Conference-OS:refs/remotes/pull/1/merge @ ${f.base}`,
+  });
+  assert.deepEqual(readFileSync(path.join(f.dir, ".git/config")), configBefore, "child Git config must not modify the source repository");
+});
+
+for (const fault of ["missing mount", "writable mount", "malformed authority", "wildcard path", "wrong repository", "missing pull ref", "substituted pull ref", "substituted checkout", "substituted merge object"]) {
   test(`rehearsal authority fails closed: ${fault}`, (t) => {
     const f = rehearsalFixture(t);
     if (fault === "missing mount") f.options.rehearsalAuthority.mountInfo = "";
     if (fault === "writable mount") f.options.rehearsalAuthority.mountInfo = f.options.rehearsalAuthority.mountInfo.replace(" ro,", " rw,");
+    if (fault === "malformed authority") f.options.rehearsalAuthority.mountInfo = "not mountinfo\n";
+    if (fault === "wildcard path") f.options.rehearsalAuthority.sourceRoot = "*";
     if (fault === "wrong repository") f.git("remote", "set-url", "origin", "https://github.com/other/project.git");
     if (fault === "missing pull ref") f.git("update-ref", "-d", "refs/remotes/pull/1/merge");
     if (fault === "substituted pull ref") f.git("update-ref", "refs/remotes/pull/1/merge", f.base);
@@ -146,7 +199,7 @@ function assertRehearsalAuthorityContract(doc) {
   assert.match(run, /--mount "type=bind,source=\$GITHUB_WORKSPACE,target=\/source,readonly" --workdir \/work/);
   assert.match(run, /--env DATABASE_URL --env NODE_OPTIONS/);
   assert.match(run, /cp -R --no-preserve=ownership \/source\/\. \/work\//);
-  assert.doesNotMatch(run, /--env (?:GITHUB_|SPLIT_)|\bgh\b/);
+  assert.doesNotMatch(run, /--env (?:GITHUB_|SPLIT_|GIT_)|safe\.directory=\*|\bgh\b/);
 }
 
 test("all containerized rehearsal workflows expose only the read-only runner checkout as split authority", () => {
@@ -165,6 +218,8 @@ test("rehearsal workflow contract rejects missing, writable, or substituted auth
       run => run.replace("--workdir /work", "--workdir /source"),
       run => run.replace("cp -R --no-preserve=ownership /source/. /work/", ""),
       run => run.replace("--env DATABASE_URL", "--env GITHUB_TOKEN --env DATABASE_URL"),
+      run => run.replace("--env DATABASE_URL", "--env GIT_CONFIG_COUNT --env DATABASE_URL"),
+      run => `${run}\ngit -c safe.directory=* status`,
     ]) {
       const changed = structuredClone(original);
       const step = changed.jobs.rehearse.steps.find(item => item.run?.includes("docker run"));
