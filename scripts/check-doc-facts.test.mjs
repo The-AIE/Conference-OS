@@ -5,8 +5,52 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVercelFacts, readOptionalText, scanText, isExempt } from './check-doc-facts.mjs';
+import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVercelFacts, matchesRule, readOptionalText, scanText, isExempt } from './check-doc-facts.mjs';
 const docScan = (text) => scanText(text, DOCUMENTATION_RULES, { honorExemptions: false }); const assertCronClaims = (claims) => { for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); }; const assertCronTruths = (truths) => { for (const truth of truths) assert.equal(scanText(truth).length, 0, truth); };
+test('leading scheduler negation is evaluated with its bounded predicate', () => {
+  assertCronTruths(['Not all scheduled jobs run on Inngest.', 'Not every scheduled job runs on Inngest.']);
+  assertCronClaims(['All scheduled jobs run on Inngest.', 'Every scheduled job runs on Inngest.']);
+});
+test('scheduler claims inside relative appositives remain executable text', () => {
+  assertCronClaims(['The guide, which says scheduled work runs only on Inngest, is outdated.', 'Our runbook, which states Inngest runs all scheduled jobs, is linked.']);
+  assertCronTruths(['The guide, which says not all scheduled work runs on Inngest, is current.', 'Our runbook, which states Inngest does not run all scheduled jobs, is linked.']);
+});
+test('scheduler wildcards stop at unrelated comma predicates', () => {
+  assertCronTruths(['We audited all crons, then moved reminders to Inngest.', 'We audited every cron, then moved reminders to Inngest.']);
+  assertCronClaims(['We moved all crons to Inngest.', 'We moved every scheduled job to Inngest.']);
+});
+test('dash and colon boundaries keep independent schedulers independent', () => {
+  assertCronTruths(['Meetup sync runs on Vercel Cron — the reminder job is a daily Inngest function.', 'Meetup sync runs on Vercel Cron: the reminder job is a daily Inngest function.', 'Meetup sync runs on Vercel Cron - the reminder job is a daily Inngest function.']);
+  assertCronClaims(['Meetup sync runs on Vercel Cron — Meetup sync is a daily Inngest function.', 'Meetup sync runs on Vercel Cron: Meetup sync is a daily Inngest function.']);
+});
+test('middleware predicates do not borrow a later admin redirect', () => {
+  assert.deepEqual(docScan('The /organizer routes are protected by middleware, and the old /admin path redirects.'), []);
+  assert.deepEqual(docScan('The /organizer routes redirect, and the old /admin path is protected by middleware.').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+});
+test('equivalent Vercel continuations receive the same scheduler verdict', () => {
+  assertCronTruths(['Scheduled work runs on Inngest and Vercel Cron handles Meetup sync.', 'Scheduled work runs on Inngest, and Vercel Cron handles Meetup sync.']);
+  assertCronClaims(['Scheduled work runs on Inngest and Vercel handles deployments.', 'Scheduled work runs on Inngest, and Vercel handles deployments.']);
+});
+test('middleware negation is bound to only its own predicate', () => {
+  assert.deepEqual(docScan('Middleware does not guard /public, and middleware protects /admin.').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+  assert.deepEqual(docScan('Middleware does not guard /admin, and middleware protects /organizer.'), []);
+});
+test('ordinary predicate negation needs no phrase-specific scheduler exception', () => {
+  assertCronTruths(['It is false that all scheduled jobs run on Inngest.', 'The docs should never claim all scheduled jobs run on Inngest.', 'Do not claim Meetup sync is a daily Inngest function.']);
+  assertCronClaims(['It is true that all scheduled jobs run on Inngest.', 'The docs claim all scheduled jobs run on Inngest.', 'Meetup sync is a daily Inngest function.']);
+});
+test('cron executable patterns remain rule-owned when the rule is cloned', () => {
+  const rule = RULES.find(({ id }) => id === 'cron-ownership');
+  assert.ok(Array.isArray(rule?.patterns));
+  assert.equal(matchesRule({ ...rule }, 'Our runbook states Inngest runs all scheduled jobs.', '', false), true);
+  assert.equal(matchesRule({ ...rule }, 'Our runbook states Inngest does not run all scheduled jobs.', '', false), false);
+});
+test('semantic scanner stays bounded across repeated long scheduler input', () => {
+  const unrelated = 'We audited all crons, then moved reminders to Inngest. '.repeat(400);
+  assert.deepEqual(scanText(unrelated), []);
+  const claims = `${'Background context '.repeat(400)}All scheduled jobs run on Inngest.`;
+  assert.deepEqual(scanText(claims).map(({ ruleId }) => ruleId), ['cron-ownership']);
+});
 test('review boundary matrix keeps retired claims local to their semantic span', () => {
   const cases = [
     { finding: 1, scan: docScan, claim: 'The page is protected by middleware (`src/proxy.ts:12` at `/admin`.', truth: 'Middleware protects `/organizer`; see `src/proxy.ts:12` at `/admin` for the redirect.' },

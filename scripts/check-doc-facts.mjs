@@ -38,12 +38,12 @@ export function loadVercelFacts(file, reader = readFileSync) {
 const VERCEL_FACTS = loadVercelFacts(join(ROOT, 'vercel.json'));
 const NO_VERCEL_CRONS = VERCEL_FACTS.cronPaths.length > 0 ? String.raw`\bvercel\.json\b.{0,80}\b(?:does\s+not\s+have\s+(?:a\s+)?[\`"']?crons?[\`"']?\s+key|(?:has|contains)\s+no\b.{0,15}\bcrons?\b)|(?:\bvercel\.json\b.{0,80})?\bno\s+[\`"']?crons?[\`"']?\s+key\b|\bthere\s+(?:are|is)\s+no\s+\`?vercel\.json\`?\s+crons?\b` : '(?!)';
 const CRON_OWNERSHIP_PATTERNS = [
-  new RegExp(NO_VERCEL_CRONS, 'i'),
-  /\bscheduled (?:work|jobs?) (?:runs?|is run) only (?:on|through|by) \**Inngest\b[^.;!?\n]*?(?=,\s+(?:and\s+)?scheduled\b|[.;!?\n]|$)/i,
-  /\bscheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) \**Inngest\b[^.;!?\n]*?(?=,\s+(?:(?:and|but)\s+)?(?:for\b[^,.;!?\n]{0,80}\b)?Vercel Cron\b[^,.;!?\n]{0,40}\b(?:is used|runs?|handles?|owns?|triggers?)\b|,\s+(?:and\s+)?scheduled\b|[.;!?\n]|$)/i,
-  /\b(?:not )?all (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i,
+  { pattern: new RegExp(NO_VERCEL_CRONS, 'i') },
+  { pattern: /\bscheduled (?:work|jobs?) (?:runs?|is run) only (?:on|through|by) \**Inngest\b/i, honorAllowance: false },
+  { pattern: /\bscheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) \**Inngest\b/i },
+  { pattern: /\b(?:all|every) (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i },
   /\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b.{0,30}\b(?:scheduled (?:work|jobs?)|crons?)\b/i,
-];
+].map((entry) => entry instanceof RegExp ? { pattern: entry } : entry);
 /**
  * A line containing any of these is exempt. Two categories:
  * historical framing ("superseded"), and lines that assert the CORRECT fact by
@@ -144,12 +144,11 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i, lineAllowPattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b[^.;!?\\n]*|\\b(?:not )?all (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), allowPattern: /\b(?:not all\b[^.;\n]{0,100}\bInngest|Inngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b|all (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest|scheduled (?:work|jobs?)\b[^.;\n]{0,100}\bInngest\b[^.;\n]{0,100}\band,? (?:on )?Vercel Cron|scheduled (?:work|jobs?)\s+(?:runs?|is run)\s+(?:on|through|by)\s+Inngest(?:,\s*(?:which|who)\s+(?:is|was)\b[^,]*,)?\s+for reminders(?:,\s*not Vercel Cron)?(?=[.!?]?$))\b/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
+  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+)?(?:also\s+)?(?:(?:a|the)\s+)?daily Inngest function\b/i, lineAllowPattern: /\b(?:do not|never|not|false that)\b[^.;!?]{0,100}\b(?:Meetup sync|meetup\/sync)\b[^.;!?]{0,60}\bdaily Inngest function\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b/i, pattern: CRON_OWNERSHIP_PATTERNS[0].pattern, patterns: CRON_OWNERSHIP_PATTERNS, allowPattern: /\b(?:not|never|false that|do not|should never claim)\b[^,;:()—–.!?]{0,100}\b(?:all|every) (?:scheduled (?:work|jobs?)|crons?)\b[^,;:()—–.!?]{0,40}?\bInngest\b|\bInngest\b[^,;:()—–.!?]{0,30}\b(?:does not|doesn['’]t)\s+(?:handle|own|run)s?\s+(?:all|every)\b[^,;:()—–.!?]{0,30}?\b(?:scheduled (?:work|jobs?)|crons?)\b|\b(?:all|every) (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^,;:()—–.!?]{0,30}?\bInngest\b|(?<!\bAll )(?<!\bEvery )\bscheduled (?:work|jobs?)\b[^.;!?]{0,100}\bInngest\b(?![^.;!?]{0,100}\b(?:all|every)\b)[^.;!?]{0,100}(?:\band,?\s+(?:on\s+)?Vercel Cron\s+for Meetup sync\b|\b(?:and,?\s+(?:on\s+)?Vercel Cron|but\s+(?:for Meetup sync\s+)?Vercel Cron)\b[^,;:—–.!?]{0,40}\b(?:is used|runs?|handles?|owns?|triggers?)\b)|\bscheduled (?:work|jobs?)\s+(?:runs?|is run)\s+(?:on|through|by)\s+Inngest\s+for reminders(?:,\s*not Vercel Cron)?(?=\s*(?:[.;!?]|$))|\bscheduled (?:work|jobs?)\s+(?:runs?|is run)\s+(?:on|through|by)\s+Inngest,?\s*(?:which|who)\s+(?:is|was)\b[^,]*,?\s+for reminders(?=\s*(?:[.;!?]|$))/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
-const RULE_PATTERN_GROUPS = new Map([[RULES.find(({ id }) => id === 'cron-ownership').pattern, CRON_OWNERSHIP_PATTERNS.map((pattern, index) => ({ pattern, honorAllowance: index !== 1 }))]]);
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
-  { id: 'documentation-middleware-routes', multiline: true, clauseScoped: true, pattern: /\bmiddleware\b[^;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^;\n]{0,100}(?<!\/api)\/admin\b(?!\s+(?:path\s+)?redirects?\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:(?:is|are)\s+)?(?:protected|guarded|handled)\s+(?:by\s+)?(?:the\s+)?middleware\b|\b(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b[^;\n]{0,100}(?<!\/api)\/admin\b(?!\s+(?:path\s+)?redirects?\b)/i, allowPattern: /\bmiddleware\b[^;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^;\n]{0,100}(?<!\/api)\/admin\b|\b(?:not|never|no longer)\s+(?:(?:the|an?)\s+)?(?<!\/api)\/admin\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:is|are)\s+(?:not|never)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-middleware-routes', multiline: true, clauseScoped: true, allowanceScope: 'predicate', pattern: /\bmiddleware\b[^;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^;\n]{0,100}(?<!\/api)\/admin\b(?!\s+(?:path\s+)?redirects?\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:(?:is|are)\s+)?(?:protected|guarded|handled)\s+(?:by\s+)?(?:the\s+)?middleware\b|\b(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b[^;\n]{0,100}(?<!\/api)\/admin\b(?!\s+(?:path\s+)?redirects?\b)/i, allowPattern: /\bmiddleware\b[^;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^;\n]{0,100}(?<!\/api)\/admin\b|\b(?:not|never|no longer)\s+(?:(?:the|an?)\s+)?(?<!\/api)\/admin\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:is|are)\s+(?:not|never)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
   { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
   { id: 'documentation-schema-facts', pattern: /`sold`.{0,50}[Ii]ncremented on purchase|`espTagId`.{0,50}(?:[Tt]ag )?[Aa]pplied in ESP on purchase|`reviewedBy`.{0,50}Clerk user ID of reviewer|`keyHash`.{0,50}SHA-256|\bdirection\b.{0,50}[`"']?push[`"']?.{0,20}[`"']?pull\b|\brecordType\b.{0,50}[`"']?registration\b|\bstatus\b.{0,50}[`"']?success[`"']?.{0,20}[`"']?failed\b|\bdiscountCodeId\b.{0,50}[Aa]ssigned on approval\b/, message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.' },
 ]; export const FILE_RULES = new Map([['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }]]);
@@ -208,84 +207,140 @@ export function isExempt(line) {
   return ALLOW_MARKERS.some((marker) => line.includes(marker));
 }
 
-export function matchesRule(rule, current, next, nextExempt) {
-  const normalize = (candidate) => {
-    if (!rule.clauseScoped) return candidate.replace(/\*\*|__/g, '');
-    let rendered = candidate;
-    let previous;
-    do {
-      previous = rendered;
-      rendered = rendered
-        .replace(/<br\b[^>]*>/gi, ' ')
-        .replace(/<\/?(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>/gi, '')
-        .replace(/&(?:nbsp|thinsp|ensp|emsp|#0*(?:32|160)|#x0*(?:20|a0));/gi, ' ')
-        .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
-        .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
-        .replace(/\[([^\]\n]+)](?![([])/g, '$1')
-        .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
-        .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
-    } while (rendered !== previous);
-    return rendered.replace(/\s+/g, ' ');
-  };
-  const splitClauses = (candidate) => {
-    const normalized = normalize(candidate);
-    const isCitation = (content) => /^\s*see\b/i.test(content) || /^\s*`?[\w./-]+\.(?:mdx?|mjs|tsx?|jsx?|json|ya?ml|prisma)(?::\d+(?:-\d+)?)?`?(?:\s+at\s+\S+)?\s*$/i.test(content);
-    let withBalancedSpans = normalized;
-    let hasCitation = false;
-    let previous;
-    do {
-      previous = withBalancedSpans;
-      withBalancedSpans = withBalancedSpans.replace(/\(([^()]*)\)/g, (_match, content) => {
-        if (isCitation(content)) { hasCitation = true; return ' '; }
-        return ` ${content} `;
-      });
-    } while (withBalancedSpans !== previous);
-    const split = (rendered) => {
-      return rendered
-        .replace(/([.!?])(["'”’)}\]]*)(?=\s+|$)/g, '$1$2\u001f')
-        .replace(/\s+\/\s+|\|/g, '\u001f')
-        .split('\u001f')
-        .map((sentence) => sentence.trim())
-        .filter(Boolean);
-    };
-    const hasUnclosedParenthesis = (normalized.match(/\(/g)?.length ?? 0) !== (normalized.match(/\)/g)?.length ?? 0);
-    const variants = hasUnclosedParenthesis ? [normalized] : hasCitation ? [withBalancedSpans] : [normalized, withBalancedSpans];
-    return [...new Set(variants.flatMap(split))];
-  };
-  const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate];
-  const lineClauses = (candidate) => {
-    if (!rule.clauseScoped) return [candidate];
-    let meetupSeen = false;
-    const parts = splitClauses(candidate).flatMap((scope) => scope
-      .replace(/\s+(and|but)\s*,\s*/gi, '\u001f$1 ')
-      .replace(/\((and|but)\s*,\s*/gi, '\u001f$1 ')
-      .replace(/;\s*/g, '\u001f')
-      .replace(/,\s*/g, '\u001f')
-      .replace(/\s+(and|but)\s+/gi, '\u001f$1 ')
-      .split('\u001f')
-      .map((clause) => clause.trim().replace(/^(?:and|but),?\s+/i, '').replace(/\)(?=[.!?]*$)/g, '').trim())
-      .filter(Boolean));
-    const associated = parts.map((clause) => {
-      const normalized = normalize(clause).trim();
-      const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(normalized);
-      const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+(?:also|still|currently))?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(normalized);
-      if (hasMeetup) meetupSeen = true;
-      return inheritsMeetup ? `Meetup sync ${clause}` : clause;
+const REGEX_CACHE = new WeakMap();
+const RULE_MATCHER_CACHE = new WeakMap();
+const compiledRegex = (pattern) => {
+  if (!pattern) return null;
+  let compiled = REGEX_CACHE.get(pattern);
+  if (!compiled) {
+    compiled = new RegExp(pattern.source, `${pattern.flags.replace(/[gy]/g, '')}g`);
+    REGEX_CACHE.set(pattern, compiled);
+  }
+  return compiled;
+};
+const compiledRule = (rule) => {
+  let compiled = RULE_MATCHER_CACHE.get(rule);
+  if (compiled) return compiled;
+  const patterns = (rule.patterns ?? [{ pattern: rule.pattern }]).map(({ pattern, honorAllowance = true }) => ({ matcher: compiledRegex(pattern), honorAllowance }));
+  compiled = { patterns, allowance: compiledRegex(rule.allowPattern), line: compiledRegex(rule.linePattern), lineAllowance: compiledRegex(rule.lineAllowPattern) };
+  RULE_MATCHER_CACHE.set(rule, compiled);
+  return compiled;
+};
+const normalizeRendered = (candidate) => {
+  let rendered = candidate;
+  let previous;
+  do {
+    previous = rendered;
+    rendered = rendered
+      .replace(/<br\b[^>]*>/gi, ' ')
+      .replace(/<\/?(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>/gi, '')
+      .replace(/&(?:nbsp|thinsp|ensp|emsp|#0*(?:32|160)|#x0*(?:20|a0));/gi, ' ')
+      .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
+      .replace(/\[([^\]\n]+)](?![([])/g, '$1')
+      .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
+      .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
+  } while (rendered !== previous);
+  return rendered.replace(/\s+/g, ' ');
+};
+const splitRanges = (text, boundary) => {
+  const ranges = [];
+  let start = 0;
+  boundary.lastIndex = 0;
+  for (let match = boundary.exec(text); match; match = boundary.exec(text)) {
+    if (match.index > start) ranges.push({ start, end: match.index, text: text.slice(start, match.index).trim() });
+    start = boundary.lastIndex;
+  }
+  if (start < text.length) ranges.push({ start, end: text.length, text: text.slice(start).trim() });
+  return ranges.filter(({ text: part }) => part);
+};
+const semanticScopes = (candidate) => {
+  const normalized = normalizeRendered(candidate);
+  const isCitation = (content) => /^\s*see\b/i.test(content) || /^\s*`?[\w./-]+\.(?:mdx?|mjs|tsx?|jsx?|json|ya?ml|prisma)(?::\d+(?:-\d+)?)?`?(?:\s+at\s+\S+)?\s*$/i.test(content);
+  let flattened = normalized;
+  let hasCitation = false;
+  let previous;
+  do {
+    previous = flattened;
+    flattened = flattened.replace(/\(([^()]*)\)/g, (_match, content) => {
+      if (isCitation(content)) { hasCitation = true; return ' '; }
+      return ` ${content} `;
     });
-    return associated;
-  };
-  const hasUnallowedMatch = (pattern, allowPattern, candidate) => {
-    if (!pattern) return false;
-    const matcher = new RegExp(pattern.source, `${pattern.flags.replace(/[gy]/g, '')}g`);
-    for (const match of candidate.matchAll(matcher)) {
-      if (!allowPattern?.test(match[0])) return true;
+  } while (flattened !== previous);
+  flattened = flattened.replace(/\s+/g, ' ');
+  const unbalanced = (normalized.match(/\(/g)?.length ?? 0) !== (normalized.match(/\)/g)?.length ?? 0);
+  const appositivesJoined = flattened.replace(/,\s*((?:which|who|including)\b[^,]*),/gi, ' $1 ').replace(/\s+/g, ' ');
+  const variants = [...new Set(unbalanced ? [normalized] : hasCitation ? [flattened] : [normalized, flattened, appositivesJoined])];
+  const scopes = [];
+  const seen = new Set();
+  for (const variant of variants) {
+    const sentences = splitRanges(variant, /[.!?](?:["'”’)}\]]*)?(?=\s+|$)|\s+\/\s+|\|/g);
+    let meetupSeen = false;
+    for (const sentence of sentences) {
+      let middlewarePredicate = null;
+      let middlewareSubject = null;
+      const predicates = splitRanges(sentence.text, /,\s*|;\s*|:\s*|\s+[—–]\s*|\s+-\s+|\s+(?:and|but)\s*,?\s*|[()]/gi);
+      for (const predicate of predicates) {
+        const text = predicate.text.replace(/^(?:and|but),?\s+/i, '').trim();
+        const start = predicate.start + predicate.text.indexOf(text);
+        const scope = { text, context: sentence.text, start, end: start + text.length };
+        const key = `${scope.context}\u001f${scope.start}\u001f${scope.end}\u001f${scope.text}`;
+        if (!seen.has(key)) { seen.add(key); scopes.push(scope); }
+        if (/^\s*(?:the\s+)?middleware\s*$/i.test(text)) middlewareSubject = text;
+        if (/\bmiddleware\b[^,;:—–]{0,100}\b(?:protects?|guards?|handles?|protected|guarded|handled)\b|\b(?:protected|guarded|handled)\b[^,;:—–]{0,100}\bmiddleware\b/i.test(text)) middlewarePredicate = text;
+        else if (middlewareSubject && /\b(?:protects?|guards?|handles?)\b/i.test(text)) {
+          middlewarePredicate = `${middlewareSubject} ${text}`;
+          scopes.push({ text: middlewarePredicate, context: middlewarePredicate, start: 0, end: middlewarePredicate.length });
+        }
+        else if (middlewarePredicate && /(?<!\/api)\/admin\b/i.test(text) && !/\b(?:redirects?|is|are|protects?|guards?|handles?)\b/i.test(text)) scopes.push({ text: `${middlewarePredicate} ${text}`, context: `${middlewarePredicate} ${text}`, start: 0, end: middlewarePredicate.length + text.length + 1 });
+        const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(text);
+        const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+(?:also|still|currently))?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(text);
+        if (hasMeetup) meetupSeen = true;
+        if (inheritsMeetup) scopes.push({ text: `Meetup sync ${text}`, context: `Meetup sync ${text}`, start: 0, end: text.length + 12 });
+      }
     }
-    return false;
+  }
+  return scopes;
+};
+const overlapsAllowance = (matcher, context, start, end) => {
+  if (!matcher) return false;
+  matcher.lastIndex = 0;
+  for (let match = matcher.exec(context); match; match = matcher.exec(context)) {
+    const allowanceEnd = match.index + match[0].length;
+    if (match.index < end && allowanceEnd > start) return true;
+    if (match[0].length === 0) matcher.lastIndex += 1;
+  }
+  return false;
+};
+const hasUnallowedMatch = (matcher, allowance, scope) => {
+  if (!matcher) return false;
+  matcher.lastIndex = 0;
+  for (let match = matcher.exec(scope.text); match; match = matcher.exec(scope.text)) {
+    const start = scope.start + match.index;
+    const end = start + match[0].length;
+    if (!overlapsAllowance(allowance, scope.context, start, end)) return true;
+    if (match[0].length === 0) matcher.lastIndex += 1;
+  }
+  return false;
+};
+export function matchesRule(rule, current, next, nextExempt, scopeCache = new Map()) {
+  const compiled = compiledRule(rule);
+  const violates = (candidate) => {
+    if (!rule.clauseScoped) return hasUnallowedMatch(compiled.patterns[0].matcher, compiled.allowance, { text: candidate.replace(/\*\*|__/g, ''), context: candidate, start: 0, end: candidate.length });
+    let scopes = scopeCache.get(candidate);
+    if (!scopes) {
+      scopes = semanticScopes(candidate);
+      scopeCache.set(candidate, scopes);
+    }
+    return scopes.some((scope) => {
+      const allowanceScope = rule.allowanceScope === 'predicate' ? { ...scope, context: scope.text, start: 0, end: scope.text.length } : scope;
+      return hasUnallowedMatch(compiled.line, compiled.lineAllowance, scope) || compiled.patterns.some(({ matcher, honorAllowance }) => hasUnallowedMatch(matcher, honorAllowance ? compiled.allowance : null, allowanceScope));
+    });
   };
-  const patternGroups = RULE_PATTERN_GROUPS.get(rule.pattern) ?? [{ pattern: rule.pattern, honorAllowance: true }];
-  const violates = (candidate) => lineClauses(candidate).some((clause) => hasUnallowedMatch(rule.linePattern, rule.lineAllowPattern, normalize(clause))) || clauses(candidate).some((clause) => patternGroups.some(({ pattern, honorAllowance }) => hasUnallowedMatch(pattern, honorAllowance ? rule.allowPattern : undefined, normalize(clause))));
   if (violates(current)) return true;
-  if (!rule.multiline || !next || nextExempt || violates(next)) return false; return violates(`${current} ${next}`); }
+  if (!rule.multiline || !next || nextExempt || violates(next)) return false;
+  return violates(`${current} ${next}`);
+}
 export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   const violations = [];
   const lines = text.split('\n');
@@ -294,10 +349,11 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
     const stripped = line.replace(/^\s*>\s?/, '');
     const nextLine = lines[index + 1] ?? '';
     const nextStripped = nextLine.replace(/^\s*>\s?/, '');
+    const scopeCache = new Map();
     for (const rule of rules) {
       if (rule.enabled === false) continue;
       const nextLineExempt = honorExemptions && isExempt(nextLine);
-      if (matchesRule(rule, stripped, nextStripped, nextLineExempt)) {
+      if (matchesRule(rule, stripped, nextStripped, nextLineExempt, scopeCache)) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
