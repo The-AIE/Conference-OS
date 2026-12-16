@@ -5,9 +5,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 import type * as LoggerModule from '@/lib/logger';
-import { appError } from '@/lib/errors';
+import { appError, AppError } from '@/lib/errors';
 import { DemoModeMutationError } from '@/lib/demo-mode-guard';
-import { SerializableConflictError } from '@/lib/prisma-retry';
 import { sponsorshipActionFailure } from '@/lib/services/sponsorship-action-result';
 const m = vi.hoisted(() => ({ permission: vi.fn(), identity: vi.fn(), effect: vi.fn(), log: vi.fn(), read: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: vi.fn(), requireAuthOrDemoEventSponsor: async () => ({ readOnly: false }) }));
@@ -44,7 +43,7 @@ it.each(consumers)('%s suppresses unexpected diagnostics at the shared boundary'
     expect(path).toHaveBeenCalledTimes(1);
     await expect(path.mock.results[0].value).rejects.toBe(error);
     expect(result).toEqual({ success: false, error: 'Something went wrong' });
-    expect(m.log.mock.calls).toEqual([[marker]]);
+    expect(m.log.mock.calls).toEqual([[marker, undefined, { name: 'Error', code: 'UNKNOWN' }]]);
     expect(consoleError).not.toHaveBeenCalled();
     for (const canary of canaries) expect(JSON.stringify([result, m.log.mock.calls, consoleError.mock.calls])).not.toContain(canary);
     expect(m.read).not.toHaveBeenCalled();
@@ -60,7 +59,7 @@ it.each(consumers)('%s reaches its rejected read after authorization before prov
   expect(m.read).toHaveBeenCalledTimes(1);
   await expect(m.read.mock.results[0].value).rejects.toBe(failure);
   expect(result).toEqual({ success: false, error: 'Something went wrong' });
-  expect(m.log.mock.calls).toEqual([[marker]]);
+  expect(m.log.mock.calls).toEqual([[marker, undefined, { name: 'Error', code: 'UNKNOWN' }]]);
   for (const canary of canaries) expect(JSON.stringify([result, m.log.mock.calls])).not.toContain(canary);
   expect(m.effect).not.toHaveBeenCalled();
 });
@@ -72,7 +71,7 @@ it.each([
   expect(sponsorshipActionFailure(diagnostic(code))).toEqual({ success: false, error: message, code: expectedCode });
 });
 it('retains the exact typed exhausted-conflict envelope', () => {
-  expect(sponsorshipActionFailure(new SerializableConflictError())).toEqual({ success: false, error: 'Request conflicts with current resource state', code: 'ERR_API_006', status: 409 });
+  expect(sponsorshipActionFailure(appError('ERR_API_006'))).toEqual({ success: false, error: 'Request conflicts with current resource state', code: 'ERR_API_006', status: 409 });
 });
 it.each(['ERR_API_001', 'ERR_AUTH_001', 'ERR_AUTH_002'] as const)('%s retains explicitly public typed validation or authorization copy', code => {
   expect(sponsorshipActionFailure(appError(code, { message: 'Intentionally public copy' }))).toEqual({ success: false, error: 'Intentionally public copy' });
@@ -83,6 +82,7 @@ it.each([
   () => Object.assign(diagnostic(), { name: 'AppError', code: 'ERR_AUTH_002', exposeMessage: true }),
   () => appError('ERR_API_001', { message: canaries[0], exposeMessage: false }),
   () => appError('ERR_API_004', { message: canaries[0] }),
+  () => appError('ERR_API_006', { message: canaries[0], exposeMessage: false }),
   () => canaries.join('\n'),
 ])('does not treat unknown, lookalike, private or internal errors as client-safe', create => {
   expect(sponsorshipActionFailure(create())).toEqual({ success: false, error: 'Something went wrong' });
@@ -99,7 +99,7 @@ it.each([
   expect(await call()).toEqual({ success: false, error: 'Something went wrong' });
   expect(m.read).toHaveBeenCalledTimes(1);
   await expect(m.read.mock.results[0].value).rejects.toBe(failure);
-  expect(m.log.mock.calls).toEqual([[marker]]);
+  expect(m.log.mock.calls).toEqual([[marker, undefined, { name: 'Error', code: 'UNKNOWN' }]]);
   expect(m.effect).not.toHaveBeenCalled();
 });
 
@@ -124,7 +124,7 @@ it.each(consumers)('%s preserves only genuine public typed copy at the actual ac
     expect(path).toHaveBeenCalledTimes(1);
     await expect(path.mock.results[0].value).rejects.toBe(failure);
     expect(result).toEqual({ success: false, error: expected });
-    expect(m.log.mock.calls).toEqual([[marker]]);
+    expect(m.log.mock.calls).toEqual([[marker, undefined, failure instanceof AppError ? { name: 'AppError', code: failure.code } : { name: 'Unknown', code: 'UNKNOWN' }]]);
     for (const canary of canaries) expect(JSON.stringify([result, m.log.mock.calls])).not.toContain(canary);
     expect(m.read).not.toHaveBeenCalled();
     expect(m.effect).not.toHaveBeenCalled();

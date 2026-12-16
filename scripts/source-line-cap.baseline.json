@@ -21,7 +21,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/crm/actions.ts",
-    "lines": 1046
+    "lines": 1044
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/expenses/expenses-manager.tsx",
@@ -49,7 +49,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts",
-    "lines": 859
+    "lines": 857
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts",
@@ -285,7 +285,7 @@
   },
   {
     "path": "src/lib/nav-items-actions.ts",
-    "lines": 743
+    "lines": 732
   },
   {
     "path": "src/lib/openapi.ts",
@@ -305,7 +305,7 @@
   },
   {
     "path": "src/lib/services/sponsorship.ts",
-    "lines": 1413
+    "lines": 1412
   },
   {
     "path": "src/lib/site-chrome-config.ts",
@@ -313,7 +313,7 @@
   },
   {
     "path": "src/lib/site-footer-write.ts",
-    "lines": 608
+    "lines": 606
   },
   {
     "path": "src/lib/speaker-applicant-backfill.ts",

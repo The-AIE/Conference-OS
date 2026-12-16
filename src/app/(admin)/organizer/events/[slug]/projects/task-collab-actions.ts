@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -102,8 +103,8 @@ export async function addTaskNoteAction(
       actorType: 'HUMAN',
       actorId,
       idempotencyKey: `project-task-note-added-${note.id}`,
-    }).catch(() => {
-      log.error('Task note activity record lost (note already saved, no retry queue exists):');
+    }).catch((error) => {
+      log.error('Task note activity record lost (note already saved, no retry queue exists):', undefined, boundedErrorFields(error));
     });
 
     if (mentionedClerkIds.length > 0) {
@@ -119,20 +120,20 @@ export async function addTaskNoteAction(
         mentionedClerkIds,
         excerpt: parsed.value,
         noteId: note.id,
-      }).catch(() => {
-        log.error('Task note mention fan-out failed (note already saved):');
+      }).catch((error) => {
+        log.error('Task note mention fan-out failed (note already saved):', undefined, boundedErrorFields(error));
       });
     }
 
     try {
       // Do not report an already-persisted note as failed merely because path revalidation throws.
       refreshBoard(slug, task.projectId);
-    } catch {
-      log.error('refreshBoard (revalidatePath) failed after note persisted:');
+    } catch (error) {
+      log.error('refreshBoard (revalidatePath) failed after note persisted:', undefined, boundedErrorFields(error));
     }
     return { success: true, data: { id: note.id } };
-  } catch {
-    log.error('addTaskNoteAction failed:');
+  } catch (error) {
+    log.error('addTaskNoteAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to add note',
@@ -192,14 +193,14 @@ export async function deleteTaskAttachmentAction(
       actorType: 'HUMAN',
       actorId,
       idempotencyKey: `project-task-attachment-removed-${attachment.id}`,
-    }).catch(() => {
-      log.error('Task attachment-removed activity record lost (attachment already deleted, no retry queue exists):');
+    }).catch((error) => {
+      log.error('Task attachment-removed activity record lost (attachment already deleted, no retry queue exists):', undefined, boundedErrorFields(error));
     });
 
     refreshBoard(slug, attachment.task.projectId);
     return { success: true };
-  } catch {
-    log.error('deleteTaskAttachmentAction failed:');
+  } catch (error) {
+    log.error('deleteTaskAttachmentAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to remove attachment',
@@ -332,8 +333,8 @@ export async function listTaskCollabAction(
         systemEvents,
       },
     };
-  } catch {
-    log.error('listTaskCollabAction failed:');
+  } catch (error) {
+    log.error('listTaskCollabAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to load task activity',

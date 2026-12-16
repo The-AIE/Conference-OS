@@ -15,6 +15,7 @@ vi.mock('next/cache', () => ({ revalidatePath: m.effect, revalidateTag: m.effect
 vi.mock('@/lib/uploadthing-cleanup', () => ({ deleteUploadThingFiles: m.cleanup }));
 vi.mock('@/lib/stripe', () => ({ stripe: { invoices: { retrieve: m.invoice }, paymentIntents: { retrieve: m.intent } } }));
 vi.mock('@/lib/ticketing/invoice-due-holds', () => ({ invoiceDueDateHoldsEnabled: () => false }));
+import { assignAddOnAction } from '@/app/(admin)/organizer/events/[slug]/sponsorship/actions';
 import { deleteEvent } from '@/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle';
 import { saveOrganization } from '@/app/(admin)/organizer/organization/actions';
 import { upsertNavItem } from '@/lib/nav-items-actions';
@@ -75,6 +76,58 @@ describeWithPostgres('retry effect boundaries and fixed transports (#429)', getD
       expect(m.effect).toHaveBeenCalledTimes(conflicts === 3 ? 0 : 4);
     } finally { await race.stop(); }
   });
+  async function sponsorshipFixture() {
+    const db = getDb().client;
+    const event = await db.event.create({ data: { name: 'Sponsorship race', slug: randomUUID(), startDate: new Date(), endDate: new Date() } });
+    const tier = await db.sponsorTier.create({ data: { eventId: event.id, name: 'Gold', price: 0, benefits: [], logoSize: 'medium' } });
+    const sponsor = await db.sponsor.create({ data: { companyName: 'Company', contactName: 'Person', contactEmail: 'person@example.com' } });
+    const es = await db.eventSponsor.create({ data: { eventId: event.id, tierId: tier.id, sponsorId: sponsor.id } });
+    const addon = await db.sponsorAddOn.create({ data: { eventId: event.id, name: 'Addon', price: 0, inventory: 5 } });
+    return { event, es, addon };
+  }
+  it('sponsorship returns canonical conflict after three real P2034 races, without purchase or effects', async () => {
+    const { event, es, addon } = await sponsorshipFixture();
+    const race = await contention(3);
+    try {
+      expect(await assignAddOnAction(event.slug, es.id, addon.id)).toEqual({ success: false, error: 'Request conflicts with current resource state', code: 'ERR_API_006', status: 409 });
+      expect(race.codes).toEqual(['P2034', 'P2034', 'P2034']);
+      expect(await getDb().client.eventSponsorAddOn.count({ where: { eventSponsorId: es.id } })).toBe(0);
+      expect(m.effect).not.toHaveBeenCalled();
+      expect(m.log.mock.calls).toEqual([['Sponsorship action failed:', undefined, { name: 'AppError', code: 'ERR_API_006' }]]);
+    } finally { await race.stop(); }
+  });
+  it('sponsorship maps a real concurrent P2002 purchase loser without retry or post-commit effects', async () => {
+    const db = getDb().client, competitor = getDb().newClient();
+    const { event, es, addon } = await sponsorshipFixture();
+    let attempts = 0;
+    const codes: string[] = [];
+    m.client = new Proxy(db, { get(target, key, receiver) {
+      if (key !== '$transaction') return Reflect.get(target, key, receiver);
+      return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => target.$transaction(async tx => {
+        attempts++;
+        return work(new Proxy(tx, { get(client, model, receiver) {
+          if (model !== 'eventSponsorAddOn') return Reflect.get(client, model, receiver);
+          return new Proxy(client.eventSponsorAddOn, { get(delegate, method, receiver) {
+            if (method !== 'create') return Reflect.get(delegate, method, receiver);
+            return async (args: Prisma.EventSponsorAddOnCreateArgs) => {
+              await competitor.eventSponsorAddOn.create({ data: { eventSponsorId: es.id, addOnId: addon.id } });
+              try { return await delegate.create(args); } catch (error) {
+                if (error instanceof Prisma.PrismaClientKnownRequestError) codes.push(error.code);
+                throw error;
+              }
+            };
+          } });
+        } }));
+      }, options);
+    } });
+    try {
+      expect(await assignAddOnAction(event.slug, es.id, addon.id)).toEqual({ success: false, error: 'Request conflicts with current resource state', code: 'ERR_API_006', status: 409 });
+      expect(codes).toEqual(['P2002']); expect(attempts).toBe(1);
+      expect(await db.eventSponsorAddOn.count({ where: { eventSponsorId: es.id } })).toBe(1);
+      expect(m.effect).not.toHaveBeenCalled();
+      expect(m.log.mock.calls).toEqual([['Sponsorship action failed:', undefined, { name: 'AppError', code: 'ERR_API_006' }]]);
+    } finally { await competitor.$disconnect(); }
+  });
   it('navigation commits its write and preserves an ordinary post-commit P2034 failure', async () => {
     const db = getDb().client;
     const error = new Prisma.PrismaClientKnownRequestError('SYNTHETIC_PRIVATE_429', { code: 'P2034', clientVersion: 'test' });
@@ -95,7 +148,7 @@ describeWithPostgres('retry effect boundaries and fixed transports (#429)', getD
       try {
         await expect(deleteEvent(event.id)).rejects.toThrow('Failed to delete event.');
         expect(await db.event.count({ where: { id: event.id } })).toBe(1);
-        expect(m.log.mock.calls).toEqual([['deleteEvent rolled back on an unrelated foreign key']]);
+        expect(m.log.mock.calls).toEqual([['deleteEvent rolled back on an unrelated foreign key', undefined, { name: 'UnrelatedForeignKeyPreventsDeletion', code: 'ERR_DB_002' }]]);
         expect(phases).toEqual([false]);
         expect(m.cleanup).not.toHaveBeenCalled(); expect(m.effect).not.toHaveBeenCalled();
         expect(JSON.stringify(m.log.mock.calls)).not.toContain(event.id);

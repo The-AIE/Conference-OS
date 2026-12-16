@@ -4,11 +4,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
+import { AppError } from '@/lib/errors';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
-import { withSerializableRetry, SerializableConflictError } from '@/lib/prisma-retry';
+import { withSerializableRetry } from '@/lib/prisma-retry';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
@@ -112,8 +114,8 @@ export async function createProjectAction(
 
     refreshProjectsRoot(slug);
     return { success: true, data: { id: project.id } };
-  } catch {
-    log.error('createProjectAction failed:');
+  } catch (error) {
+    log.error('createProjectAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to create project',
@@ -158,8 +160,8 @@ export async function updateProjectAction(
     refreshProjectsRoot(slug);
     refreshProjectBoard(slug, projectId);
     return { success: true };
-  } catch {
-    log.error('updateProjectAction failed:');
+  } catch (error) {
+    log.error('updateProjectAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to update project',
@@ -196,8 +198,8 @@ export async function setProjectStatusAction(
     refreshProjectsRoot(slug);
     refreshProjectBoard(slug, projectId);
     return { success: true };
-  } catch {
-    log.error('setProjectStatusAction failed:');
+  } catch (error) {
+    log.error('setProjectStatusAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to update project status',
@@ -304,8 +306,8 @@ export async function createTaskAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: task.id } };
-  } catch {
-    log.error('createTaskAction failed:');
+  } catch (error) {
+    log.error('createTaskAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to create task',
@@ -455,8 +457,8 @@ export async function updateTaskAction(
 
     refreshProjectBoard(slug, existing.projectId);
     return { success: true };
-  } catch {
-    log.error('updateTaskAction failed:');
+  } catch (error) {
+    log.error('updateTaskAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to update task',
@@ -513,9 +515,8 @@ export async function deleteTaskAction(
     refreshProjectBoard(slug, outcome.projectId);
     return { success: true };
   } catch (error) {
-    log.error('deleteTaskAction failed:');
-    const isSerializationConflict =
-      error instanceof SerializableConflictError;
+    log.error('deleteTaskAction failed:', undefined, boundedErrorFields(error));
+    const isSerializationConflict = (error instanceof AppError && error.code === 'ERR_API_006');
     return {
       success: false,
       error: isSerializationConflict
@@ -691,9 +692,8 @@ export async function moveTaskAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('moveTaskAction failed:');
-    const isSerializationConflict =
-      error instanceof SerializableConflictError;
+    log.error('moveTaskAction failed:', undefined, boundedErrorFields(error));
+    const isSerializationConflict = (error instanceof AppError && error.code === 'ERR_API_006');
     return {
       success: false,
       error: isSerializationConflict
@@ -735,8 +735,8 @@ export async function addTeamMemberAction(
     revalidatePath(`/organizer/events/${slug}/projects/team`);
     revalidatePath('/organizer/admin/users');
     return { success: true, data: { id: result.id } };
-  } catch {
-    log.error('addTeamMemberAction failed:');
+  } catch (error) {
+    log.error('addTeamMemberAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to add team member',
@@ -767,8 +767,8 @@ export async function removeTeamMemberAction(
     revalidatePath(`/organizer/events/${slug}/projects/team`);
     revalidatePath('/organizer/admin/users');
     return { success: true };
-  } catch {
-    log.error('removeTeamMemberAction failed:');
+  } catch (error) {
+    log.error('removeTeamMemberAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to remove team member',

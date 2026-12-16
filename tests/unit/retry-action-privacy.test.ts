@@ -64,7 +64,7 @@ it.each(calls)('%s returns fixed copy and logs only a bounded marker for nested 
     expect(result).toEqual({ success: false, error: message });
     expect(JSON.stringify([result, m.log.mock.calls, consoleError.mock.calls])).not.toContain(canary);
     expect(m.log).toHaveBeenCalledTimes(1);
-    expect(m.log.mock.calls[0]).toHaveLength(1);
+    expect(m.log.mock.calls[0]).toEqual([expect.any(String), undefined, { name: 'Error', code: 'UNKNOWN' }]);
     expect(m.transaction).toHaveBeenCalledTimes(_name === 'applyPlaybookReanchorAction' ? 1 : 0); expect(m.effect).not.toHaveBeenCalled();
   } finally { consoleError.mockRestore(); }
 });
@@ -106,4 +106,30 @@ it('rejects a diagnostic proof when argument handling short-circuits the databas
   expect(m.transaction).not.toHaveBeenCalled();
   expect(m.effect).not.toHaveBeenCalled();
   await expect(expectRejectedPath('moveTaskAction', failure)).rejects.toThrow('must reach its rejected database path');
+});
+
+it.each(['P1001', 'P2002', 'P2034'])('every action classifies %s without copying diagnostic fields', async code => {
+  for (const [name, call] of calls) {
+    vi.resetAllMocks();
+    const failure = diagnostic(code);
+    m.read.mockRejectedValue(failure); m.transaction.mockRejectedValue(failure);
+    await call();
+    if (name === 'applyPlaybookReanchorAction' && code === 'P2034') {
+      expect(m.transaction).toHaveBeenCalledTimes(3);
+      await expect(m.transaction.mock.results[2].value).rejects.toBe(failure);
+    } else await expectRejectedPath(name, failure);
+    expect(m.log.mock.calls).toEqual([[expect.any(String), undefined, { name: 'PrismaClientKnownRequestError', code }]]);
+    expect(JSON.stringify(m.log.mock.calls)).not.toContain(canary);
+  }
+});
+
+it.each([
+  [Object.assign(new Error(canary), { name: 'ProviderFailure', code: canary, cause: { payload: canary } }), 'Error'],
+  [{ name: 'AppError', code: 'ERR_API_006', message: canary, payload: { eventId: canary } }, 'Unknown'],
+  [new Prisma.PrismaClientKnownRequestError(canary, { code: 'P2999', clientVersion: 'test' }), 'PrismaClientKnownRequestError'],
+] as const)('unknown/provider diagnostics cannot supply log names or codes (%s)', async (failure, name) => {
+  m.read.mockRejectedValue(failure);
+  expect(await projects.createProjectAction('event', 'event', { name: 'Project' })).toEqual({ success: false, error: 'Failed to create project' });
+  expect(m.log.mock.calls).toEqual([['createProjectAction failed:', undefined, { name, code: 'UNKNOWN' }]]);
+  expect(JSON.stringify(m.log.mock.calls)).not.toContain(canary); expect(m.effect).not.toHaveBeenCalled();
 });

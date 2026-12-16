@@ -49,3 +49,16 @@ it.each(calls)('%s preserves an ordinary post-commit failure', async (name, call
   expect(m.transaction).toHaveBeenCalledTimes(1);
   expect(m.effect).toHaveBeenCalledTimes(1);
 });
+
+it('retry exhaustion uses the canonical AppError through the service and HTTP boundary', async () => {
+  const { withSerializableRetry } = await import('@/lib/prisma-retry');
+  const { AppError, errorResponseFromUnknown } = await import('@/lib/errors');
+  m.transaction.mockRejectedValue(conflict());
+  const failure = await withSerializableRetry(async () => null, { exhaustion: 'typed' }).catch(error => error);
+  expect(failure).toBeInstanceOf(AppError);
+  expect(failure).toMatchObject({ code: 'ERR_API_006', httpStatus: 409 });
+  const response = errorResponseFromUnknown(failure);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ code: 'ERR_API_006', error: 'Request conflicts with current resource state' });
+  expect(m.transaction).toHaveBeenCalledTimes(3);
+});

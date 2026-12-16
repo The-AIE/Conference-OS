@@ -298,6 +298,7 @@ it.each([0, 2])('unrelated FK after %s conflicts emits one fixed marker outside 
     expect(result).toMatchObject({ message: 'Failed to delete event.' });
     expect(JSON.stringify([result, logger.mock.calls])).not.toContain(canary);
     expect(phases).toEqual([false]);
+    expect(JSON.parse(String(logger.mock.calls[0][0]))).toMatchObject({ code: 'ERR_DB_002', context: { name: 'UnrelatedForeignKeyPreventsDeletion' } });
     expect(mocks.eventDelete).toHaveBeenCalledTimes(conflicts + 1);
     expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
   } finally { logger.mockRestore(); }

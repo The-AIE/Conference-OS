@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { sponsorshipActionFailure, type SponsorshipActionResult as ActionResult } from '@/lib/services/sponsorship-action-result';
 import { appError } from '@/lib/errors';
 import { createLogger } from "@/lib/logger";
@@ -27,7 +28,7 @@ const DEMO_MUTATION_ERROR = 'Demo preview cannot change this sponsorship.';
 
 
 function fail(error: unknown): ActionResult {
-  log.error('Sponsor portal action failed:');
+  log.error('Sponsor portal action failed:', undefined, boundedErrorFields(error));
   return sponsorshipActionFailure(error);
 }
 

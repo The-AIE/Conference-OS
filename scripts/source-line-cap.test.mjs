@@ -233,6 +233,11 @@ test('#726 schedule save extraction retains its exact lower line cap', async () 
 
 test('retry hardening baseline reductions still reject growth and stale counts (#429)', async () => {
   for (const filePath of [
+    'src/app/(admin)/organizer/events/[slug]/crm/actions.ts',
+    'src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts',
+    'src/lib/nav-items-actions.ts',
+    'src/lib/services/sponsorship.ts',
+    'src/lib/site-footer-write.ts',
     'src/app/(admin)/organizer/events/[slug]/projects/actions.ts',
     'src/app/(admin)/organizer/events/[slug]/settings/sections/event-details.tsx',
     'src/app/(admin)/organizer/events/[slug]/sponsorship/actions.ts',

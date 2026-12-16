@@ -5,7 +5,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { ERROR_CODES } from "@/lib/errors";
+import { ERROR_CODES, appError } from "@/lib/errors";
 import { isDriverSerializationConflict, retrySerializationConflict } from "@/lib/serializable-retry-policy";
 
 /** Server-action representation of the existing retryable HTTP conflict. */
@@ -14,19 +14,6 @@ export const SERIALIZABLE_CONFLICT = {
   code: ERROR_CODES.ERR_API_006.code,
   status: ERROR_CODES.ERR_API_006.httpStatus,
 } as const;
-
-/** Opt-in, privacy-safe proof that the retry runner exhausted its attempt budget. */
-export class SerializableConflictError extends Error {
-  readonly result = {
-    ok: false,
-    code: SERIALIZABLE_CONFLICT.code,
-    status: SERIALIZABLE_CONFLICT.status,
-    message: SERIALIZABLE_CONFLICT.error,
-  } as const;
-  readonly code = SERIALIZABLE_CONFLICT.code;
-  readonly status = SERIALIZABLE_CONFLICT.status;
-  constructor() { super(SERIALIZABLE_CONFLICT.error); }
-}
 
 /**
  * Pass optional maxWait and timeout overrides to Prisma transactions while preserving Prisma
@@ -67,7 +54,7 @@ export async function withSerializableRetry<T>(
     }), error => isPrismaSerializationConflict(error, options?.classifier), options?.attempts);
   } catch (error) {
     if (options?.exhaustion === "typed" && isPrismaSerializationConflict(error, options.classifier)) {
-      throw new SerializableConflictError();
+      throw appError("ERR_API_006");
     }
     throw error;
   }

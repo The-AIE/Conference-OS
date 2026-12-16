@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -78,8 +79,8 @@ export async function createMilestoneAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: milestone.id } };
-  } catch {
-    log.error('createMilestoneAction failed:');
+  } catch (error) {
+    log.error('createMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to create milestone',
@@ -130,8 +131,8 @@ export async function updateMilestoneAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true };
-  } catch {
-    log.error('updateMilestoneAction failed:');
+  } catch (error) {
+    log.error('updateMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to update milestone',
@@ -171,8 +172,8 @@ export async function deleteMilestoneAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true };
-  } catch {
-    log.error('deleteMilestoneAction failed:');
+  } catch (error) {
+    log.error('deleteMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to delete milestone',
@@ -239,8 +240,8 @@ export async function rescheduleTaskDatesAction(
 
     refreshProjectBoard(slug, projectId);
     return { success: true };
-  } catch {
-    log.error('rescheduleTaskDatesAction failed:');
+  } catch (error) {
+    log.error('rescheduleTaskDatesAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Failed to reschedule task',

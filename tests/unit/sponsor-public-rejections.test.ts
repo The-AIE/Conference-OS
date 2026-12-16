@@ -3,14 +3,15 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { beforeEach, expect, it, vi } from 'vitest';
-import { appError } from '@/lib/errors';
+import { appError, AppError } from '@/lib/errors';
 import type * as LoggerModule from '@/lib/logger';
 import { BoothRetiredError } from '@/lib/services/sponsorship';
 
 const m = vi.hoisted(() => ({
   transaction: vi.fn(), sponsor: vi.fn(), booth: vi.fn(), addOn: vi.fn(), count: vi.fn(),
-  write: vi.fn(), refresh: vi.fn(), log: vi.fn(), authorize: vi.fn(),
+  publicError: vi.fn(), write: vi.fn(), refresh: vi.fn(), log: vi.fn(), authorize: vi.fn(),
 }));
+vi.mock('@/lib/errors', async original => { const actual = await original<typeof import('@/lib/errors')>(); return { ...actual, appError: (...args: Parameters<typeof actual.appError>) => { m.publicError(); return actual.appError(...args); } }; });
 vi.mock('@/lib/auth', () => ({ requireAuthOrDemoEventSponsor: async () => ({ readOnly: false }) }));
 vi.mock('@/lib/test-mode-server', () => ({ getCurrentUserOrTestIdentity: async () => ({ id: 'actor', role: 'admin' }) }));
 vi.mock('@/lib/db', () => ({ prisma: {
@@ -44,10 +45,10 @@ const paths = [
   { name: 'sold-out add-on', call: () => claimAddOnAction('sponsor', 'addon'), read: m.count,
     message: 'This add-on is sold out.', reads: 1 },
 ];
-function assertNoEffects() {
+function assertNoEffects(code?: string, name = code ? 'AppError' : 'Error') {
   expect(m.write).not.toHaveBeenCalled();
   expect(m.refresh).not.toHaveBeenCalled();
-  expect(m.log.mock.calls).toEqual([['Sponsor portal action failed:']]);
+  expect(m.log.mock.calls).toEqual([['Sponsor portal action failed:', undefined, { name, code: code ?? 'UNKNOWN' }]]);
 }
 
 it.each(paths)('$name preserves its fixed public rejection through the production action and service', async ({ call, read, message, reads }) => {
@@ -64,7 +65,7 @@ it.each(paths)('$name preserves its fixed public rejection through the productio
     expect(read).toHaveBeenCalledWith({ where: { addOnId: 'addon' } });
     await expect(m.transaction.mock.results[0].value).rejects.toMatchObject({ code: 'ERR_API_001', exposeMessage: true });
   }
-  assertNoEffects();
+  assertNoEffects(read === m.count ? 'ERR_API_001' : undefined);
 });
 
 const privateText = 'private nested diagnostic sentinel';
@@ -91,7 +92,7 @@ it.each(paths.flatMap(path => controls.map(([control, create]) => ({ ...path, co
     expect(m.transaction).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ success: false, error: 'Something went wrong' });
     expect(JSON.stringify([result, m.log.mock.calls])).not.toContain(privateText);
-    assertNoEffects();
+    assertNoEffects(error instanceof AppError ? error.code : undefined, error instanceof AppError ? 'AppError' : error instanceof Error ? 'Error' : 'Unknown');
   });
 
 it('maps a genuine retired-booth error using fixed copy without its message, cause or payload', async () => {
@@ -100,6 +101,7 @@ it('maps a genuine retired-booth error using fixed copy without its message, cau
   });
   m.booth.mockReset().mockResolvedValueOnce(null).mockRejectedValueOnce(failure);
   expect(await holdBoothAction('sponsor', 'booth')).toEqual({ success: false, error: 'Booth is retired and read-only' });
+  expect(m.publicError).not.toHaveBeenCalled();
   await expect(m.booth.mock.results[1].value).rejects.toBe(failure);
   assertNoEffects();
 });

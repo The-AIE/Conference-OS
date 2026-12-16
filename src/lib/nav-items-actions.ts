@@ -10,9 +10,10 @@
  * action calls cannot move a row across sections or create colliding sibling order values.
  */
 
+import { AppError } from '@/lib/errors';
 import { revalidatePath } from 'next/cache';
 import type { NavPlacement, NavScope, Prisma } from '@prisma/client';
-import { withSerializableRetry, SerializableConflictError } from "@/lib/prisma-retry";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { requireAdmin } from '@/lib/auth';
 import { validateNavHref } from '@/lib/nav-href-validate';
 import {
@@ -108,11 +109,8 @@ export async function upsertNavItem(
     }
     return result;
   } catch (error) {
-    if (error instanceof SerializableConflictError) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -298,11 +296,8 @@ export async function deleteNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (error instanceof SerializableConflictError) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -494,11 +489,8 @@ export async function materializeEventHeaderNav(input: {
     }
     return result;
   } catch (error) {
-    if (error instanceof SerializableConflictError) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -555,7 +547,7 @@ export async function moveNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (error instanceof SerializableConflictError) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -661,7 +653,7 @@ export async function reorderNavSiblings(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (error instanceof SerializableConflictError) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -811,11 +803,8 @@ async function commitFooterMaterialization(
     }
     return result;
   } catch (error) {
-    if (error instanceof SerializableConflictError) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }

@@ -297,7 +297,7 @@ describe('deleteAddOnAction', () => {
     expect(mocks.purchasedCount).toHaveBeenCalledWith({ where: { addOnId: 'addon_1' } });
     expect(mocks.deleteMany).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
-    expect(mocks.log.mock.calls).toEqual([['Sponsorship action failed:']]);
+    expect(mocks.log.mock.calls).toEqual([['Sponsorship action failed:', undefined, { name: 'AppError', code: 'ERR_API_001' }]]);
   });
 });
 
@@ -316,7 +316,7 @@ it.each([false, true])('suppresses unexpected production delete diagnostics even
   expect(result).toEqual({ success: false, error: 'Something went wrong' });
   expect(mocks.deleteMany).not.toHaveBeenCalled();
   expect(mocks.revalidatePath).not.toHaveBeenCalled();
-  expect(mocks.log.mock.calls).toEqual([['Sponsorship action failed:']]);
+  expect(mocks.log.mock.calls).toEqual([['Sponsorship action failed:', undefined, { name: 'Error', code: 'UNKNOWN' }]]);
 });
 
 describe('assignAddOnAction / removeAddOnAssignmentAction', () => {

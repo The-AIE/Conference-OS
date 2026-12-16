@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { AppError } from '@/lib/errors';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { createClerkClient } from "@clerk/backend";
@@ -11,7 +12,7 @@ import { auth } from "@clerk/nextjs/server";
 import { requireAdmin, requireAuth } from "@/lib/auth";
 import { requireAuthorized } from "@/lib/authz";
 import { prisma } from "@/lib/db";
-import { withSerializableRetry, SerializableConflictError } from "@/lib/prisma-retry";
+import { withSerializableRetry, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
 import { EULA_VERSION, isEulaAcceptanceSatisfied } from "@/lib/legal/eula";
 import {
@@ -268,7 +269,7 @@ export async function saveFirstRunOrgIdentity(
       }
     }, { exhaustion: "typed" });
   } catch (error) {
-    if (error instanceof SerializableConflictError) return error.result;
+    if (error instanceof AppError && error.code === 'ERR_API_006') return { ok: false, code: SERIALIZABLE_CONFLICT.code, status: SERIALIZABLE_CONFLICT.status, message: SERIALIZABLE_CONFLICT.error };
     const code = (error as { code?: string })?.code;
     if (code === "P2021") {
       return {

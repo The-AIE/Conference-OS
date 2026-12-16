@@ -148,7 +148,7 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
     );
   } catch (error) {
     if (error instanceof UnrelatedForeignKeyPreventsDeletion) {
-      log.error('deleteEvent rolled back on an unrelated foreign key');
+      log.error('deleteEvent rolled back on an unrelated foreign key', undefined, { name: 'UnrelatedForeignKeyPreventsDeletion', code: 'ERR_DB_002' });
     }
     if (error instanceof VolunteerRecordsPreventDeletion) {
       return {

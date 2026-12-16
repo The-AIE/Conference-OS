@@ -9,6 +9,7 @@
  * path.
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from '@/lib/logger';
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -153,8 +154,8 @@ export async function acknowledgePlanFigureAction(
     });
     revalidatePlanPaths(slug, figure.plan.projectId);
     return { success: true, data: { value: resolved.value } };
-  } catch {
-    log.error('acknowledgePlanFigureAction failed:');
+  } catch (error) {
+    log.error('acknowledgePlanFigureAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to acknowledge figure' };
   }
 }
@@ -208,8 +209,8 @@ export async function markPlanOfRecordAction(
       revalidatePlanPaths(slug, projectId);
     }
     return { success: true };
-  } catch {
-    log.error('markPlanOfRecordAction failed:');
+  } catch (error) {
+    log.error('markPlanOfRecordAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to mark plan of record' };
   }
 }
@@ -248,8 +249,8 @@ export async function supersedeTaskAction(
 
     revalidatePath(`/organizer/events/${slug}/projects/${projectId}`);
     return { success: true };
-  } catch {
-    log.error('supersedeTaskAction failed:');
+  } catch (error) {
+    log.error('supersedeTaskAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to supersede task' };
   }
 }
@@ -317,8 +318,8 @@ export async function recordPlanDocumentAction(
     });
     revalidatePlanPaths(slug, plan.projectId);
     return { success: true, data: { id: doc.id } };
-  } catch {
-    log.error('recordPlanDocumentAction failed:');
+  } catch (error) {
+    log.error('recordPlanDocumentAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to record document' };
   }
 }

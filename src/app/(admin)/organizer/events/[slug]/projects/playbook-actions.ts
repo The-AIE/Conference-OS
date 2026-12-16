@@ -9,6 +9,7 @@
  * the event start.
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -342,12 +343,9 @@ export async function createProjectFromPlaybookAction(
         milestoneCount: plan.milestoneCount,
       },
     };
-  } catch {
-    log.error('createProjectFromPlaybookAction failed:');
-    return {
-      success: false,
-      error: 'Failed to create from Playbook',
-    };
+  } catch (error) {
+    log.error('createProjectFromPlaybookAction failed:', undefined, boundedErrorFields(error));
+    return { success: false, error: 'Failed to create from Playbook' };
   }
 }
 
@@ -470,8 +468,8 @@ export async function saveProjectAsTemplateAction(
         skippedUndated: derived.skippedUndated,
       },
     };
-  } catch {
-    log.error('saveProjectAsTemplateAction failed:');
+  } catch (error) {
+    log.error('saveProjectAsTemplateAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to save project as template' };
   }
 }
@@ -579,8 +577,8 @@ export async function previewPlaybookAction(
         })),
       },
     };
-  } catch {
-    log.error('previewPlaybookAction failed:');
+  } catch (error) {
+    log.error('previewPlaybookAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Preview failed',
@@ -829,8 +827,8 @@ export async function previewPlaybookReanchorAction(
       success: true,
       data: toPreviewData(computed.proposal),
     };
-  } catch {
-    log.error('previewPlaybookReanchorAction failed:');
+  } catch (error) {
+    log.error('previewPlaybookReanchorAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Re-anchor preview failed' };
   }
 }
@@ -994,8 +992,8 @@ export async function applyPlaybookReanchorAction(
         shiftedMilestones: txResult.shiftedMilestones,
       },
     };
-  } catch {
-    log.error('applyPlaybookReanchorAction failed:');
+  } catch (error) {
+    log.error('applyPlaybookReanchorAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to re-anchor Playbook dates' };
   }
 }
