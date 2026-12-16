@@ -16,7 +16,11 @@ const MODULES = new Set([
   "node:module",
   "vm",
   "node:vm",
+  "process",
+  "node:process",
 ]);
+// Only these non-capability modules are supported; other code is not inspected.
+const SAFE_MODULES = new Set(["fs", "node:fs"]);
 const PROCESS_MODULES = new Set([
   "child_process",
   "node:child_process",
@@ -256,21 +260,32 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
 
   const nodes = [];
   const references = new Map();
+  const erasedNodes = new Set();
+  const dynamicScope = new Set();
+  const dynamicNames = new Set();
   let tooDeep = false;
-  function collect(node, depth = 0) {
+  function collect(node, depth = 0, erased = sourceFile.isDeclarationFile, dynamic = false) {
     if (depth > NODE_LIMIT) {
       tooDeep = true;
       return;
     }
     nodes.push(node);
+    erased ||= ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) ||
+      node.isTypeOnly === true ||
+      node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword);
+    if (erased) erasedNodes.add(node);
+    if (dynamic) dynamicScope.add(node);
     if (ts.isIdentifier(node)) {
+      // The checker may omit symbols in with bodies; names can still escape.
+      if (dynamic) dynamicNames.add(node.text);
       const key = symbol(node);
       if (key) {
         if (!references.has(key)) references.set(key, []);
         references.get(key).push(node);
       }
     }
-    ts.forEachChild(node, (child) => collect(child, depth + 1));
+    ts.forEachChild(node, (child) => collect(child, depth + 1, erased,
+      dynamic || (ts.isWithStatement(node) && child === node.statement)));
   }
   collect(sourceFile);
   if (tooDeep) {
@@ -282,6 +297,19 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     ts.isVariableDeclaration(declaration) &&
     (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
   const globalShadows = new Map();
+  const moduleStates = new Map();
+  const isRuntimeBinding = (declaration) => !erasedNodes.has(declaration) && (
+    ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration) ||
+    ts.isParameter(declaration) || ts.isClassDeclaration(declaration) ||
+    ts.isClassExpression(declaration) || ts.isFunctionExpression(declaration) ||
+    (ts.isFunctionDeclaration(declaration) && !!declaration.body) ||
+    (ts.isEnumDeclaration(declaration) && !declaration.modifiers?.some(
+      (modifier) => modifier.kind === ts.SyntaxKind.ConstKeyword)) ||
+    (ts.isModuleDeclaration(declaration) &&
+      ts.getModuleInstanceState(declaration, moduleStates) === ts.ModuleInstanceState.Instantiated) ||
+    ts.isImportSpecifier(declaration) || ts.isNamespaceImport(declaration) ||
+    ts.isImportClause(declaration) || ts.isImportEqualsDeclaration(declaration)
+  );
   const isGlobal = (node, name) => {
     if (!ts.isIdentifier(node) || node.text !== name) return false;
     const key = symbol(node);
@@ -289,14 +317,15 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     // JS assignment/expando declarations are mutations, not lexical shadows.
     // Cache per symbol so repeated global writes cannot rescan all declarations.
     if (!globalShadows.has(key)) {
-      globalShadows.set(key, (key.declarations ?? []).some((declaration) =>
-        !ts.isIdentifier(declaration) && !ts.isBinaryExpression(declaration)
-      ));
+      globalShadows.set(key, (key.declarations ?? []).some(isRuntimeBinding));
     }
     return !globalShadows.get(key);
   };
-  const moduleValue = (name) =>
-    MODULES.has(name) ? tagged("module", { name }) : UNKNOWN;
+  const moduleValue = (name) => {
+    if (["process", "node:process"].includes(name)) return tagged("process-object");
+    if (MODULES.has(name)) return tagged("module", { name });
+    return SAFE_MODULES.has(name) ? UNKNOWN : tagged("unproved-loader");
+  };
   const propertyName = (node, seen) =>
     ts.isPropertyAccessExpression(node)
       ? node.name.text
@@ -385,7 +414,7 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
 
   function immutableUse(node) {
     spendWork();
-    if (hasDirectEval) return false;
+    if (hasDirectEval || dynamicScope.has(node)) return false;
     if (inProgress.immutability.has(node) || inProgress.immutability.size > 64) {
       report(node, "invocation");
       return false;
@@ -406,6 +435,7 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
       isConstant(parent) &&
       ts.isIdentifier(parent.name)
     ) {
+      if (dynamicNames.has(parent.name.text)) return false;
       return (references.get(symbol(parent.name)) ?? []).every(
         (reference) => reference === parent.name || immutableUse(reference),
       );
@@ -432,7 +462,14 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
   function evaluate(expression, seen = new Set()) {
     spendWork();
     const node = unwrap(expression);
-    if (!node || seen.has(node) || seen.size > 64) return UNKNOWN;
+    if (!node || erasedNodes.has(node)) return UNKNOWN;
+    if (dynamicScope.has(node)) {
+      return ts.isIdentifier(node) ? tagged("unproved-invocation") : UNKNOWN;
+    }
+    if (seen.has(node) || seen.size > 64) {
+      // Exhaustion cannot turn an opaque callee into a harmless non-capability.
+      return tagged("unproved-invocation");
+    }
     if (inProgress.evaluation.has(node) || inProgress.evaluation.size > 64) {
       report(node, "invocation");
       return UNKNOWN;
@@ -588,14 +625,19 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
   }
 
   function inspectCall(node) {
+    // A with object can replace any apparent lexical capability or argument.
+    if (dynamicScope.has(node)) {
+      report(node, "invocation");
+      return;
+    }
     if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       // Imported code is not inspected; even a literal URL may execute code.
       report(node, "loader");
       return;
     }
     const callee = evaluate(node.expression);
-    if (callee?.tag === "code" || callee?.tag === "unproved-loader") {
-      report(node, callee.tag === "code" ? "invocation" : "loader");
+    if (["code", "unproved-invocation", "unproved-loader"].includes(callee?.tag)) {
+      report(node, callee.tag === "unproved-loader" ? "loader" : "invocation");
       return;
     }
     if (callee?.tag === "module") {
@@ -613,7 +655,8 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     if (callee?.tag === "loader") {
       if (
         node.arguments.length !== 1 ||
-        typeof evaluate(node.arguments[0]) !== "string"
+        typeof evaluate(node.arguments[0]) !== "string" ||
+        evaluate(node)?.tag === "unproved-loader"
       ) {
         report(node, "loader");
       }
@@ -756,6 +799,17 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
 
   try {
     for (const node of nodes) {
+      if (erasedNodes.has(node)) continue;
+      if ((ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) &&
+        dynamicScope.has(node)) report(node, "invocation");
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+        const clause = node.importClause ?? node.exportClause;
+        const bindings = clause?.namedBindings ?? clause;
+        const typeOnly = clause?.isTypeOnly || (bindings && ts.isNamedImports(bindings) &&
+          !clause.name && bindings.elements.length > 0 && bindings.elements.every((item) => item.isTypeOnly));
+        if (!typeOnly && node.moduleSpecifier &&
+          moduleValue(node.moduleSpecifier.text)?.tag === "unproved-loader") report(node, "loader");
+      }
       // These declaration children are not all TypeScript expression nodes.
       if (ts.isImportEqualsDeclaration(node)) report(node, "loader");
       if (ts.isExportSpecifier(node) || ts.isExportAssignment(node)) {

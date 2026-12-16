@@ -443,7 +443,7 @@ test("explicit shadowed global and code names remain non-capability controls", (
     'function local(globalThis) { globalThis.Function("plain"); globalThis.eval("plain"); }',
     'function local(globalThis) { (globalThis)["Function"]("plain"); globalThis["eval"]("plain"); }',
     'const globalThis = local; globalThis.Function("plain"); globalThis.eval("plain");',
-    'import globalThis from "local-helper"; globalThis.Function("plain"); globalThis.eval("plain");',
+    'import globalThis from "node:fs"; globalThis.Function("plain"); globalThis.eval("plain");',
     '{ const globalThis = local; globalThis.Function("plain"); }',
     'function local(Function, eval) { Function("plain"); eval("plain"); }',
   ]) assert.deepEqual(findingsFor(source), [], source);
@@ -581,4 +581,148 @@ test("unproved loader arguments fail closed before downstream chaining", () => {
     assertRefused("loader", `const name = "child_process"; ${loader}(name, extra);`);
     assertRefused("loader", `let name = "node:fs"; ${loader}(name);`);
   }
+});
+
+
+test("erased eval declarations cannot prove argv immutable", () => {
+  const source = PRELUDE + 'declare const eval: any;\nconst args = ["status"];\n' +
+    'eval("args[0] = \'show\'; args[1] = \'HEAD:file\'");\nrun("git", args);';
+  assert.ok(analyzeShallowCommands(source, "ambient.ts").some(({ category, line }) =>
+    category === "invocation" && line === 5));
+});
+test("erased declarations preserve each global capability independently", async (t) => {
+  for (const [declaration, use] of [
+    ['declare const Function: any;', 'Function("plain");'],
+    ['interface globalThis {}', 'globalThis.Function("plain");'],
+    ['import type globalThis from "node:fs";', 'globalThis.Function("plain");'],
+    ['import type process from "node:fs";', 'process.binding("spawn_sync");'],
+    ['type global = {};', 'global.Function("plain");'],
+    ['declare namespace module {}', 'module.require("child_process").execSync("git log");'],
+    ['declare function require(name: string): any;', 'require("child_process").execSync("git log");'],
+    ['import { type Reflect } from "node:fs";', 'Reflect.get(Object, "constructor")("plain");'],
+    ['import type { eval } from "node:fs";', 'eval("plain");'],
+    ['declare class Function {}', 'new Function("plain");'],
+    ['const enum Function { unused }', 'Function("plain");'],
+    ['namespace globalThis { export interface Shape {} }', 'globalThis.Function("plain");'],
+    ['declare global { const eval: any; }', 'eval("plain");'],
+  ]) {
+    await t.test(declaration, () => {
+      const findings = analyzeShallowCommands(declaration + "\n" + use, "erased.ts");
+      assert.ok(findings.some(({ line, category }) => line === 2 &&
+        ["invocation", "loader", "git"].includes(category)), declaration);
+    });
+  }
+});
+test("runtime value bindings still shadow capability names", () => {
+  for (const name of ["Function", "eval", "globalThis", "global", "process", "module", "require", "Reflect"]) {
+    for (const declaration of [`const ${name} = local;`, `function ${name}() {}`,
+      `class ${name} {}`, `import ${name} from "node:fs";`,
+      `namespace ${name} { export const value = 1; }`, `enum ${name} { value }`]) {
+      assert.deepEqual(analyzeShallowCommands(declaration + ` ${name}("plain");`, "runtime.ts"), []);
+    }
+    assert.deepEqual(analyzeShallowCommands(`function local(${name}) { ${name}("plain"); }`, "runtime.ts"), []);
+    assert.deepEqual(analyzeShallowCommands(`const local = function ${name}() { ${name}("plain"); };`, "runtime.ts"), []);
+    assert.deepEqual(analyzeShallowCommands(`const local = class ${name} { method() { ${name}("plain"); } };`, "runtime.ts"), []);
+  }
+  assert.deepEqual(findingsFor('const eval = local; const args = ["status"]; eval("plain"); run("git", args);'), []);
+});
+test("with scope invalidates the complete invocation", () => {
+  const prefix = 'const { execFileSync: run } = require("node:child_process");\n';
+  const declarations = 'const args = ["status"]; const options = { shell: false }; const executable = "git";\n';
+  for (const body of [
+    'with ({ args: ["show", "HEAD:file"] }) { run("git", args); }',
+    'with ({ options: { shell: true } }) { run("git", ["status"], options); }',
+    'with ({ executable: "unknown" }) { run(executable, ["status"]); }',
+    'with ({ run: other }) { run("git", ["status"]); }',
+    'with (other) { function nested() { run("git", args); } }',
+    'with (other) { new run("git", args); }',
+    'with (other) { run`plain`; }',
+    'with (other) { const run = local; run("plain"); }',
+  ]) assert.ok(analyzeShallowCommands(prefix + declarations + body, "dynamic.js")
+    .some(({ category, line }) => category === "invocation" && line === 3), body);
+  assert.deepEqual(analyzeShallowCommands(prefix + declarations + 'run(executable, args, options);', "dynamic.js"), []);
+  assert.ok(analyzeShallowCommands(prefix + 'const args = ["show", "HEAD:file"]; run("git", args);', "dynamic.js")
+    .some(({ category }) => category === "git"));
+});
+test("with references cannot prove outer argv or options immutable", () => {
+  for (const [declaration, use, category] of [
+    ['const args = ["status"];', 'run("git", args)', "invocation"],
+    ['const options = { shell: false };', 'run("git", ["status"], options)', "options"],
+  ]) {
+    const source = PRELUDE + declaration + `\nwith (other) { ${use}; }\n${use};`;
+    assert.ok(analyzeShallowCommands(source, "dynamic.js").some((finding) =>
+      finding.line === 4 && finding.category === category));
+  }
+});
+test("Worker construction from static loaders is unproved", () => {
+  const payload = JSON.stringify("require('child_process').execFileSync('git',['show','HEAD:file'])");
+  for (const source of [
+    `import { createRequire } from "node:module"; const require = createRequire(import.meta.url); new (require("node:worker_threads").Worker)(${payload}, { eval: true });`,
+    `import { Worker } from "node:worker_threads"; new Worker(${payload}, { eval: true });`,
+  ]) assert.ok(analyzeShallowCommands(source).some(({ category }) => category === "loader"));
+});
+test("static cluster imports cannot hide fork capability", () => {
+  assert.ok(analyzeShallowCommands('import cluster from "node:cluster"; cluster.fork();')
+    .some(({ category }) => category === "loader"));
+});
+test("getBuiltinModule cluster cannot hide fork capability", () => {
+  assert.ok(analyzeShallowCommands('process.getBuiltinModule("node:cluster").fork();')
+    .some(({ category }) => category === "loader"));
+});
+test("node process modules retain binding and loader capabilities", () => {
+  for (const base of ['process.getBuiltinModule("node:process")', 'require("process")', 'p']) {
+    const prefix = base === 'p' ? 'import p from "node:process";\n' : '';
+    assert.ok(analyzeShallowCommands(prefix + base + '.binding("spawn_sync");')
+      .some(({ category }) => category === "loader"));
+    assert.ok(analyzeShallowCommands(prefix + base + '.getBuiltinModule("child_process").execSync("git log");')
+      .some(({ category }) => category === "git"));
+    assert.deepEqual(analyzeShallowCommands(prefix + base + '.getBuiltinModule("child_process").execSync("git status");'), []);
+  }
+});
+test("only explicitly safe modules can produce harmless loader results", () => {
+  for (const name of ["node:worker_threads", "worker_threads", "node:cluster", "cluster", "local-helper", "./helper.mjs", "node:unknown"]) {
+    for (const source of [`import unused from "${name}";`, `import "${name}";`, `export * from "${name}";`,
+      ...['require', 'load', 'process.getBuiltinModule', 'module.require', 'process.mainModule.require']
+        .flatMap((loader) => [`${loader}("${name}");`, `new (${loader}("${name}").Worker)("plain");`])]) {
+      const prefix = source.includes('load(') ? 'import { createRequire } from "node:module"; const load = createRequire(import.meta.url);' : '';
+      assert.ok(analyzeShallowCommands(prefix + source).some(({ category }) => category === "loader"), source);
+    }
+  }
+  for (const name of ["fs", "node:fs"]) {
+    for (const source of [`import fs from "${name}"; fs.readFileSync("file");`, `import "${name}";`,
+      ...['require', 'process.getBuiltinModule', 'module.require', 'process.mainModule.require']
+        .map((loader) => `${loader}("${name}").readFileSync("file");`)]) {
+      assert.deepEqual(analyzeShallowCommands(source), [], source);
+    }
+  }
+  assert.deepEqual(analyzeShallowCommands('import type erased from "unknown";', "erased.ts"), []);
+});
+
+test("evaluation depth exhaustion cannot erase a callee capability", () => {
+  const wrap = (count) => '(0, '.repeat(count) + 'run' + ')'.repeat(count);
+  assert.deepEqual(findingsFor(`${wrap(64)}("git", ["status"]);`), []);
+  assertRefused("git", `${wrap(64)}("git", ["show", "HEAD:file"]);`);
+  for (const count of [65, 66, 80]) {
+    const source = `${wrap(count)}("git", ["show", "HEAD:file"]);`;
+    const findings = findingsFor(source);
+    assert.ok(findings.some(({ category }) => category === "invocation"), `depth ${count}`);
+    assert.deepEqual(findingsFor(source), findings);
+  }
+});
+
+test("static inspector imports cannot hide Runtime.evaluate", () => {
+  const source = `import inspector from "node:inspector"; const session = new inspector.Session(); session.connect(); session.post("Runtime.evaluate", { expression: "require('child_process').execFileSync('git',['show','HEAD:file'])" });`;
+  assert.ok(analyzeShallowCommands(source).some(({ category }) => category === "loader"));
+});
+
+test("with references retain refusal when capabilities escape before invocation", () => {
+  for (const source of [
+    'let compile; with (other) { compile = Function; } compile("return 1")();',
+    'let invoke; with (other) { invoke = run; } invoke("git", ["show", "HEAD:file"]);',
+    'let compile; with (other) { compile = globalThis.Function; } compile("return 1")();',
+  ]) {
+    assert.ok(findingsFor(source).some(({ category }) =>
+      ["binding", "invocation"].includes(category)), source);
+  }
+  assert.deepEqual(findingsFor('with (other) { const value = "plain"; 42; }'), []);
 });
