@@ -248,7 +248,7 @@ const splitRanges = (text, boundary) => {
   let start = 0;
   boundary.lastIndex = 0;
   for (let match = boundary.exec(text); match; match = boundary.exec(text)) {
-    if (match.index > start) ranges.push({ start, end: match.index, text: text.slice(start, match.index).trim() });
+    if (match.index > start) ranges.push({ start, end: match.index, text: text.slice(start, match.index).trim(), separator: match[0] });
     start = boundary.lastIndex;
   }
   if (start < text.length) ranges.push({ start, end: text.length, text: text.slice(start).trim() });
@@ -259,11 +259,16 @@ const semanticSubject = (text) => {
   return match?.[1]?.trim() ?? null;
 };
 const isBareSubject = (text, subject) => subject !== null && text.trim().toLowerCase() === subject.toLowerCase();
-const addSemanticScope = (scopes, seen, text, sentence, start = 0) => {
-  const normalized = text.replace(/^(?:and|but),?\s+/i, '').trim();
+const predicateSubject = (text) => {
+  const match = text.match(/^\s*((?:the\s+)?(?:middleware|Inngest|(?:old\s+)?(?<!\/api)\/admin\b(?:\s+(?:routes?|paths?|pages?))?|(?:all|every)\s+(?:scheduled\s+(?:work|jobs?)|crons?)|scheduled\s+(?:work|jobs?)|(?:Meetup sync|meetup\/sync)))\b/i);
+  return match?.[1]?.trim() ?? semanticSubject(text);
+};
+const isPredicateContinuation = (text) => /^(?:they|it|these|those)\s+\S+|^\S+\s+(?:(?:all|every)\b|(?:on|through|by|to|from|with|for|as|at|into|over|under)\b|(?<!\/api)\/admin\b)/i.test(text.trim());
+const addSemanticScope = (scopes, seen, text, sentence, start = 0, kind = 'predicate') => {
+  const normalized = text.replace(/^(?:and|or|but|then),?\s+/i, '').trim();
   if (!normalized) return;
-  const scope = { text: normalized, context: normalized, sentence: sentence.text, start: 0, end: normalized.length, sourceStart: start };
-  const key = `${scope.sentence}\u001f${scope.start}\u001f${scope.end}\u001f${scope.text}`;
+  const scope = { text: normalized, context: normalized, sentence: sentence.text, start: 0, end: normalized.length, sourceStart: start, kind };
+  const key = `${scope.sentence}\u001f${scope.start}\u001f${scope.end}\u001f${scope.text}\u001f${scope.kind}`;
   if (!seen.has(key)) { seen.add(key); scopes.push(scope); }
 };
 const semanticScopes = (candidate) => {
@@ -304,14 +309,15 @@ const semanticScopes = (candidate) => {
       const trailingRelative = sentence.text.match(/^(.+?),\s*(?:which|who)\s+(.+)$/i);
       const reminderRelativeBase = trailingRelative && /\breminders?\b/i.test(trailingRelative[2]) && !/\b(?:Meetup sync|meetup\/sync)\b/i.test(trailingRelative[2]) ? trailingRelative[1].trim() : null;
       if (trailingRelative && /\breminders?\b/i.test(trailingRelative[2]) && !/\b(?:Meetup sync|meetup\/sync)\b/i.test(trailingRelative[2])) {
+        addSemanticScope(scopes, seen, sentence.text, sentence, 0, 'relative-adjunct');
         addSemanticScope(scopes, seen, `${trailingRelative[1]} for reminders`, sentence);
       }
       let previousPredicate = null;
       let middlewarePredicate = null;
       let middlewareSubject = null;
-      const predicates = splitRanges(sentence.text, /,\s*|;\s*|:\s*|\s+[—–]\s*|\s+-\s+|\s+(?:and|but)\s*,?\s*|[()]/gi);
+      const predicates = splitRanges(sentence.text, /,\s*|;\s*|:\s*|\s+[—–]\s*|\s+-\s+|\s+(?:and|or|but|then|since|because)\s*,?\s*|[()]/gi);
       for (const predicate of predicates) {
-        const text = predicate.text.replace(/^(?:and|but),?\s+/i, '').trim();
+        const text = predicate.text.replace(/^(?:and|or|but|then),?\s+/i, '').trim();
         const start = predicate.start + predicate.text.indexOf(text);
         if (text !== reminderRelativeBase) addSemanticScope(scopes, seen, text, sentence, start);
         if (/^\s*(?:the\s+)?middleware\s*$/i.test(text)) middlewareSubject = text;
@@ -320,8 +326,11 @@ const semanticScopes = (candidate) => {
           middlewareSubject = null;
         }
         if (/\bmiddleware\b/i.test(text) && /\b(?:protects?|guards?|handles?)\b/i.test(text)) middlewarePredicate = text;
-        const previousSubject = previousPredicate && semanticSubject(previousPredicate);
-        if (previousSubject && isBareSubject(previousPredicate, previousSubject)) {
+        const previousSubject = previousPredicate && predicateSubject(previousPredicate.text);
+        const sharesSubject = previousSubject && isPredicateContinuation(text) && (
+          isBareSubject(previousPredicate.text, previousSubject) || /\b(?:and|or|but)\b/i.test(previousPredicate.separator)
+        );
+        if (sharesSubject) {
           addSemanticScope(scopes, seen, `${previousSubject} ${text}`, sentence);
           if (/^(?:all|every)\b/i.test(previousSubject)) {
             addSemanticScope(scopes, seen, `${previousSubject} ${text.replace(/^they\s+/i, '')}`, sentence);
@@ -334,7 +343,7 @@ const semanticScopes = (candidate) => {
         const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+(?:also|still|currently))?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(text);
         if (hasMeetup) meetupSeen = true;
         if (inheritsMeetup) addSemanticScope(scopes, seen, `Meetup sync ${text}`, sentence);
-        previousPredicate = text;
+        previousPredicate = { text, separator: predicate.separator ?? '' };
       }
       if (/\bscheduled\s+(?:work|jobs?)\b/i.test(sentence.text) && /\breminders?\b/i.test(sentence.text) && /\b(?:all|every)\s+(?:other\s+)?scheduled\s+(?:work|jobs?)\b/i.test(sentence.text)) {
         addSemanticScope(scopes, seen, sentence.text, sentence);
@@ -362,7 +371,8 @@ const hasUnallowedMatch = (matcher, allowance, scope, semanticAllowance = null) 
   for (let match = matcher.exec(scope.text); match; match = matcher.exec(scope.text)) {
     const start = scope.start + match.index;
     const end = start + match[0].length;
-    if (!overlapsAllowance(allowance, scope.context, start, end) && !semanticAllowance?.(match)) return true;
+    const semanticDecision = semanticAllowance?.(match);
+    if (semanticDecision === false || (semanticDecision !== true && !overlapsAllowance(allowance, scope.context, start, end))) return true;
     if (match[0].length === 0) matcher.lastIndex += 1;
   }
   return false;
@@ -385,11 +395,18 @@ export function matchesRule(rule, current, next, nextExempt, scopeCache = new Ma
     return scopes.some((scope) => {
       const allowanceScope = rule.allowanceScope === 'predicate' ? { ...scope, context: scope.text, start: 0, end: scope.text.length } : scope;
       const semanticAllowance = rule.id === 'cron-ownership' ? () => {
-        if (/\b(?:Meetup sync|meetup\/sync)\b/i.test(scope.text) && /\b(?:(?:is\s+)?(?:not(?:\s+ever)?|never)|isn['’]t)\s+(?:also\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\s+function\b/i.test(scope.text)) return true;
+        const meetupAssertion = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+)?(?:also\s+)?(?:(?:a|the)\s+)?daily Inngest function\b/i.test(scope.text);
+        const meetupNegated = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:(?:is\s+)?(?:not(?:\s+ever)?|never)|isn['’]t)\s+(?:also\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\s+function\b/i.test(scope.text)
+          || /\b(?:do not|never|false that)\b[^.;!?]{0,100}\b(?:Meetup sync|meetup\/sync)\b[^.;!?]{0,60}\bdaily Inngest function\b/i.test(scope.text);
+        if (meetupNegated) return true;
+        if (meetupAssertion) return false;
+        if (/\b(?:all|every)\s+(?:scheduled\s+(?:work|jobs?)|crons?)\b/i.test(scope.text) && /\breminders?\b/i.test(scope.text)) return false;
+        if (scope.kind === 'relative-adjunct' && /\bonly\b/i.test(scope.text)) return false;
         const reminderLocal = /\bscheduled\s+(?:work|jobs?)\b/i.test(scope.text) && /\breminders?\b/i.test(scope.text) && !/\b(?:Meetup sync|meetup\/sync)\b/i.test(scope.text) && !/\b(?:all|every)\b/i.test(scope.text);
         if (reminderLocal) return true;
         const nonExclusive = !/\b(?:only|all|every)\b/i.test(scope.text);
-        return nonExclusive && /\bscheduled\s+(?:work|jobs?)\b/i.test(scope.text) && meetupVercelSibling(scope);
+        if (nonExclusive && /\bscheduled\s+(?:work|jobs?)\b/i.test(scope.text) && meetupVercelSibling(scope)) return true;
+        return null;
       } : null;
       return hasUnallowedMatch(compiled.line, compiled.lineAllowance, scope, semanticAllowance) || compiled.patterns.some(({ matcher, honorAllowance }) => hasUnallowedMatch(matcher, honorAllowance ? compiled.allowance : null, allowanceScope, semanticAllowance));
     });
