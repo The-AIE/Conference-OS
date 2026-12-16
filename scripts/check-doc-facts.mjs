@@ -144,12 +144,12 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i, lineAllowPattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b[^.;!?\\n]*|\\b(?:not )?all (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), allowPattern: /\b(?:not all\b[^.;\n]{0,100}\bInngest|Inngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b|all (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest|scheduled (?:work|jobs?)\b[^.;\n]{0,100}\bInngest\b[^.;\n]{0,100}\band,? (?:on )?Vercel Cron|scheduled (?:work|jobs?)\b[^.;\n]{0,40}\b(?:runs?|is run)\b[^.;\n]{0,40}\bInngest\b[^.;\n]{0,40}\bfor reminders(?:,\s*not Vercel Cron)?(?=[.!?]?$))\b/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
+  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i, lineAllowPattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b[^.;!?\\n]*|\\b(?:not )?all (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), allowPattern: /\b(?:not all\b[^.;\n]{0,100}\bInngest|Inngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b|all (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest|scheduled (?:work|jobs?)\b[^.;\n]{0,100}\bInngest\b[^.;\n]{0,100}\band,? (?:on )?Vercel Cron|scheduled (?:work|jobs?)\s+(?:runs?|is run)\s+(?:on|through|by)\s+Inngest(?:,\s*(?:which|who)\s+(?:is|was)\b[^,]*,)?\s+for reminders(?:,\s*not Vercel Cron)?(?=[.!?]?$))\b/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
 const RULE_PATTERN_GROUPS = new Map([[RULES.find(({ id }) => id === 'cron-ownership').pattern, CRON_OWNERSHIP_PATTERNS.map((pattern, index) => ({ pattern, honorAllowance: index !== 1 }))]]);
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
-  { id: 'documentation-middleware-routes', multiline: true, clauseScoped: true, pattern: /\bmiddleware\b[^;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b|\b(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b[^;\n]{0,100}(?<!\/api)\/admin\b/i, allowPattern: /\bmiddleware\b[^;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^;\n]{0,100}(?<!\/api)\/admin\b|\bnot\s+(?<!\/api)\/admin\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:is|are)\s+(?:not|never)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-middleware-routes', multiline: true, clauseScoped: true, pattern: /\bmiddleware\b[^;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^;\n]{0,100}(?<!\/api)\/admin\b(?!\s+(?:path\s+)?redirects?\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:(?:is|are)\s+)?(?:protected|guarded|handled)\s+(?:by\s+)?(?:the\s+)?middleware\b|\b(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b[^;\n]{0,100}(?<!\/api)\/admin\b(?!\s+(?:path\s+)?redirects?\b)/i, allowPattern: /\bmiddleware\b[^;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^;\n]{0,100}(?<!\/api)\/admin\b|\b(?:not|never|no longer)\s+(?:(?:the|an?)\s+)?(?<!\/api)\/admin\b)|(?<!\/api)\/admin\b[^;\n]{0,100}\b(?:is|are)\s+(?:not|never)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
   { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
   { id: 'documentation-schema-facts', pattern: /`sold`.{0,50}[Ii]ncremented on purchase|`espTagId`.{0,50}(?:[Tt]ag )?[Aa]pplied in ESP on purchase|`reviewedBy`.{0,50}Clerk user ID of reviewer|`keyHash`.{0,50}SHA-256|\bdirection\b.{0,50}[`"']?push[`"']?.{0,20}[`"']?pull\b|\brecordType\b.{0,50}[`"']?registration\b|\bstatus\b.{0,50}[`"']?success[`"']?.{0,20}[`"']?failed\b|\bdiscountCodeId\b.{0,50}[Aa]ssigned on approval\b/, message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.' },
 ]; export const FILE_RULES = new Map([['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }]]);
@@ -229,26 +229,27 @@ export function matchesRule(rule, current, next, nextExempt) {
   };
   const splitClauses = (candidate) => {
     const normalized = normalize(candidate);
-    let withoutAppositives = normalized;
+    const isCitation = (content) => /^\s*see\b/i.test(content) || /^\s*`?[\w./-]+\.(?:mdx?|mjs|tsx?|jsx?|json|ya?ml|prisma)(?::\d+(?:-\d+)?)?`?(?:\s+at\s+\S+)?\s*$/i.test(content);
+    let withBalancedSpans = normalized;
+    let hasCitation = false;
     let previous;
     do {
-      previous = withoutAppositives;
-      withoutAppositives = withoutAppositives
-        .replace(/\((?!\s*(?:and|but)\b)[^()]*\)/gi, ' ')
-        .replace(/,\s*(?:including|which|who)\b[^,]*,\s*/gi, ' ');
-    } while (withoutAppositives !== previous);
+      previous = withBalancedSpans;
+      withBalancedSpans = withBalancedSpans.replace(/\(([^()]*)\)/g, (_match, content) => {
+        if (isCitation(content)) { hasCitation = true; return ' '; }
+        return ` ${content} `;
+      });
+    } while (withBalancedSpans !== previous);
     const split = (rendered) => {
       return rendered
-        .replace(/(?<=[.;!?])(?:\s+|$)|\s+\/\s+|\|/g, '\u001f')
+        .replace(/([.!?])(["'”’)}\]]*)(?=\s+|$)/g, '$1$2\u001f')
+        .replace(/\s+\/\s+|\|/g, '\u001f')
         .split('\u001f')
         .map((sentence) => sentence.trim())
         .filter(Boolean);
     };
-    const parentheticalClauses = [...normalized.matchAll(/\(([^()]*)\)/g)].map((match) => match[1]);
     const hasUnclosedParenthesis = (normalized.match(/\(/g)?.length ?? 0) !== (normalized.match(/\)/g)?.length ?? 0);
-    const variants = hasUnclosedParenthesis
-      ? [normalized, withoutAppositives]
-      : [withoutAppositives, ...parentheticalClauses, ...parentheticalClauses.filter((clause) => /^\s*(?:and|but)\b/i.test(clause)).map(() => normalized)];
+    const variants = hasUnclosedParenthesis ? [normalized] : hasCitation ? [withBalancedSpans] : [normalized, withBalancedSpans];
     return [...new Set(variants.flatMap(split))];
   };
   const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate];
@@ -258,18 +259,20 @@ export function matchesRule(rule, current, next, nextExempt) {
     const parts = splitClauses(candidate).flatMap((scope) => scope
       .replace(/\s+(and|but)\s*,\s*/gi, '\u001f$1 ')
       .replace(/\((and|but)\s*,\s*/gi, '\u001f$1 ')
+      .replace(/;\s*/g, '\u001f')
       .replace(/,\s*/g, '\u001f')
       .replace(/\s+(and|but)\s+/gi, '\u001f$1 ')
       .split('\u001f')
       .map((clause) => clause.trim().replace(/^(?:and|but),?\s+/i, '').replace(/\)(?=[.!?]*$)/g, '').trim())
       .filter(Boolean));
-    return parts.map((clause) => {
+    const associated = parts.map((clause) => {
       const normalized = normalize(clause).trim();
       const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(normalized);
       const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+(?:also|still|currently))?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(normalized);
       if (hasMeetup) meetupSeen = true;
       return inheritsMeetup ? `Meetup sync ${clause}` : clause;
     });
+    return associated;
   };
   const hasUnallowedMatch = (pattern, allowPattern, candidate) => {
     if (!pattern) return false;
