@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
-import { captureId, captureSchema, type InvoiceCapture } from "./invoice-capture-evidence";
+import { captureId, captureSchema, readCapture, loadInvoiceCaptures, lockInvoiceFunding, type InvoiceCapture } from "./invoice-capture-evidence";
 import { refundSchema, refundStateId, refundStateSchema, refundTransition, sameCapture, validateRefund, type RefundObservation } from "./invoice-refund-outcome";
 import type { PendingRefundRecord, PaymentLifecycleResult } from "@/lib/registration-payment-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
@@ -20,13 +20,6 @@ export type InvoiceRefundStore = {
   review(key: string, reason: RefundReason, capture?: InvoiceCapture, candidates?: string[]): Promise<void>;
 };
 const invalid = () => new Error("Invoice refund ownership invalid");
-function readCapture(row: { id: string; action: string; entityType: string; entityId: string; diff: unknown } | null) {
-  if (!row) return null;
-  const parsed = captureSchema.safeParse(row.diff);
-  if (!parsed.success || row.id !== captureId(parsed.data.paymentId) || row.action !== "invoice.capture" ||
-    row.entityType !== "StripeCapture" || row.entityId !== parsed.data.paymentId) throw invalid();
-  return parsed.data;
-}
 function auditData(id: string, action: string, entityId: string, diff: Prisma.InputJsonObject) {
   return { id, actorType: "SYSTEM" as const, actorId: "stripe", action, entityType: "TicketInvoice", entityId, diff };
 }
@@ -106,24 +99,12 @@ export async function observeInvoiceRefund(tx: Prisma.TransactionClient, evidenc
   eventId: string, currentEvidence?: { disputed?: true }): Promise<Awaited<ReturnType<InvoiceRefundStore["apply"]>> & { outcomeId: string | null }> {
       const capture = captureSchema.parse(evidence), refund = refundSchema.parse(input);
       if (!validateRefund(refund, capture) || !stripeObjectId(eventId, "evt")) throw invalid();
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${capture.paymentId}, 665))`;
+        await lockInvoiceFunding(tx, capture.invoiceId);
         const currentCapture = readCapture(await tx.auditLog.findUnique({ where: { id: captureId(capture.paymentId) } }));
         const invoice = await tx.ticketInvoice.findUnique({ where: { id: capture.ticketInvoiceId }, include: { ticketOrder: true } });
         if (!currentCapture || !sameCapture(currentCapture, capture) || !invoice || invoice.ticketOrderId !== capture.orderId ||
           invoice.ticketOrder.eventId !== capture.eventId || invoice.ticketOrder.stripeInvoiceId !== capture.invoiceId ||
           invoice.currency !== capture.currency) throw invalid();
-        let captures = [capture];
-        if (invoice.amountCents !== capture.amountCents) {
-          const owners = await tx.auditLog.findMany({ where: { action: "invoice.capture", diff: { path: ["orderId"], equals: capture.orderId } }, take: 21 });
-          captures = owners.map(row => {
-            const owner = readCapture(row);
-            if (!owner || owner.orderId !== capture.orderId || owner.ticketInvoiceId !== capture.ticketInvoiceId ||
-              owner.eventId !== capture.eventId || owner.invoiceId !== capture.invoiceId || owner.currency !== capture.currency) throw invalid();
-            return owner;
-          });
-          if (captures.length > 20 || new Set(captures.map(owner => owner.chargeId)).size !== captures.length ||
-            captures.reduce((sum, owner) => sum + owner.amountCents, 0) !== invoice.amountCents) throw invalid();
-        }
         // A validated canonical charge can veto restoration, but cannot clear dispute history.
         if (invoiceDueDateHoldsEnabled() && currentEvidence?.disputed) {
           const id = `invoice-refund-dispute-veto:${capture.paymentId}`;
@@ -149,7 +130,7 @@ export async function observeInvoiceRefund(tx: Prisma.TransactionClient, evidenc
           return { applied: false, transitions: [], outcomeId };
         }
         if (exact && !sameCapture(refundStateSchema.parse(exact.diff), capture)) throw invalid();
-        const rows = await tx.auditLog.findMany({ where: { action: "invoice.refund_state", entityId: capture.ticketInvoiceId } });
+        const { captures, refundStates: rows } = await loadInvoiceCaptures(tx, capture, invoice, true);
         const states = rows.map(row => {
           const state = refundStateSchema.parse(row.diff);
           if (row.entityType !== "TicketInvoice" || row.id !== refundStateId(state.refundId) || !captures.some(owner => sameCapture(state, owner)) ||

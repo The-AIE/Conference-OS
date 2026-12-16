@@ -28,3 +28,28 @@ test("rejects absent duplicate wrong-file and compilation-only results", () => {
   assert.throws(() => assertNamedMutationKilled(wrong, file, title));
   assert.throws(() => assertNamedMutationKilled({ ...result([failure]), status: 0 }, file, title));
 });
+
+// The live source must survive ordinary failure and an uncatchable interruption.
+for (const mode of ["throw", "SIGKILL"]) test(`isolated mutation leaves live source unchanged after ${mode}`, async () => {
+  const { mkdtempSync, readFileSync, writeFileSync, rmSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const root = mkdtempSync(`${tmpdir()}/cos-mutation-proof-`);
+  const moduleUrl = new URL("./invoice-dispute-mutations.mjs", import.meta.url).href;
+  try {
+    writeFileSync(`${root}/source.ts`, "original");
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { createMutationCopy } from ${JSON.stringify(moduleUrl)};
+      import { writeFileSync } from "node:fs";
+      const copy = createMutationCopy(${JSON.stringify(root)}, ["source.ts"]);
+      writeFileSync(${JSON.stringify(root + "/copy-path")}, copy.directory);
+      writeFileSync(copy.directory + "/source.ts", "mutated");
+      ${mode === "throw" ? 'throw new Error("intentional failure")' : 'process.kill(process.pid, "SIGKILL")'};
+    `], { encoding: "utf8" });
+    if (mode === "throw") assert.equal(child.status, 1); else assert.equal(child.signal, "SIGKILL");
+    assert.equal(readFileSync(`${root}/source.ts`, "utf8"), "original");
+    const directory = readFileSync(`${root}/copy-path`, "utf8");
+    assert.notEqual(directory, root); assert.equal(readFileSync(`${directory}/source.ts`, "utf8"), "mutated");
+    rmSync(directory, { recursive: true, force: true });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

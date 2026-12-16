@@ -77,9 +77,15 @@ export async function handlePaymentLifecycleEvent(input: Input): Promise<Payment
       if (dispute.id !== id || !chargeId) throw new Error("Dispute identity invalid");
       const charge = await reader.retrieveCharge(chargeId);
       const paymentId = stripeObjectId((charge as { payment_intent?: unknown } | null)?.payment_intent, "pi");
-      const payments = paymentId && reader.listInvoicePayments ? await reader.listInvoicePayments(paymentId) : null;
+      if (!paymentId || stripeObjectId(charge, "ch") !== chargeId ||
+        (dispute.payment_intent != null && stripeObjectId(dispute.payment_intent, "pi") !== paymentId)) throw new Error("Dispute payment invalid");
+      const ownership = await store.classify(paymentId);
+      // Reuse canonical objects: legacy must not repeat provider reads or need invoice-only APIs.
+      const legacyInput = { ...input, stripe: { ...reader, retrieveDispute: async () => ({ ...dispute, charge: chargeId, payment_intent: paymentId }), retrieveCharge: async () => charge } };
+      if (ownership === "legacy") return await applyLegacy(legacyInput);
+      const payments = ownership === "capture" && reader.listInvoicePayments ? await reader.listInvoicePayments(paymentId) : null;
       const result = await store.apply(dispute, charge, input.event.id, input.event.type, payments);
-      if (!result) return applyLegacy(input);
+      if (!result) return await applyLegacy(legacyInput);
       await publish(input, result.transitions);
       return result;
     } catch {
