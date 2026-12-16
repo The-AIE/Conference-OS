@@ -10,6 +10,23 @@ import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
 
 const FORBIDDEN_COMMANDS = new Set(["show", "cat-file", "log", "ls-tree", "rev-parse", "rev-list", "merge-base", "archive"]);
+const GIT_BUILTIN_COMMANDS = new Set(`
+  add am annotate apply archive backfill bisect blame branch bugreport bundle
+  cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout--worker checkout-index
+  cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential
+  credential-cache credential-cache--daemon credential-store describe diagnose diff diff-files diff-index
+  diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref
+  for-each-repo format-patch fsck fsck-objects fsmonitor--daemon gc get-tar-commit-id grep hash-object
+  help hook index-pack init init-db interpret-trailers last-modified log ls-files ls-remote ls-tree
+  mailinfo mailsplit maintenance merge merge-base merge-file merge-index merge-ours merge-recursive
+  merge-recursive-ours merge-recursive-theirs merge-subtree merge-tree mktag mktree multi-pack-index mv
+  name-rev notes pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed pull push
+  range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd repack replace replay
+  repo rerere reset restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-index
+  show-ref sparse-checkout stage stash status stripspace submodule--helper switch symbolic-ref tag
+  unpack-file unpack-objects update-index update-ref update-server-info upload-archive upload-archive--writer
+  upload-pack var verify-commit verify-pack verify-tag version whatchanged worktree write-tree
+`.trim().split(/\s+/));
 const CHILD_PROCESS_MODULES = new Set(["child_process", "node:child_process"]);
 const EXECA_MODULES = new Set(["execa"]);
 const SUPPORTED_APIS = new Set(["exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync"]);
@@ -36,8 +53,8 @@ const EXACT_EXCEPTION_FIELDS = [
   "path",
 ];
 
-// Production exceptions stay empty until a checked-in unit test has a reviewed,
-// exact invocation that genuinely must read history.
+// Production exceptions contain only reviewed, exact invocations in checked-in
+// unit tests that operate on temporary fixture repositories.
 export const SHALLOW_HISTORY_EXCEPTIONS = Object.freeze([
   {
     api: "execFileSync",
@@ -326,43 +343,47 @@ function childProcessApi(call, scope) {
 }
 
 function classifyGitCommand(command, args) {
-  if (command === "malformed-global-option" || command === "unknown-global-option") return command;
-  if (!command) return args.some((token) => token === null) ? "dynamic-git-arguments" : null;
+  if (!command) return null;
   if (FORBIDDEN_COMMANDS.has(command)) return command;
   if (command === "diff") {
     if (args.some((token) => token === null)) return "dynamic-git-arguments";
     const divider = args.indexOf("--");
-    const commandIndex = args.indexOf(command);
-    const before = args.slice(commandIndex + 1, divider === -1 ? undefined : divider);
+    const before = args.slice(0, divider === -1 ? undefined : divider);
     if (before.some((token) => token && !token.startsWith("-"))) return "diff";
   }
   if (command === "grep") {
     if (args.some((token) => token === null)) return "dynamic-git-arguments";
-    const commandIndex = args.indexOf(command);
     const divider = args.indexOf("--");
-    const tail = args.slice(commandIndex + 1, divider === -1 ? undefined : divider).filter((token) => token && !token.startsWith("-"));
+    const tail = args.slice(0, divider === -1 ? undefined : divider).filter((token) => token && !token.startsWith("-"));
     if (tail.length > 1) return "grep";
   }
   return null;
 }
 
-function gitSubcommand(tokens) {
+function recordAliasConfig(aliases, value, dynamic) {
+  if (value === null) return;
+  const match = value.match(/^alias\.([^=]+)=([\s\S]*)$/i);
+  if (match) aliases.set(match[1], dynamic ? null : match[2]);
+}
+
+function parseGitInvocation(tokens, inheritedAliases = new Map(), aliasChain = new Set()) {
+  const aliases = new Map(inheritedAliases);
   let index = 0;
   let sawGlobalOption = false;
   while (index < tokens.length) {
     const token = tokens[index];
     if (token === null) {
-      return sawGlobalOption ? "malformed-global-option" : null;
+      return { error: sawGlobalOption ? "malformed-global-option" : "dynamic-git-arguments" };
     }
     if (token === "--") {
       sawGlobalOption = true;
       index += 1;
       if (index >= tokens.length || tokens[index] === null) {
-        return "malformed-global-option";
+        return { error: "malformed-global-option" };
       }
-      return tokens[index];
+      break;
     }
-    if (!token.startsWith("-")) return token;
+    if (!token.startsWith("-")) break;
     sawGlobalOption = true;
     if (GIT_GLOBAL_FLAGS.has(token)) {
       index += 1;
@@ -371,20 +392,50 @@ function gitSubcommand(tokens) {
     const equals = token.indexOf("=");
     const option = equals === -1 ? token : token.slice(0, equals);
     if (GIT_GLOBAL_OPTIONS_WITH_VALUES.has(option)) {
+      let value;
       if (equals !== -1) {
-        if (token.slice(equals + 1).length === 0) return "malformed-global-option";
+        value = token.slice(equals + 1);
+        if (value.length === 0) return { error: "malformed-global-option" };
         index += 1;
-        continue;
+      } else {
+        if (index + 1 >= tokens.length || tokens[index + 1] === null) {
+          return { error: "malformed-global-option" };
+        }
+        value = tokens[index + 1];
+        index += 2;
       }
-      if (index + 1 >= tokens.length || tokens[index + 1] === null) {
-        return "malformed-global-option";
-      }
-      index += 2;
+      if (option === "-c") recordAliasConfig(aliases, value, false);
+      if (option === "--config-env") recordAliasConfig(aliases, value, true);
       continue;
     }
-    return "unknown-global-option";
+    return { error: "unknown-global-option" };
   }
-  return sawGlobalOption ? "malformed-global-option" : null;
+  if (index >= tokens.length) {
+    return { error: sawGlobalOption ? "malformed-global-option" : null };
+  }
+
+  const command = tokens[index];
+  const args = tokens.slice(index + 1);
+  if (GIT_BUILTIN_COMMANDS.has(command) || !aliases.has(command)) {
+    return { args, command };
+  }
+  if (aliasChain.has(command)) return { error: "git-alias-cycle" };
+  const aliasValue = aliases.get(command);
+  if (aliasValue === null) return { error: "dynamic-git-alias" };
+  const aliasTokens = tokenizeLiteralCommand(aliasValue);
+  if (!aliasTokens || aliasTokens.length === 0 || aliasTokens[0].startsWith("!")) {
+    return { error: "dynamic-git-alias" };
+  }
+  return parseGitInvocation(
+    [...aliasTokens, ...args],
+    aliases,
+    new Set([...aliasChain, command]),
+  );
+}
+
+function classifyGitTokens(tokens) {
+  const invocation = parseGitInvocation(tokens);
+  return invocation.error ?? classifyGitCommand(invocation.command, invocation.args ?? []);
 }
 
 function tokenizeLiteralCommand(command) {
@@ -444,20 +495,13 @@ function commandForCall(call, api) {
       return /^\s*git(?:\s|$)/.test(literal) ? "malformed-command-string" : null;
     }
     if (tokens[0] !== "git") return null;
-    const gitArgs = tokens.slice(1);
-    const command = gitSubcommand(gitArgs);
-    return classifyGitCommand(command, gitArgs);
+    return classifyGitTokens(tokens.slice(1));
   }
   if (call.arguments.length < 2 || stringValue(call.arguments[0]) !== "git") return null;
   const argv = call.arguments[1];
   if (!ts.isArrayLiteralExpression(argv)) return "dynamic-git-arguments";
   const args = argv.elements.map((element) => stringValue(element));
-  let command = gitSubcommand(args);
-  for (const token of args) {
-    const alias = token?.match(/^alias\.([^=]+)=(.+)$/);
-    if (alias && alias[1] === command) command = alias[2].trim().split(/\s+/)[0];
-  }
-  return classifyGitCommand(command, args);
+  return classifyGitTokens(args);
 }
 
 function findingIdentityMatches(finding, exception) {

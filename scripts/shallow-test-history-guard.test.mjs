@@ -4,8 +4,9 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   applyExactHistoryExceptions,
@@ -20,6 +21,27 @@ function commandsFor(source) {
   return findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source).map(
     ({ command }) => command,
   );
+}
+
+async function commandsForMutation(name, mutate, source) {
+  const guardPath = join(process.cwd(), "scripts", "shallow-test-history-guard.mjs");
+  const original = readFileSync(guardPath, "utf8");
+  const mutated = mutate(original);
+  assert.notEqual(mutated, original, `${name} must change the guard source`);
+  const mutatedPath = join(
+    process.cwd(),
+    "scripts",
+    `.shallow-test-history-guard-${name}-${process.pid}.mjs`,
+  );
+  writeFileSync(mutatedPath, mutated);
+  try {
+    const guard = await import(`${pathToFileURL(mutatedPath).href}?mutation=${name}`);
+    return guard.findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source).map(
+      ({ command }) => command,
+    );
+  } finally {
+    rmSync(mutatedPath, { force: true });
+  }
 }
 
 test("unit tests do not shell out to pinned Git history", () => {
@@ -240,6 +262,115 @@ test("guard accepts supported Git global options before non-history commands", (
     execFileSync("git", ["-C", ".", "diff", "--stat"]);
   `;
   assert.deepEqual(commandsFor(source), []);
+});
+
+test("Git builtin names keep builtin precedence over same-invocation aliases", () => {
+  const source = `
+    import { execFileSync, spawnSync, execSync } from "node:child_process";
+    import { execaSync } from "execa";
+    execFileSync("git", ["-c", "alias.show=status", "show", "${PINNED_SHA}:x"]);
+    spawnSync("git", ["-c", "alias.log=status", "log", "-1", "${PINNED_SHA}"]);
+    execaSync("git", ["-c", "alias.diff=status", "diff", "HEAD"]);
+    execSync("git -c alias.show=status show ${PINNED_SHA}:x");
+    execSync("git -c 'alias.grep=status' grep needle HEAD");
+  `;
+  assert.deepEqual(commandsFor(source), ["show", "log", "diff", "show", "grep"]);
+});
+
+test("literal exec and execSync strings expand history aliases like argv APIs", () => {
+  const source = `
+    import { exec as importedExec, execSync as importedExecSync } from "node:child_process";
+    const { exec: requiredExec } = require("child_process");
+    const requiredExecSync = require("node:child_process").execSync;
+    importedExec("git -c alias.s=show s ${PINNED_SHA}:x", () => {});
+    importedExecSync("git -c 'alias.h=log -1' h ${PINNED_SHA}");
+    requiredExec("git -c alias.d=diff d HEAD -- x", () => {});
+    requiredExecSync("git -c alias.g=grep g needle HEAD -- x");
+    importedExecSync("git -c Alias.caseful=show caseful ${PINNED_SHA}:x");
+    importedExecSync("git -c alias.ok=status ok --short");
+  `;
+  assert.deepEqual(commandsFor(source), ["show", "log", "diff", "grep", "show"]);
+});
+
+test("Git aliases follow safe chains and fail closed for dynamic definitions and cycles", () => {
+  const source = `
+    import { execFileSync, execSync } from "node:child_process";
+    execFileSync("git", ["-c", "alias.first=second", "-c", "alias.second=show", "first", "${PINNED_SHA}:x"]);
+    execSync("git -c alias.first=second -c alias.second=status first --short");
+    execSync("git --config-env=alias.dynamic=GIT_DYNAMIC_ALIAS dynamic ${PINNED_SHA}:x");
+    execFileSync("git", ["-c", "alias.a=b", "-c", "alias.b=a", "a", "${PINNED_SHA}:x"]);
+  `;
+  assert.deepEqual(commandsFor(source), ["show", "dynamic-git-alias", "git-alias-cycle"]);
+});
+
+test("pre-subcommand double dash does not become the diff or grep pathspec divider", () => {
+  const source = `
+    import { execFileSync, execSync } from "node:child_process";
+    execFileSync("git", ["--", "diff", "HEAD"]);
+    execFileSync("git", ["--", "diff", "HEAD", "--", "x"]);
+    execFileSync("git", ["--", "diff", "--cached", "--", "x"]);
+    execFileSync("git", ["--", "grep", "needle", "HEAD"]);
+    execFileSync("git", ["--", "grep", "needle", "HEAD", "--", "x"]);
+    execFileSync("git", ["--", "grep", "needle", "--", "x"]);
+    execSync("git -- diff HEAD -- x");
+    execSync("git -- grep needle HEAD -- x");
+    execSync("git -- diff --cached -- x");
+    execSync("git -- grep needle -- x");
+    execFileSync("git", ["--", "diff", revision, "--", "x"]);
+    execFileSync("git", ["--", "grep", pattern, "HEAD", "--", "x"]);
+    execSync("git --");
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "diff",
+    "diff",
+    "grep",
+    "grep",
+    "diff",
+    "grep",
+    "dynamic-git-arguments",
+    "dynamic-git-arguments",
+    "malformed-global-option",
+  ]);
+});
+
+test("targeted mutations prove builtin, alias, and separator parser boundaries", async () => {
+  assert.deepEqual(
+    await commandsForMutation(
+      "builtin-precedence",
+      (source) => source.replace(
+        "if (GIT_BUILTIN_COMMANDS.has(command) || !aliases.has(command)) {",
+        "if (!aliases.has(command)) {",
+      ),
+      `import { execFileSync } from "node:child_process";
+       execFileSync("git", ["-c", "alias.show=status", "show", "${PINNED_SHA}:x"]);`,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await commandsForMutation(
+      "command-string-alias",
+      (source) => source.replace(
+        "return classifyGitTokens(tokens.slice(1));",
+        "return classifyGitCommand(tokens[1], tokens.slice(2));",
+      ),
+      `import { execSync } from "node:child_process";
+       execSync("git -c alias.s=show s ${PINNED_SHA}:x");`,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await commandsForMutation(
+      "pre-command-separator",
+      (source) => source.replace(
+        "const args = tokens.slice(index + 1);",
+        "const args = tokens;",
+      ),
+      `import { execFileSync } from "node:child_process";
+       execFileSync("git", ["--", "diff", "HEAD"]);
+       execFileSync("git", ["--", "grep", "needle", "HEAD"]);`,
+    ),
+    [],
+  );
 });
 
 test("guard rejects LF and CRLF separators hiding forbidden shell commands", () => {
