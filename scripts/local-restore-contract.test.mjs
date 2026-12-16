@@ -360,6 +360,24 @@ test("container-prefix recognition is independently mutation-pinned", () => {
   assert.match(failure.detail, /documented code surfaces|unsupported executable code surface/);
 });
 
+test("comment-looking fence info is still parsed as an executable surface", () => {
+  const surface = "```bash <!--\ndropdb conference_os_local\n```";
+  const { failure, guide } = siblingCommandSurfaceFailure(surface);
+  const openerLine = guide.slice(0, guide.indexOf(surface)).split("\n").length;
+  assert.equal(failure.line, openerLine);
+  assert.match(failure.detail, /documented code surfaces|unsupported executable code surface/);
+  assert.doesNotMatch(failure.detail, /section boundaries|unclosed code fence/);
+});
+
+test("type-6 HTML blocks end at a blank line before a following command fence", () => {
+  const surface = "<div>\ninert prose\n\n```bash\ndropdb conference_os_local\n```";
+  const { failure, guide } = siblingCommandSurfaceFailure(surface);
+  const fenceLine = guide.slice(0, guide.indexOf("```bash", guide.indexOf(surface))).split("\n").length;
+  assert.equal(failure.line, fenceLine);
+  assert.match(failure.detail, /documented code surfaces|unsupported executable code surface/);
+  assert.doesNotMatch(failure.detail, /section boundaries/);
+});
+
 test("sibling database create and drop semantics fail closed directly and through wrappers", async (t) => {
   for (const [label, command] of [
     ["psql drop", 'psql --command="DROP DATABASE conference_os_local"'],
@@ -685,6 +703,15 @@ test("documented database identities are derived from the rendered guide", async
       assert.match(failure?.detail ?? "", /documented DATABASE_URL validator/);
     });
   }
+});
+
+test("the driver identity query normalizes the server address before comparison", () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
+  assert.match(guide, /host\(inet_server_addr\(\)\) AS hostname/);
+  rejectsSemanticMutation(
+    "host(inet_server_addr()) AS hostname",
+    "inet_server_addr()::text AS hostname",
+  );
 });
 
 test("ordinary governed-command typos report the violated contract, not legitimate syntax", async (t) => {
