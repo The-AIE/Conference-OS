@@ -42,38 +42,71 @@ function semanticLines(source) {
   return source.split("\n");
 }
 
-function containerLine(raw) {
+// Expand only container indentation, at its physical tab stops; command bytes stay intact.
+function containerLine(raw, previous = [], allowNew = true) {
   let value = raw;
+  let column = 0;
   const containers = [];
-  const listIndents = [];
-  while (true) {
-    const quote = /^ {0,3}>[ \t]?/.exec(value);
-    if (quote) {
-      containers.push("quote");
-      value = value.slice(quote[0].length);
+  const expand = () => {
+    value = value.replace(/^[ \t]*/, (indent) => {
+      let end = column;
+      for (const character of indent) end += character === "\t" ? 4 - (end % 4) : 1;
+      return " ".repeat(end - column);
+    });
+  };
+  const consume = (width) => { value = value.slice(width); column += width; expand(); };
+  const consumeQuote = (width) => {
+    consume(width);
+    if (value.startsWith(" ")) consume(1);
+  };
+  expand();
+  for (const container of previous) {
+    if (container.kind === "quote") {
+      const quote = /^ {0,3}>/.exec(value);
+      if (!quote) break;
+      consumeQuote(quote[0].length);
+      containers.push(container);
       continue;
     }
-    const list = /^( {0,3})(?:[-+*]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(value);
-    if (!list) break;
-    if (list[2] === "" && list[3] !== "") break;
-    let padding = list[2];
-    const columns = indentationColumns(padding);
-    if (columns > 4) padding = padding[0];
-    containers.push("list");
-    listIndents.push(list[1].length + 1 + indentationColumns(padding));
-    value = value.slice(list[0].length - list[2].length - list[3].length + padding.length);
+    const width = value.startsWith(" ".repeat(container.indent)) ? container.indent : 0;
+    if (!width && value.trim() !== "") break;
+    consume(width || value.length);
+    containers.push(container);
   }
-  return { value, containers, listIndents };
+  const continued = containers.length;
+  while (allowNew) {
+    const quote = /^ {0,3}>/.exec(value);
+    if (quote) {
+      consumeQuote(quote[0].length);
+      containers.push({ kind: "quote" });
+      continue;
+    }
+    const list = /^( {0,3})([-+*]|\d{1,9}[.)])(?=[ \t]|$)/.exec(value);
+    if (!list) break;
+    consume(list[0].length);
+    const spaces = /^ */.exec(value)[0].length;
+    const padding = spaces > 0 && spaces <= 4 ? spaces : 1;
+    consume(Math.min(padding, value.length));
+    containers.push({ kind: "list", indent: list[0].length + padding });
+  }
+  return { value, containers, continued };
 }
 
-function indentationColumns(value) {
-  let columns = 0;
-  for (const character of value) {
-    if (character === " ") columns += 1;
-    else if (character === "\t") columns += 4 - (columns % 4);
-    else break;
-  }
-  return columns;
+function htmlBlockStart(value, paragraph) {
+  if (/^ {0,3}<!--/.test(value)) return { closer: /-->/ };
+  const type1 = /^ {0,3}<(script|pre|style|textarea)(?:[ \t>]|$)/i.exec(value);
+  if (type1) return {
+    code: /^(pre|textarea)$/i.test(type1[1]),
+    tag: type1[1].toLowerCase(),
+    closer: /<\/(?:script|pre|style|textarea)>/i,
+  };
+  if (/^ {0,3}<\?/.test(value)) return { closer: /\?>/ };
+  if (/^ {0,3}<![A-Z]/.test(value)) return { closer: />/ };
+  if (/^ {0,3}<!\[CDATA\[/.test(value)) return { closer: /\]\]>/ };
+  const type6 = /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|\/>|$)/i;
+  const type7 = /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
+  if (type6.test(value) || (!paragraph && type7.test(value))) return { endsOnBlank: true };
+  return null;
 }
 
 function atxHeading(value) {
@@ -88,8 +121,8 @@ function renderedMarkdown(lines) {
   let fence = null;
   let indented = null;
   let rawHtml = null;
-  let listContinuation = null;
-
+  let containers = [];
+  let paragraph = false;
   const finishIndented = () => {
     if (indented) blocks.push(indented);
     indented = null;
@@ -97,111 +130,80 @@ function renderedMarkdown(lines) {
 
   for (let index = 0; index < lines.length; index += 1) {
     const lineNumber = index + 1;
-    const raw = lines[index];
-    const parsed = containerLine(raw);
+    let parsed = containerLine(lines[index], containers, !fence && !rawHtml);
+    // Retain dedented fence lines for fail-closed validation of the entire command block.
+    if (fence && parsed.continued < containers.length) {
+      parsed.containers = containers;
+    } else if (parsed.continued < containers.length) {
+      if (rawHtml?.code) blocks.push(rawHtml.block);
+      fence = rawHtml = null;
+      paragraph = false;
+      parsed = containerLine(lines[index], parsed.containers);
+    }
+    if (parsed.containers.length > parsed.continued) paragraph = false;
+    containers = parsed.containers;
+    const value = parsed.value;
 
     if (rawHtml) {
-      if (rawHtml.endsOnBlank && parsed.value.trim() === "") {
+      if (rawHtml.endsOnBlank && value.trim() === "") {
         rawHtml = null;
-        continue;
-      }
-      if (rawHtml.code) {
-        rawHtml.block.lines.push({ line: lineNumber, value: commandLineValue(parsed.value) });
-      }
-      if (rawHtml.closer.test(parsed.value)) {
-        if (rawHtml.code) blocks.push(rawHtml.block);
-        rawHtml = null;
+      } else {
+        if (rawHtml.code) rawHtml.block.lines.push({ line: lineNumber, value: commandLineValue(value) });
+        if (rawHtml.closer?.test(value)) {
+          if (rawHtml.code) blocks.push(rawHtml.block);
+          rawHtml = null;
+        }
       }
       continue;
     }
-
     if (fence) {
-      const value = fence.containerCount > 0 ? parsed.value : raw;
       const closer = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(value);
       if (closer && closer[2][0] === fence.marker[0] && closer[2].length >= fence.marker.length) {
         blocks.push(fence.block);
         fence = null;
-        continue;
-      }
-      const leading = /^ */.exec(value)?.[0].length ?? 0;
-      const content = value.slice(Math.min(leading, fence.indent));
-      fence.block.lines.push({ line: lineNumber, value: commandLineValue(content) });
-      continue;
-    }
-
-    let value = parsed.value;
-    if (parsed.listIndents.length > 0) {
-      listContinuation = {
-        indent: parsed.listIndents.at(-1),
-        paragraph: value.trim() !== "",
-      };
-    } else if (listContinuation && value.trim() === "") {
-      listContinuation.paragraph = false;
-    } else if (listContinuation) {
-      const columns = indentationColumns(value);
-      if (columns >= listContinuation.indent) {
-        value = value.slice(listContinuation.indent);
-        const startsCodeContainer = /^(?: {0,3})(?:`{3,}|~{3,}|<(?:pre|textarea)(?:[ \t>]|$))/i.test(
-          value,
-        );
-        if (
-          listContinuation.paragraph ||
-          (indentationColumns(value) < 4 && !startsCodeContainer)
-        ) {
-          listContinuation.paragraph = true;
-          finishIndented();
-          continue;
-        }
       } else {
-        listContinuation = null;
+        const leading = /^ */.exec(value)[0].length;
+        const content = value.slice(Math.min(leading, fence.indent));
+        fence.block.lines.push({ line: lineNumber, value: commandLineValue(content) });
       }
+      continue;
     }
 
     const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(value);
     if (opener && !(opener[2][0] === "`" && opener[3].includes("`"))) {
       finishIndented();
+      paragraph = false;
       fence = {
-        marker: opener[2],
-        indent: opener[1].length,
-        containerCount: parsed.containers.length,
-        block: {
-          start: lineNumber,
-          kind: "fenced",
-          marker: opener[2],
-          info: opener[3].trim(),
-          lines: [],
-        },
+        marker: opener[2], indent: opener[1].length,
+        block: { start: lineNumber, kind: "fenced", marker: opener[2], info: opener[3].trim(), lines: [] },
       };
       continue;
     }
-    const commentStart = value.indexOf("<!--");
-    if (commentStart !== -1) {
+    const html = htmlBlockStart(value, paragraph);
+    if (html) {
       finishIndented();
-      if (value.indexOf("-->", commentStart + 4) === -1) rawHtml = { code: false, closer: /-->/ };
+      paragraph = false;
+      const block = { start: lineNumber, kind: "html", tag: html.tag, lines: [] };
+      if (html.code) block.lines.push({ line: lineNumber, value: commandLineValue(value) });
+      if (html.closer?.test(value)) {
+        if (html.code) blocks.push(block);
+      } else rawHtml = { ...html, block };
       continue;
     }
-
-    const codeHtml = /^ {0,3}<(pre|textarea)(?:[ \t>]|$)/i.exec(value);
-    if (codeHtml) {
+    const heading = atxHeading(value);
+    if (heading !== null) {
       finishIndented();
-      const tag = codeHtml[1].toLowerCase();
-      const block = { start: lineNumber, kind: "html", tag, lines: [] };
-      const closer = new RegExp(`</${tag}[ \\t]*>`, "i");
-      block.lines.push({ line: lineNumber, value: commandLineValue(value) });
-      if (closer.test(value)) blocks.push(block);
-      else rawHtml = { code: true, block, closer };
+      paragraph = false;
+      if (containers.length === 0) headings.push({ index, text: heading });
       continue;
     }
-
-    const inertHtml = /^ {0,3}<(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|$)/i.exec(value);
-    if (inertHtml) {
+    if (value.trim() === "") {
       finishIndented();
-      const tag = inertHtml[1].toLowerCase();
-      const closer = new RegExp(`</${tag}[ \\t]*>`, "i");
-      if (!closer.test(value)) rawHtml = { code: false, closer, endsOnBlank: true };
+      paragraph = false;
       continue;
     }
-
+    // Fences and HTML types 1–6 interrupt list paragraphs; indented text cannot.
+    if (paragraph && containers.some(({ kind }) => kind === "list")) continue;
     const indentedValue = indentedCodeValue(value);
     if (indentedValue !== null) {
       indented ??= { start: lineNumber, kind: "indented", lines: [] };
@@ -209,17 +211,10 @@ function renderedMarkdown(lines) {
       continue;
     }
     finishIndented();
-
-    if (parsed.containers.length === 0) {
-      const heading = atxHeading(value);
-      if (heading !== null) headings.push({ index, text: heading });
-    }
+    paragraph = true;
   }
-
   if (fence) {
-    throw Object.assign(new Error("local upgrade section has an unclosed code fence"), {
-      line: lines.length,
-    });
+    throw Object.assign(new Error("local upgrade section has an unclosed code fence"), { line: lines.length });
   }
   finishIndented();
   if (rawHtml?.code) blocks.push(rawHtml.block);
@@ -292,23 +287,27 @@ function urlAssignment(line, variable, expectedDatabase) {
   }
 }
 
-function documentedDriverUrlIsSafe(line) {
-  const prefix =
-    'LOCAL_RESTORE_URL="$(node --input-type=module -e \'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/';
+function documentedDriverUrlIsSafe(line, sourceLine) {
+  // This is a shell-word model, never an execution of the documented JavaScript.
+  const assignment = /^LOCAL_RESTORE_URL="\$\(node --input-type=module -e '([^']*)'\)" \|\| exit 1$/.exec(line);
+  const source = /^LOCAL_LIBPQ_URL="([^"]+)"$/.exec(sourceLine ?? "");
+  if (!assignment || !source || !urlAssignment(sourceLine, "LOCAL_LIBPQ_URL", SOURCE_DATABASE)) return false;
+  const script = assignment[1];
+  const prefix = 'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/';
   const regexEnd = "/.test(value) || ";
   const conditionEnd = ') process.exit(1); url.pathname = "';
-  const pathEnd = '"; process.stdout.write(url.href); } catch { process.exit(1); }\')" || exit 1';
-  if (!line.startsWith(prefix) || !line.endsWith(pathEnd)) return false;
-  const regexEndIndex = line.indexOf(regexEnd, prefix.length);
+  const pathEnd = '"; process.stdout.write(url.href); } catch { process.exit(1); }';
+  if (!script.startsWith(prefix) || !script.endsWith(pathEnd)) return false;
+  const regexEndIndex = script.indexOf(regexEnd, prefix.length);
   if (regexEndIndex === -1) return false;
-  const conditionEndIndex = line.indexOf(conditionEnd, regexEndIndex + regexEnd.length);
+  const conditionEndIndex = script.indexOf(conditionEnd, regexEndIndex + regexEnd.length);
   if (conditionEndIndex === -1) return false;
-  const pathEndIndex = line.indexOf(pathEnd, conditionEndIndex + conditionEnd.length);
+  const pathEndIndex = script.indexOf(pathEnd, conditionEndIndex + conditionEnd.length);
   if (pathEndIndex === -1) return false;
 
-  const regexSource = line.slice(prefix.length, regexEndIndex);
-  const conditions = line.slice(regexEndIndex + regexEnd.length, conditionEndIndex);
-  const restorePath = line.slice(conditionEndIndex + conditionEnd.length, pathEndIndex);
+  const regexSource = script.slice(prefix.length, regexEndIndex);
+  const conditions = script.slice(regexEndIndex + regexEnd.length, conditionEndIndex);
+  const restorePath = script.slice(conditionEndIndex + conditionEnd.length, pathEndIndex);
   const requiredConditions = [
     'url.protocol !== "postgresql:"',
     'url.username !== "conference_os"',
@@ -321,29 +320,15 @@ function documentedDriverUrlIsSafe(line) {
   if (conditions !== requiredConditions.join(" || ")) return false;
   if (restorePath !== `/${RESTORE_DATABASE}`) return false;
 
-  let documentedPattern;
-  try {
-    documentedPattern = new RegExp(regexSource);
-  } catch {
-    return false;
-  }
-  const allowed = [
-    "postgresql://conference_os@127.0.0.1:55432/conference_os_local",
-    "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public",
-  ];
-  const rejected = [
-    "postgresql://other_user@127.0.0.1:55432/conference_os_local",
-    "postgresql://conference_os@localhost:55432/conference_os_local",
-    "postgresql://conference_os@127.0.0.1:5432/conference_os_local",
-    "postgresql://conference_os@127.0.0.1:55432/other_source",
-    "postgresql://conference_os@127.0.0.1:55432/conference_os_local?schema=other",
-    "postgresql://conference_os@127.0.0.1:55432/conference_os_local?host=localhost",
-  ];
-  return allowed.every((value) => documentedPattern.test(value)) &&
-    rejected.every((value) => !documentedPattern.test(value));
+  // Derive the entire regex language from the validated, rendered source selector.
+  // Samples cannot certify an arbitrary regex (or text spliced into a shell word).
+  const target = new URL(source[1]);
+  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const expectedPattern = `^${escape(`${target.protocol}//${target.username}`)}(?::[^@/?#]*)?@${escape(`${target.host}${target.pathname}`)}(?:\\?schema=public)?$`;
+  return regexSource === expectedPattern;
 }
 
-function roleMatches(role, line) {
+function roleMatches(role, line, sourceLine) {
   const exact = {
     "unset-database-url": "unset DATABASE_URL",
     "export-env": "set -a",
@@ -377,7 +362,7 @@ function roleMatches(role, line) {
   if (role === "restore-url") {
     return urlAssignment(line, "LOCAL_RESTORE_LIBPQ_URL", RESTORE_DATABASE);
   }
-  if (role === "driver-url") return documentedDriverUrlIsSafe(line);
+  if (role === "driver-url") return documentedDriverUrlIsSafe(line, sourceLine);
   if (role === "restore-absence") {
     return /^if test "\$\(psql --dbname="\$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';"\)" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying\." >&2; exit 1; fi$/.test(
       line,
@@ -407,19 +392,20 @@ function roleDiagnostic(role, actual) {
   return `documented ${role} command is missing or malformed`;
 }
 
-function blockMatchesRoleOutline(block, roles) {
+function blockMatchesRoleOutline(block, roles, sourceLine) {
   return Boolean(roles) &&
     block.kind === "fenced" &&
     block.marker === "```" &&
     block.info === "bash" &&
     block.lines.length === roles.length &&
-    block.lines.every((line, index) => roleMatches(roles[index], line.value));
+    block.lines.every((line, index) => roleMatches(roles[index], line.value, sourceLine));
 }
 
 function validateCodeSurfaces(blocks) {
+  const sourceLine = blocks.flatMap(({ lines }) => lines).find(({ value }) => value.startsWith("LOCAL_LIBPQ_URL="))?.value;
   if (blocks.length !== COMMAND_ROLES.length) {
     const mismatchIndex = blocks.findIndex(
-      (block, index) => !blockMatchesRoleOutline(block, COMMAND_ROLES[index]),
+      (block, index) => !blockMatchesRoleOutline(block, COMMAND_ROLES[index], sourceLine),
     );
     const extra = blocks[mismatchIndex === -1 ? COMMAND_ROLES.length : mismatchIndex] ?? blocks.at(-1);
     throw Object.assign(new Error("local procedure must contain exactly the documented code surfaces"), {
@@ -442,7 +428,7 @@ function validateCodeSurfaces(blocks) {
     for (let lineIndex = 0; lineIndex < roles.length; lineIndex += 1) {
       const actual = block.lines[lineIndex];
       const role = roles[lineIndex];
-      if (!roleMatches(role, actual.value)) {
+      if (!roleMatches(role, actual.value, sourceLine)) {
         throw Object.assign(new Error(roleDiagnostic(role, actual.value)), {
           line: actual.line,
         });
@@ -452,24 +438,23 @@ function validateCodeSurfaces(blocks) {
 }
 
 function databaseName(urlValue) {
-  let parsed;
-  try {
-    parsed = new URL(urlValue);
-  } catch {
-    throw new Error("database URL must be a valid URL");
-  }
-  if (
-    parsed.protocol !== "postgresql:" ||
-    parsed.username !== "conference_os" ||
-    parsed.password !== "" ||
-    parsed.hostname !== "127.0.0.1" ||
-    parsed.port !== "55432" ||
-    parsed.search !== "" ||
-    parsed.hash !== ""
-  ) {
+  // libpq does not apply WHATWG dot-segment or empty-fragment normalization.
+  const raw = /^postgresql:\/\/([^/?#]+)(\/[^?#]*)(\?[^#]*)?(#.*)?$/.exec(urlValue);
+  if (!raw || /[\s\\]/.test(urlValue) ||
+      raw[1] !== "conference_os@127.0.0.1:55432" || raw[3] !== undefined || raw[4] !== undefined) {
     throw new Error("database URL must use the exact loopback PostgreSQL connection fields");
   }
-  return decodeURIComponent(parsed.pathname.slice(1));
+  const pathname = raw[2];
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    throw new Error("database URL path has invalid encoding");
+  }
+  if (decoded !== pathname || !/^\/[a-z_]+$/.test(decoded)) {
+    throw new Error("database URL must use an unambiguous literal database path");
+  }
+  return decoded.slice(1);
 }
 
 export function resolveLocalRestoreUrl(urlValue) {

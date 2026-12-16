@@ -797,3 +797,133 @@ test("CommonMark list continuation prose stays inert while list code fails close
     await t.test(label, () => rejectsSiblingCommandSurface(surface));
   }
 });
+
+test("inline and indented comment openers cannot swallow later rendered code", async (t) => {
+  for (const opener of ["Notes <!--", "    <!--", "\t<!--", "> Notes <!--", "- Notes <!--"]) {
+    for (const surface of ["```bash\npg_restore --version\n```", "    pg_restore --version"]) {
+      await t.test(`${JSON.stringify(opener)} before ${surface.startsWith("`") ? "fence" : "indent"}`, () => {
+        const code = opener.startsWith("-") ? surface.replace(/^/gm, "  ") : surface;
+        rejectsSiblingCommandSurface(`${opener}\n\n${code}\n\n-->`);
+      });
+    }
+  }
+});
+
+test("list paragraph interruptions use display columns and retain code surfaces", async (t) => {
+  for (const [label, prefix, continuation] of [
+    ["bullet", "- prose", "  "],
+    ["ordered", "10. prose", "    "],
+    ["tab continuation", "- prose", "\t"],
+    ["space tab continuation", "- prose", " \t"],
+    ["tab marker padding", "-\tprose", "\t"],
+    ["quoted nested list", "> - outer\n>   - inner", ">     "],
+    ["quoted nested tab", "> - outer\n>   - inner", ">\t\t"],
+  ]) {
+    await t.test(`${label} prose`, () => {
+      assert.equal(checkLocalRestoreSemantics(guideWithSiblingCommandSurface(`${prefix}\n${continuation}continued prose`)), null);
+    });
+    for (const [kind, lines] of [
+      ["backtick", ["```bash", "pg_restore --version", "```"]],
+      ["tilde", ["~~~bash", "pg_restore --version", "~~~"]],
+      ["pre", ["<pre>", "pg_restore --version", "</pre>"]],
+      ["textarea", ["<textarea>", "pg_restore --version", "</textarea>"]],
+    ]) {
+      await t.test(`${label} ${kind}`, () => {
+        rejectsSiblingCommandSurface(`${prefix}\n${lines.map((line) => continuation + line).join("\n")}`);
+      });
+    }
+  }
+  for (const prefix of ["- prose\n\n\t  ", "> - outer\n>   - inner\n>\n>\t\t\t"]) {
+    await t.test(`indented code ${JSON.stringify(prefix)}`, () => rejectsSiblingCommandSurface(`${prefix}pg_restore --version`));
+  }
+});
+
+const hiddenHeadingBlocks = [
+  ["script", "<script>", "</script>"],
+  ["style", "<style>", "</style>"],
+  ["processing instruction", "<?inert", "?>"],
+  ["declaration", "<!INERT", ">"],
+  ["CDATA", "<![CDATA[", "]]>"],
+  ["type-6 closing tag", "</div>", ""],
+  ["type-6 same-line close", "<div></div>", ""],
+  ["type-7 custom tag", '<inert-element label="example">', ""],
+];
+
+test("all raw HTML block types keep hidden headings out of section boundaries", async (t) => {
+  for (const [label, open, close] of hiddenHeadingBlocks) {
+    await t.test(label, () => {
+      const hidden = `${open}\n## 3. Upgrade a self-hosted install\n${close}\n`;
+      assert.equal(checkLocalRestoreSemantics(injectedBeforeNextSection(hidden)), null);
+      const guide = injectedBeforeNextSection(`${hidden}\n\n\`\`\`bash\npg_restore --version\n\`\`\``);
+      const failure = checkLocalRestoreSemantics(guide);
+      assert.notEqual(failure, null);
+      const text = guide.toString("utf8");
+      assert.equal(failure.line, text.slice(0, text.indexOf("```bash", text.indexOf(hidden))).split("\n").length);
+      assert.doesNotMatch(failure.detail, /section boundaries/);
+    });
+  }
+});
+
+test("driver validation requires an intact single shell word and the exact regex language", async (t) => {
+  const regex = "^postgresql:\\/\\/conference_os(?::[^@/?#]*)?@127\\.0\\.0\\.1:55432\\/conference_os_local(?:\\?schema=public)?$";
+  for (const [label, replacement] of [
+    ["quoted alternation", `${regex}|'; inert_command; '`],
+    ["quote escape", `${regex}|'\\''`],
+    ["extra argument", `${regex}|' extra '`],
+    ["sample-passing alternation", `${regex}|^inert_unapproved$`],
+  ]) {
+    await t.test(label, () => rejectsSemanticMutation(regex, replacement));
+  }
+});
+
+test("libpq selectors reject raw path and delimiter ambiguity before URL normalization", async (t) => {
+  const source = 'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"';
+  for (const [label, path] of [
+    ["dot segment", "/other/../conference_os_local"],
+    ["encoded dot segment", "/other/%2e%2e/conference_os_local"],
+    ["bare fragment", "/conference_os_local#"],
+    ["bare query", "/conference_os_local?"],
+    ["encoded database", "/conference_os_%6cocal"],
+    ["double encoding", "/conference_os_%256cocal"],
+    ["encoded separator", "/other%2f..%2fconference_os_local"],
+    ["unexpected query", "/conference_os_local?schema=public"],
+  ]) {
+    await t.test(label, () => rejectsSemanticMutation(source, source.replace("/conference_os_local", path)));
+  }
+  for (const authority of ["conference_os@127.0.0.1:055432", "conference_os:@127.0.0.1:55432", "conference_os@127.1:55432", "conference_os@2130706433:55432"]) {
+    await t.test(`authority ${authority.split("@")[1]}`, () => rejectsSemanticMutation(source, source.replace("conference_os@127.0.0.1:55432", authority)));
+  }
+});
+
+test("round-six parser branches are independently mutation-proven with inert strings", async (t) => {
+  const implementation = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
+  const quotedAlternation = mutatedGuide("(?:\\?schema=public)?$", "(?:\\?schema=public)?$|'; inert_command; '");
+  const proofs = [
+    ["substring comment opening", [["/^ {0,3}<!--/.test(value)", 'value.includes("<!--")']],
+      guideWithSiblingCommandSurface("Notes <!--\n\n```bash\npg_restore --version\n```\n\n-->"), false],
+    ["list paragraph short circuit", [["    const opener =", '    if (value.trim() !== "" && paragraph && containers.some(({ kind }) => kind === "list")) continue;\n    const opener =']],
+      guideWithSiblingCommandSurface("- prose\n  ~~~bash\n  pg_restore --version\n  ~~~"), false],
+    ["heading inside raw HTML", [["    if (rawHtml) {", '    if (rawHtml) {\n      const heading = atxHeading(value);\n      if (heading !== null) headings.push({ index, text: heading });']],
+      injectedBeforeNextSection("<script>\n## 3. Upgrade a self-hosted install\n</script>"), true],
+    ["unmodeled shell word and sample-only regex", [
+      ["'([^']*)'", "'(.*)'"],
+      ["return regexSource === expectedPattern;", "return new RegExp(regexSource).test(source[1]);"],
+    ], quotedAlternation, false],
+    ["normalized libpq path", [["const pathname = raw[2];", "const pathname = new URL(urlValue).pathname;"]],
+      mutatedGuide('LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"', 'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/other/../conference_os_local"'), false],
+  ];
+  for (const [label, replacements, input, valid] of proofs) {
+    await t.test(label, async () => {
+      let mutated = implementation;
+      for (const [before, after] of replacements) {
+        assert.equal(mutated.split(before).length - 1, 1, "mutation anchor must be unique");
+        mutated = mutated.replace(before, () => after);
+      }
+      const mutant = await import(`data:text/javascript;base64,${Buffer.from(mutated).toString("base64")}`);
+      const verify = (check) => assert.equal(check(input) === null, valid, label);
+      verify(checkLocalRestoreSemantics);
+      assert.throws(() => verify(mutant.checkLocalRestoreSemantics), assert.AssertionError);
+      assert.equal(mutant.checkLocalRestoreSemantics(readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url))), null);
+    });
+  }
+});
