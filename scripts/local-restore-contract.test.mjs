@@ -110,6 +110,21 @@ function textWith(before, after) {
   return text.replace(before, after);
 }
 
+function mutatedGuide(before, after) {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
+  const original = guide.toString("utf8");
+  assert.equal(original.includes(before), true, `guide mutation anchor must exist: ${before}`);
+  const mutated = Buffer.from(original.replace(before, after));
+  assert.notDeepEqual(mutated, guide, "semantic mutation must change the guide");
+  return mutated;
+}
+
+function rejectsSemanticMutation(before, after) {
+  const failure = checkLocalRestoreSemantics(mutatedGuide(before, after));
+  assert.notEqual(failure, null, `semantic mutation must fail closed: ${after}`);
+  assert.match(failure.detail, /^local restore command contract:/);
+}
+
 test("both production checker entry points invoke the raw-byte contract", () => {
   const changed = changedByte(fixture, 0);
   const overrides = new Map([
@@ -194,4 +209,91 @@ test("local cleanup cannot drop the source database", () => {
     failure?.detail,
     'local restore command contract: cleanup dropdb target "conference_os_local" must equal disposable restore target "conference_os_restore_test" and must not equal source database "conference_os_local"',
   );
+});
+
+test("all local database URL consumers reject query options that can change effective database selection", () => {
+  const restoreUrl =
+    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"';
+  const sourceUrl =
+    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"';
+  for (const [label, before, after] of [
+    ["restore dbname override", restoreUrl, `${restoreUrl.slice(0, -1)}?dbname=conference_os_local"`],
+    ["restore unmodeled query", restoreUrl, `${restoreUrl.slice(0, -1)}?connect_timeout=1"`],
+    ["restore fragment", restoreUrl, `${restoreUrl.slice(0, -1)}#conference_os_local"`],
+    ["restore source dbname override", sourceUrl, `${sourceUrl.slice(0, -1)}?dbname=conference_os_restore_test"`],
+    [
+      "cleanup source dbname override",
+      `   ${sourceUrl}\n   test -r "$PGPASSFILE" || exit 1\n   test "$(psql`,
+      `   ${sourceUrl.slice(0, -1)}?dbname=conference_os_restore_test"\n   test -r "$PGPASSFILE" || exit 1\n   test "$(psql`,
+    ],
+  ]) {
+    assert.doesNotThrow(() => rejectsSemanticMutation(before, after), label);
+  }
+});
+
+test("pg_restore accepts only the exact documented argv", () => {
+  const command =
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1';
+  for (const [label, replacement] of [
+    ["create long option", command.replace(" --no-owner", " --create --no-owner")],
+    ["create short option", command.replace(" --no-owner", " -C --no-owner")],
+    ["combined short flags", command.replace(" --no-owner", " -On --no-owner")],
+    ["long option prefix", command.replace(" --no-owner", " --cre --no-owner")],
+    ["unknown option", command.replace(" --no-owner", " --verbose --no-owner")],
+    ["duplicate required option", command.replace(" --no-owner", " --exit-on-error --no-owner")],
+    [
+      "duplicate database option",
+      command.replace(
+        " ../conference-os-local-backup",
+        ' --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup',
+      ),
+    ],
+    ["extra archive operand", command.replace(" || exit 1", " second.dump || exit 1")],
+    ["missing archive operand", command.replace(" ../conference-os-local-backup/conference-os-before-upgrade.dump", "")],
+  ]) {
+    assert.doesNotThrow(() => rejectsSemanticMutation(command, replacement), label);
+  }
+});
+
+test("the governed restore and cleanup blocks reject every additional command or shell construct", () => {
+  const restore =
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1';
+  const cleanup =
+    'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1';
+  for (const [label, before, after] of [
+    ["second direct restore", restore, `${restore}\n   ${restore}`],
+    [
+      "shell-wrapped restore",
+      restore,
+      `${restore}\n   bash -c 'pg_restore --dbname=conference_os_local archive.dump' || exit 1`,
+    ],
+    ["second cleanup", cleanup, `${cleanup}\n   ${cleanup}`],
+    ["unknown command", restore, `${restore}\n   printf 'restore complete\\n'`],
+    ["command substitution", restore, `${restore}\n   RESULT="$(pg_restore --version)"`],
+    ["line continuation", restore, `${restore}\n   printf '%s' \\\n     restore`],
+    ["redirection", restore, `${restore}\n   printf restore >restore.log`],
+    ["shell operator", restore, `${restore}\n   true && false`],
+  ]) {
+    assert.doesNotThrow(() => rejectsSemanticMutation(before, after), label);
+  }
+});
+
+test("cleanup accepts only the exact documented argv and resolved disposable target", () => {
+  const command =
+    'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1';
+  for (const [label, replacement] of [
+    ["unknown cleanup flag", command.replace(" conference_os_restore_test", " --if-exists conference_os_restore_test")],
+    ["short cleanup flag", command.replace(" conference_os_restore_test", " -f conference_os_restore_test")],
+    [
+      "duplicate maintenance database",
+      command.replace(
+        " conference_os_restore_test",
+        ' --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test',
+      ),
+    ],
+    ["duplicate cleanup target", command.replace(" || exit 1", " conference_os_restore_test || exit 1")],
+    ["extra cleanup target", command.replace(" || exit 1", " conference_os_local || exit 1")],
+  ]) {
+    assert.doesNotThrow(() => rejectsSemanticMutation(command, replacement), label);
+  }
 });
