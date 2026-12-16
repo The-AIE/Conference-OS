@@ -104,7 +104,7 @@ const commentEnds = (markdown, diagnostics) => {
   }
   return ends;
 };
-const maskInline = (markdown, diagnostics, records = markdownLineRecords(markdown, diagnostics)) => {
+export const maskInline = (markdown, diagnostics, records = markdownLineRecords(markdown, diagnostics)) => {
   if (records && diagnostics && diagnostics.structureSteps === undefined) diagnostics.structureSteps = records.length;
   const comments = commentEnds(markdown, diagnostics);
   let output = "", headingOutput = "", cursor = 0;

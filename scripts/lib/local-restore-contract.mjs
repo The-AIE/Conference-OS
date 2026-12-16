@@ -42,12 +42,15 @@ export function assertLocalEnvironment(environment) {
 }
 export const CHECK_ENV_FILES = 'node --input-type=module -e \'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }\' || exit 1';
 export const DRIVER_URL_ASSIGNMENT = 'LOCAL_RESTORE_URL="$(node --input-type=module -e \'import { resolveLocalRestoreUrl } from "./scripts/lib/local-restore-contract.mjs"; try { process.stdout.write(resolveLocalRestoreUrl(process.env.DATABASE_URL)); } catch { process.exit(1); }\')" || exit 1';
+// Validate the source with the same identity policy used to derive the restore
+// URL. Discard that derived URL: ledger and migration work stays on the source.
+export const CHECK_LOCAL_SOURCE = 'node --input-type=module -e \'import { resolveLocalRestoreUrl } from "./scripts/lib/local-restore-contract.mjs"; try { resolveLocalRestoreUrl(process.env.DATABASE_URL); } catch { process.exit(1); }\' || exit 1';
 
 // This is an outline of semantic roles, not a second copy of the reviewed commands.
 const COMMAND_ROLES = [
   ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "restore-url", "require-pgpass", "backup-directory", "dump"],
   ["preserve-agents", "fetch", "checkout", "install", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url"],
-  ["clear-libpq", "environment-files", "ledger-preflight", "migrate", "expected-commit", "start-source"],
+  ["clear-libpq", "environment-files", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "local-source-binding", "ledger-preflight", "migrate", "expected-commit", "start-source"],
   ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "require-pgpass", "expected-commit", "source-status", "status-check", "source-registration"],
   ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "restore-url", "require-pgpass", "restore-absence", "create-restore", "driver-url", "driver-identity", "libpq-identity", "restore", "start-restore"],
   ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "restore-url", "require-pgpass", "expected-commit", "restore-status", "status-check", "restore-registration"],
@@ -112,6 +115,7 @@ function roleMatches(role, line) {
     "clear-libpq": CLEAR_LIBPQ_SELECTORS,
     "environment-files": CHECK_ENV_FILES,
     "driver-url": DRIVER_URL_ASSIGNMENT,
+    "local-source-binding": CHECK_LOCAL_SOURCE,
     "require-database-url": 'test -n "${DATABASE_URL:-}" || exit 1',
     "require-pgpass": 'test -r "$PGPASSFILE" || exit 1',
     "backup-directory": "install -d -m 700 ../conference-os-local-backup || exit 1",

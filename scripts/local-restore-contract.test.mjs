@@ -435,7 +435,7 @@ test("restore, verification, create, and cleanup consumers clear ambient libpq s
     guide.indexOf("## Upgrade and restore a local install"),
     guide.indexOf("## 3. Upgrade a self-hosted install"),
   );
-  assert.equal(section.split(clearedLibpqSelectors).length - 1, 7);
+  assert.equal(section.split(clearedLibpqSelectors).length - 1, 8);
 
   for (const selector of [
     "PGHOST",
@@ -1110,7 +1110,7 @@ test("round-ten HTML descendants are rejected through both exported checks", () 
 test("round-ten ledger phase independently requires selector clearing and environment checks", () => {
   const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
   const ledger = '   DATABASE_URL="$DATABASE_URL" node --input-type=module -e \'import { connectAndApplyLedgerRenames }';
-  const guards = `   ${clearedLibpqSelectors}\n   ${localRestoreContract.CHECK_ENV_FILES}\n`;
+  const guards = `   ${clearedLibpqSelectors}\n   ${localRestoreContract.CHECK_ENV_FILES}\n   unset DATABASE_URL\n   set -a\n   . ./.env || { set +a; exit 1; }\n   set +a\n   ${clearedLibpqSelectors}\n   ${localRestoreContract.CHECK_ENV_FILES}\n   test -n "\${DATABASE_URL:-}" || exit 1\n   ${localRestoreContract.CHECK_LOCAL_SOURCE}\n`;
   const safe = guide.includes(guards + ledger) ? guide : guide.replace(ledger, guards + ledger);
   for (const guard of [`   ${clearedLibpqSelectors}\n`, `   ${localRestoreContract.CHECK_ENV_FILES}\n`]) {
     const input = Buffer.from(safe.replace(guards + ledger, guards.replace(guard, "") + ledger));
@@ -1137,7 +1137,11 @@ test("round-ten ledger pg configuration blocks ambient options without connectin
         async end() {}
       }
       await assert.rejects(connectAndApplyLedgerRenames(`postgresql://conference_os@127.0.0.1:55432/conference_os_local${suffix}`, { Client: ConfigOnlyClient }));
-      assert.equal(parameters.options.trim(), suffix.includes("public") ? "-c search_path=public" : "");
+      if (suffix.includes("public") || suffix.includes("inert")) {
+        assert.equal(parameters, undefined, "unsupported URL options must fail before client construction");
+        continue;
+      }
+      assert.equal(parameters.options, " ");
       assert.equal(parameters.host, "127.0.0.1");
       assert.equal(parameters.database, "conference_os_local");
       assert.equal(parameters.ssl, false);
@@ -1174,9 +1178,9 @@ test("round-ten descendant extraction and phase-two roles are independently muta
     assert.equal(mutant[name](input, input), null);
   }
   const source = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
-  const role = '["clear-libpq", "environment-files", "ledger-preflight",';
+  const role = '["clear-libpq", "environment-files", "unset-database-url",';
   assert.equal(source.includes(role), true);
-  const roleMutant = await importMutant(source.replace(role, '["environment-files", "ledger-preflight",'));
+  const roleMutant = await importMutant(source.replace(role, '["environment-files", "unset-database-url",'));
   const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
   const phase = guide.toString().indexOf('4. Clear ambient');
   const index = guide.toString().indexOf(`   ${clearedLibpqSelectors}\n`, phase);
@@ -1193,5 +1197,108 @@ test("round-ten every inventoried selector including empty values fails with key
     const expected = { message: `local environment contains libpq selectors: ${selector}` };
     assert.throws(() => localRestoreContract.assertLocalEnvironment({ [selector]: value }), expected);
     assert.throws(() => localRestoreContract.assertLocalEnvironmentText(`${selector}=${value}`), expected);
+  }
+});
+
+test("follow-up inline and paragraph raw HTML fail every documentation entry point", () => {
+  for (const tag of ["pre", "textarea", "xmp", "listing", "plaintext"]) {
+    for (const surface of [`See <${tag}>dropdb conference_os_local</${tag}> now.`, `<${tag}>dropdb conference_os_local</${tag}>`, `Paragraph\n<${tag}>dropdb conference_os_local</${tag}>`]) {
+      const input = guideWithSiblingCommandSurface(surface);
+      assert.notEqual(checkLocalRestoreSemantics(input), null, surface);
+      assert.notEqual(checkLocalRestoreContract(input, input), null, surface);
+      const overrides = new Map([[LOCAL_RESTORE_GUIDE, input], [LOCAL_RESTORE_REVIEWED_COPY, input]]);
+      for (const run of [checkDocumentation, checkOperationalDocContracts]) {
+        assert.equal(contractViolations(run(root, { readFile: injectedReadFile(overrides) })).length, 1, surface);
+      }
+    }
+  }
+});
+
+test("follow-up HTML collection preserves source order and excludes non-rendered openers", async () => {
+  const { parseMarkdown } = await import("./lib/markdown-surfaces.mjs");
+  for (const surface of ['See `<pre>dropdb conference_os_local</pre>` now.', 'See ``<pre>inert</pre>`` now.', 'See <!-- <pre>inert</pre> --> now.', 'See `<pre>\ninert</pre>` now.']) {
+    const input = guideWithSiblingCommandSurface(surface);
+    assert.equal(checkLocalRestoreSemantics(input), null, surface);
+    assert.equal(checkLocalRestoreContract(input, input), null, surface);
+    const overrides = new Map([[LOCAL_RESTORE_GUIDE, input], [LOCAL_RESTORE_REVIEWED_COPY, input]]);
+    for (const run of [checkDocumentation, checkOperationalDocContracts]) assert.equal(contractViolations(run(root, { readFile: injectedReadFile(overrides) })).length, 0);
+  }
+  for (const sample of ['```html\n<pre>inert</pre>\n```', '    <pre>inert</pre>', '<!--\n<pre>inert</pre>\n-->']) {
+    assert.equal(parseMarkdown(sample).blocks.filter(({ kind }) => kind === "html").length, 0);
+  }
+  const surfaces = parseMarkdown('See <xmp>one</xmp><pre>two</pre> now.\n<pre>three</pre><plaintext>four').blocks;
+  assert.deepEqual(surfaces.map(({ start }) => start), [1, 1, 2, 2]);
+  assert.deepEqual(surfaces.map(({ lines }) => /^<(\w+)/.exec(lines[0].value)?.[1]), ["xmp", "pre", "pre", "plaintext"]);
+});
+
+test("follow-up removing paragraph collection exposes the production documentation entries", async () => {
+  const parser = readFileSync(new URL("./lib/markdown-surfaces.mjs", import.meta.url), "utf8");
+  const removed = parser.replace("if (text[start] !== '<') continue;", "if (text[start] !== '<' || !states[line]?.htmlAttributes) continue;");
+  assert.notEqual(removed, parser);
+  const parserUrl = moduleUrl(removed, new URL("./lib/markdown-surfaces.mjs", import.meta.url));
+  const contract = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
+  const contractUrl = moduleUrl(contract.replace('from "dotenv"', `from "${import.meta.resolve("dotenv")}"`), new URL("./lib/local-restore-contract.mjs", import.meta.url), { "./markdown-surfaces.mjs": parserUrl });
+  const mutant = await import(contractUrl);
+  const front = readFileSync(new URL("./check-front-door-docs.mjs", import.meta.url), "utf8");
+  const entries = await import(moduleUrl(front, new URL("./check-front-door-docs.mjs", import.meta.url), { "./lib/markdown-surfaces.mjs": parserUrl, "./lib/local-restore-contract.mjs": contractUrl }));
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
+  for (const surface of ['See <pre>dropdb conference_os_local</pre> now.', '<xmp>dropdb conference_os_local</xmp>']) {
+    const input = guideWithSiblingCommandSurface(surface);
+    for (const name of ["checkLocalRestoreSemantics", "checkLocalRestoreContract"]) {
+      assert.notEqual(localRestoreContract[name](input, input), null);
+      assert.equal(mutant[name](input, input), null);
+      assert.equal(mutant[name](guide, guide), null);
+    }
+    const overrides = new Map([[LOCAL_RESTORE_GUIDE, input], [LOCAL_RESTORE_REVIEWED_COPY, input]]);
+    for (const name of ["checkDocumentation", "checkOperationalDocContracts"]) {
+      assert.equal(contractViolations(entries[name](root, { readFile: injectedReadFile(overrides) })).length, 0);
+    }
+  }
+});
+
+test("follow-up ledger phase reloads and binds the local source before either write", async () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
+  const binding = localRestoreContract.CHECK_LOCAL_SOURCE;
+  assert.equal(typeof binding, "string");
+  const phase = guide.toString().slice(guide.toString().indexOf("4. Clear ambient"));
+  const block = phase.match(/```bash\n([\s\S]*?)```/)[1];
+  const reload = `unset DATABASE_URL\n   set -a\n   . ./.env || { set +a; exit 1; }\n   set +a`;
+  assert.ok(block.indexOf(clearedLibpqSelectors) < block.indexOf(reload));
+  assert.ok(block.indexOf(localRestoreContract.CHECK_ENV_FILES) < block.indexOf(reload));
+  assert.ok(block.indexOf(reload) < block.indexOf(binding));
+  assert.ok(block.indexOf(binding) < block.indexOf("await connectAndApplyLedgerRenames"));
+  assert.ok(block.indexOf(binding) < block.indexOf("npx prisma migrate deploy"));
+  // Execute only the documented pure validator, never the surrounding shell,
+  // environment-file loads, ledger client, migration or restore commands.
+  const script = binding.match(/^node --input-type=module -e '([^']+)' \|\| exit 1$/)?.[1];
+  assert.ok(script);
+  const { spawnSync } = await import("node:child_process");
+  const local = "postgresql://conference_os@127.0.0.1:55432/conference_os_local";
+  for (const url of [local, `${local}?schema=public`, local.replace("127.0.0.1", "203.0.113.10"), local.replace("55432", "5432"), local.replace("conference_os@", "other@"), local.replace("conference_os_local", "other")]) {
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: root, env: { PATH: process.env.PATH, DATABASE_URL: url }, encoding: "utf8" });
+    assert.equal(result.status, url === local || url === `${local}?schema=public` ? 0 : 1);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "");
+  }
+  for (const input of [mutatedGuide(`   ${binding}\n`, ""), mutatedGuide(binding, binding.replace("process.env.DATABASE_URL", '"postgresql://conference_os@203.0.113.10:5432/other"'))]) {
+    assert.notEqual(checkLocalRestoreSemantics(input), null);
+    assert.notEqual(checkLocalRestoreContract(input, input), null);
+    const overrides = new Map([[LOCAL_RESTORE_GUIDE, input], [LOCAL_RESTORE_REVIEWED_COPY, input]]);
+    for (const run of [checkDocumentation, checkOperationalDocContracts]) assert.equal(contractViolations(run(root, { readFile: injectedReadFile(overrides) })).length, 1);
+  }
+});
+
+test("follow-up removing source binding from the role outline accepts the unsafe guide", async () => {
+  const source = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
+  const removed = source.replace('"local-source-binding", "ledger-preflight"', '"ledger-preflight"');
+  assert.notEqual(removed, source);
+  const mutant = await importMutant(removed);
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
+  const input = mutatedGuide(`   ${localRestoreContract.CHECK_LOCAL_SOURCE}\n`, "");
+  for (const name of ["checkLocalRestoreSemantics", "checkLocalRestoreContract"]) {
+    assert.notEqual(localRestoreContract[name](input, input), null);
+    assert.equal(mutant[name](input, input), null);
+    assert.notEqual(mutant[name](guide, guide), null);
+    assert.equal(localRestoreContract[name](guide, guide), null);
   }
 });

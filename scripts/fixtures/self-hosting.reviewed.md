@@ -157,11 +157,19 @@ Keep environment files unchanged throughout these steps. Each phase rejects libp
 
    `npm run seed` and `npm run bootstrap` do not load `.env` themselves; the explicit shell export above supplies their settings.
 
-4. Clear ambient libpq selectors and recheck environment files in this terminal, then run the migration-ledger rename preflight against the complete application URL, deploy the committed migrations only if it succeeds, then start the upgraded development server. Run these commands in one terminal:
+4. Clear ambient libpq selectors and recheck environment files in this terminal, reload the checked `.env`, and validate the source URL against the shared local identity policy: host `127.0.0.1`, port `55432`, user `conference_os`, database `conference_os_local`. The binding must succeed before the migration-ledger rename preflight or migration deploy. Run the preflight against the complete application URL, deploy the committed migrations only if it succeeds, then start the upgraded development server. Run these commands in one terminal:
 
    ```bash
    unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
    node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   test -n "${DATABASE_URL:-}" || exit 1
+   node --input-type=module -e 'import { resolveLocalRestoreUrl } from "./scripts/lib/local-restore-contract.mjs"; try { resolveLocalRestoreUrl(process.env.DATABASE_URL); } catch { process.exit(1); }' || exit 1
    DATABASE_URL="$DATABASE_URL" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);' || exit 1
    npx prisma migrate deploy || exit 1
    EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1

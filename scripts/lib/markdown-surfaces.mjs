@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { MAX_SEMANTIC_INPUT_BYTES } from "./input-bounds.mjs";
-import { indentationColumns, listItemIndent, markdownLineRecords, referenceLineView } from "../markdown-anchor-contracts.mjs";
+import { indentationColumns, listItemIndent, markdownLineRecords, maskInline, referenceLineView } from "../markdown-anchor-contracts.mjs";
 function stripColumns(line, columns) {
   let index = 0, used = 0;
   while (index < line.length && used < columns && /[ \t]/.test(line[index])) {
@@ -61,7 +61,7 @@ function renderedHtmlTags(text, states, blocks) {
   let line = 0;
   for (let start = 0; start < text.length; start += 1) {
     if (text[start] === '\n') { line += 1; continue; }
-    if (text[start] !== '<' || !states[line]?.htmlAttributes) continue;
+    if (text[start] !== '<') continue;
     if (text.startsWith('<!--', start)) {
       const close = text.indexOf('-->', start + 4), end = close < 0 ? text.length : close + 3;
       for (; start < end; start += 1) if (text[start] === '\n') line += 1;
@@ -74,12 +74,12 @@ function renderedHtmlTags(text, states, blocks) {
       if (cursor < skipUntil) continue;
       const character = text[cursor];
       visible.push(cursor);
-      if (character === '\n') { tagLine += 1; if (!states[tagLine]?.htmlAttributes) break; skipUntil = cursor + 1 + (states[tagLine].containerPrefix ?? 0); }
+      if (character === '\n') { tagLine += 1; if (states[tagLine]?.code || states[tagLine]?.fenced || states[tagLine]?.metadata || states[tagLine]?.html && !states[tagLine]?.htmlAttributes) break; skipUntil = cursor + 1 + (states[tagLine]?.containerPrefix ?? 0); }
       else if (quote) { if (character === quote) quote = null; }
       else if (character === '"' || character === "'") quote = character;
       else if (character === '>') {
         for (const index of visible) output[index] = text[index];
-        const executable = /^<(pre|textarea|xmp|listing)(?=[\s/>])/i.exec(text.slice(start, cursor + 1));
+        const executable = /^<(pre|textarea|xmp|listing|plaintext)(?=[\s/>])/i.exec(text.slice(start, cursor + 1));
         if (executable && !topLevel.delete(line + 1)) blocks.push({ start: line + 1, kind: 'html', lines: [{ line: line + 1, value: executable[0] }] });
         start = cursor;
         line = tagLine;
@@ -208,7 +208,11 @@ export function parseMarkdown(text) {
     previousCode = code;
   }
   const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
-  const html = renderedHtmlTags(text, states, blocks);
+  // Reuse the inline masker so paragraph HTML is visible without treating code
+  // spans or comments as rendered tags. Raw HTML blocks do not parse Markdown.
+  const inline = maskInline(masked, undefined, records).visible.split('\n');
+  const rendered = lines.map((line, index) => states[index].htmlAttributes ? line : inline[index]).join('\n');
+  const html = renderedHtmlTags(rendered, states, blocks);
   blocks.sort((a, b) => a.start - b.start);
   return { headings, blocks, lines, records, states, unclosedFence: fence ? openedAt : 0, masked, html };
 }

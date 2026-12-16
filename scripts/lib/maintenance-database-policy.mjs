@@ -195,10 +195,23 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}, policy = {}) {
   }
   for (const field of ["host", "hostaddr", "port", "user", "password"]) parsed.searchParams.delete(field);
   parsed.port = target.port;
-  // pg treats an empty options value as permission to inherit PGOPTIONS. A
-  // truthy whitespace value supplies no server switches and prevents fallback.
-  const startupOptions = parsed.searchParams.getAll("options").at(-1) || options.options || " ";
-  if (parsed.searchParams.has("options")) parsed.searchParams.set("options", startupOptions);
+  // Validate startup options before removing the URL override. Only a single
+  // Neon endpoint routing selector is allowed; session switches fail closed.
+  const urlOptions = parsed.searchParams.getAll("options");
+  if (urlOptions.length > 1) throw refuseTarget();
+  const startupValues = [...urlOptions, ...(options.options === undefined ? [] : [options.options])];
+  let startupOptions = " ";
+  for (const value of startupValues) {
+    if (typeof value !== "string" || value.length > 1024) throw refuseTarget();
+    const selector = value.trim();
+    if (!selector) continue;
+    if (!/^endpoint=ep-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(selector)) throw refuseTarget();
+    if (startupOptions !== " " && startupOptions !== selector) throw refuseTarget();
+    startupOptions = selector;
+  }
+  // pg treats empty options as permission to inherit PGOPTIONS. The explicit
+  // non-empty field supplies only whitespace or the validated routing token.
+  parsed.searchParams.delete("options");
   // Serialize decoded credentials once, without passing escapes through a URL
   // credential setter or retaining query fields that pg can reinterpret.
   const credentials = encodeURIComponent(target.user)
@@ -214,6 +227,8 @@ export function prismaDatabaseUrl(databaseUrl) {
   const config = pgConfigForDatabaseUrl(databaseUrl);
   const original = new URL(databaseUrl);
   const parsed = new URL(config.connectionString);
+  // Quaint receives a URL, so retain only the policy-validated routing token.
+  if (config.options.trim()) parsed.searchParams.set("options", config.options);
   const mode = original.searchParams.get("sslmode")?.toLowerCase();
   const host = normalizedHost(parsed.hostname);
   if (mode === "verify-ca" || (config.ssl === false && !["localhost", "127.0.0.1", "::1"].includes(host))) {

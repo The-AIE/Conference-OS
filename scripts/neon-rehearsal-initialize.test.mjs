@@ -442,11 +442,21 @@ test("reset, bidirectional ledger, and drift run in order and failures do not su
     );
     assert.deepEqual(driftCalls, ["reset", "ledger", "drift"]);
 
+    const unsupportedOptionsCalls = [];
+    await assert.rejects(() => initializeRehearsalChild({
+      ...base,
+      databaseUrl: `${CHILD_URL}&options=${encodeURIComponent(`endpoint=ep-rehearsal-child project=${CANONICAL_PREVIEW_PROJECT_ID}`)}`,
+      runReset() { unsupportedOptionsCalls.push("reset"); return { ok: true }; },
+      readLedger() { unsupportedOptionsCalls.push("ledger"); return goodRows; },
+      runDrift() { unsupportedOptionsCalls.push("drift"); return { ok: true, empty: true }; },
+    }), /DATABASE_URL target is ambiguous/);
+    assert.deepEqual(unsupportedOptionsCalls, []);
+
     const successCalls = [];
     let seenArgs = null;
     const result = await initializeRehearsalChild({
       ...base,
-      databaseUrl: `postgresql://neondb_owner:${PASSWORD}@${ENDPOINT_HOST}/neondb?sslmode=require&options=${encodeURIComponent(`endpoint=ep-rehearsal-child project=${CANONICAL_PREVIEW_PROJECT_ID}`)}`,
+      databaseUrl: `${CHILD_URL}&options=${encodeURIComponent("endpoint=ep-rehearsal-child")}`,
       runReset(invocation) {
         successCalls.push("reset");
         seenArgs = [...invocation.args];

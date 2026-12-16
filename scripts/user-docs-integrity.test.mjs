@@ -541,7 +541,7 @@ test("the local upgrade fails closed before database operations", async () => {
     loads.length,
     "every .env load must replace DATABASE_URL, clear libpq routing selectors, and validate DATABASE_URL",
   );
-  assert.equal(loads.length, 6, "every local upgrade phase must reload .env safely");
+  assert.equal(loads.length, 7, "every local upgrade phase must reload .env safely");
   assert.equal(
     procedure.match(/curl --fail --silent --show-error[^\n]*\/api\/status/g)?.length,
     2,

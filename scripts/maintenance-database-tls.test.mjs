@@ -18,6 +18,67 @@ import { verifyDsarIndexes } from "./dsar-index-validity.mjs";
 import { pgConfigForDatabaseUrl, prismaDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 import { createPgClient, createPrismaRunner, CATALOG_COLUMNS_SQL, PRISMA_MIGRATIONS_EXISTS_SQL, main as rollbackMain } from "./neon-rehearsal-rollback.mjs";
+
+test("follow-up URL startup switches fail before ledger client construction", async () => {
+  const prior = process.env.PGOPTIONS;
+  process.env.PGOPTIONS = "-c search_path=inert_schema";
+  const base = "postgresql://reader@database.example/app";
+  let clients = 0;
+  class ForbiddenClient { constructor() { clients += 1; throw new Error("unexpected client"); } }
+  try {
+    for (const value of ["-c search_path=other", "--search_path=other", "endpoint=ep-inert -c search_path=other", "endpoint=ep-inert --search_path=other", "search_path=other", "project=inert", "endpoint=ep-inert endpoint=ep-other", "endpoint=", "inert"]) {
+      const url = `${base}?options=${encodeURIComponent(value)}`;
+      assert.throws(() => pgConfigForDatabaseUrl(url), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
+      assert.throws(() => prismaDatabaseUrl(url), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
+      await assert.rejects(connectAndApplyLedgerRenames(url, { Client: ForbiddenClient }), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
+    }
+    assert.equal(clients, 0);
+    for (const query of ["", "?options=", "?options=%20"]) {
+      const config = pgConfigForDatabaseUrl(base + query);
+      assert.equal(new URL(config.connectionString).searchParams.has("options"), false);
+      assert.equal(config.options, " ");
+      const client = new pg.Client(config);
+      assert.equal(client.connectionParameters.options, " ");
+      assert.equal(client.connectionParameters.host, "database.example");
+      assert.equal(client.connectionParameters.database, "app");
+      assert.equal(client.connectionParameters.user, "reader");
+      assert.deepEqual(client.ssl, { rejectUnauthorized: true });
+    }
+    const selectorUrl = `${base}?options=endpoint%3Dep-inert`;
+    const selected = pgConfigForDatabaseUrl(selectorUrl);
+    assert.equal(new URL(selected.connectionString).searchParams.has("options"), false);
+    assert.equal(new pg.Client(selected).connectionParameters.options, "endpoint=ep-inert");
+    assert.equal(new URL(prismaDatabaseUrl(selectorUrl)).searchParams.get("options"), "endpoint=ep-inert");
+    for (const query of ["?options=inert&options=", "?options=&options=-c%20search_path%3Dother", "?options=endpoint%3Dep-inert&options=endpoint%3Dep-inert"]) assert.throws(() => pgConfigForDatabaseUrl(base + query));
+    assert.throws(() => pgConfigForDatabaseUrl(base, { options: "-c search_path=other" }));
+  } finally {
+    if (prior === undefined) delete process.env.PGOPTIONS;
+    else process.env.PGOPTIONS = prior;
+  }
+});
+
+test("follow-up restoring URL options precedence is independently mutation-proven", async () => {
+  const source = readFileSync(new URL("./lib/maintenance-database-policy.mjs", import.meta.url), "utf8");
+  const start = source.indexOf("  // Validate startup options before removing the URL override.");
+  const end = source.indexOf("  // Serialize decoded credentials", start);
+  assert.ok(start > 0 && end > start);
+  const mutant = source.slice(0, start) + '  const startupOptions = parsed.searchParams.getAll("options").at(-1) || " ";\n' + source.slice(end);
+  const changed = await import(`data:text/javascript;base64,${Buffer.from(mutant).toString("base64")}`);
+  const prior = process.env.PGOPTIONS;
+  process.env.PGOPTIONS = "-c search_path=inert_schema";
+  try {
+    const local = "postgresql://conference_os@127.0.0.1:55432/conference_os_local";
+    const unsafe = `${local}?options=-c%20search_path%3Dother`;
+    assert.throws(() => pgConfigForDatabaseUrl(unsafe));
+    assert.equal(new pg.Client(changed.pgConfigForDatabaseUrl(unsafe)).connectionParameters.options, "-c search_path=other");
+    assert.equal(new pg.Client(changed.pgConfigForDatabaseUrl(local)).connectionParameters.options, " ");
+    assert.equal(new pg.Client(pgConfigForDatabaseUrl(local)).connectionParameters.options, " ");
+  } finally {
+    if (prior === undefined) delete process.env.PGOPTIONS;
+    else process.env.PGOPTIONS = prior;
+  }
+});
+
 test("database query overrides refuse before maintenance clients or subprocesses", async (t) => {
   const { applyProductionMigrations } = await import("./apply-production-migrations.mjs");
   const { readPrismaMigrationLedger } = await import("./neon-rehearsal-initialize.mjs");
