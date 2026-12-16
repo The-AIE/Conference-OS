@@ -384,8 +384,54 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect(await f.seats()).toEqual(before); expect(await f.history()).toEqual([]);
     const reviews = await f.db.auditLog.findMany({ where: { action: "invoice.dispute_review", entityId: "unmapped" } });
     expect(reviews).toHaveLength(1);
-    expect(reviews[0].diff).toEqual({ reason: "dispute_ownership_unknown", disposition: "manual_review" });
+    expect(reviews[0].diff).toEqual({ reason: "dispute_ownership_unknown", disposition: "manual_review",
+      disputeId: f.a.id, chargeId: f.charge.id, paymentId: "pi_unmapped" });
     expect(f.reader.listInvoicePayments).not.toHaveBeenCalled(); expect(seam.log).not.toHaveBeenCalled();
+  });
+  it.each(["deleted registrations", "mismatched seat payment", "unpaid invoice", "unpaid order", "over-limit seats"])("retains capture-owned history and review for %s", async mode => {
+    const f = await fixture("CONFIRMED", mode === "over-limit seats" ? 501 : 2);
+    if (mode === "deleted registrations") await f.db.registration.deleteMany({ where: { ticketOrderId: f.order.id } });
+    if (mode === "mismatched seat payment") await f.db.registration.update({ where: { id: f.order.registrations[0].id }, data: { stripePaymentId: "pi_later" } });
+    if (mode === "unpaid invoice") await f.db.ticketInvoice.update({ where: { id: f.capture.ticketInvoiceId }, data: { status: "VOID" } });
+    if (mode === "unpaid order") await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { paymentStatus: "CANCELLED" } });
+    const before = { seats: await f.seats(), group: await f.groups(), order: await f.db.ticketOrder.findUnique({ where: { id: f.order.id } }) };
+    expect(await f.deliver()).toEqual({ handled: true, replayed: false, transitions: [], audits: 1 });
+    const history = await f.history(); expect(history).toHaveLength(1);
+    expect(history[0].diff).toEqual({ ...f.capture, disputeId: f.a.id, status: "needs_response", disputeAmountCents: f.a.amount, disputeCurrency: "usd" });
+    const reviews = await f.db.auditLog.findMany({ where: { entityId: f.capture.ticketInvoiceId, action: "invoice.dispute_review" } });
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toMatchObject({ id: `invoice-dispute-review:${history[0].id}`, actorType: "SYSTEM", actorId: "stripe", entityType: "TicketInvoice" });
+    expect(reviews[0].diff).toEqual({ disposition: "manual_review", reason: "dispute_seat_effects_blocked", historyId: history[0].id });
+    expect(f.calls.length).toBeLessThanOrEqual(13);
+    for (let n = 0; n < 3; n++) {
+      f.calls.length = 0;
+      expect(await f.deliver()).toEqual({ handled: true, replayed: true, transitions: [], audits: 0 });
+      expect(f.calls.length).toBeLessThanOrEqual(5); expect(f.calls).not.toContain("registration.findMany");
+    }
+    expect(await f.history()).toEqual(history);
+    expect(await f.db.auditLog.findMany({ where: { entityId: f.capture.ticketInvoiceId, action: "invoice.dispute_review" } })).toEqual(reviews);
+    expect({ seats: await f.seats(), group: await f.groups(), order: await f.db.ticketOrder.findUnique({ where: { id: f.order.id } }) }).toEqual(before);
+    expect(seam.log).not.toHaveBeenCalled();
+  });
+  it("correlates over-limit unknown ownership without leaking provider or database details", async () => {
+    const f = await fixture("CONFIRMED", 501), before = await f.seats();
+    await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    f.reader.listInvoicePayments.mockRejectedValue(new Error("Private provider detail"));
+    f.fault(true);
+    await expect(f.deliver()).rejects.toThrow("Invoice dispute processing failed");
+    expect(JSON.stringify(seam.log.mock.calls)).not.toMatch(/Private|test@example|dp_|pi_|ch_|in_/);
+    expect(await f.db.auditLog.count({ where: { id: `invoice-dispute-unmapped:evt_${f.a.id}needs_response`, action: "invoice.dispute_review", entityId: "unmapped" } })).toBe(0);
+    f.fault(false); f.calls.length = 0;
+    expect(await f.deliver()).toEqual({ handled: true, replayed: false, transitions: [], audits: 1 });
+    expect(f.calls.length).toBeLessThanOrEqual(4);
+    const review = await f.db.auditLog.findFirstOrThrow({ where: { id: `invoice-dispute-unmapped:evt_${f.a.id}needs_response`, action: "invoice.dispute_review", entityId: "unmapped" } });
+    expect(review.diff).toEqual({ reason: "dispute_ownership_unknown", disposition: "manual_review", disputeId: f.a.id,
+      chargeId: f.charge.id, paymentId: f.capture.paymentId });
+    expect(JSON.stringify(review.diff).length).toBeLessThan(800);
+    expect((await f.deliver()).replayed).toBe(true);
+    expect(await f.db.auditLog.findMany({ where: { id: `invoice-dispute-unmapped:evt_${f.a.id}needs_response`, action: "invoice.dispute_review", entityId: "unmapped" } })).toEqual([review]);
+    expect(await f.seats()).toEqual(before); expect(await f.history()).toEqual([]);
+    expect(f.reader.listInvoicePayments).not.toHaveBeenCalled();
   });
   it("records a larger provider dispute without treating amount as ownership", async () => {
     const f = await fixture(); f.a.amount += 100;

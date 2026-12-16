@@ -22,7 +22,7 @@ function fixture() {
     findMany: vi.fn(async ({ where, take }) => { if (where.action === "invoice.capture" || where.OR) { expect(take).toBe(where.OR ? 121 : 21); return rows; } return []; }),
     create: write, upsert: write, createMany: write,
   }, ticketInvoice: { findUnique: vi.fn(async () => invoice) }, pendingRefund: { findUnique: vi.fn(async () => null) },
-  registration: { findMany: vi.fn(async () => [{ id: "seat", stripePaymentId: capture.paymentId, status: "CONFIRMED" }]), updateMany: write },
+  registration: { findMany: vi.fn(async () => [{ id: "seat", stripePaymentId: capture.paymentId, status: "CONFIRMED" }]), updateMany: vi.fn(async (input: unknown) => write(input)) },
   groupSeat: { findMany: vi.fn(async () => []) } };
   const db = { $transaction: (work: (client: typeof tx) => unknown) => work(tx) } as unknown as PrismaClient;
   const run = (consumer: string) => consumer === "refund" ? createInvoiceRefundStore(db).apply(capture, {
@@ -32,7 +32,7 @@ function fixture() {
     amount: 1000, amount_captured: 1000, currency: "usd", paid: true, captured: true, amount_refunded: 0, refunded: false },
   "evt_owned", "charge.dispute.created", { has_more: false, data: [{ id: "inpay_owned", object: "invoice_payment", invoice: "in_owned",
     payment: { type: "payment_intent", payment_intent: capture.paymentId }, status: "paid", amount_paid: 1000, currency: "usd" }] });
-  return { capture, rows, invoice, writes, run, receipt };
+  return { capture, rows, invoice, writes, run, receipt, tx };
 }
 for (const consumer of ["refund", "dispute"]) {
   it(`accepts identical valid sibling evidence in ${consumer} capture inventory`, async () => {
@@ -56,3 +56,28 @@ for (const consumer of ["refund", "dispute"]) {
     await expect(f.run(consumer)).rejects.toThrow(); expect(f.writes).toEqual([]);
   });
 }
+
+it.each(["deleted", "mismatched", "unpaid"])("acknowledges positively owned disputes with %s seats for review", async mode => {
+  const f = fixture();
+  if (mode === "deleted") f.tx.registration.findMany.mockResolvedValue([]);
+  if (mode === "mismatched") f.tx.registration.findMany.mockResolvedValue([{ id: "seat", stripePaymentId: "pi_later", status: "CONFIRMED" }]);
+  if (mode === "unpaid") f.invoice.status = "VOID";
+  expect(await f.run("dispute")).toEqual({ handled: true, replayed: false, transitions: [], audits: 1 });
+  expect(f.writes).toContainEqual({ data: { id: "invoice-dispute-delivery:evt_owned", actorType: "SYSTEM", actorId: "stripe",
+    action: "invoice.dispute_opened", entityType: "TicketInvoice", entityId: "invoice", diff: { ...f.capture,
+      disputeId: "dp_owned", status: "needs_response", disputeAmountCents: 1000, disputeCurrency: "usd" } } });
+  expect(f.writes).toContainEqual({ data: { id: "invoice-dispute-review:invoice-dispute-delivery:evt_owned", actorType: "SYSTEM", actorId: "stripe",
+    action: "invoice.dispute_review", entityType: "TicketInvoice", entityId: "invoice", diff: {
+      disposition: "manual_review", reason: "dispute_seat_effects_blocked", historyId: "invoice-dispute-delivery:evt_owned" } } });
+  expect(f.tx.registration.updateMany).not.toHaveBeenCalled();
+});
+it.each([0, 501])("keeps exact unknown dispute identifiers with %s candidate seats", async count => {
+  const f = fixture(); f.tx.auditLog.findUnique.mockResolvedValue(null);
+  f.tx.registration.findMany.mockResolvedValue(Array.from({ length: count }, () => ({ id: "seat", stripePaymentId: f.capture.paymentId, status: "CONFIRMED" })));
+  expect(await f.run("dispute")).toEqual({ handled: true, replayed: false, transitions: [], audits: 1 });
+  expect(f.writes).toEqual([{ where: { id: "invoice-dispute-unmapped:evt_owned" }, update: {}, create: {
+    id: "invoice-dispute-unmapped:evt_owned", actorType: "SYSTEM", actorId: "stripe", action: "invoice.dispute_review",
+    entityType: "TicketInvoice", entityId: "unmapped", diff: { reason: "dispute_ownership_unknown", disposition: "manual_review",
+      disputeId: "dp_owned", chargeId: "ch_primary", paymentId: "pi_primary" } } }]);
+  expect(f.tx.registration.findMany).toHaveBeenCalledWith({ where: { stripePaymentId: f.capture.paymentId }, select: { ticketOrderId: true }, take: 501 });
+});

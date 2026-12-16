@@ -62,3 +62,7 @@ it("wraps asynchronous legacy failure without exposing diagnostics", async () =>
 it("pins the uniform-worker rollout and shared funding-lock contract", () => {
   expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("The owner may enable or roll back the invoice due-date dark flag only when every webhook worker runs the same build. Enabling remains an owner step after Stripe test-mode verification. Capture settlement, refund application, and disputes share the transaction advisory lock on the Stripe invoice ID (namespace 665), with local ownership revalidation and Serializable retries.");
 });
+
+it("pins capture-owned ineligible history and unknown correlation policy", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Capture-owned dispute observations also retain history and a linked `dispute_seat_effects_blocked` manual-review item when registrations are missing, exceed the 500-seat bound, have mismatched payment identities, or the invoice or order is no longer paid. Those deliveries acknowledge replay without changing seats or order state. Ownership still requires valid durable capture and invoice funding evidence. Unknown ownership records a bounded manual-review item with the exact canonical dispute, charge, and PaymentIntent identifiers; it does not assign invoice ownership.");
+});

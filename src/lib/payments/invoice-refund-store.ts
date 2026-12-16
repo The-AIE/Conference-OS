@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { createHash } from "node:crypto";
+import { paymentAuditData as auditData } from "./payment-audit";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { captureId, captureSchema, readCapture, loadInvoiceCaptures, lockInvoiceFunding, type InvoiceCapture } from "./invoice-capture-evidence";
@@ -20,10 +21,6 @@ export type InvoiceRefundStore = {
   review(key: string, reason: RefundReason, capture?: InvoiceCapture, candidates?: string[]): Promise<void>;
 };
 const invalid = () => new Error("Invoice refund ownership invalid");
-function auditData(id: string, action: string, entityId: string, diff: Prisma.InputJsonObject) {
-  return { id, actorType: "SYSTEM" as const, actorId: "stripe", action, entityType: "TicketInvoice", entityId, diff };
-}
-
 /** Refund observations commit before any restoration-only reads or diagnostics. */
 export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
   const observer = createInvoiceRefundObservationStore(db);
