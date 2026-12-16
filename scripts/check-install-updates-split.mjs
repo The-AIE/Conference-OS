@@ -237,6 +237,8 @@ export function parseTopLevel(text, fileName) {
 }
 
 /**
+ * Re-derives the pinned monolith in the export-provenance tests. The CLI
+ * declaration comparison uses parseTopLevel directly, not this function.
  * Inline public names of a base file. A local export list or export * throws:
  * those names would otherwise disappear from the frozen list.
  *

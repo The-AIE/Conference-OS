@@ -7,14 +7,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
+import { publicSurface } from "../../scripts/check-data-subject-rights-split.mjs";
 import { loadAnchoredExportSurface } from '../../scripts/lib/split-surface-baseline.mjs';
 
 /**
- * Public names preserved by the data-subject-rights split. Order is source
- * order. The committed fixture is byte-anchored to current origin/main and
- * fails closed if this branch tries to widen or narrow its own baseline.
- * Fixture provenance remains recorded as 9b00d21f8ccb1622334d1146b2f8059b45c7f120,
- * but this test never reads that historical Git object.
+ * Public names preserved by the data-subject-rights split, in source order.
+ * The fixture must equal the authoritative PR base bytes and the surface
+ * independently re-derived from the immutable pre-split commit below.
  */
 const EXPECTED_EXPORTS = [
   'REDACTED_NAME',
@@ -58,14 +57,12 @@ function sortedUnique(names: readonly string[], label: string): string[] {
   return sorted;
 }
 
-/**
- * The current-main fixture replaces the historical blob read. The shared
- * validator is also used by the production split checker.
- */
+/** Re-derive both partitions; neither current-base nor branch edits can bless drift. */
 function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
   return loadAnchoredExportSurface(
     process.cwd(),
     'tests/fixtures/split-base-surfaces/data-subject-rights.json',
+    { sha: "9b00d21f8ccb1622334d1146b2f8059b45c7f120", file: "src/lib/data-subject-rights.ts", derive: publicSurface },
   ).surface;
 }
 

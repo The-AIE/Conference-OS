@@ -600,3 +600,35 @@ npm start
 
 Existing encrypted data requires its original key; the verification launcher inherits configured values.
 `scripts/dev/homepage-parity.sh` generates disposable keys once for both snapshots. Hosted keys: #567.
+
+### Split-surface baseline authority (#571)
+
+The data-subject-rights and install-updates export tests require two independent
+checks: each fixture must match the checked-out PR's authoritative base bytes,
+and its exact recorded commit/path and value/type partitions must match the
+immutable pre-split monolith. The pins are `9b00d21f8ccb1622334d1146b2f8059b45c7f120`
+and `c0bb334addb01272f5a2cf6b48731c9d8080822a`, respectively. Both governed fixtures
+require non-empty value and type partitions; the generic `publicSurface` parser
+also accepts modules with only one partition. The install-updates parser is
+called by these provenance tests; its CLI declaration comparison uses
+`parseTopLevel` directly.
+
+In GitHub Actions, the base comes from the runner's PR event, with repository
+and checkout identity checked, or from the checked-out default-branch push
+commit. Locally, authenticated `gh pr view` resolves the checked-out branch's PR
+and upstream base, including forks and non-main targets. Local unpushed commits
+must descend from that PR's head. Ambient remote-tracking refs and working-tree
+files never supply fallback authority. Missing/unreadable evidence or base
+objects fail with `SPLIT_BASE_UNAVAILABLE`; missing split objects fail with
+`SPLIT_PROVENANCE`. Shallow checkouts are supported when the authoritative base
+and both pinned split commits have been fetched from the trusted upstream;
+there is no skipped provenance check or fixture-only fallback.
+
+Middleware inventory uses the same immutable base, enumerates its TypeScript
+paths, and reads all selected blobs with one bounded `git cat-file --batch`
+operation. Blob identities, byte lengths, paths and completeness are checked.
+Working-tree additions, deletions and coordinated committed changes cannot
+supply baseline routes or imports. The legacy `readOriginMain*` helper names do
+not imply an `origin/main` lookup. Isolated repository tests cover drift,
+non-main/fork layouts, shallow checkouts, malformed batch responses, and cleanup
+on failure without changing the real checkout's refs or middleware files.

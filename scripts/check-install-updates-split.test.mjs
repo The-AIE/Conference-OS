@@ -476,3 +476,9 @@ test("the checker exits 2 when the pinned sha is omitted", () => {
   assert.match(result.stderr, /CANNOT EVALUATE/);
   assert.doesNotMatch(`${result.stdout}`, /^ok$/m);
 });
+
+test("publicSurface re-derives the monolith and rejects unaccounted local exports", async () => {
+  const { publicSurface } = await import("./check-install-updates-split.mjs");
+  assert.deepEqual(publicSurface("export const id = 1;\nexport type Shape = string;\n", "monolith.ts"), { all: ["id", "Shape"], values: ["id"], types: ["Shape"] });
+  assert.throws(() => publicSurface("const hidden = 1;\nexport { hidden };\n", "monolith.ts"), /local export list/);
+});

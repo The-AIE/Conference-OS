@@ -491,3 +491,8 @@ test("export cleanup rejects restoration of each removed volunteer serializer", 
     assert.throws(() => assertLiveDeclarations(files), undefined, fileName + ":" + name);
   }
 });
+
+test("publicSurface accepts value-only and type-only modules", () => {
+  assert.deepEqual(publicSurface("export function id() {}\n", "mod.ts"), { all: ["id"], values: ["id"], types: [] });
+  assert.deepEqual(publicSurface("export type Shape = string;\n", "mod.ts"), { all: ["Shape"], values: [], types: ["Shape"] });
+});
