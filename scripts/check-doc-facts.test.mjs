@@ -5,8 +5,76 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVercelFacts, matchesRule, readOptionalText, scanText, isExempt } from './check-doc-facts.mjs';
 const docScan = (text) => scanText(text, DOCUMENTATION_RULES, { honorExemptions: false }); const assertCronClaims = (claims) => { for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); }; const assertCronTruths = (truths) => { for (const truth of truths) assert.equal(scanText(truth).length, 0, truth); };
+test('citation removal preserves sibling route fragments in the governing predicate', () => {
+  for (const claim of [
+    'Routes are handled by middleware (/admin) (see README.md).',
+    'The page protected middleware (the /admin path) (see README.md).',
+  ]) assert.deepEqual(docScan(claim).map(({ ruleId }) => ruleId), ['documentation-middleware-routes'], claim);
+  assert.deepEqual(docScan('Routes are handled by middleware (/organizer) (see README.md).'), []);
+});
+test('punctuation-bound predicate continuations inherit only the governing subject', () => {
+  assert.deepEqual(docScan('Middleware guards /organizer; protects /admin.').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+  assertCronClaims(['Inngest handles reminders; it owns all crons.']);
+  assert.deepEqual(docScan('Middleware guards /organizer; router protects /admin.'), []);
+});
+test('see parentheticals are citations only when they contain a file reference', () => {
+  assert.deepEqual(docScan('(see middleware protects /admin)').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+  assertCronClaims(['(see scheduled work runs only on Inngest)']);
+  assert.deepEqual(docScan('Middleware protects /organizer (see README.md).'), []);
+});
+test('only is exclusive only when it modifies scheduler ownership', () => {
+  assertCronTruths([
+    'Scheduled work runs on Inngest, only reminders.',
+    'Scheduled work runs on Inngest, only sends reminders.',
+    'It is false that scheduled work runs only on Inngest, which sends reminders.',
+  ]);
+  assertCronClaims(['Scheduled work runs only on Inngest, also sends reminders.']);
+});
+test('middleware protection complements stop at clause coordinators', () => {
+  for (const truth of [
+    'The organizer page protected by middleware while /admin redirects.',
+    'The organizer page protected by middleware whereas /admin redirects.',
+    'The organizer page protected by middleware though /admin redirects.',
+    'The organizer page protected by middleware as /admin redirects.',
+    'The organizer page protected by middleware after /admin redirects.',
+  ]) assert.deepEqual(docScan(truth), [], truth);
+  assert.deepEqual(docScan('The /admin page protected by middleware.').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+});
+test('affirmative Meetup Vercel predicates allow any coordinator shape', () => {
+  assertCronTruths([
+    'Scheduled work runs on Inngest with Vercel Cron handling Meetup sync.',
+    'Scheduled work runs on Inngest alongside Vercel Cron handling Meetup sync.',
+    'Scheduled work runs on Inngest plus Vercel Cron handling Meetup sync.',
+  ]);
+  assertCronClaims(['Scheduled work runs on Inngest plus Vercel handles deployments.']);
+});
+test('single-sentence span adversaries stay bounded and retain trailing claims', () => {
+  for (const [shape, text] of [
+    ['commas', `${Array.from({ length: 2_000 }, (_, index) => `note${index}`).join(', ')}, Scheduled work runs on Inngest.`],
+    ['parentheses', `${Array.from({ length: 2_000 }, (_, index) => `(note${index})`).join(' ')} Scheduled work runs on Inngest.`],
+  ]) {
+    const started = performance.now();
+    assert.deepEqual(scanText(text).map(({ ruleId }) => ruleId), ['cron-ownership'], shape);
+    assert.ok(performance.now() - started < 750, `${shape} scan exceeded 750ms`);
+  }
+});
+test('reminder wording cannot narrow an exclusive global ownership predicate', () => {
+  assertCronClaims(['Scheduled work runs only on Inngest because scheduled work for reminders already moved.']);
+  assertCronTruths([
+    'Scheduled work for reminders runs on Inngest because reminder work already moved.',
+    'Scheduled work runs on Inngest for reminders because reminder work already moved.',
+  ]);
+});
+test('Meetup sibling allowance requires an affirmative Vercel predicate', () => {
+  assertCronClaims(['Scheduled work runs on Inngest, Vercel Cron for Meetup sync is not used.']);
+  assertCronTruths([
+    'Scheduled work runs on Inngest, Vercel Cron for Meetup sync is used.',
+    'Scheduled work runs on Inngest, Vercel Cron for Meetup sync is used, deployment is not automated.',
+  ]);
+});
 test('coordinated continuations inherit only their grammatical subject', () => {
   assert.deepEqual(docScan('Middleware guards /organizer, and protects /admin.').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
   assertCronClaims(['Inngest handles reminders, and owns all crons.']);
