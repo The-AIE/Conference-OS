@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { AppError, mapDatabaseError } from '@/lib/errors';
+import { AppError, appError, mapDatabaseError } from '@/lib/errors';
+import { BoothRetiredError, BOOTH_RETIRED_ERROR_MESSAGE } from '@/lib/services/sponsorship';
 import { DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { SerializableConflictError, SERIALIZABLE_CONFLICT } from '@/lib/prisma-retry';
 
@@ -24,5 +25,7 @@ export function sponsorshipActionFailure(error: unknown): SponsorshipActionResul
     return { success: false, error: error.message };
   }
   if (error instanceof DemoModeMutationError) return { success: false, error: error.message };
+  // Preserve the service's legacy typed contract; never forward its caught message.
+  if (error instanceof BoothRetiredError) return sponsorshipActionFailure(appError('ERR_API_001', { message: BOOTH_RETIRED_ERROR_MESSAGE, exposeMessage: true }));
   return { success: false, error: 'Something went wrong' };
 }

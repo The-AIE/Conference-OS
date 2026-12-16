@@ -739,7 +739,7 @@ export async function purchaseAddOn(
     if (!addOn.isActive) throw new Error("This add-on is no longer available.");
     const taken = await tx.eventSponsorAddOn.count({ where: { addOnId } });
     if (taken >= addOn.inventory) {
-      throw new Error(`${addOn.name} is sold out.`);
+      throw appError("ERR_API_001", { message: "This add-on is sold out.", exposeMessage: true });
     }
     return tx.eventSponsorAddOn.create({ data: { eventSponsorId, addOnId } });
   }, { exhaustion: "typed" });
