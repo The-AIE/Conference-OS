@@ -9,6 +9,8 @@ import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVerce
 const docScan = (text) => scanText(text, DOCUMENTATION_RULES, { honorExemptions: false }); const assertCronClaims = (claims) => { for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); }; const assertCronTruths = (truths) => { for (const truth of truths) assert.equal(scanText(truth).length, 0, truth); };
 test('unmatched source citations preserve route-claim boundaries', () => {
   const truths = [
+    'The /organizer page is handled by middleware (notes! Inspect scripts/foo.mjs:42 at /admin.',
+    'The /organizer page is handled by middleware (notes? Inspect scripts/foo.mjs:42 at /admin.',
     'The page protected by middleware (notes. Visitors use /admin. See scripts/foo.mjs.',
     'The organizer page protected by middleware (organizer console. /admin redirects. See README.md.',
     'The page guarded by middleware (notes. /admin redirects. See README.md.',
@@ -40,6 +42,10 @@ test('reminder-scoped scheduling does not claim exclusive global ownership', () 
   assert.deepEqual(
     scanText('Context.\nScheduled work runs on Inngest, not Vercel Cron.').map(({ line, ruleId }) => ({ line, ruleId })),
     [{ line: 2, ruleId: 'cron-ownership' }],
+  );
+  assert.deepEqual(
+    scanText('Scheduled work runs on Inngest for reminders and for all other scheduled jobs.').map(({ line, ruleId }) => ({ line, ruleId })),
+    [{ line: 1, ruleId: 'cron-ownership' }],
   );
 });
 test('legacy documentation rules reject retired route claims without false positives', () => {
