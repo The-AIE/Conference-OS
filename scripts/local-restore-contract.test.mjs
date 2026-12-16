@@ -927,3 +927,9 @@ test("round-six parser branches are independently mutation-proven with inert str
     });
   }
 });
+
+test("container nesting is bounded before continuation scanning", () => {
+  assert.equal(checkLocalRestoreSemantics(guideWithSiblingCommandSurface(`${"- ".repeat(64)}inert prose`)), null);
+  const failure = checkLocalRestoreSemantics(guideWithSiblingCommandSurface(`${"- ".repeat(65)}inert prose\n\n`));
+  assert.match(failure?.detail ?? "", /Markdown container nesting exceeds 64 levels/);
+});

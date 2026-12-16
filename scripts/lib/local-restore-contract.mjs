@@ -75,6 +75,8 @@ function containerLine(raw, previous = [], allowNew = true) {
   }
   const continued = containers.length;
   while (allowNew) {
+    // Bound per-line continuation work as well as the whole-guide byte count.
+    if (containers.length > 64) throw new Error("Markdown container nesting exceeds 64 levels");
     const quote = /^ {0,3}>/.exec(value);
     if (quote) {
       consumeQuote(quote[0].length);
