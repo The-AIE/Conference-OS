@@ -139,7 +139,7 @@ const cleanupFence = `   \`\`\`bash
 const restoreUrlAssignment =
   'LOCAL_RESTORE_URL="$(node --input-type=module -e \'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/^postgresql:\\/\\/conference_os(?::[^@/?#]*)?@127\\.0\\.0\\.1:55432\\/conference_os_local(?:\\?schema=public)?$/.test(value) || url.protocol !== "postgresql:" || url.username !== "conference_os" || url.hostname !== "127.0.0.1" || url.port !== "55432" || url.pathname !== "/conference_os_local" || (url.search !== "" && url.search !== "?schema=public") || url.hash !== "") process.exit(1); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href); } catch { process.exit(1); }\')" || exit 1';
 const clearedLibpqSelectors =
-  "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE";
+  "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT";
 
 function guideWithSiblingCommandSurface(surface) {
   return mutatedGuide(cleanupFence, `${surface}\n\n${cleanupFence}`);
@@ -448,6 +448,10 @@ test("restore, verification, create, and cleanup consumers clear ambient libpq s
     "PGPASSWORD",
     "PGSERVICE",
     "PGSERVICEFILE",
+    "PGOPTIONS",
+    "PGSSLMODE",
+    "PGTARGETSESSIONATTRS",
+    "PGSSLROOTCERT",
   ]) {
     const mutation = section.replaceAll(clearedLibpqSelectors, clearedLibpqSelectors.replace(` ${selector}`, ""));
     assert.notEqual(mutation, section);
@@ -658,4 +662,106 @@ test("a large adversarial restore block stays bounded and fails closed", () => {
     failure?.detail,
     "local restore command contract: cannot safely model local command: command block exceeds 4,096-line limit",
   );
+});
+
+test("documented database identities are derived from the rendered guide", async (t) => {
+  assert.equal(
+    checkLocalRestoreSemantics(
+      readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url)),
+    ),
+    null,
+  );
+  for (const [label, before, after] of [
+    ["driver user", "conference_os(?::[^@/?#]*)?@", "other_user(?::[^@/?#]*)?@"],
+    ["driver host", "@127\\.0\\.0\\.1:55432", "@localhost:55432"],
+    ["driver port", "@127\\.0\\.0\\.1:55432", "@127\\.0\\.0\\.1:5432"],
+    ["driver source database", "55432\\/conference_os_local", "55432\\/other_source"],
+    ["driver restore database", 'url.pathname = "/conference_os_restore_test"', 'url.pathname = "/other_restore"'],
+    ["driver allowed query", "(?:\\?schema=public)?$", "(?:\\?schema=other)?$"],
+  ]) {
+    await t.test(label, () => {
+      const failure = checkLocalRestoreSemantics(mutatedGuide(before, after));
+      assert.match(failure?.detail ?? "", /documented DATABASE_URL validator/);
+    });
+  }
+});
+
+test("ordinary governed-command typos report the violated contract, not legitimate syntax", async (t) => {
+  for (const [label, before, after, diagnostic] of [
+    [
+      "expected commit typo",
+      'EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1',
+      'EXPECTED_COMMIT="$(git rev-parse HEAd)" || exit 1',
+      /expected commit assignment must use git rev-parse HEAD/,
+    ],
+    [
+      "createdb guard typo",
+      "WHERE datname = 'conference_os_restore_test'",
+      "WHERE datnme = 'conference_os_restore_test'",
+      /restore database existence guard must query the exact disposable target/,
+    ],
+    [
+      "status pipeline typo",
+      ".commitSha == $expected",
+      ".commitSh == $expected",
+      /status check must compare commitSha to the expected commit/,
+    ],
+  ]) {
+    await t.test(label, () => {
+      const failure = checkLocalRestoreSemantics(mutatedGuide(before, after));
+      assert.match(failure?.detail ?? "", diagnostic);
+      assert.doesNotMatch(
+        failure?.detail ?? "",
+        /command substitution|redirection|shell operator/,
+      );
+    });
+  }
+});
+
+test("the whole-guide byte limit is enforced before rendered-surface collection", () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
+  const limit = 2 * 1024 * 1024;
+  const padding = "x".repeat(limit - Buffer.byteLength(guide) - 1);
+  const boundary = Buffer.from(`${padding}\n${guide}`);
+  assert.equal(boundary.length, limit);
+  assert.equal(checkLocalRestoreSemantics(boundary), null);
+
+  const over = Buffer.concat([boundary, Buffer.from("x")]);
+  assert.equal(over.length, limit + 1);
+  assert.equal(
+    checkLocalRestoreSemantics(over)?.detail,
+    "local restore command contract: guide exceeds the 2 MiB semantic-input limit",
+  );
+});
+
+test("semantic safety does not depend on a second complete command transcript", () => {
+  const implementation = readFileSync(
+    new URL("./lib/local-restore-contract.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(implementation, /EXPECTED_CODE_BLOCKS/);
+  rejectsSemanticMutation(
+    'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+    'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local || exit 1',
+  );
+});
+
+test("CommonMark list continuation prose stays inert while list code fails closed", async (t) => {
+  for (const [label, prose] of [
+    ["wrapped list prose", "- This is prose that wraps\n    across an indented continuation."],
+    ["blank-separated list paragraph", "- This is prose.\n\n  This remains list prose."],
+    ["quoted list continuation", "> - This is prose that wraps\n>   across a quoted continuation."],
+  ]) {
+    await t.test(label, () => {
+      const changed = mutatedGuide(cleanupFence, `${prose}\n\n${cleanupFence}`);
+      assert.equal(checkLocalRestoreSemantics(changed), null);
+    });
+  }
+
+  for (const [label, surface] of [
+    ["list indented command", "- This is prose.\n\n      pg_restore --version"],
+    ["quoted list indented command", "> - This is prose.\n>\n>       pg_restore --version"],
+  ]) {
+    await t.test(label, () => rejectsSiblingCommandSurface(surface));
+  }
 });
