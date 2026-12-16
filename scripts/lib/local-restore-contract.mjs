@@ -14,7 +14,9 @@ const RESTORE_DATABASE = "conference_os_restore_test";
 const CLEAR_LIBPQ_SELECTORS =
   "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE";
 const RESTORE_URL_ASSIGNMENT =
-  'LOCAL_RESTORE_URL="$(node --input-type=module -e \'const url = new URL(process.env.DATABASE_URL); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href);\')" || exit 1';
+  'LOCAL_RESTORE_URL="$(node --input-type=module -e \'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/^postgresql:\\/\\/conference_os(?::[^@/?#]*)?@127\\.0\\.0\\.1:55432\\/conference_os_local(?:\\?schema=public)?$/.test(value) || url.protocol !== "postgresql:" || url.username !== "conference_os" || url.hostname !== "127.0.0.1" || url.port !== "55432" || url.pathname !== "/conference_os_local" || (url.search !== "" && url.search !== "?schema=public") || url.hash !== "") process.exit(1); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href); } catch { process.exit(1); }\')" || exit 1';
+const RESTORE_DRIVER_IDENTITY_CHECK =
+  'DATABASE_URL="$LOCAL_RESTORE_URL" node --input-type=module -e \'import { createPrismaClient } from "./scripts/lib/prisma-client.mjs"; const db = createPrismaClient(process.env.DATABASE_URL); try { const [target] = await db.$queryRawUnsafe("SELECT current_database() AS database, current_user AS username, inet_server_addr()::text AS hostname, inet_server_port()::text AS port"); if (target?.hostname !== "127.0.0.1" || target?.port !== "55432" || target?.username !== "conference_os" || target?.database !== "conference_os_restore_test") process.exitCode = 1; } finally { await db.$disconnect(); }\' || exit 1';
 const MAX_COMMAND_BLOCKS = 32;
 const MAX_COMMAND_LINES = 4_096;
 const MAX_COMMAND_CHARACTERS = 1_048_576;
@@ -80,7 +82,7 @@ const EXPECTED_CODE_BLOCKS = [
     'if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = \'conference_os_restore_test\';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi',
     'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
     RESTORE_URL_ASSIGNMENT,
-    'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_restore_test\' || exit 1',
+    RESTORE_DRIVER_IDENTITY_CHECK,
     'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
     'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
   ],
@@ -129,12 +131,162 @@ function semanticLines(source) {
   return source.split("\n");
 }
 
+function containerLine(raw) {
+  let value = raw;
+  const containers = [];
+  while (true) {
+    const quote = /^ {0,3}>[ \t]?/.exec(value);
+    if (quote) {
+      containers.push("quote");
+      value = value.slice(quote[0].length);
+      continue;
+    }
+    const list = /^( {0,3})(?:[-+*]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(value);
+    if (!list) break;
+    if (list[2] === "" && list[3] !== "") break;
+    let padding = list[2];
+    let columns = 0;
+    for (const character of padding) {
+      columns = character === "\t" ? columns + 4 - (columns % 4) : columns + 1;
+    }
+    if (columns > 4) padding = padding[0];
+    containers.push("list");
+    value = value.slice(list[0].length - list[2].length - list[3].length + padding.length);
+  }
+  return { value, containers };
+}
+
+function atxHeading(value) {
+  const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$/.exec(value);
+  if (!match) return null;
+  return (match[2] ?? "").replace(/[ \t]+#+[ \t]*$/, "").replace(/[ \t]+$/, "");
+}
+
+function renderedMarkdown(lines) {
+  const headings = [];
+  const blocks = [];
+  let fence = null;
+  let indented = null;
+  let rawHtml = null;
+
+  const finishIndented = () => {
+    if (indented) blocks.push(indented);
+    indented = null;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const lineNumber = index + 1;
+    const raw = lines[index];
+    const parsed = containerLine(raw);
+
+    if (rawHtml) {
+      if (rawHtml.code) {
+        rawHtml.block.lines.push({ line: lineNumber, value: commandLineValue(parsed.value) });
+      }
+      if (rawHtml.closer.test(parsed.value)) {
+        if (rawHtml.code) blocks.push(rawHtml.block);
+        rawHtml = null;
+      }
+      continue;
+    }
+
+    if (fence) {
+      const value = fence.containerCount > 0 ? parsed.value : raw;
+      const closer = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(value);
+      if (closer && closer[2][0] === fence.marker[0] && closer[2].length >= fence.marker.length) {
+        blocks.push(fence.block);
+        fence = null;
+        continue;
+      }
+      const leading = /^ */.exec(value)?.[0].length ?? 0;
+      const content = value.slice(Math.min(leading, fence.indent));
+      fence.block.lines.push({ line: lineNumber, value: commandLineValue(content) });
+      continue;
+    }
+
+    const value = parsed.value;
+    const commentStart = value.indexOf("<!--");
+    if (commentStart !== -1) {
+      finishIndented();
+      if (value.indexOf("-->", commentStart + 4) === -1) rawHtml = { code: false, closer: /-->/ };
+      continue;
+    }
+
+    const codeHtml = /^ {0,3}<(pre|textarea)(?:[ \t>]|$)/i.exec(value);
+    if (codeHtml) {
+      finishIndented();
+      const tag = codeHtml[1].toLowerCase();
+      const block = { start: lineNumber, kind: "html", tag, lines: [] };
+      const closer = new RegExp(`</${tag}[ \\t]*>`, "i");
+      block.lines.push({ line: lineNumber, value: commandLineValue(value) });
+      if (closer.test(value)) blocks.push(block);
+      else rawHtml = { code: true, block, closer };
+      continue;
+    }
+
+    const inertHtml = /^ {0,3}<(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|$)/i.exec(value);
+    if (inertHtml) {
+      finishIndented();
+      const tag = inertHtml[1].toLowerCase();
+      const closer = new RegExp(`</${tag}[ \\t]*>`, "i");
+      if (!closer.test(value)) rawHtml = { code: false, closer };
+      continue;
+    }
+
+    const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(value);
+    if (opener && !(opener[2][0] === "`" && opener[3].includes("`"))) {
+      finishIndented();
+      fence = {
+        marker: opener[2],
+        indent: opener[1].length,
+        containerCount: parsed.containers.length,
+        block: {
+          start: lineNumber,
+          kind: "fenced",
+          marker: opener[2],
+          info: opener[3].trim(),
+          lines: [],
+        },
+      };
+      continue;
+    }
+
+    const indentedValue = indentedCodeValue(value);
+    if (indentedValue !== null) {
+      indented ??= { start: lineNumber, kind: "indented", lines: [] };
+      indented.lines.push({ line: lineNumber, value: commandLineValue(indentedValue) });
+      continue;
+    }
+    finishIndented();
+
+    if (parsed.containers.length === 0) {
+      const heading = atxHeading(value);
+      if (heading !== null) headings.push({ index, text: heading });
+    }
+  }
+
+  if (fence) {
+    throw Object.assign(new Error("local upgrade section has an unclosed code fence"), {
+      line: lines.length,
+    });
+  }
+  finishIndented();
+  if (rawHtml?.code) blocks.push(rawHtml.block);
+  return { headings, blocks };
+}
+
 function localSectionLines(source) {
   const lines = semanticLines(source);
-  const starts = lines.flatMap((line, index) => line === LOCAL_SECTION ? [index] : []);
-  const ends = lines.flatMap((line, index) => line === NEXT_SECTION ? [index] : []);
+  const rendered = renderedMarkdown(lines);
+  const starts = rendered.headings.filter(({ text }) => text === LOCAL_SECTION.slice(3)).map(({ index }) => index);
+  const ends = rendered.headings.filter(({ text }) => text === NEXT_SECTION.slice(3)).map(({ index }) => index);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] <= starts[0]) return null;
-  return { lines, start: starts[0] + 1, end: ends[0] };
+  return {
+    lines,
+    start: starts[0] + 1,
+    end: ends[0],
+    blocks: rendered.blocks.filter(({ start }) => start > starts[0] + 1 && start <= ends[0]),
+  };
 }
 
 function commandLineValue(value) {
@@ -158,58 +310,7 @@ function indentedCodeValue(value) {
 }
 
 function commandBlocks(section) {
-  const blocks = [];
-  let fence = null;
-  let indented = null;
-  for (let index = section.start; index < section.end; index += 1) {
-    const lineNumber = index + 1;
-    const raw = section.lines[index];
-    if (fence) {
-      const closer = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(raw);
-      if (closer && closer[2][0] === fence.marker[0] && closer[2].length >= fence.marker.length) {
-        blocks.push(fence.block);
-        fence = null;
-        continue;
-      }
-      const leading = /^ */.exec(raw)?.[0].length ?? 0;
-      const content = raw.slice(Math.min(leading, fence.indent));
-      fence.block.lines.push({ line: lineNumber, value: commandLineValue(content) });
-      continue;
-    }
-
-    const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(raw);
-    if (opener && !(opener[2][0] === "`" && opener[3].includes("`"))) {
-      if (indented) {
-        blocks.push(indented);
-        indented = null;
-      }
-      fence = {
-        marker: opener[2],
-        indent: opener[1].length,
-        block: {
-          start: lineNumber,
-          kind: "fenced",
-          marker: opener[2],
-          info: opener[3].trim(),
-          lines: [],
-        },
-      };
-      continue;
-    }
-
-    const indentedValue = indentedCodeValue(raw);
-    if (indentedValue !== null) {
-      indented ??= { start: lineNumber, kind: "indented", lines: [] };
-      indented.lines.push({ line: lineNumber, value: commandLineValue(indentedValue) });
-    } else if (indented) {
-      blocks.push(indented);
-      indented = null;
-    }
-  }
-  if (fence) {
-    throw Object.assign(new Error("local upgrade section has an unclosed code fence"), { line: section.end });
-  }
-  if (indented) blocks.push(indented);
+  const blocks = section.blocks;
   if (blocks.length > MAX_COMMAND_BLOCKS) {
     throw Object.assign(new Error("local upgrade section exceeds the code-surface limit"), {
       line: blocks[MAX_COMMAND_BLOCKS].start,
@@ -305,16 +406,34 @@ function validateDatabaseInvariants() {
   if (source !== SOURCE_DATABASE) throw new Error(`source database must remain "${SOURCE_DATABASE}"`);
   if (restore !== RESTORE_DATABASE) throw new Error(`restore database must remain "${RESTORE_DATABASE}"`);
 
-  const modeledServerUrl = new URL(
+  resolveLocalRestoreUrl(
     "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public",
   );
-  modeledServerUrl.pathname = `/${RESTORE_DATABASE}`;
-  if (
-    decodeURIComponent(modeledServerUrl.pathname.slice(1)) !== RESTORE_DATABASE ||
-    modeledServerUrl.search !== "?schema=public"
-  ) {
-    throw new Error("restore server URL must replace only the parsed database pathname");
+}
+
+export function resolveLocalRestoreUrl(urlValue) {
+  let url;
+  try {
+    url = new URL(urlValue);
+  } catch {
+    throw new Error("restore server URL must be a valid URL");
   }
+  if (
+    !/^postgresql:\/\/conference_os(?::[^@/?#]*)?@127\.0\.0\.1:55432\/conference_os_local(?:\?schema=public)?$/.test(
+      urlValue,
+    ) ||
+    url.protocol !== "postgresql:" ||
+    url.username !== "conference_os" ||
+    url.hostname !== "127.0.0.1" ||
+    url.port !== "55432" ||
+    url.pathname !== `/${SOURCE_DATABASE}` ||
+    (url.search !== "" && url.search !== "?schema=public") ||
+    url.hash !== ""
+  ) {
+    throw new Error("restore server URL must use the exact approved local driver target");
+  }
+  url.pathname = `/${RESTORE_DATABASE}`;
+  return url.href;
 }
 
 /** Check every executable code surface in the bounded local restore procedure. */

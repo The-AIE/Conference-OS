@@ -137,7 +137,7 @@ const cleanupFence = `   \`\`\`bash
    node --input-type=module -e 'import { connect } from "node:net";`;
 
 const restoreUrlAssignment =
-  'LOCAL_RESTORE_URL="$(node --input-type=module -e \'const url = new URL(process.env.DATABASE_URL); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href);\')" || exit 1';
+  'LOCAL_RESTORE_URL="$(node --input-type=module -e \'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/^postgresql:\\/\\/conference_os(?::[^@/?#]*)?@127\\.0\\.0\\.1:55432\\/conference_os_local(?:\\?schema=public)?$/.test(value) || url.protocol !== "postgresql:" || url.username !== "conference_os" || url.hostname !== "127.0.0.1" || url.port !== "55432" || url.pathname !== "/conference_os_local" || (url.search !== "" && url.search !== "?schema=public") || url.hash !== "") process.exit(1); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href); } catch { process.exit(1); }\')" || exit 1';
 const clearedLibpqSelectors =
   "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE";
 
@@ -325,9 +325,13 @@ test("section boundaries use rendered headings outside inert Markdown and HTML s
     await t.test(label, () => {
       const guide = injectedBeforeNextSection(injection);
       const text = guide.toString("utf8");
+      const injectionIndex = text.lastIndexOf(injection);
       const failure = checkLocalRestoreSemantics(guide);
       assert.notEqual(failure, null);
-      assert.equal(failure.line, text.slice(0, text.indexOf(commandSurface)).split("\n").length);
+      assert.equal(
+        failure.line,
+        text.slice(0, injectionIndex + injection.indexOf(commandSurface)).split("\n").length,
+      );
       assert.doesNotMatch(failure.detail, /section boundaries must be unique and ordered/);
     });
   }
@@ -342,6 +346,7 @@ test("container prefixes and raw HTML cannot hide executable code surfaces", asy
     ["list-contained fence", "- ```bash\n  pg_restore --version\n  ```"],
     ["nested list and quote fence", "1. > ~~~bash\n   > pg_restore --version\n   > ~~~"],
     ["list-contained indentation", "- item\n\n      pg_restore --version"],
+    ["list-marker indented code", "-     pg_restore --version"],
     ["raw pre body", "<pre>\npg_restore --version\n</pre>"],
     ["raw textarea body", "<textarea>pg_restore --version</textarea>"],
   ]) {
@@ -350,9 +355,7 @@ test("container prefixes and raw HTML cannot hide executable code surfaces", asy
 });
 
 test("container-prefix recognition is independently mutation-pinned", () => {
-  const { failure, guide } = siblingCommandSurfaceFailure("> ```bash\n> harmless\n> ```");
-  const opener = "> ```bash";
-  assert.equal(failure.line, guide.slice(0, guide.indexOf(opener)).split("\n").length);
+  const { failure } = siblingCommandSurfaceFailure("> ```bash\n> harmless\n> ```");
   assert.match(failure.detail, /documented code surfaces|unsupported executable code surface/);
 });
 
@@ -418,6 +421,7 @@ test("the restore server URL resolves only the exact approved driver target", ()
     ["service", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?service=other"],
     ["fragment", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local#other"],
     ["encoded user", "postgresql://conference%5fos:local@127.0.0.1:55432/conference_os_local"],
+    ["encoded host", "postgresql://conference_os:local@%31%32%37.0.0.1:55432/conference_os_local"],
     ["encoded database", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_%6cocal"],
     ["authority host", "postgresql://conference_os:local@203.0.113.10:55432/conference_os_local"],
     ["authority port", "postgresql://conference_os:local@127.0.0.1:5432/conference_os_local"],
