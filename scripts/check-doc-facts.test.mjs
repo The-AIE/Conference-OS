@@ -105,6 +105,59 @@ test('predicate-only continuations inherit a bounded subject across colon and da
   ]);
   assertCronTruths(['We audited crons: moved reminders Inngest.', 'We audited crons — moved reminders Inngest.']);
 });
+test('quantified scheduler subjects inherit only predicate-only colon and dash continuations', () => {
+  assertCronTruths([
+    'All scheduled jobs: operators moved billing to Inngest last year.',
+    'Every cron — finance copied the name Inngest into a slide.',
+    'All scheduled jobs — the backup is on Inngest for a different reason.',
+    'Not all scheduled jobs run on Inngest.',
+  ]);
+  assertCronClaims([
+    'All scheduled jobs: run on Inngest.',
+    'All scheduled jobs — they run on Inngest.',
+  ]);
+});
+test('scheduler quantifiers and ownership verbs must share one bounded predicate', () => {
+  assertCronTruths([
+    'We audited all crons then moved reminders to Inngest.',
+    'We audited all crons, then moved reminders to Inngest.',
+  ]);
+  assertCronClaims(['We moved all crons to Inngest.']);
+});
+test('trailing reminder relatives do not replace an earlier exclusive ownership predicate', () => {
+  assertCronClaims(['Scheduled work runs only on Inngest, which also sends reminders.']);
+  assertCronTruths(['Scheduled work for reminders runs on Inngest, which also sends reminders.']);
+});
+test('quantified scheduler subjects are not narrowed by trailing reminder adjuncts', () => {
+  assertCronClaims([
+    'All scheduled work runs on Inngest for reminders.',
+    'Every scheduled job runs on Inngest for reminders.',
+  ]);
+  assertCronTruths([
+    'Scheduled work for reminders runs on Inngest.',
+    'Reminder jobs run on Inngest.',
+  ]);
+});
+test('ownership negation is local to its bounded scheduler predicate', () => {
+  assertCronClaims(['We do not need Vercel since every cron runs on Inngest.']);
+  assertCronTruths(['We do not need Vercel since not every cron runs on Inngest.']);
+});
+test('Meetup ownership negation is local to the Meetup predicate', () => {
+  assertCronClaims([
+    'We do not use Vercel Cron because Meetup sync is a daily Inngest function.',
+    'It is not surprising Meetup sync is a daily Inngest function.',
+  ]);
+  assertCronTruths(['Meetup sync is not a daily Inngest function.']);
+});
+test('coordinated predicate-only continuations inherit their lexical subject', () => {
+  assert.deepEqual(
+    docScan('Middleware guards /organizer and protects /admin.').map(({ ruleId }) => ruleId),
+    ['documentation-middleware-routes'],
+  );
+  assertCronClaims(['Inngest handles reminders and owns all crons.']);
+  assert.deepEqual(docScan('Middleware guards /organizer and the router protects /admin.'), []);
+  assertCronTruths(['Inngest handles reminders and operators audited all crons.']);
+});
 test('review boundary matrix keeps retired claims local to their semantic span', () => {
   const cases = [
     { finding: 1, scan: docScan, claim: 'The page is protected by middleware (`src/proxy.ts:12` at `/admin`.', truth: 'Middleware protects `/organizer`; see `src/proxy.ts:12` at `/admin` for the redirect.' },
