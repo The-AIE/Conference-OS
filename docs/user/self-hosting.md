@@ -120,6 +120,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
 
 1. Stop the development server with Ctrl-C before changing the checkout or database.
 
+Keep environment files unchanged throughout these steps. Each phase rejects libpq selectors in all Next.js environment-file variants before application or Prisma reloads; `PGPASSFILE` remains the explicitly selected private password file. No environment file is edited by these checks.
+
 2. Load the local settings, create a private backup directory outside the checkout, and write a custom-format dump:
 
    ```bash
@@ -127,7 +129,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
-   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
@@ -147,7 +150,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
-   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
    test -n "${DATABASE_URL:-}" || exit 1
    ```
 
@@ -169,7 +173,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
-   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    test -r "$PGPASSFILE" || exit 1
@@ -190,15 +195,17 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
-   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
    test -r "$PGPASSFILE" || exit 1
    if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi
    createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1
-   LOCAL_RESTORE_URL="$(node --input-type=module -e 'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/^postgresql:\/\/conference_os(?::[^@/?#]*)?@127\.0\.0\.1:55432\/conference_os_local(?:\?schema=public)?$/.test(value) || url.protocol !== "postgresql:" || url.username !== "conference_os" || url.hostname !== "127.0.0.1" || url.port !== "55432" || url.pathname !== "/conference_os_local" || (url.search !== "" && url.search !== "?schema=public") || url.hash !== "") process.exit(1); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href); } catch { process.exit(1); }')" || exit 1
+   LOCAL_RESTORE_URL="$(node --input-type=module -e 'import { resolveLocalRestoreUrl } from "./scripts/lib/local-restore-contract.mjs"; try { process.stdout.write(resolveLocalRestoreUrl(process.env.DATABASE_URL)); } catch { process.exit(1); }')" || exit 1
    DATABASE_URL="$LOCAL_RESTORE_URL" node --input-type=module -e 'import { createPrismaClient } from "./scripts/lib/prisma-client.mjs"; const db = createPrismaClient(process.env.DATABASE_URL); try { const [target] = await db.$queryRawUnsafe("SELECT current_database() AS database, current_user AS username, host(inet_server_addr()) AS hostname, inet_server_port()::text AS port"); if (target?.hostname !== "127.0.0.1" || target?.port !== "55432" || target?.username !== "conference_os" || target?.database !== "conference_os_restore_test") process.exitCode = 1; } finally { await db.$disconnect(); }' || exit 1
+   test "$(psql --no-psqlrc --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database(), current_user, host(inet_server_addr()), inet_server_port();')" = 'conference_os_restore_test|conference_os|127.0.0.1|55432' || exit 1
    pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1
    SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1
    ```
@@ -210,7 +217,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
-   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
    test -r "$PGPASSFILE" || exit 1
@@ -228,7 +236,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    set -a
    . ./.env || { set +a; exit 1; }
    set +a
-   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
    test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    test -r "$PGPASSFILE" || exit 1

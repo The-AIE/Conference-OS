@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { parse } from "dotenv";
+import { parseMarkdown } from "./markdown-surfaces.mjs";
+
 export const LOCAL_RESTORE_GUIDE = "docs/user/self-hosting.md";
 export const LOCAL_RESTORE_REVIEWED_COPY = "scripts/fixtures/self-hosting.reviewed.md";
 
@@ -11,19 +14,41 @@ const LOCAL_SECTION = "## Upgrade and restore a local install";
 const NEXT_SECTION = "## 3. Upgrade a self-hosted install";
 const SOURCE_DATABASE = "conference_os_local";
 const RESTORE_DATABASE = "conference_os_restore_test";
-const CLEAR_LIBPQ_SELECTORS =
-  "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT";
+// https://www.postgresql.org/docs/current/libpq-envars.html (PG16–18).
+// PGPASSFILE is the
+// explicitly selected private password file, never cleared or replaced here.
+export const LIBPQ_SELECTORS = Object.freeze((
+  "PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT " +
+  "PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT " +
+  "PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE"
+).split(" "));
+export const CLEAR_LIBPQ_SELECTORS = `unset ${LIBPQ_SELECTORS.join(" ")}`;
+export function assertLocalEnvironmentText(text) {
+  if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error("environment input exceeds 2 MiB");
+  // Fail closed even for empty or unknown PG selectors. The password file is
+  // retained by the shell and dotenv's non-overriding assignment semantics.
+  assertLocalEnvironment(parse(text));
+}
+export function assertLocalEnvironment(environment) {
+  if (environment.NODE_ENV && !["development", "production", "test"].includes(environment.NODE_ENV)) throw new Error("unsupported environment mode");
+  for (const key of Object.keys(environment)) {
+    if (key.startsWith("DOTENV_CONFIG_")) throw new Error("environment loader overrides are unsupported");
+    if (key.startsWith("PG") && key !== "PGPASSFILE") throw new Error("local environment contains a libpq selector");
+  }
+}
+export const CHECK_ENV_FILES = 'node --input-type=module -e \'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }\' || exit 1';
+export const DRIVER_URL_ASSIGNMENT = 'LOCAL_RESTORE_URL="$(node --input-type=module -e \'import { resolveLocalRestoreUrl } from "./scripts/lib/local-restore-contract.mjs"; try { process.stdout.write(resolveLocalRestoreUrl(process.env.DATABASE_URL)); } catch { process.exit(1); }\')" || exit 1';
 const MAX_SEMANTIC_INPUT_BYTES = 2 * 1024 * 1024;
 
 // This is an outline of semantic roles, not a second copy of the reviewed commands.
 const COMMAND_ROLES = [
-  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "source-url", "restore-url", "require-pgpass", "backup-directory", "dump"],
-  ["preserve-agents", "fetch", "checkout", "install", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url"],
+  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "restore-url", "require-pgpass", "backup-directory", "dump"],
+  ["preserve-agents", "fetch", "checkout", "install", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url"],
   ["ledger-preflight", "migrate", "expected-commit", "start-source"],
-  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "source-url", "require-pgpass", "expected-commit", "source-status", "status-check", "source-registration"],
-  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "source-url", "restore-url", "require-pgpass", "restore-absence", "create-restore", "driver-url", "driver-identity", "restore", "start-restore"],
-  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "restore-url", "require-pgpass", "expected-commit", "restore-status", "status-check", "restore-registration"],
-  ["closed-port", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "source-url", "require-pgpass", "source-identity", "drop-restore"],
+  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "require-pgpass", "expected-commit", "source-status", "status-check", "source-registration"],
+  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "restore-url", "require-pgpass", "restore-absence", "create-restore", "driver-url", "driver-identity", "libpq-identity", "restore", "start-restore"],
+  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "restore-url", "require-pgpass", "expected-commit", "restore-status", "status-check", "restore-registration"],
+  ["closed-port", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "require-pgpass", "source-identity", "drop-restore"],
 ];
 
 function semanticFailure(line, detail) {
@@ -42,190 +67,10 @@ function semanticLines(source) {
   return source.split("\n");
 }
 
-// Expand only container indentation, at its physical tab stops; command bytes stay intact.
-function containerLine(raw, previous = [], allowNew = true) {
-  let value = raw;
-  let column = 0;
-  const containers = [];
-  const expand = () => {
-    value = value.replace(/^[ \t]*/, (indent) => {
-      let end = column;
-      for (const character of indent) end += character === "\t" ? 4 - (end % 4) : 1;
-      return " ".repeat(end - column);
-    });
-  };
-  const consume = (width) => { value = value.slice(width); column += width; expand(); };
-  const consumeQuote = (width) => {
-    consume(width);
-    if (value.startsWith(" ")) consume(1);
-  };
-  expand();
-  for (const container of previous) {
-    if (container.kind === "quote") {
-      const quote = /^ {0,3}>/.exec(value);
-      if (!quote) break;
-      consumeQuote(quote[0].length);
-      containers.push(container);
-      continue;
-    }
-    const width = value.startsWith(" ".repeat(container.indent)) ? container.indent : 0;
-    if (!width && value.trim() !== "") break;
-    consume(width || value.length);
-    containers.push(container);
-  }
-  const continued = containers.length;
-  while (allowNew) {
-    // Bound per-line continuation work as well as the whole-guide byte count.
-    if (containers.length > 64) throw new Error("Markdown container nesting exceeds 64 levels");
-    const quote = /^ {0,3}>/.exec(value);
-    if (quote) {
-      consumeQuote(quote[0].length);
-      containers.push({ kind: "quote" });
-      continue;
-    }
-    const list = /^( {0,3})([-+*]|\d{1,9}[.)])(?=[ \t]|$)/.exec(value);
-    if (!list) break;
-    consume(list[0].length);
-    const spaces = /^ */.exec(value)[0].length;
-    const padding = spaces > 0 && spaces <= 4 ? spaces : 1;
-    consume(Math.min(padding, value.length));
-    containers.push({ kind: "list", indent: list[0].length + padding });
-  }
-  return { value, containers, continued };
-}
-
-function htmlBlockStart(value, paragraph) {
-  if (/^ {0,3}<!--/.test(value)) return { closer: /-->/ };
-  const type1 = /^ {0,3}<(script|pre|style|textarea)(?:[ \t>]|$)/i.exec(value);
-  if (type1) return {
-    code: /^(pre|textarea)$/i.test(type1[1]),
-    tag: type1[1].toLowerCase(),
-    closer: /<\/(?:script|pre|style|textarea)>/i,
-  };
-  if (/^ {0,3}<\?/.test(value)) return { closer: /\?>/ };
-  if (/^ {0,3}<![A-Z]/.test(value)) return { closer: />/ };
-  if (/^ {0,3}<!\[CDATA\[/.test(value)) return { closer: /\]\]>/ };
-  const type6 = /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|\/>|$)/i;
-  const type7 = /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
-  if (type6.test(value) || (!paragraph && type7.test(value))) return { endsOnBlank: true };
-  return null;
-}
-
-function atxHeading(value) {
-  const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$/.exec(value);
-  if (!match) return null;
-  return (match[2] ?? "").replace(/[ \t]+#+[ \t]*$/, "").replace(/[ \t]+$/, "");
-}
-
-function renderedMarkdown(lines) {
-  const headings = [];
-  const blocks = [];
-  let fence = null;
-  let indented = null;
-  let rawHtml = null;
-  let containers = [];
-  let paragraph = false;
-  const finishIndented = () => {
-    if (indented) blocks.push(indented);
-    indented = null;
-  };
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const lineNumber = index + 1;
-    let parsed = containerLine(lines[index], containers, !fence && !rawHtml);
-    // Retain dedented fence lines for fail-closed validation of the entire command block.
-    if (fence && parsed.continued < containers.length) {
-      parsed.containers = containers;
-    } else if (parsed.continued < containers.length) {
-      if (rawHtml?.code) blocks.push(rawHtml.block);
-      fence = rawHtml = null;
-      paragraph = false;
-      parsed = containerLine(lines[index], parsed.containers);
-    }
-    if (parsed.containers.length > parsed.continued) paragraph = false;
-    containers = parsed.containers;
-    const value = parsed.value;
-
-    if (rawHtml) {
-      if (rawHtml.endsOnBlank && value.trim() === "") {
-        rawHtml = null;
-      } else {
-        if (rawHtml.code) rawHtml.block.lines.push({ line: lineNumber, value: commandLineValue(value) });
-        if (rawHtml.closer?.test(value)) {
-          if (rawHtml.code) blocks.push(rawHtml.block);
-          rawHtml = null;
-        }
-      }
-      continue;
-    }
-    if (fence) {
-      const closer = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(value);
-      if (closer && closer[2][0] === fence.marker[0] && closer[2].length >= fence.marker.length) {
-        blocks.push(fence.block);
-        fence = null;
-      } else {
-        const leading = /^ */.exec(value)[0].length;
-        const content = value.slice(Math.min(leading, fence.indent));
-        fence.block.lines.push({ line: lineNumber, value: commandLineValue(content) });
-      }
-      continue;
-    }
-
-    const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(value);
-    if (opener && !(opener[2][0] === "`" && opener[3].includes("`"))) {
-      finishIndented();
-      paragraph = false;
-      fence = {
-        marker: opener[2], indent: opener[1].length,
-        block: { start: lineNumber, kind: "fenced", marker: opener[2], info: opener[3].trim(), lines: [] },
-      };
-      continue;
-    }
-    const html = htmlBlockStart(value, paragraph);
-    if (html) {
-      finishIndented();
-      paragraph = false;
-      const block = { start: lineNumber, kind: "html", tag: html.tag, lines: [] };
-      if (html.code) block.lines.push({ line: lineNumber, value: commandLineValue(value) });
-      if (html.closer?.test(value)) {
-        if (html.code) blocks.push(block);
-      } else rawHtml = { ...html, block };
-      continue;
-    }
-    const heading = atxHeading(value);
-    if (heading !== null) {
-      finishIndented();
-      paragraph = false;
-      if (containers.length === 0) headings.push({ index, text: heading });
-      continue;
-    }
-    if (value.trim() === "") {
-      finishIndented();
-      paragraph = false;
-      continue;
-    }
-    // Fences and HTML types 1–6 interrupt list paragraphs; indented text cannot.
-    if (paragraph && containers.some(({ kind }) => kind === "list")) continue;
-    const indentedValue = indentedCodeValue(value);
-    if (indentedValue !== null) {
-      indented ??= { start: lineNumber, kind: "indented", lines: [] };
-      indented.lines.push({ line: lineNumber, value: commandLineValue(indentedValue) });
-      continue;
-    }
-    finishIndented();
-    paragraph = true;
-  }
-  if (fence) {
-    throw Object.assign(new Error("local upgrade section has an unclosed code fence"), { line: lines.length });
-  }
-  finishIndented();
-  if (rawHtml?.code) blocks.push(rawHtml.block);
-  return { headings, blocks };
-}
-
 function localSectionLines(source) {
   const lines = semanticLines(source);
-  const rendered = renderedMarkdown(lines);
+  const rendered = parseMarkdown(lines.join("\n"));
+  if (rendered.unclosedFence) throw new Error("local upgrade section has an unclosed code fence");
   const starts = rendered.headings.filter(({ text }) => text === LOCAL_SECTION.slice(3)).map(({ index }) => index);
   const ends = rendered.headings.filter(({ text }) => text === NEXT_SECTION.slice(3)).map(({ index }) => index);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] <= starts[0]) return null;
@@ -245,40 +90,6 @@ function commandLineValue(value) {
   return trimmed;
 }
 
-function indentedCodeValue(value) {
-  let columns = 0;
-  let index = 0;
-  while (index < value.length && columns < 4) {
-    if (value[index] === " ") columns += 1;
-    else if (value[index] === "\t") columns += 4 - (columns % 4);
-    else break;
-    index += 1;
-  }
-  return columns >= 4 ? value.slice(index) : null;
-}
-
-function unsupportedSyntaxDiagnostic(actual, expectedCommand) {
-  if (actual.includes("$'")) return "ANSI-C quoting is unsupported";
-  if (/\$[0-9@*#?$!-]/.test(actual)) return "positional expansion is unsupported";
-  if (/\$\(/.test(actual) || actual.includes("`")) return "command substitution is unsupported";
-  if (/\\$/.test(actual)) return "line continuation is unsupported";
-  if (/[<>]/.test(actual)) return "redirection is unsupported";
-  if (/&&|(?<!\|)\|(?!\|)/.test(actual)) return "shell operator is unsupported";
-  if (/(?:^|\s)~(?:\/|\s|$)/.test(actual)) return "tilde expansion is unsupported";
-  if (/[*?[]/.test(actual)) return "globbing is unsupported";
-  if (/[{}]/.test(actual)) return "brace expansion is unsupported";
-
-  const first = actual.trimStart().split(/[ \t]/, 1)[0].split("/").at(-1)?.toLowerCase();
-  if (["command", "exec", "env", "sudo", "xargs", "parallel", "find", "nohup", "timeout", "setsid", "nice", "busybox", "eval"].includes(first)) {
-    return "command wrapper is unsupported";
-  }
-  if (/^(?:python(?:[0-9]+(?:\.[0-9]+)?)?|perl|ruby|php|lua|deno|bun)$/.test(first ?? "")) {
-    return "interpreter is unsupported";
-  }
-  if (first !== expectedCommand) return "unknown command is unsupported";
-  return "unmodeled command or shell syntax is unsupported";
-}
-
 function urlAssignment(line, variable, expectedDatabase) {
   const match = new RegExp(`^${variable}="([^"]+)"$`).exec(line);
   if (!match) return false;
@@ -289,54 +100,15 @@ function urlAssignment(line, variable, expectedDatabase) {
   }
 }
 
-function documentedDriverUrlIsSafe(line, sourceLine) {
-  // This is a shell-word model, never an execution of the documented JavaScript.
-  const assignment = /^LOCAL_RESTORE_URL="\$\(node --input-type=module -e '([^']*)'\)" \|\| exit 1$/.exec(line);
-  const source = /^LOCAL_LIBPQ_URL="([^"]+)"$/.exec(sourceLine ?? "");
-  if (!assignment || !source || !urlAssignment(sourceLine, "LOCAL_LIBPQ_URL", SOURCE_DATABASE)) return false;
-  const script = assignment[1];
-  const prefix = 'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/';
-  const regexEnd = "/.test(value) || ";
-  const conditionEnd = ') process.exit(1); url.pathname = "';
-  const pathEnd = '"; process.stdout.write(url.href); } catch { process.exit(1); }';
-  if (!script.startsWith(prefix) || !script.endsWith(pathEnd)) return false;
-  const regexEndIndex = script.indexOf(regexEnd, prefix.length);
-  if (regexEndIndex === -1) return false;
-  const conditionEndIndex = script.indexOf(conditionEnd, regexEndIndex + regexEnd.length);
-  if (conditionEndIndex === -1) return false;
-  const pathEndIndex = script.indexOf(pathEnd, conditionEndIndex + conditionEnd.length);
-  if (pathEndIndex === -1) return false;
-
-  const regexSource = script.slice(prefix.length, regexEndIndex);
-  const conditions = script.slice(regexEndIndex + regexEnd.length, conditionEndIndex);
-  const restorePath = script.slice(conditionEndIndex + conditionEnd.length, pathEndIndex);
-  const requiredConditions = [
-    'url.protocol !== "postgresql:"',
-    'url.username !== "conference_os"',
-    'url.hostname !== "127.0.0.1"',
-    'url.port !== "55432"',
-    'url.pathname !== "/conference_os_local"',
-    '(url.search !== "" && url.search !== "?schema=public")',
-    'url.hash !== ""',
-  ];
-  if (conditions !== requiredConditions.join(" || ")) return false;
-  if (restorePath !== `/${RESTORE_DATABASE}`) return false;
-
-  // Derive the entire regex language from the validated, rendered source selector.
-  // Samples cannot certify an arbitrary regex (or text spliced into a shell word).
-  const target = new URL(source[1]);
-  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-  const expectedPattern = `^${escape(`${target.protocol}//${target.username}`)}(?::[^@/?#]*)?@${escape(`${target.host}${target.pathname}`)}(?:\\?schema=public)?$`;
-  return regexSource === expectedPattern;
-}
-
-function roleMatches(role, line, sourceLine) {
+function roleMatches(role, line) {
   const exact = {
     "unset-database-url": "unset DATABASE_URL",
     "export-env": "set -a",
     "load-env": ". ./.env || { set +a; exit 1; }",
     "stop-export": "set +a",
     "clear-libpq": CLEAR_LIBPQ_SELECTORS,
+    "environment-files": CHECK_ENV_FILES,
+    "driver-url": DRIVER_URL_ASSIGNMENT,
     "require-database-url": 'test -n "${DATABASE_URL:-}" || exit 1',
     "require-pgpass": 'test -r "$PGPASSFILE" || exit 1',
     "backup-directory": "install -d -m 700 ../conference-os-local-backup || exit 1",
@@ -353,6 +125,7 @@ function roleMatches(role, line, sourceLine) {
     "restore-status": 'STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3112/api/status)" || exit 1',
     "status-check": "printf '%s\\n' \"$STATUS_JSON\" | jq -e --arg expected \"$EXPECTED_COMMIT\" '.commitSha == $expected' || exit 1",
     "create-restore": 'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+    "libpq-identity": `test "$(psql --no-psqlrc --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database(), current_user, host(inet_server_addr()), inet_server_port();')" = 'conference_os_restore_test|conference_os|127.0.0.1|55432' || exit 1`,
     restore: 'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
     "start-restore": 'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
     "closed-port": 'node --input-type=module -e \'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));\' || exit 1',
@@ -364,7 +137,6 @@ function roleMatches(role, line, sourceLine) {
   if (role === "restore-url") {
     return urlAssignment(line, "LOCAL_RESTORE_LIBPQ_URL", RESTORE_DATABASE);
   }
-  if (role === "driver-url") return documentedDriverUrlIsSafe(line, sourceLine);
   if (role === "restore-absence") {
     return /^if test "\$\(psql --dbname="\$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';"\)" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying\." >&2; exit 1; fi$/.test(
       line,
@@ -383,31 +155,19 @@ function roleMatches(role, line, sourceLine) {
   return false;
 }
 
-function roleDiagnostic(role, actual) {
-  if (role === "expected-commit") return "expected commit assignment must use git rev-parse HEAD";
-  if (role === "restore-absence") {
-    return "restore database existence guard must query the exact disposable target";
-  }
-  if (role === "status-check") return "status check must compare commitSha to the expected commit";
-  if (role === "driver-url") return "documented DATABASE_URL validator must preserve the exact approved local driver target";
-  if (role === "restore") return unsupportedSyntaxDiagnostic(actual, "pg_restore");
-  return `documented ${role} command is missing or malformed`;
-}
-
-function blockMatchesRoleOutline(block, roles, sourceLine) {
+function blockMatchesRoleOutline(block, roles) {
   return Boolean(roles) &&
     block.kind === "fenced" &&
     block.marker === "```" &&
     block.info === "bash" &&
     block.lines.length === roles.length &&
-    block.lines.every((line, index) => roleMatches(roles[index], line.value, sourceLine));
+    block.lines.every((line, index) => roleMatches(roles[index], line.value));
 }
 
 function validateCodeSurfaces(blocks) {
-  const sourceLine = blocks.flatMap(({ lines }) => lines).find(({ value }) => value.startsWith("LOCAL_LIBPQ_URL="))?.value;
   if (blocks.length !== COMMAND_ROLES.length) {
     const mismatchIndex = blocks.findIndex(
-      (block, index) => !blockMatchesRoleOutline(block, COMMAND_ROLES[index], sourceLine),
+      (block, index) => !blockMatchesRoleOutline(block, COMMAND_ROLES[index]),
     );
     const extra = blocks[mismatchIndex === -1 ? COMMAND_ROLES.length : mismatchIndex] ?? blocks.at(-1);
     throw Object.assign(new Error("local procedure must contain exactly the documented code surfaces"), {
@@ -430,8 +190,8 @@ function validateCodeSurfaces(blocks) {
     for (let lineIndex = 0; lineIndex < roles.length; lineIndex += 1) {
       const actual = block.lines[lineIndex];
       const role = roles[lineIndex];
-      if (!roleMatches(role, actual.value, sourceLine)) {
-        throw Object.assign(new Error(roleDiagnostic(role, actual.value)), {
+      if (!roleMatches(role, actual.value)) {
+        throw Object.assign(new Error(`documented ${role} command is missing or malformed`), {
           line: actual.line,
         });
       }
@@ -460,6 +220,7 @@ function databaseName(urlValue) {
 }
 
 export function resolveLocalRestoreUrl(urlValue) {
+  if (typeof urlValue !== "string" || Buffer.byteLength(urlValue) > 8192) throw new Error("restore URL exceeds input bounds");
   let url;
   try {
     url = new URL(urlValue);
@@ -510,7 +271,7 @@ export function checkLocalRestoreSemantics(value) {
   if (!section) return semanticFailure(1, "local upgrade section boundaries must be unique and ordered");
 
   try {
-    validateCodeSurfaces(section.blocks);
+    validateCodeSurfaces(section.blocks.map((block) => ({ ...block, lines: block.lines.map((line) => ({ ...line, value: commandLineValue(line.value) })) })));
   } catch (error) {
     return semanticFailure(
       error?.line ?? section.start + 1,
