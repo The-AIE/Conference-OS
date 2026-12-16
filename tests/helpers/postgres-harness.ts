@@ -973,7 +973,7 @@ async function cleanupAttempt(
   state.initdbDone = false;
 }
 
-function createArrivalBarrier(count: number, timeoutMs: number): {
+export function createArrivalBarrier(count: number, timeoutMs = 10_000): {
   createWaiter: () => () => Promise<void>;
   abort: (error: Error) => void;
   aborted: Promise<never>;
@@ -997,9 +997,9 @@ function createArrivalBarrier(count: number, timeoutMs: number): {
 
   const timer = setTimeout(() => {
     abort(
-      new Error(
+      Object.assign(new Error(
         `PostgreSQL barrier timed out after ${timeoutMs}ms waiting for ${count} workers`,
-      ),
+      ), { code: "PROOF_BARRIER_TIMEOUT" }),
     );
   }, timeoutMs);
 

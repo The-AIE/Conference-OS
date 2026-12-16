@@ -26,8 +26,8 @@ interface ActionResult {
   code?: string; status?: number;
 }
 
-function fail(error: unknown): ActionResult {
-  if (isPrismaSerializationConflict(error)) return { success: false, ...SERIALIZABLE_CONFLICT };
+function fail(error: unknown, classifier: "prisma" | "driver" = "prisma"): ActionResult {
+  if (isPrismaSerializationConflict(error, classifier)) return { success: false, ...SERIALIZABLE_CONFLICT };
   log.error('Sponsorship action failed:', error);
   return { success: false, error: error instanceof Error ? error.message : 'Something went wrong' };
 }
@@ -627,7 +627,7 @@ export async function allocateCompTicketsAction(
       remaining: result.usage.remaining,
     };
   } catch (error) {
-    const failed = fail(error);
+    const failed = fail(error, "driver");
     return failed;
   }
 }

@@ -255,3 +255,43 @@ it.each(navigation)('%s rejects a duck-typed conflict without translating it', a
   await expect(call()).rejects.toBe(error);
   expect(m.transaction).toHaveBeenCalledTimes(1);
 });
+
+const adapterConflicts = [
+  { name: 'DriverAdapterError', message: 'TransactionWriteConflict' },
+  { cause: { kind: 'TransactionWriteConflict' } },
+  { cause: { code: '40001', message: 'private adapter detail' } },
+];
+it.each(adapterConflicts)('comp allocation retries adapter conflicts and keeps exhaustion safe: %j', async error => {
+  m.transaction.mockRejectedValue(error);
+  expect(await organizer.allocateCompTicketsAction('event', 'sponsor', compInput)).toEqual(genericError);
+  expect(m.transaction).toHaveBeenCalledTimes(3);
+  expect(m.effect).not.toHaveBeenCalled();
+  m.transaction.mockClear();
+  expect(await portal.allocateCompTicketsAction('sponsor', compInput)).toEqual(genericError);
+  expect(m.transaction).toHaveBeenCalledTimes(3);
+});
+it.each(adapterConflicts)('comp allocation reruns the callback after adapter rollback: %j', async error => {
+  let attempts = 0;
+  const committed: unknown[] = [];
+  m.read.mockResolvedValue({ id: 'sponsor', eventId: 'event', event: { slug: 'event' }, tier: { ticketsIncluded: 1 }, compTickets: [{ status: 'ALLOCATED' }] });
+  m.transaction.mockImplementation(async run => {
+    const pending: unknown[] = [];
+    const result = await run({ eventSponsor: { findFirst: async () => ({ tier: { ticketsIncluded: 1 } }) }, sponsorCompTicket: {
+      findMany: async () => [], create: async ({ data }: { data: unknown }) => { pending.push(data); return { id: 'seat', status: 'ALLOCATED' }; },
+    } });
+    if (++attempts === 1) throw error;
+    committed.push(...pending); return result;
+  });
+  const result = await sponsorship.allocateCompTickets({ eventId: 'event', eventSponsorId: 'sponsor', ...compInput });
+  expect(attempts).toBe(2);
+  expect(committed).toHaveLength(1);
+  expect(result.seats).toHaveLength(1);
+  expect(result.seats[0].id).toBe('seat');
+});
+
+it('comp allocation never retries an unrelated error in driver mode', async () => {
+  const error = new TypeError('synthetic unrelated failure');
+  m.transaction.mockRejectedValue(error);
+  await expect(sponsorship.allocateCompTickets({ eventId: 'event', eventSponsorId: 'sponsor', ...compInput })).rejects.toBe(error);
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+});

@@ -2,18 +2,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres, withPostgresClient } from "../helpers/postgres-harness";
-import { privateProof, readBarrier } from "../helpers/transaction-proof";
+import { privateProof, pauseAfterFirstRead, runProofWorkers, traceTransactions, assertSerializationRetry } from "../helpers/transaction-proof";
 
-const state = vi.hoisted(() => ({ context: undefined as AsyncLocalStorage<PrismaClient> | undefined }));
-state.context = new AsyncLocalStorage<PrismaClient>();
-vi.mock("@/lib/db", () => ({ get prisma() { return state.context!.getStore()!; } }));
-import { allocateCompTickets } from "@/lib/services/sponsorship";
-
+import { allocateCompTicketsWithClient } from "@/lib/services/sponsorship";
 describeWithPostgres("sponsorship inventory contention (#428)", getDb => {
   it("allocates the final sponsor pass to one concurrent caller without partial inventory or audit state", privateProof(async () => {
     const harness = getDb(), db = harness.client;
@@ -31,26 +25,18 @@ describeWithPostgres("sponsorship inventory contention (#428)", getDb => {
       eventId: event.id, tierId: tier.id, sponsorId: company.id,
     } });
     const input = { eventId: event.id, eventSponsorId: sponsor.id, ticketTypeId: event.ticketTypes[0].id, count: 1 };
-    const gate = readBarrier();
-    let release!: () => void;
-    const committed = new Promise<void>(resolve => { release = resolve; });
+    await db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "proof", action: "unrelated", entityType: "EventSponsor", entityId: randomUUID() } });
+    const traces = [{ attempts: 0, conflicts: 0 }, { attempts: 0, conflicts: 0 }];
     let snapshots = 0;
-    const attempts = await Promise.allSettled([0, 1].map(worker => withPostgresClient(harness, async client => {
-      let first = true;
+    const attempts = await runProofWorkers([0, 1].map(worker => async wait => withPostgresClient(harness, async client => {
       // The extension only pauses a completed real query. Production owns the
       // transaction, Serializable isolation, conflict classification and retry.
-      const observed = client.$extends({ query: { sponsorCompTicket: { findMany: async ({ args, query }) => {
-        const rows = await query(args);
-        if (first) {
-          first = false; snapshots++; await gate();
-          if (worker === 1) await committed;
-        }
-        return rows;
-      } } } }) as unknown as PrismaClient;
-      try { return await state.context!.run(observed, () => allocateCompTickets(input)); }
-      finally { if (worker === 0) release(); }
+      const observed = pauseAfterFirstRead(client, "SponsorCompTicket", "findMany",
+        () => true, wait, () => { snapshots++; });
+      return allocateCompTicketsWithClient(traceTransactions(observed, traces[worker]), input);
     })));
     expect(snapshots).toBe(2);
+    assertSerializationRetry(traces);
     const winners = attempts.filter(result => result.status === "fulfilled");
     const losers = attempts.filter(result => result.status === "rejected");
     expect(winners).toHaveLength(1);
@@ -66,8 +52,14 @@ describeWithPostgres("sponsorship inventory contention (#428)", getDb => {
       expect(await fresh.registration.count({ where: { eventId: event.id } })).toBe(0);
       // This service has no audit/DomainEvent writer today. Assert that contract
       // explicitly rather than inventing a receipt or a new production effect.
-      expect(await fresh.auditLog.count()).toBe(0);
+      const auditScope = { entityId: { in: [event.id, sponsor.id, ...rows.map(row => row.id)] } };
+      expect(await fresh.auditLog.count({ where: auditScope })).toBe(0);
+      // A same-allocation row must be detected even with an unrelated audit already present.
+      const audit = await fresh.auditLog.create({ data: { actorType: "SYSTEM", actorId: "proof", action: "allocation", entityType: "SponsorCompTicket", entityId: rows[0].id } });
+      expect(await fresh.auditLog.count({ where: auditScope })).toBe(1);
+      await fresh.auditLog.delete({ where: { id: audit.id } });
       expect(await fresh.domainEvent.count({ where: { eventId: event.id } })).toBe(0);
     });
+    await expect(allocateCompTicketsWithClient(db, input)).rejects.toThrow("Allotment exceeded: 0 of 1 remaining; requested 1.");
   }));
 }, { runChild: createSetsidPostgresRunner() });
