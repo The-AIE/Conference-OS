@@ -217,7 +217,7 @@ test("a genuine depth-one clone requires and accepts explicitly fetched split pr
     if (originalGitWorkTree === undefined) delete process.env.GIT_WORK_TREE;
     else process.env.GIT_WORK_TREE = originalGitWorkTree;
   });
-  const git = (...args) => execFileSync("git", ["-C", clone, ...args], { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+  const git = (...args) => f.git("-C", clone, ...args);
   assert.equal(git("rev-parse", "--show-toplevel"), clone);
   assert.equal(git("rev-parse", "--is-shallow-repository"), "true");
   assert.deepEqual(baseline.readOriginMainMiddlewareSources(clone, f.options).files, MIDDLEWARE);
@@ -267,11 +267,16 @@ for (const eventName of ["schedule", "workflow_dispatch"]) {
 
     for (const mutate of [
       () => { f.options.env.GITHUB_REPOSITORY = "other/project"; },
+      () => { delete f.options.env.GITHUB_REPOSITORY; },
       () => { f.options.env.GITHUB_REF = "refs/heads/release"; },
+      () => { delete f.options.env.GITHUB_REF; },
       () => { f.options.env.GITHUB_SHA = "origin/main"; },
+      () => { f.options.env.GITHUB_SHA = f.base.toUpperCase(); },
+      () => { delete f.options.env.GITHUB_SHA; },
       () => { f.options.env.GITHUB_SHA = f.pin; },
       () => { event.repository.default_branch = "release"; },
-      ...(eventName === "workflow_dispatch" ? [() => { event.ref = "release"; }] : []),
+      () => { delete event.repository.default_branch; },
+      ...(eventName === "workflow_dispatch" ? [() => { event.ref = "release"; }, () => { delete event.ref; }] : []),
     ]) {
       const savedOptions = structuredClone(f.options);
       const savedEvent = structuredClone(event);
@@ -281,6 +286,12 @@ for (const eventName of ["schedule", "workflow_dispatch"]) {
       f.options.env = savedOptions.env;
       Object.assign(event, savedEvent);
     }
+
+    const absent = "f".repeat(40);
+    f.options.env.GITHUB_SHA = absent;
+    f.write(".git/event.json", JSON.stringify(event));
+    f.write(".git/refs/heads/topic", `${absent}\n`);
+    assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, f.options), /SPLIT_BASE_UNAVAILABLE/);
   });
 }
 

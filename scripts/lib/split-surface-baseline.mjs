@@ -62,6 +62,15 @@ export function resolveSplitBase(repoRoot, options = {}) {
         head = run(repoRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
         if (sha !== head) throw new Error("checkout mismatch");
         authority = `runner default-branch push ${env.GITHUB_REPOSITORY}`;
+      } else if (["schedule", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME)) {
+        const defaultBranch = event.repository.default_branch;
+        const defaultRef = `refs/heads/${defaultBranch}`;
+        if (!defaultBranch || env.GITHUB_REF !== defaultRef) throw new Error("default ref mismatch");
+        if (env.GITHUB_EVENT_NAME === "workflow_dispatch" && event.ref !== defaultBranch) throw new Error("dispatch ref mismatch");
+        sha = env.GITHUB_SHA;
+        head = run(repoRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
+        if (!SHA.test(sha) || sha !== head) throw new Error("checkout mismatch");
+        authority = `runner default-branch ${env.GITHUB_EVENT_NAME} ${env.GITHUB_REPOSITORY}`;
       } else throw new Error("unsupported runner event");
     } else {
       const pr = JSON.parse(run(repoRoot, "gh", ["pr", "view", "--json", "baseRefOid,headRefOid,url"], diagnostic, options));
