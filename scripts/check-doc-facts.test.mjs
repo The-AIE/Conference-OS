@@ -7,6 +7,113 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVercelFacts, matchesRule, readOptionalText, scanText, isExempt } from './check-doc-facts.mjs';
 const docScan = (text) => scanText(text, DOCUMENTATION_RULES, { honorExemptions: false }); const assertCronClaims = (claims) => { for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); }; const assertCronTruths = (truths) => { for (const truth of truths) assert.equal(scanText(truth).length, 0, truth); };
+test('coordinated continuations inherit only their grammatical subject', () => {
+  assert.deepEqual(docScan('Middleware guards /organizer, and protects /admin.').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+  assertCronClaims(['Inngest handles reminders, and owns all crons.']);
+  assert.deepEqual(docScan('Middleware guards /organizer, and the legacy router protects /admin.'), []);
+  assertCronTruths(['Inngest handles reminders, and Vercel Cron owns all crons.']);
+});
+test('each bounded parenthetical claim is scanned alongside clean citations', () => {
+  assert.deepEqual(docScan('The guide is current (middleware protects /admin) (see README.md).').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+  assert.deepEqual(docScan('The guide is current (middleware protects /organizer) (see README.md).'), []);
+  assert.deepEqual(docScan('The guide is current (see README.md) (DOCUMENTATION.md).'), []);
+});
+test('an earlier Vercel Cron Meetup clause bounds a later Inngest clause', () => {
+  assertCronTruths(['Vercel Cron handles Meetup sync and scheduled work runs on Inngest.']);
+  assertCronClaims(['Vercel Cron handles Meetup sync and scheduled work runs only on Inngest.']);
+});
+test('balanced parenthetical modifiers preserve the surrounding scheduler predicate', () => {
+  assertCronClaims([
+    'Scheduled work (backups too) runs on Inngest.',
+  ]);
+  assertCronTruths([
+    'We audited scheduled work (backups too), then moved reminders to Inngest.',
+    'Scheduled work (backups too) runs on Inngest and on Vercel Cron for Meetup sync.',
+    'The guide (reminders run on Inngest) says scheduled work spans both providers.',
+  ]);
+});
+test('scheduler negation belongs to the grammatical predicate it negates', () => {
+  assertCronClaims([
+    'We were not surprised all scheduled jobs run on Inngest.',
+    'We were not surprised Meetup sync is a daily Inngest function.',
+    "It's not surprising that Meetup sync is a daily Inngest function.",
+  ]);
+  assertCronTruths([
+    'Not all scheduled jobs run on Inngest.',
+    'Meetup sync is not a daily Inngest function.',
+  ]);
+});
+test('Meetup negation cannot exempt a sibling global ownership claim', () => {
+  assertCronClaims(['Meetup sync is not a daily Inngest function as every cron runs on Inngest.']);
+  assertCronTruths(['Meetup sync is not a daily Inngest function.']);
+});
+test('appositive scheduler predicates bind after optional lead-ins', () => {
+  assertCronClaims([
+    'Per the runbook, scheduled work, which runs only on Inngest, is documented.',
+    'According to the guide, scheduled work, which runs only on Inngest, is documented.',
+    'Scheduled work, which runs only on Inngest, is documented.',
+  ]);
+  assertCronTruths(['Per the runbook, scheduled work, which runs on Inngest for reminders, is documented.']);
+});
+test('reminder wording narrows only a genuinely reminder-bounded subject', () => {
+  assertCronClaims(['Scheduled work runs on Inngest for reminders and other jobs.']);
+  assertCronTruths(['Scheduled work for reminders runs on Inngest.', 'Reminder jobs run on Inngest.']);
+});
+test('only ownership claims honor bounded negation and meta-claim allowances', () => {
+  assertCronTruths([
+    'It is false that scheduled work runs only on Inngest.',
+    'The docs should never claim scheduled work runs only on Inngest.',
+  ]);
+  assertCronClaims(['It is true that scheduled work runs only on Inngest.', 'The docs claim scheduled work runs only on Inngest.']);
+});
+test('non-clause rules normalize allowance coordinates and evaluate every pattern', () => {
+  const rule = {
+    id: 'non-clause-clone',
+    patterns: [{ pattern: /first claim/i }, { pattern: /second claim/i }],
+    allowPattern: /correction/i,
+    message: 'test rule',
+  };
+  for (const truth of ['**Correction:** first claim', '__Correction:__ second claim', 'First claim; correction.', 'Correction; second claim.']) {
+    assert.equal(matchesRule(rule, truth, '', false), false, truth);
+  }
+  for (const claim of ['First claim.', 'Second claim.']) assert.equal(matchesRule(rule, claim, '', false), true, claim);
+  const globalRule = { ...rule, patterns: [{ pattern: /first claim/gi }, { pattern: /second claim/gi }], allowPattern: /correction/gi };
+  for (let iteration = 0; iteration < 3; iteration += 1) {
+    assert.equal(matchesRule(globalRule, 'First claim.', '', false), true);
+    assert.equal(matchesRule({ ...globalRule }, '__Correction:__ second claim', '', false), false);
+  }
+});
+test('renamed cron rule clones retain declared scope and allowance semantics', () => {
+  const rule = RULES.find(({ id }) => id === 'cron-ownership');
+  const clone = { ...rule, id: 'renamed-scheduler-rule' };
+  assert.equal(matchesRule(clone, 'Meetup sync is not a daily Inngest function.', '', false), false);
+  assert.equal(matchesRule(clone, 'Meetup sync is not a daily Inngest function as every cron runs on Inngest.', '', false), true);
+  assert.equal(matchesRule(clone, 'Scheduled work for reminders runs on Inngest.', '', false), false);
+});
+test('rule declarations keep one executable source of matcher and scope truth', () => {
+  const cron = RULES.find(({ id }) => id === 'cron-ownership');
+  const middleware = DOCUMENTATION_RULES.find(({ id }) => id === 'documentation-middleware-routes');
+  assert.equal(Object.hasOwn(cron, 'pattern'), false);
+  assert.equal(Object.hasOwn(middleware, 'allowanceScope'), false);
+});
+test('scan-wide semantic scope caching evaluates each candidate once', () => {
+  const cron = RULES.find(({ id }) => id === 'cron-ownership');
+  const calls = new Map();
+  const clone = {
+    ...cron,
+    id: 'instrumented-scheduler-rule',
+    scopeBuilder(candidate) {
+      calls.set(candidate, (calls.get(candidate) ?? 0) + 1);
+      return cron.scopeBuilder(candidate);
+    },
+  };
+  const input = 'Scheduled work runs\non Inngest.\nScheduled work runs on Inngest.';
+  scanText(input, [clone], { honorExemptions: false });
+  assert.ok(calls.has('Scheduled work runs on Inngest.'));
+  assert.ok([...calls.values()].every((count) => count === 1), JSON.stringify([...calls]));
+  scanText(input, [clone], { honorExemptions: false });
+  assert.ok([...calls.values()].every((count) => count === 2), JSON.stringify([...calls]));
+});
 test('leading scheduler negation is evaluated with its bounded predicate', () => {
   assertCronTruths(['Not all scheduled jobs run on Inngest.', 'Not every scheduled job runs on Inngest.']);
   assertCronClaims(['All scheduled jobs run on Inngest.', 'Every scheduled job runs on Inngest.']);
@@ -469,7 +576,12 @@ test('reports every violation on a multi-line input with correct line numbers', 
 test('every rule carries an id, pattern, and actionable message', () => {
   for (const rule of RULES) {
     assert.ok(rule.id, 'rule needs an id');
-    assert.ok(rule.pattern instanceof RegExp, `${rule.id} needs a RegExp pattern`);
+    if (rule.patterns) {
+      assert.equal(Object.hasOwn(rule, 'pattern'), false, `${rule.id} must keep only one matcher source`);
+      assert.ok(rule.patterns.length > 0 && rule.patterns.every(({ pattern }) => pattern instanceof RegExp), `${rule.id} needs RegExp patterns`);
+    } else {
+      assert.ok(rule.pattern instanceof RegExp, `${rule.id} needs a RegExp pattern`);
+    }
     assert.ok(rule.message.length > 40, `${rule.id} message should explain the correct fact`);
   }
 });
