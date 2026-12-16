@@ -420,6 +420,7 @@ function cronOwnershipMatchAllowance({ match, scope, scopes, compiled }) {
     const meetupVercelSibling = scopes.some((other) => {
       if (other.sentence !== scope.sentence || other === scope) return false;
       if (!/\bVercel Cron\b/i.test(other.text) || !/\b(?:Meetup sync|meetup\/sync)\b/i.test(other.text)) return false;
+      if (other.sourceStart < scope.sourceStart && !/^(?:the\s+)?Vercel Cron\b/i.test(other.text)) return false;
       compiled.allowance.lastIndex = 0;
       return compiled.allowance.test(`${scope.text} and ${other.text}`);
     });
