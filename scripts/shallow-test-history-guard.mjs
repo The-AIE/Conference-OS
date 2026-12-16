@@ -511,6 +511,12 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
       if (isGlobal(node.expression, "Reflect") && name === "apply") {
         return tagged("reflect");
       }
+      if (
+        isGlobal(unwrap(node.expression), "globalThis") &&
+        ["Function", "eval"].includes(name)
+      ) {
+        return tagged("code");
+      }
       return member(evaluate(node.expression, seen), name);
     }
     if (ts.isCallExpression(node)) {
@@ -676,7 +682,8 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
             !element.initializer &&
             (!element.propertyName ||
               ts.isIdentifier(element.propertyName) ||
-              ts.isStringLiteral(element.propertyName))
+              ts.isStringLiteral(element.propertyName)) &&
+            isCapability(member(value, (element.propertyName ?? element.name).text))
           ))
       ) {
         return;

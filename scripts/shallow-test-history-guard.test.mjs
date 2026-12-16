@@ -405,3 +405,88 @@ test("Function and vm code evaluation are unproved invocations", () => {
   ]) assertRefused("invocation", source);
   assert.deepEqual(findingsFor('function local(Function) { Function("plain"); }'), []);
 });
+
+function assertStableRefusal(source, category) {
+  const expected = [{
+    file: "case.mjs", line: 2, category,
+    message: category === "binding"
+      ? "Process capability escapes or has an ambiguous binding."
+      : "Process invocation cannot be reduced to one static call.",
+  }];
+  assert.deepEqual(findingsFor(source), expected, source);
+  assert.deepEqual(findingsFor(source), expected, "diagnostics must be deterministic");
+}
+
+test("unshadowed globalThis Function properties retain code capability", () => {
+  for (const source of [
+    'globalThis.Function("return 1")();',
+    'new globalThis.Function("return 1")();',
+    'globalThis["Function"]("return 1")();',
+    'const key = "Func" + "tion"; (globalThis)[key]("return 1")();',
+    'const compile = globalThis.Function; compile("return 1")();',
+    'function local(Function) { globalThis.Function("return 1")(); }',
+  ]) assertStableRefusal(source, "invocation");
+});
+
+test("unshadowed globalThis eval properties retain code capability", () => {
+  for (const source of [
+    'globalThis.eval("private fixture text");',
+    'globalThis["eval"]("private fixture text");',
+    'const key = "ev" + "al"; (globalThis)[key]("private fixture text");',
+    'const execute = globalThis.eval; execute("private fixture text");',
+    'function local(eval) { globalThis.eval("private fixture text"); }',
+  ]) assertStableRefusal(source, "invocation");
+});
+
+test("explicit shadowed global and code names remain non-capability controls", () => {
+  for (const source of [
+    'function local(globalThis) { globalThis.Function("plain"); globalThis.eval("plain"); }',
+    'function local(globalThis) { (globalThis)["Function"]("plain"); globalThis["eval"]("plain"); }',
+    'const globalThis = local; globalThis.Function("plain"); globalThis.eval("plain");',
+    'import globalThis from "local-helper"; globalThis.Function("plain"); globalThis.eval("plain");',
+    '{ const globalThis = local; globalThis.Function("plain"); }',
+    'function local(Function, eval) { Function("plain"); eval("plain"); }',
+  ]) assert.deepEqual(findingsFor(source), [], source);
+  assert.deepEqual(findingsFor('globalThis.console.log("plain");'), []);
+});
+
+test("every direct code capability projection must be proved", () => {
+  for (const source of [
+    'const { constructor: compile } = Function; compile("return 1")();',
+    'const { constructor: compile } = eval; compile("return 1")();',
+    'const code = Function; const { "constructor": compile } = code; compile("return 1")();',
+    'const { call: invoke } = Function; invoke(null, "return 1");',
+    'const { unknown: invoke } = Function; invoke("plain");',
+    'const { constructor: compile } = globalThis.Function; compile("return 1")();',
+    'const { constructor: compile } = globalThis.eval; compile("return 1")();',
+  ]) assertStableRefusal(source, "binding");
+});
+
+test("every VM-derived code capability projection must be proved", () => {
+  for (const source of [
+    'import { compileFunction } from "node:vm"; const { constructor: compile } = compileFunction; compile("return 1")();',
+    'import vm from "vm"; const { constructor: compile } = vm.runInThisContext; compile("return 1")();',
+    'const { Script } = require("node:vm"); const { unknown: compile } = Script; compile("plain");',
+    'import * as vm from "node:vm"; const code = vm.compileFunction; const { call: invoke } = code; invoke(null, "plain");',
+  ]) assertStableRefusal(source, "binding");
+});
+
+test("projection validation preserves required child-process destructuring", () => {
+  for (const prefix of [
+    'const { execFileSync: invoke, spawnSync: launch } = require("node:child_process");',
+    'import cp from "child_process"; const { "execFileSync": invoke, spawnSync: launch } = cp;',
+    'import { createRequire } from "node:module"; const load = createRequire(import.meta.url); const { execFileSync: invoke, spawnSync: launch } = load("child_process");',
+  ]) {
+    assert.deepEqual(findingsFor(prefix + 'invoke("git", ["status"]); launch("node", ["--version"]);'), []);
+    assertRefused("git", prefix + 'invoke("git", ["log"]);');
+    assertRefused("git", prefix + 'launch("git", ["log"]);');
+  }
+  for (const source of [
+    'const { bind: bindRun, constructor: compile } = run; compile("return 1")();',
+    'const { constructor: compile, bind: bindRun } = run; compile("return 1")();',
+    'const { execFileSync: invoke = fallback } = require("child_process");',
+    'const { ...rest } = require("child_process");',
+    'const { execFileSync: { constructor: compile } } = require("child_process");',
+    'const { [key]: invoke } = require("child_process");',
+  ]) assertStableRefusal(source, "binding");
+});
