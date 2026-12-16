@@ -77,8 +77,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           capture.paymentId !== paymentId || capture.chargeId !== chargeId || (charge.invoice != null && stripeObjectId(charge.invoice, "in") !== capture.invoiceId) ||
           stripeObjectId(payment.invoice, "in") !== capture.invoiceId || stripeObjectId(payment.payment.payment_intent, "pi") !== paymentId ||
           payment.amount_paid !== capture.amountCents || payment.currency !== capture.currency ||
-          charge.amount !== capture.amountCents || charge.amount_captured !== capture.amountCents || charge.currency !== capture.currency ||
-          dispute.currency !== capture.currency) throw invalid();
+          charge.amount !== capture.amountCents || charge.amount_captured !== capture.amountCents || charge.currency !== capture.currency) throw invalid();
         // All funding captures serialize on the same order, including concurrent A/B closes.
         await lockInvoiceFunding(tx, capture.invoiceId);
         const invoice = await tx.ticketInvoice.findUnique({ where: { id: capture.ticketInvoiceId }, include: { ticketOrder: true } });
@@ -106,19 +105,31 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         const exact = await tx.auditLog.findUnique({ where: { id: stateId } });
         const previous = states.find(value => value.disputeId === dispute.id);
         if (exact && (!previous || !sameCapture(previous, capture))) throw invalid();
+        // Initial currency must match funding. Later drift is observation-only evidence.
+        if (!previous && dispute.currency !== capture.currency) throw invalid();
         const observed = { ...capture, disputeId: dispute.id, status: dispute.status, disputeAmountCents: dispute.amount, disputeCurrency: dispute.currency };
         // Stale open/success snapshots cannot clear a terminal loss or reopen a won dispute.
         const reopen = previous && won(previous.status) && !won(dispute.status);
         const drift = previous && (previous.disputeAmountCents !== dispute.amount || (previous.disputeCurrency ?? previous.currency) !== dispute.currency);
         const next = previous && (previous.status === "lost" || won(previous.status) || drift) ? previous : observed;
         await tx.auditLog.create({ data: auditLogCreateData(historyId, historyAction, capture, observed) });
-        await tx.auditLog.upsert({ where: { id: stateId }, update: { diff: next }, create: auditLogCreateData(stateId, "invoice.dispute_state", capture, next) });
-        if (reopen || drift) {
+        // A drifted lost observation is not a trusted lost close. Stop before canonical
+        // writes or access effects; the linked history preserves the observed values.
+        if (drift) {
           await tx.auditLog.create({ data: auditLogCreateData(disputeReviewId(historyId), "invoice.dispute_review", capture, {
-            disposition: "manual_review", reason: reopen ? "dispute_terminal_reopen" : "dispute_amount_drift", historyId,
+            disposition: "manual_review", reason: (previous.disputeCurrency ?? previous.currency) !== dispute.currency
+              ? "dispute_currency_drift" : "dispute_amount_drift", historyId,
           }) });
           return { handled: true, replayed: false, transitions: [], audits: 1 };
         }
+        await tx.auditLog.upsert({ where: { id: stateId }, update: { diff: next }, create: auditLogCreateData(stateId, "invoice.dispute_state", capture, next) });
+        if (reopen) {
+          await tx.auditLog.create({ data: auditLogCreateData(disputeReviewId(historyId), "invoice.dispute_review", capture, {
+            disposition: "manual_review", reason: "dispute_terminal_reopen", historyId,
+          }) });
+          return { handled: true, replayed: false, transitions: [], audits: 1 };
+        }
+        // Only exact-evidence observations reach bounded seat/group cancellation below.
         const current = [...states.filter(value => value.disputeId !== dispute.id), next];
         const seats = await tx.registration.findMany({ where: { ticketOrderId: capture.orderId, eventId: capture.eventId },
           select: { id: true, status: true, stripePaymentId: true },

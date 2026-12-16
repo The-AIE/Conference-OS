@@ -101,6 +101,17 @@ function main() {
   ]) mutations.push([`${consumer}-${mode.replaceAll(" ", "-")}`, capturePath, before, after, parityTest,
     `rejects ${mode} in ${consumer} capture inventory`]);
   mutations.push(
+    ["later-lost-exact", path, 'if (current.some(value => value.status === "lost")) {', 'if (false) {', test,
+      'commits later lost close with exact evidence under the shared lock and replays once'],
+    ...["amount", "currency"].map(kind => [`later-lost-${kind}-drift`, path,
+      'const drift = previous &&', 'const drift = false && previous &&', test,
+      `commits later lost close with ${kind} drift evidence under the shared lock and replays once`]),
+    ["later-lost-review", path, 'if (drift) {', 'if (false) {', test,
+      'commits later lost close with amount drift evidence under the shared lock and replays once'],
+    ["initial-currency", path, 'if (!previous && dispute.currency !== capture.currency) throw invalid();', '', test,
+      'rejects initial currency mismatch without trusting a lost close or writing history'],
+    ["later-lost-lock", path, 'await lockInvoiceFunding(tx, capture.invoiceId);', 'await lockInvoiceFunding(tx, capture.paymentId);', test,
+      'commits later lost close with currency drift evidence under the shared lock and replays once'],
     ["terminal-won", path, 'previous.status === "lost" || won(previous.status) || drift', 'previous.status === "lost" || drift', test,
       'preserves won when an earlier concurrent appeal snapshot commits later'],
     ["larger-amount", path, 'dispute.currency !== capture.currency', 'dispute.currency !== capture.currency || dispute.amount > capture.amountCents', test,

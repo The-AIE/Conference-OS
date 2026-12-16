@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type * as Logger from "@/lib/logger";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
+import { createSetsidPostgresRunner, describeWithPostgres, withPostgresClient, waitForPostgresCondition } from "../helpers/postgres-harness";
 const seam = vi.hoisted(() => ({ db: null as unknown, provider: null as unknown, log: vi.fn() }));
 vi.mock("@/lib/db", () => ({ get prisma() { return seam.db; } }));
 vi.mock("@/lib/stripe", () => ({ get stripe() { if (!seam.provider) throw new Error("Provider forbidden"); return seam.provider; } }));
@@ -187,6 +187,89 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
     await denied(f); await f.deliver(); expect(await f.history()).toEqual(history);
     expect((await f.groups()).status).toBe("CANCELLED");
+  });
+  it("rejects initial currency mismatch without trusting a lost close or writing history", async () => {
+    const f = await fixture("GROUP_RESERVED", 3), before = { seats: await f.seats(), group: await f.groups() };
+    f.a.status = "lost"; f.a.currency = "eur";
+    await expect(f.deliver()).rejects.toThrow("Invoice dispute processing failed");
+    expect(await f.history()).toEqual([]);
+    expect(await f.db.auditLog.count({ where: { entityId: f.capture.ticketInvoiceId } })).toBe(0);
+    expect({ seats: await f.seats(), group: await f.groups() }).toEqual(before);
+    expect(seam.log.mock.calls).toEqual([["Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED" }]]);
+  });
+  it.each(["exact", "amount drift", "currency drift"])("commits later lost close with %s evidence under the shared lock and replays once", async mode => {
+    const f = await fixture("GROUP_RESERVED", 3);
+    const read = () => withPostgresClient(getDb(), async db => ({
+      seats: await db.registration.findMany({ where: { ticketOrderId: f.order.id }, orderBy: { id: "asc" } }),
+      group: await db.groupOrder.findUniqueOrThrow({ where: { ticketOrderId: f.order.id }, include: { seats: { orderBy: { id: "asc" } } } }),
+      order: await db.ticketOrder.findUniqueOrThrow({ where: { id: f.order.id } }),
+      invoice: await db.ticketInvoice.findUniqueOrThrow({ where: { id: f.capture.ticketInvoiceId } }),
+      evidence: await db.auditLog.findMany({ where: { entityId: { in: [f.capture.ticketInvoiceId, ...f.order.registrations.map(row => row.id)] } }, orderBy: { id: "asc" } }),
+    }));
+    await f.deliver();
+    const before = await read(), stateId = `invoice-dispute-state:${f.a.id}`;
+    expect(before.seats.map(row => row.status)).toEqual(["DISPUTED", "DISPUTED", "DISPUTED"]);
+    expect(before.group.status).toBe("ACTIVE"); expect(before.group.seats.every(row => row.revokedAt !== null)).toBe(true);
+    const previous = before.evidence.find(row => row.id === stateId)!;
+    expect(previous.diff).toEqual({ ...f.capture, disputeId: f.a.id, status: "needs_response", disputeAmountCents: f.a.amount, disputeCurrency: "usd" });
+    f.a.status = "lost";
+    if (mode === "amount drift") f.a.amount += 100;
+    if (mode === "currency drift") f.a.currency = "eur";
+    let locked!: () => void, release!: () => void;
+    const acquired = new Promise<void>(resolve => { locked = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+    const blocker = f.db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${f.capture.invoiceId}, 665))`;
+      locked(); await held;
+    }, { timeout: 10000 });
+    await acquired; f.calls.length = 0;
+    const pending = f.deliver();
+    // Observe rejections immediately, including the pre-fix currency rejection.
+    void pending.catch(() => undefined);
+    try {
+      await waitForPostgresCondition("lost close waits on the invoice funding lock", async () => {
+        const [row] = await f.db.$queryRaw<{ count: number }[]>`SELECT count(*)::int AS count FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+        return row.count === 1;
+      });
+      expect(await read()).toEqual(before);
+    } finally { release(); await blocker; await pending; }
+    const result = await pending, after = await read();
+    expect(result).toMatchObject({ handled: true, replayed: false, audits: 1 });
+    const historyId = `invoice-dispute-delivery:evt_${f.a.id}lost`;
+    expect(after.evidence.filter(row => ["invoice.dispute_opened", "invoice.dispute_closed"].includes(row.action))).toHaveLength(2);
+    expect(after.evidence.find(row => row.id === historyId)).toMatchObject({ action: "invoice.dispute_closed", entityType: "TicketInvoice",
+      diff: { ...f.capture, disputeId: f.a.id, status: "lost", disputeAmountCents: f.a.amount, disputeCurrency: f.a.currency } });
+    const reviews = after.evidence.filter(row => row.action === "invoice.dispute_review");
+    const closed = after.evidence.filter(row => row.action === "registration.dispute_closed");
+    expect(after.evidence.filter(row => row.action === "registration.dispute_opened")).toHaveLength(3);
+    expect(after.order).toEqual(before.order); expect(after.invoice).toEqual(before.invoice);
+    expect(f.calls.filter(call => call === "$executeRaw")).toHaveLength(1);
+    expect(f.calls).not.toContain("$queryRaw"); expect(f.calls.length).toBeLessThanOrEqual(22);
+    if (mode === "exact") {
+      expect(result.transitions).toEqual(before.seats.map(row => ({ registrationId: row.id, from: "DISPUTED", to: "CANCELLED" })));
+      expect(after.seats.map(row => row.status)).toEqual(["CANCELLED", "CANCELLED", "CANCELLED"]);
+      expect(after.group).toEqual({ ...before.group, status: "CANCELLED", updatedAt: expect.any(Date) });
+      expect(after.evidence.find(row => row.id === stateId)?.diff).toEqual({ ...previous.diff as Prisma.JsonObject, status: "lost" });
+      expect(closed).toHaveLength(3); expect(reviews).toEqual([]);
+      expect(closed.filter(row => (row.diff as Prisma.JsonObject).groupOrderCancelled === true)).toHaveLength(1);
+      for (const row of closed) expect(row.diff).toMatchObject({ previousStatus: "DISPUTED", status: "CANCELLED", stripeDisputeId: f.a.id });
+      expect(f.calls.filter(call => call === "registration.updateMany")).toHaveLength(1);
+      expect(f.calls.filter(call => call === "groupOrder.updateMany")).toHaveLength(1);
+    } else {
+      expect(result.transitions).toEqual([]); expect(after.seats).toEqual(before.seats); expect(after.group).toEqual(before.group);
+      expect(after.evidence.find(row => row.id === stateId)).toEqual(previous); expect(closed).toEqual([]);
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]).toMatchObject({ id: `invoice-dispute-review:${historyId}`, actorType: "SYSTEM", actorId: "stripe", entityType: "TicketInvoice" });
+      expect(reviews[0].diff).toEqual({ disposition: "manual_review", reason: mode === "amount drift" ? "dispute_amount_drift" : "dispute_currency_drift", historyId });
+      expect(JSON.stringify(reviews[0].diff).length).toBeLessThan(400);
+      expect(f.calls).not.toContain("registration.findMany"); expect(f.calls).not.toContain("auditLog.upsert");
+    }
+    for (let n = 0; n < 2; n++) {
+      f.calls.length = 0;
+      expect(await f.deliver()).toEqual({ handled: true, replayed: true, transitions: [], audits: 0 });
+      expect(await read()).toEqual(after); expect(f.calls.length).toBeLessThanOrEqual(5);
+      expect(f.calls).not.toContain("registration.findMany");
+    }
+    expect(seam.log).not.toHaveBeenCalled();
   });
   it.each([false, true])("keeps overlapping opens and closes in either order (reverse=%s)", async reverse => {
     const f = await fixture("GROUP_RESERVED");
