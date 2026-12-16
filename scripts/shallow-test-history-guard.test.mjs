@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { spawnSync } from "node:child_process";
 import { analyzeShallowCommands } from "./shallow-test-history-guard.mjs";
 
 const PRELUDE = 'import { execFileSync as run } from "node:child_process";\n';
@@ -34,12 +35,12 @@ test("exported guard accepts only statically proved command controls", () => {
   const controls = [
     argv("node", ["--version"]),
     argv("echo", ["git", "show", "HEAD:file"]),
-    argv("/usr/bin/printf", ["git show HEAD:file"]),
+    argv("printf", ["git show HEAD:file"]),
     argv("git", ["status", "--porcelain"]),
     argv("git", ["diff", "--check"]),
     argv("git", ["ls-files", "-z"]),
-    argv("/usr/bin/git", ["status", "--short"]),
-    argv("C:\\tools\\git.exe", ["diff", "--check"]),
+    argv("git", ["status", "--short"]),
+    argv("git", ["diff", "--check"]),
     argv("command", ["--", "git", "status"]),
     argv("env", ["--", "git", "status"]),
     argv("git", ["-c", "alias.status=show HEAD:file", "status"]),
@@ -57,7 +58,7 @@ test("exported guard accepts only statically proved command controls", () => {
     'import { createRequire as make } from "node:module"; const load = make(import.meta.url); const cp = load("node:child_process"); cp.execFileSync("git", ["status"]);',
     'import * as mod from "module"; const load = mod.createRequire(import.meta.url); const { execFileSync: invoke } = load("child_process"); invoke("git", ["status"]);',
     'import { execSync } from "node:child_process"; execSync("git status --short");',
-    'import { execSync } from "node:child_process"; execSync("command -- env -- /usr/bin/git diff --check");',
+    'import { execSync } from "node:child_process"; execSync("command -- env -- git diff --check");',
     'import { execa } from "execa"; execa("git", ["status"]);',
     'const text = "git show HEAD:file"; console.log(text);',
     'function unrelated(run) { run("git", ["show", "HEAD:file"]); }',
@@ -65,6 +66,13 @@ test("exported guard accepts only statically proved command controls", () => {
   for (const source of controls) {
     assert.deepEqual(findingsFor(source), [], source);
   }
+  // These former positive controls cannot prove executable identity.
+  for (const source of [
+    argv("/usr/bin/printf", ["git show HEAD:file"]),
+    argv("/usr/bin/git", ["status", "--short"]),
+    argv("C:\\tools\\git.exe", ["diff", "--check"]),
+    'import { execSync } from "child_process"; execSync("command -- env -- /usr/bin/git diff --check");',
+  ]) assertRefused("executable", source);
 });
 
 test("shell-enabled argv APIs fail closed while non-shell forms stay usable", () => {
@@ -174,10 +182,11 @@ test("Git history and acquisition families are refused through supported wrapper
       `Reflect.apply(run, null, ["git", ${encoded}]);`,
       `const invoke = run.bind(null, "git"); invoke(${encoded});`,
       `import { execa } from "execa"; execa("git", ${encoded});`,
-      `import { spawn } from "child_process"; spawn("/usr/bin/git", ${encoded});`,
+      `import { spawn } from "child_process"; spawn("git", ${encoded});`,
     ]) {
       assertRefused("git", source);
     }
+    assertRefused("executable", `import { spawn } from "child_process"; spawn("/usr/bin/git", ${encoded});`);
   }
 });
 
@@ -222,4 +231,177 @@ test("bounded analysis fails closed without evaluating adversarial source", () =
     [["syntax", 1]],
   );
   assert.ok(findingsFor(`run("git", [${'"status",'.repeat(300)}]);`).length > 0);
+});
+
+// Only this fixed harness runs in the child; fixture text is parsed as data.
+function boundedAnalysis(source) {
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { readFileSync } from "node:fs";
+    const { analyzeShallowCommands } = await import(process.argv[1]);
+    process.stdout.write(JSON.stringify(analyzeShallowCommands(readFileSync(0, "utf8"))));
+  `, new URL("./shallow-test-history-guard.mjs", import.meta.url).href], {
+    input: PRELUDE + source, encoding: "utf8", timeout: 8000, maxBuffer: 64_000,
+  });
+  assert.equal(child.error, undefined, "analysis must finish within its external deadline");
+  assert.equal(child.status, 0, child.stderr);
+  return JSON.parse(child.stdout);
+}
+
+test("only exact bare CLI spellings receive command rules", () => {
+  for (const [name, args] of [["git", ["status"]], ["echo", ["text"]],
+    ["printf", ["text"]], ["node", ["--version"]], ["env", ["git", "status"]],
+    ["command", ["git", "status"]]]) {
+    assert.deepEqual(findingsFor(argv(name, args)), []);
+    for (const spelling of [`/tmp/${name}`, `/usr/bin/${name}`, `./${name}`, `../${name}`,
+      `C:\\tools\\${name}.exe`, `C:${name}`,
+      `\\\\host\\bin\\${name}`, `${name}.exe`, name.toUpperCase()]) {
+      assertRefused("executable", argv(spelling, args));
+      assertRefused("executable", argv("env", [spelling, ...args]));
+    }
+  }
+});
+
+test("reference collection appends in linear work and preserves occurrence order", () => {
+  const source = 'const value = "plain";\n' + 'value;\n'.repeat(8000) +
+    'run("git", ["log"]);\nrun("git", ["show"]);';
+  const original = Array.prototype[Symbol.iterator];
+  let visits = 0;
+  let findings;
+  try {
+    Array.prototype[Symbol.iterator] = function* () {
+      // Count actual copied/iterated elements, not elapsed time or source spelling.
+      for (const value of original.call(this)) {
+        if (++visits > 500_000) throw new Error("reference work exceeded linear allowance");
+        yield value;
+      }
+    };
+    findings = findingsFor(source);
+  } finally {
+    Array.prototype[Symbol.iterator] = original;
+  }
+  assert.deepEqual(findings.map(({ category, line }) => [category, line]),
+    [["git", 8003], ["git", 8004]]);
+});
+
+test("reflective immutability requires a proved process target", () => {
+  assertRefused("invocation", 'const args = ["status"]; Reflect.apply(helper, null, [args]);\nrun("git", args);', 3);
+  assertRefused("invocation", 'function helper(args) { args[0] = "log"; } const args = ["status"]; Reflect.apply(helper, null, [args]);\nrun("git", args);', 3);
+  assert.deepEqual(findingsFor('const args = ["status"]; Reflect.apply(run, null, ["git", args]);'), []);
+});
+
+test("recursive wrapper argv proofs refuse without overflowing", () => {
+  const findings = boundedAnalysis('const args = ["status"]; const invoke = run.bind(null, "git", args); invoke(args);');
+  assert.ok(findings.some(({ category }) => category === "invocation"));
+  assert.deepEqual(findingsFor('const args = ["status"]; run("git", args);'), []);
+  assert.ok(boundedAnalysis('const a = ["status"]; (run.bind(null, a))(a);')
+    .some(({ category }) => category === "invocation"));
+});
+
+const repeatedConstants = (count) => 'const s0 = "";' +
+  Array.from({ length: count }, (_, i) => `const s${i + 1} = s${i} + s${i};`).join("") +
+  `run("g" + s${count} + "it", ["status"]);`;
+
+test("constant evaluation has a per-analysis work bound", () => {
+  assert.deepEqual(findingsFor(repeatedConstants(3)), []);
+  assert.deepEqual(findingsFor('const executable = "g" + "it"; run(executable, ["status"]);'), []);
+  const findings = boundedAnalysis(repeatedConstants(24));
+  assert.ok(findings.some(({ category }) => category === "syntax"));
+  assert.deepEqual(boundedAnalysis(repeatedConstants(24)), findings);
+  assertRefused("executable", 'let executable = "git"; run(executable, ["status"]);');
+});
+
+test("dynamic imports always retain unproved loader status", () => {
+  for (const source of ['import("node:child_process");', 'import("node:" + "module");',
+    'function load(specifier) { return import(specifier); }', 'import(unknown);',
+    'import(getName());', 'const specifier = unknown; import(specifier);']) {
+    assertRefused("loader", source);
+  }
+  for (const source of ['import("node:fs");', 'import("node:" + "path");',
+    'const specifier = "node:fs"; import(specifier);']) {
+    assertRefused("loader", source);
+  }
+});
+
+test("local process export specifiers reach the capability classifier once", () => {
+  for (const source of ['export { run };', 'export { run as renamed };',
+    'const alias = run; export { alias as renamed };',
+    'import { spawn } from "child_process"; export { spawn };',
+    'import { spawn as launch } from "child_process"; export { launch as renamed };']) {
+    const findings = findingsFor(source);
+    assert.deepEqual(findings.map(({ category, line }) => [category, line]), [["binding", 2]]);
+    assert.deepEqual(findingsFor(source), findings);
+  }
+  assert.deepEqual(findingsFor('const value = "plain"; export { value, value as renamed };'), []);
+  assert.deepEqual(findingsFor('import { readFile } from "node:fs"; export { readFile as read };'), []);
+});
+
+test("argv count accepts 256 arguments and refuses 257 independently of Git rules", () => {
+  assert.deepEqual(findingsFor(argv("echo", Array(256).fill("text"))), []);
+  assertRefused("invocation", argv("echo", Array(257).fill("text")));
+});
+
+test("evaluation work boundary is inclusive and resets for each analysis", () => {
+  const source = '"x";'.repeat(50_000);
+  assert.deepEqual(analyzeShallowCommands(source), []);
+  assert.deepEqual(analyzeShallowCommands(source + '"x";').map(({ category, line }) =>
+    [category, line]), [["syntax", 1]]);
+  assert.deepEqual(analyzeShallowCommands(source), []);
+});
+
+test("executable dynamic module sources remain unproved loaders", () => {
+  for (const source of [
+    'import("data:text/javascript,export default 1");',
+    'import(`data:text/javascript,${body}`);',
+    'import(flag ? "node:child_process" : "node:fs");',
+    'import("./helper.mjs");',
+  ]) assertRefused("loader", source);
+});
+
+test("TypeScript import equals declarations fail closed", () => {
+  for (const source of [
+    'import cp = require("node:child_process"); cp.execFileSync("git", ["log"]);',
+    'export import cp = require("node:child_process");',
+    'import cp = require(specifier);',
+    'import cp = require("node:fs");',
+    'import cp = namespace.capability;',
+  ]) {
+    assert.ok(findingsFor(source, "case.ts").some(({ category }) => category === "loader"));
+  }
+});
+
+test("default and assignment capability exports fail closed", () => {
+  for (const source of ['export default run;', 'export default (run);',
+    'const alias = run; export default alias;', 'export = run;']) {
+    assertRefused("binding", source);
+  }
+  assert.deepEqual(findingsFor('const value = "plain"; export default value;'), []);
+});
+
+test("direct eval invalidates argv and options immutability", () => {
+  assertRefused("invocation", 'const args = ["status"];\neval("args[0] = \'log\'");\nrun("git", args);', 3);
+  assertRefused("invocation", 'const args = ["status"];\neval("args[0] = \'log\'");\nrun("git", args);', 4);
+  assertRefused("options", 'const options = { shell: false };\neval("options.shell = true");\nrun("git", ["status"], options);', 4);
+  assert.deepEqual(findingsFor('function local(eval) { eval("plain"); }'), []);
+});
+
+test("unmodelled module members retain loader provenance", () => {
+  for (const source of [
+    'import { Module } from "node:module"; new Module("x");',
+    'import { register } from "node:module"; register("./hook.mjs");',
+    'import { registerHooks } from "module"; registerHooks({ load() {} });',
+    'import mod from "module"; mod._compile("plain");',
+    'import { Module } from "node:module"; export { Module };',
+  ]) assert.ok(findingsFor(source).some(({ category }) => ["loader", "binding", "invocation"].includes(category)));
+});
+
+test("Function and vm code evaluation are unproved invocations", () => {
+  for (const source of [
+    'Function("return 1")();', 'new Function("return 1")();',
+    'const compile = Function; compile("return 1");',
+    'import vm from "node:vm"; vm.runInThisContext("plain");',
+    'import { compileFunction } from "vm"; compileFunction("plain");',
+    'import { Script } from "node:vm"; new Script("plain");',
+    'const vm = require("node:vm"); vm.runInNewContext("plain");',
+  ]) assertRefused("invocation", source);
+  assert.deepEqual(findingsFor('function local(Function) { Function("plain"); }'), []);
 });

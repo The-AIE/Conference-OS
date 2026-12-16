@@ -14,6 +14,8 @@ const MODULES = new Set([
   "execa",
   "module",
   "node:module",
+  "vm",
+  "node:vm",
 ]);
 const PROCESS_MODULES = new Set([
   "child_process",
@@ -63,14 +65,6 @@ function unwrap(node) {
   return node;
 }
 
-function executableName(value) {
-  return value
-    .split(/[\\/]/)
-    .at(-1)
-    .toLowerCase()
-    .replace(/\.exe$/, "");
-}
-
 function workingTreeGit(args) {
   while (args[0] === "-c") {
     const assignment = args[1];
@@ -117,7 +111,7 @@ function commandCategory(executable, args) {
     return "invocation";
   }
 
-  for (let depth = 0; ["command", "env"].includes(executableName(executable)); depth++) {
+  for (let depth = 0; ["command", "env"].includes(executable); depth++) {
     if (depth >= 8) return "executable";
     if (args[0] === "--") args = args.slice(1);
     [executable, ...args] = args;
@@ -130,7 +124,7 @@ function commandCategory(executable, args) {
     }
   }
 
-  const name = executableName(executable);
+  const name = executable;
   if (name === "git") return workingTreeGit(args) ? null : "git";
   if (["echo", "printf"].includes(name)) return null;
   if (name === "node" && args.length === 1 && ["--version", "-v"].includes(args[0])) {
@@ -271,7 +265,10 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     nodes.push(node);
     if (ts.isIdentifier(node)) {
       const key = symbol(node);
-      if (key) references.set(key, [...(references.get(key) ?? []), node]);
+      if (key) {
+        if (!references.has(key)) references.set(key, []);
+        references.get(key).push(node);
+      }
     }
     ts.forEachChild(node, (child) => collect(child, depth + 1));
   }
@@ -298,8 +295,9 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
   function member(base, name) {
     if (base?.tag === "module") {
       if (["module", "node:module"].includes(base.name)) {
-        return name === "createRequire" ? tagged("factory") : UNKNOWN;
+        return name === "createRequire" ? tagged("factory") : tagged("unproved-loader");
       }
+      if (["vm", "node:vm"].includes(base.name)) return tagged("code");
       if (!PROCESS_MODULES.has(base.name)) return UNKNOWN;
       const mode = ARGV_APIS.has(name)
         ? "argv"
@@ -327,9 +325,42 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     return args.slice(1);
   }
 
-  function immutableUse(node, seen = new Set()) {
-    if (seen.has(node)) return false;
-    seen = new Set(seen).add(node);
+  // Direct eval can mutate lexical values without an AST identifier reference.
+  const hasDirectEval = nodes.some((node) =>
+    ts.isCallExpression(node) && isGlobal(unwrap(node.expression), "eval")
+  );
+
+  // Shared across evaluation and immutability re-entry, including wrapper proofs.
+  const inProgress = { evaluation: new Set(), immutability: new Set() };
+  const exhausted = Symbol("analysis work exhausted");
+  let workRemaining = 50_000;
+  function spendWork() {
+    if (--workRemaining < 0) throw exhausted;
+  }
+
+  function reflectiveTarget(node, callee, seen) {
+    if (callee?.tag !== "reflect" || node.arguments.length !== 3) return UNKNOWN;
+    if (![null, undefined].includes(evaluate(node.arguments[1], seen))) return UNKNOWN;
+    const target = evaluate(node.arguments[0], seen);
+    return target?.tag === "api" && target.mode !== "unsupported" ? target : UNKNOWN;
+  }
+
+  function immutableUse(node) {
+    spendWork();
+    if (hasDirectEval) return false;
+    if (inProgress.immutability.has(node) || inProgress.immutability.size > 64) {
+      report(node, "invocation");
+      return false;
+    }
+    inProgress.immutability.add(node);
+    try {
+      return proveImmutableUse(node);
+    } finally {
+      inProgress.immutability.delete(node);
+    }
+  }
+
+  function proveImmutableUse(node) {
     const parent = node.parent;
     if (
       ts.isVariableDeclaration(parent) &&
@@ -338,7 +369,7 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
       ts.isIdentifier(parent.name)
     ) {
       return (references.get(symbol(parent.name)) ?? []).every(
-        (reference) => reference === parent.name || immutableUse(reference, seen),
+        (reference) => reference === parent.name || immutableUse(reference),
       );
     }
     if (
@@ -347,23 +378,36 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
       ts.isSatisfiesExpression(parent) ||
       ts.isArrayLiteralExpression(parent)
     ) {
-      return immutableUse(parent, seen);
+      return immutableUse(parent);
     }
     if (ts.isPropertyAssignment(parent) && parent.initializer === node) {
-      return immutableUse(parent.parent, seen);
+      return immutableUse(parent.parent);
     }
     if (ts.isCallExpression(parent) && parent.arguments.includes(node)) {
       const callee = evaluate(parent.expression);
-      return ["api", "wrapper", "reflect"].includes(callee?.tag);
+      return ["api", "wrapper"].includes(callee?.tag) ||
+        reflectiveTarget(parent, callee) !== UNKNOWN;
     }
     return false;
   }
 
   function evaluate(expression, seen = new Set()) {
+    spendWork();
     const node = unwrap(expression);
     if (!node || seen.has(node) || seen.size > 64) return UNKNOWN;
-    seen = new Set(seen).add(node);
+    if (inProgress.evaluation.has(node) || inProgress.evaluation.size > 64) {
+      report(node, "invocation");
+      return UNKNOWN;
+    }
+    inProgress.evaluation.add(node);
+    try {
+      return evaluateValue(node, new Set(seen).add(node));
+    } finally {
+      inProgress.evaluation.delete(node);
+    }
+  }
 
+  function evaluateValue(node, seen) {
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       return node.text;
     }
@@ -374,6 +418,7 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     if (ts.isIdentifier(node)) {
       if (isGlobal(node, "undefined")) return undefined;
       if (isGlobal(node, "require")) return tagged("loader");
+      if (isGlobal(node, "eval") || isGlobal(node, "Function")) return tagged("code");
       const declarations = symbol(node)?.declarations ?? [];
       if (declarations.length !== 1) return UNKNOWN;
       const declaration = declarations[0];
@@ -500,7 +545,16 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
   }
 
   function inspectCall(node) {
+    if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      // Imported code is not inspected; even a literal URL may execute code.
+      report(node, "loader");
+      return;
+    }
     const callee = evaluate(node.expression);
+    if (callee?.tag === "code" || callee?.tag === "unproved-loader") {
+      report(node, callee.tag === "code" ? "invocation" : "loader");
+      return;
+    }
     if (callee?.tag === "module") {
       report(node, "invocation");
       return;
@@ -540,10 +594,13 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
         return;
       }
     } else if (callee?.tag === "reflect") {
+      api = reflectiveTarget(node, callee);
+      if (api === UNKNOWN) {
+        report(node, "invocation");
+        return;
+      }
       const values = argumentsOf(node.arguments);
-      api = values === UNKNOWN ? UNKNOWN : values[0];
-      if (api?.tag !== "api") return;
-      args = values.length === 3 &&
+      args = values !== UNKNOWN && values.length === 3 &&
         [null, undefined].includes(values[1]) &&
         Array.isArray(values[2])
         ? values[2]
@@ -644,17 +701,28 @@ export function analyzeShallowCommands(source, file = "source.mjs") {
     );
   }
 
-  for (const node of nodes) {
-    if (ts.isExportDeclaration(node) && MODULES.has(node.moduleSpecifier?.text)) {
-      report(node, "binding");
+  try {
+    for (const node of nodes) {
+      // These declaration children are not all TypeScript expression nodes.
+      if (ts.isImportEqualsDeclaration(node)) report(node, "loader");
+      if (ts.isExportSpecifier(node) || ts.isExportAssignment(node)) {
+        const local = ts.isExportSpecifier(node) ? node.propertyName ?? node.name : node.expression;
+        const value = evaluate(local);
+        if (isCapability(value)) inspectUse(local, value);
+      }
+      if (ts.isExportDeclaration(node) && MODULES.has(node.moduleSpecifier?.text)) {
+        report(node, "binding");
+      }
+      if (ts.isCallExpression(node)) inspectCall(node);
+      if (ts.isExpressionNode(node)) {
+        const value = evaluate(node);
+        if (isCapability(value)) inspectUse(node, value);
+      }
     }
-    if (ts.isCallExpression(node)) inspectCall(node);
-    if (ts.isExpressionNode(node)) {
-      const value = evaluate(node);
-      if (isCapability(value)) inspectUse(node, value);
-    }
+  } catch (error) {
+    if (error === exhausted) return invalidSource();
+    throw error;
   }
-
   return [...findings.values()].sort(
     (left, right) => left.line - right.line || left.category.localeCompare(right.category),
   );
