@@ -72,6 +72,69 @@ test('reminder-scoped scheduling does not claim exclusive global ownership', () 
     [{ line: 1, ruleId: 'cron-ownership' }],
   );
 });
+test('reminder allowance applies only to reminder-owned scheduled work', () => {
+  assertCronClaims([
+    'Scheduled work runs on Inngest for Meetup sync and for reminders.',
+    'Scheduled work runs on Inngest for Meetup sync and reminders.',
+  ]);
+  assertCronTruths([
+    'Scheduled work runs on Inngest for reminders.',
+    'Reminder work runs on Inngest; Meetup sync runs on Vercel Cron.',
+  ]);
+});
+test('semantic relative appositives remain attached to scheduler claims', () => {
+  assertCronClaims([
+    'Scheduled work runs on Inngest, which covers Meetup sync, for reminders.',
+    'Scheduled work runs on Inngest, including Meetup sync, for reminders.',
+    'Scheduled jobs run on Inngest, which handles Meetup sync, for reminders.',
+  ]);
+  assertCronTruths([
+    'Scheduled work runs on Inngest, which is our worker, for reminders.',
+    'Scheduled work runs on Inngest for reminders; Meetup sync runs on Vercel Cron.',
+  ]);
+});
+test('non-citation balanced spans keep cross-boundary retired claims', () => {
+  const routeClaims = [
+    'The route (`/admin`) protected middleware.',
+    'Middleware, protects /admin, documented in routes.ts.',
+  ];
+  for (const claim of routeClaims) {
+    assert.deepEqual(
+      docScan(claim).map(({ line, ruleId }) => ({ line, ruleId })),
+      [{ line: 1, ruleId: 'documentation-middleware-routes' }],
+      claim,
+    );
+  }
+  assertCronClaims(['The docs, say scheduled work runs on Inngest, stale.']);
+  assert.deepEqual(docScan('The organizer route (`/organizer`) is protected by middleware.'), []);
+  assert.deepEqual(docScan('The page is protected by middleware (see scripts/foo.mjs:42 at /admin).'), []);
+});
+test('middleware route matching requires the admin complement of its predicate', () => {
+  const truths = [
+    'The page protected by middleware, not /admin redirect.',
+    'The organizer page protected by middleware and /admin redirects /organizer.',
+    'The page protected by middleware, never the /admin redirect.',
+    'The page protected by middleware, no longer an /admin redirect.',
+  ];
+  for (const truth of truths) assert.deepEqual(docScan(truth), [], truth);
+  assert.deepEqual(
+    docScan('The /admin page protected by middleware.').map(({ line, ruleId }) => ({ line, ruleId })),
+    [{ line: 1, ruleId: 'documentation-middleware-routes' }],
+  );
+});
+test('closing quotes and brackets terminate retired-claim sentence windows', () => {
+  const truths = [
+    'Middleware protects `/organizer`." /admin path redirects.',
+    'Middleware protects `/organizer`.) /admin path redirects.',
+    'Middleware protects `/organizer`.] /admin path redirects.',
+    'Middleware protects `/organizer`; see proxy.ts:12. /admin path redirects.',
+  ];
+  for (const truth of truths) assert.deepEqual(docScan(truth), [], truth);
+  assert.deepEqual(
+    docScan('Middleware protects `/admin`.').map(({ line, ruleId }) => ({ line, ruleId })),
+    [{ line: 1, ruleId: 'documentation-middleware-routes' }],
+  );
+});
 test('reminder-scoped Inngest ownership stays separate from a complete Meetup Vercel continuation', () => {
   assertCronTruths([
     'Scheduled work runs on Inngest for reminders, but for Meetup sync Vercel Cron is used.',
