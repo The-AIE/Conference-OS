@@ -10,7 +10,7 @@ import { NextRequest } from "next/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { DEMO_SESSION_COOKIE } from "../../src/lib/demo-mode";
-import { readOriginMainMiddlewareSources } from "../../scripts/lib/split-surface-baseline.mjs";
+import { readLocalBaselineMiddlewareSources } from "../../scripts/lib/split-surface-baseline.mjs";
 import {
   compilePattern,
   isDemoOrganizerPreviewBypass,
@@ -447,9 +447,9 @@ function importSpecifiers(fileName: string, source: string): Set<string> {
 }
 
 function baseMiddlewareSpecifiers(): Set<string> {
-  // Derive the allowlist only from current origin/main. The shared reader's
-  // independent script test pins every Git path, byte, and attribution.
-  const blob = readOriginMainMiddlewareSources(process.cwd()).files
+  // PR-controlled local regression check; no independent tamper resistance.
+  // Read the selected local baseline (origin/main by default), including nested modules.
+  const blob = readLocalBaselineMiddlewareSources(process.cwd()).files
     .map(({ source }) => source)
     .join("\n");
   if (!blob.trim()) throw new Error("base middleware.ts blob is empty");

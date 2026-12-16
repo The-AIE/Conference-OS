@@ -8,12 +8,13 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { publicSurface } from "../../scripts/check-install-updates-split.mjs";
-import { loadAnchoredExportSurface } from "../../scripts/lib/split-surface-baseline.mjs";
+import { loadLocalExportSurface } from "../../scripts/lib/split-surface-baseline.mjs";
 
 /**
  * Public names preserved by the install-updates split, in source order.
- * The fixture must equal the authoritative PR base bytes and the surface
- * independently re-derived from the immutable pre-split commit below.
+ * PR-controlled local regression check; no independent tamper resistance.
+ * Compare the fixture with the selected local baseline and re-derive the
+ * inventory from the pinned local pre-split commit below.
  */
 const EXPECTED_EXPORTS = [
   "GITHUB_INSTALL_PROMOTE_TOKEN_ENV",
@@ -119,9 +120,9 @@ export function assertSameNames(
   );
 }
 
-/** Re-derive both partitions; neither current-base nor branch edits can bless drift. */
+/** Local regression assertions for both partitions; all check code is PR-controlled. */
 function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
-  return loadAnchoredExportSurface(
+  return loadLocalExportSurface(
     process.cwd(),
     "tests/fixtures/split-base-surfaces/install-updates.json",
     { sha: "c0bb334addb01272f5a2cf6b48731c9d8080822a", file: "src/lib/install-updates.ts", derive: publicSurface },

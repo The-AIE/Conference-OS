@@ -8,12 +8,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { publicSurface } from "../../scripts/check-data-subject-rights-split.mjs";
-import { loadAnchoredExportSurface } from '../../scripts/lib/split-surface-baseline.mjs';
+import { loadLocalExportSurface } from '../../scripts/lib/split-surface-baseline.mjs';
 
 /**
  * Public names preserved by the data-subject-rights split, in source order.
- * The fixture must equal the authoritative PR base bytes and the surface
- * independently re-derived from the immutable pre-split commit below.
+ * PR-controlled local regression check; no independent tamper resistance.
+ * Compare the fixture with the selected local baseline and re-derive the
+ * inventory from the pinned local pre-split commit below.
  */
 const EXPECTED_EXPORTS = [
   'REDACTED_NAME',
@@ -57,9 +58,9 @@ function sortedUnique(names: readonly string[], label: string): string[] {
   return sorted;
 }
 
-/** Re-derive both partitions; neither current-base nor branch edits can bless drift. */
+/** Local regression assertions for both partitions; all check code is PR-controlled. */
 function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
-  return loadAnchoredExportSurface(
+  return loadLocalExportSurface(
     process.cwd(),
     'tests/fixtures/split-base-surfaces/data-subject-rights.json',
     { sha: "9b00d21f8ccb1622334d1146b2f8059b45c7f120", file: "src/lib/data-subject-rights.ts", derive: publicSurface },

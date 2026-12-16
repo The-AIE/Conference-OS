@@ -601,34 +601,38 @@ npm start
 Existing encrypted data requires its original key; the verification launcher inherits configured values.
 `scripts/dev/homepage-parity.sh` generates disposable keys once for both snapshots. Hosted keys: #567.
 
-### Split-surface baseline authority (#571)
+### Split-surface local regression checks (#571)
 
-The data-subject-rights and install-updates export tests require two independent
-checks: each fixture must match the checked-out PR's authoritative base bytes,
-and its exact recorded commit/path and value/type partitions must match the
-immutable pre-split monolith. The pins are `9b00d21f8ccb1622334d1146b2f8059b45c7f120`
-and `c0bb334addb01272f5a2cf6b48731c9d8080822a`, respectively. Both governed fixtures
-require non-empty value and type partitions; the generic `publicSurface` parser
-also accepts modules with only one partition. The install-updates parser is
-called by these provenance tests; its CLI declaration comparison uses
-`parseTopLevel` directly.
+The helper, fixtures, pins and export/middleware tests are PR-controlled local
+regression checks. They provide no independent tamper resistance. An
+independently pinned split-surface verifier is a deferred owner proposal, not a
+blocker; this change adds no verifier workflow or review gate and changes no
+required check or rehearsal pin.
 
-In GitHub Actions, the base comes from the runner's PR event, with repository
-and checkout identity checked, or from the checked-out default-branch push
-commit. Locally, authenticated `gh pr view` resolves the checked-out branch's PR
-and upstream base, including forks and non-main targets. Local unpushed commits
-must descend from that PR's head. Ambient remote-tracking refs and working-tree
-files never supply fallback authority. Missing/unreadable evidence or base
-objects fail with `SPLIT_BASE_UNAVAILABLE`; missing split objects fail with
-`SPLIT_PROVENANCE`. Shallow checkouts are supported when the authoritative base
-and both pinned split commits have been fetched from the trusted upstream;
-there is no skipped provenance check or fixture-only fallback.
+The default baseline is the locally stored `refs/remotes/origin/main` commit,
+resolved once per repository per process. Callers may explicitly supply a full
+40-character lowercase commit ID through `baseSha`; that is an explicit local
+commit, not necessarily origin/main. No open PR, gh, authentication, GitHub event,
+rehearsal mount or network is required. Main, new branches and topic branches
+use the same contract. A missing local baseline fails with `SPLIT_BASE_MISSING`;
+there is no HEAD or worktree fallback. Fetch missing history before retrying.
 
-Middleware inventory uses the same immutable base, enumerates its TypeScript
-paths, and reads all selected blobs with one bounded `git cat-file --batch`
-operation. Blob identities, byte lengths, paths and completeness are checked.
-Working-tree additions, deletions and coordinated committed changes cannot
-supply baseline routes or imports. The legacy `readOriginMain*` helper names do
-not imply an `origin/main` lookup. Isolated repository tests cover drift,
-non-main/fork layouts, shallow checkouts, malformed batch responses, and cleanup
-on failure without changing the real checkout's refs or middleware files.
+Both export fixtures must match the selected baseline bytes and the inventory
+re-derived from their pinned local pre-split monoliths. The exact pins remain
+`9b00d21f8ccb1622334d1146b2f8059b45c7f120` and
+`c0bb334addb01272f5a2cf6b48731c9d8080822a`. These governed fixtures require both
+non-empty value/type partitions; generic parsers also accept a single partition.
+Missing pins fail closed, including in shallow clones. The install-updates CLI
+uses `parseTopLevel` directly; provenance tests call `publicSurface`.
+
+The reader checks requested object identity, type and size before using commit,
+tree or blob contents, disables replacement refs and lazy fetching, and reads
+only the validated local object graph. Middleware enumeration includes nested
+TypeScript modules and zero-byte modules in deterministic order. Reads have
+4 MiB per-object and 32 MiB aggregate bounds, at most 4096 object requests/tree
+entries per operation, and a 32-directory depth limit. Fixed Git argument arrays
+have 30-second timeouts. Diagnostics distinguish missing content, malformed
+records, wrong types, hash mismatches, size limits and local tool failures without
+printing Git stderr, environment values, paths or repository contents. Disposable
+repository tests cover local/offline use, exact inventories, mutations, status,
+glob isolation and cleanup. They are local assertions, not a trusted verifier.

@@ -5,149 +5,254 @@
 
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { openSync, readSync, closeSync, constants } from "node:fs";
 import path from "node:path";
-import { REPOSITORY_LOCATION_VARS } from "./pinned-history.mjs";
 
+// This PR-controlled local regression check provides no independent tamper
+// resistance. Its helper, pins, fixtures and assertions can all change in a PR.
+const NOTICE = "PR-controlled local regression check; no independent tamper resistance";
 const SHA = /^[0-9a-f]{40}$/;
 const LIMIT = 32 * 1024 * 1024;
-const REHEARSAL_REPOSITORY = "https://github.com/The-AIE/Conference-OS";
+const OBJECT_LIMIT = 4 * 1024 * 1024;
+const COUNT_LIMIT = 4096;
+const bases = new Map();
+const fail = (code) => { throw new Error(`SPLIT_BASE_${code}: ${NOTICE}`); };
 
 function assertRelativePath(name) {
-  if (typeof name !== "string" || !name || path.isAbsolute(name) || name.split("/").some(part => !part || part === "." || part === "..") || /[\x00-\x1f\\]/.test(name)) {
-    throw new Error(`SPLIT_BASE_PATH: invalid path ${JSON.stringify(name)}`);
-  }
+  if (typeof name !== "string" || !name || name.length > 4096 || path.isAbsolute(name) || name.split("/").some(part => !part || part === "." || part === "..") || /[\x00-\x1f\x7f\\]/.test(name)) fail("PATH");
 }
 
-function run(repoRoot, command, args, source, options = {}) {
-  const env = { ...process.env, ...options.env, GIT_NO_REPLACE_OBJECTS: "1", NO_COLOR: "1" };
-  for (const name of REPOSITORY_LOCATION_VARS) delete env[name];
-  let commandArgs = args;
-  if (options.gitSafeDirectory !== undefined) {
-    if (command !== "git" || options.gitSafeDirectory !== repoRoot || path.resolve(repoRoot) !== repoRoot) {
-      throw new Error(`${source}: invalid Git safe-directory scope`);
-    }
-    commandArgs = ["-c", `safe.directory=${repoRoot}`, ...args];
-  }
-  const result = spawnSync(command, commandArgs, {
-    cwd: repoRoot, env, input: options.input, encoding: options.binary ? undefined : "utf8",
-    maxBuffer: LIMIT, timeout: 30_000,
+function git(repoRoot, args, options = {}, input) {
+  const env = { ...process.env, ...options.env };
+  // No inherited repository redirection, replacement refs, config injection,
+  // credentials or lazy network fetching. Only fixed Git plumbing commands run.
+  for (const key of Object.keys(env)) if (/^(GIT_|GH_|GITHUB_)/.test(key)) delete env[key];
+  Object.assign(env, { GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" });
+  const result = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", ...args], {
+    cwd: repoRoot, env, input, maxBuffer: LIMIT, timeout: 30_000,
   });
-  if (result.status !== 0) throw new Error(`${source}: command failed or required object is unavailable`);
+  if (result.error?.code === "ENOBUFS") fail("SIZE");
+  if (result.error || result.status !== 0) fail("TOOL");
   return result.stdout;
 }
 
-function decodeMountPath(value) {
-  return value.replace(/\\(040|011|012|134)/g, (_, code) => ({ "040": " ", "011": "\t", "012": "\n", "134": "\\" })[code]);
+function header(line, oid, type) {
+  if (line === `${oid} missing`) fail("MISSING");
+  const match = /^([0-9a-f]{40}) (blob|tree|commit|tag) (0|[1-9][0-9]*)$/.exec(line);
+  if (!match) fail("MALFORMED");
+  if (match[1] !== oid) fail("IDENTITY");
+  if (match[2] !== type) fail("TYPE");
+  const size = Number(match[3]);
+  if (!Number.isSafeInteger(size) || size > OBJECT_LIMIT) fail("SIZE");
+  return size;
 }
 
-function readOnlyMount(mountInfo, sourceRoot) {
-  const matches = mountInfo.split("\n").filter(Boolean).filter(line => {
-    const fields = line.split(" - ", 1)[0].split(" ");
-    return fields.length >= 6 && decodeMountPath(fields[4]) === sourceRoot && fields[5].split(",").includes("ro");
-  });
-  return matches.length === 1;
+function decodeObjects(output, entries) {
+  if (!Buffer.isBuffer(output)) fail("MALFORMED");
+  if (output.length > LIMIT || entries.length > COUNT_LIMIT) fail("SIZE");
+  let offset = 0;
+  const objects = [];
+  for (const { oid, type } of entries) {
+    if (!SHA.test(oid)) fail("INPUT");
+    const end = output.indexOf(10, offset);
+    if (end < 0) fail("MALFORMED");
+    const size = header(output.subarray(offset, end).toString("utf8"), oid, type);
+    offset = end + 1;
+    if (offset + size >= output.length || output[offset + size] !== 10) fail("MALFORMED");
+    const bytes = output.subarray(offset, offset + size);
+    if (createHash("sha1").update(`${type} ${size}\0`).update(bytes).digest("hex") !== oid) fail("IDENTITY");
+    objects.push(bytes);
+    offset += size + 1;
+  }
+  if (offset !== output.length) fail("MALFORMED");
+  return objects;
 }
 
-/** Pinned rehearsal workflows mount the runner checkout read-only at /source,
- * then copy it to mutable /work. The read-only Git directory is the authority:
- * PR code can change /work before Vitest, but cannot substitute its source ref.
+function utf8(bytes) {
+  const text = bytes.toString("utf8");
+  if (!Buffer.from(text).equals(bytes)) fail("MALFORMED");
+  return text;
+}
+
+// Per-operation budgets bound aggregate reads, tree entries and recursion.
+function reader(repoRoot, options) {
+  let bytes = 0;
+  let count = 0;
+  let treeEntries = 0;
+  const cache = new Map();
+  function objects(entries) {
+    count += entries.length;
+    if (count > COUNT_LIMIT) fail("SIZE");
+    const input = entries.map(({ oid }) => {
+      if (!SHA.test(oid)) fail("INPUT");
+      return oid;
+    }).join("\n") + "\n";
+    // Check declared sizes before requesting any content, then recheck headers
+    // and hash the actual content. Git itself does not hash loose objects here.
+    const lines = utf8(git(repoRoot, ["cat-file", "--batch-check"], options, input)).split("\n");
+    if (lines.pop() !== "" || lines.length !== entries.length) fail("MALFORMED");
+    const sizes = entries.map(({ oid, type }, i) => header(lines[i], oid, type));
+    bytes += sizes.reduce((a, b) => a + b, 0);
+    if (bytes > LIMIT - COUNT_LIMIT * 80) fail("SIZE");
+    const result = decodeObjects(git(repoRoot, ["cat-file", "--batch"], options, input), entries);
+    if (result.some((value, i) => value.length !== sizes[i])) fail("MALFORMED");
+    return result;
+  }
+  function object(oid, type) {
+    const key = `${oid}:${type}`;
+    if (!cache.has(key)) cache.set(key, objects([{ oid, type }])[0]);
+    return cache.get(key);
+  }
+  function commitTree(sha) {
+    const commit = utf8(object(sha, "commit"));
+    const end = commit.indexOf("\n\n");
+    if (end < 0) fail("MALFORMED");
+    const lines = commit.slice(0, end).split("\n");
+    if (!/^tree [0-9a-f]{40}$/.test(lines[0]) || lines.filter(line => line.startsWith("tree ")).length !== 1 || lines.some(line => line.startsWith("parent ") && !/^parent [0-9a-f]{40}$/.test(line))) fail("MALFORMED");
+    return lines[0].slice(5);
+  }
+  function tree(oid) {
+    const raw = object(oid, "tree");
+    const entries = new Map();
+    let offset = 0;
+    while (offset < raw.length) {
+      if (++treeEntries > COUNT_LIMIT) fail("SIZE");
+      const space = raw.indexOf(32, offset);
+      const nul = raw.indexOf(0, space + 1);
+      if (space < offset || nul < space || nul + 21 > raw.length) fail("MALFORMED");
+      const mode = raw.subarray(offset, space).toString("utf8");
+      const name = utf8(raw.subarray(space + 1, nul));
+      assertRelativePath(name);
+      if (name.includes("/") || entries.has(name) || !/^(40000|100644|100755|120000|160000)$/.test(mode)) fail("MALFORMED");
+      entries.set(name, { name, mode, oid: raw.subarray(nul + 1, nul + 21).toString("hex") });
+      offset = nul + 21;
+    }
+    return entries;
+  }
+  function lookup(root, name) {
+    assertRelativePath(name);
+    const parts = name.split("/");
+    if (parts.length > 32) fail("SIZE");
+    let entry = { oid: root, mode: "40000" };
+    for (const part of parts) {
+      if (entry.mode !== "40000") fail("TYPE");
+      entry = tree(entry.oid).get(part);
+      if (!entry) fail("MISSING");
+    }
+    return entry;
+  }
+  return { objects, commitTree, tree, lookup };
+}
+
+/** The default is the locally stored origin/main ref, never a network lookup.
+ * Explicit baseSha accepts only a full SHA. Both sources are non-authoritative.
+ * Resolve each repository/selection once per process; no fallback on failure.
  */
-function resolveRehearsalBase(repoRoot, options, diagnostic) {
-  const injected = options.rehearsalAuthority;
-  if (!injected && path.resolve(repoRoot) !== "/work") return null;
-  const sourceRoot = injected?.sourceRoot ?? "/source";
-  const mountInfo = injected?.mountInfo ?? readFileSync("/proc/self/mountinfo", "utf8");
-  if (realpathSync(sourceRoot) !== sourceRoot || path.resolve(repoRoot) === sourceRoot || !readOnlyMount(mountInfo, sourceRoot)) throw new Error("invalid rehearsal mount");
-  // Git rejects the runner-owned bind mount when the pinned container runs as
-  // root. Trust only this already validated read-only path, and only through
-  // per-process `-c`; never persist config or configure a wildcard directory.
-  const sourceOptions = { ...options, gitSafeDirectory: sourceRoot };
-  const top = run(sourceRoot, "git", ["rev-parse", "--show-toplevel"], diagnostic, sourceOptions).trim();
-  if (top !== sourceRoot) throw new Error("invalid rehearsal repository root");
-  const repository = run(sourceRoot, "git", ["config", "--get", "remote.origin.url"], diagnostic, sourceOptions).trim().replace(/\.git$/, "");
-  if (repository !== REHEARSAL_REPOSITORY) throw new Error("repository mismatch");
-  const checkedOut = run(sourceRoot, "git", ["rev-parse", "HEAD"], diagnostic, sourceOptions).trim();
-  const workHead = run(repoRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
-  if (!SHA.test(checkedOut) || workHead !== checkedOut) throw new Error("checkout mismatch");
-  const refs = run(sourceRoot, "git", ["for-each-ref", "--format=%(refname)%09%(objectname)", "refs/remotes/pull"], diagnostic, sourceOptions).trim().split("\n").filter(Boolean);
-  if (refs.length !== 1) throw new Error("pull ref mismatch");
-  const ref = /^(refs\/remotes\/pull\/[1-9][0-9]*\/merge)\t([0-9a-f]{40})$/.exec(refs[0]);
-  if (!ref || ref[2] !== checkedOut) throw new Error("pull ref mismatch");
-  const commit = run(sourceRoot, "git", ["cat-file", "commit", checkedOut], diagnostic, sourceOptions);
-  const parents = commit.split("\n\n", 1)[0].split("\n").filter(line => line.startsWith("parent ")).map(line => line.slice(7));
-  if (parents.length !== 2 || !parents.every(parent => SHA.test(parent))) throw new Error("merge parent mismatch");
-  for (const oid of [checkedOut, ...parents]) run(sourceRoot, "git", ["cat-file", "-e", `${oid}^{commit}`], diagnostic, sourceOptions);
-  return { sha: parents[0], head: parents[1], authority: `runner read-only PR merge The-AIE/Conference-OS:${ref[1]}` };
+export function resolveLocalBaseline(repoRoot, options = {}) {
+  if (options.baseSha !== undefined && !SHA.test(options.baseSha)) fail("INPUT");
+  const key = JSON.stringify([path.resolve(repoRoot), options.baseSha ?? null]);
+  if (!bases.has(key)) {
+    let sha = options.baseSha;
+    if (sha === undefined) {
+      const ref = utf8(git(repoRoot, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin/main"], options)).trim();
+      if (!ref) fail("MISSING");
+      const match = /^refs\/remotes\/origin\/main ([0-9a-f]{40})$/.exec(ref);
+      if (!match) fail("INPUT");
+      sha = match[1];
+    }
+    if (!SHA.test(sha)) fail("INPUT");
+    const root = reader(repoRoot, options).commitTree(sha);
+    bases.set(key, Object.freeze({ sha, root, source: `${NOTICE}; ${options.baseSha ? "explicit local commit" : "local refs/remotes/origin/main"} @ ${sha}` }));
+  }
+  return bases.get(key);
 }
 
-/** Resolve authority once per read, then use only immutable object IDs.
- * CI event data is supplied by the runner; rehearsals use the runner checkout's
- * read-only pull-merge ref; local PR metadata comes from gh's checked-out-branch
- * lookup (including its upstream selection for forks).
- * Never use an ambient remote-tracking ref or branch-owned fallback fixture.
- */
-export function resolveSplitBase(repoRoot, options = {}) {
-  const env = options.env ?? process.env;
-  const diagnostic = "SPLIT_BASE_UNAVAILABLE";
-  try {
-    let sha;
-    let head;
-    let authority;
-    if (env.GITHUB_ACTIONS === "true") {
-      const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
-      if (!env.GITHUB_REPOSITORY || event.repository?.full_name !== env.GITHUB_REPOSITORY) throw new Error("repository mismatch");
-      if (["pull_request", "pull_request_target"].includes(env.GITHUB_EVENT_NAME)) {
-        const pr = event.pull_request;
-        if (pr?.base?.repo?.full_name !== env.GITHUB_REPOSITORY || !pr.base.ref || (env.GITHUB_BASE_REF && env.GITHUB_BASE_REF !== pr.base.ref)) throw new Error("base mismatch");
-        sha = pr.base.sha;
-        head = pr.head?.sha;
-        authority = `runner PR base ${env.GITHUB_REPOSITORY}:${pr.base.ref}`;
-        // A synthetic merge checkout is also supported, including depth one.
-        const checkedOut = run(repoRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
-        if (checkedOut !== head) {
-          const commit = run(repoRoot, "git", ["cat-file", "commit", checkedOut], diagnostic, options);
-          const parents = commit.split("\n\n", 1)[0].split("\n").filter(line => line.startsWith("parent ")).map(line => line.slice(7));
-          if (parents.length !== 2 || parents[0] !== sha || parents[1] !== head) throw new Error("checkout mismatch");
-        }
-      } else if (env.GITHUB_EVENT_NAME === "push" && event.ref === `refs/heads/${event.repository.default_branch}` && event.ref === env.GITHUB_REF) {
-        sha = event.after;
-        head = run(repoRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
-        if (sha !== head) throw new Error("checkout mismatch");
-        authority = `runner default-branch push ${env.GITHUB_REPOSITORY}`;
-      } else if (["schedule", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME)) {
-        const defaultBranch = event.repository.default_branch;
-        const defaultRef = `refs/heads/${defaultBranch}`;
-        if (!defaultBranch || env.GITHUB_REF !== defaultRef) throw new Error("default ref mismatch");
-        if (env.GITHUB_EVENT_NAME === "workflow_dispatch" && event.ref !== defaultBranch) throw new Error("dispatch ref mismatch");
-        sha = env.GITHUB_SHA;
-        head = run(repoRoot, "git", ["rev-parse", "HEAD"], diagnostic, options).trim();
-        if (!SHA.test(sha) || sha !== head) throw new Error("checkout mismatch");
-        authority = `runner default-branch ${env.GITHUB_EVENT_NAME} ${env.GITHUB_REPOSITORY}`;
-      } else throw new Error("unsupported runner event");
-    } else {
-      const rehearsal = resolveRehearsalBase(repoRoot, options, diagnostic);
-      if (rehearsal) {
-        ({ sha, head, authority } = rehearsal);
-      } else {
-        const pr = JSON.parse(run(repoRoot, "gh", ["pr", "view", "--json", "baseRefOid,headRefOid,url"], diagnostic, options));
-        sha = pr.baseRefOid;
-        head = pr.headRefOid;
-        if (!SHA.test(head)) throw new Error("invalid PR head");
-        // Allows local, unpushed commits atop the PR head, never an unrelated PR.
-        run(repoRoot, "git", ["merge-base", "--is-ancestor", head, "HEAD"], diagnostic, options);
-        authority = `GitHub PR ${pr.url}`;
+function blobEntry(entry) {
+  if (!["100644", "100755"].includes(entry.mode)) fail("TYPE");
+  return { oid: entry.oid, type: "blob" };
+}
+
+export function readLocalBaselineFile(repoRoot, relativePath, options = {}) {
+  const base = resolveLocalBaseline(repoRoot, options);
+  const read = reader(repoRoot, options);
+  const entry = blobEntry(read.lookup(base.root, relativePath));
+  return { text: utf8(read.objects([entry])[0]), source: base.source };
+}
+
+/** Decode exactly the requested blobs, including zero-byte TypeScript modules. */
+export function decodeBlobBatch(output, entries) {
+  if (!entries.length || new Set(entries.map(entry => entry.name)).size !== entries.length) fail("MALFORMED");
+  for (const { name } of entries) assertRelativePath(name);
+  return decodeObjects(output, entries.map(entry => ({ ...entry, type: "blob" })))
+    .map((bytes, i) => ({ name: entries[i].name, source: utf8(bytes) }));
+}
+
+export function readLocalBaselineMiddlewareSources(repoRoot, options = {}) {
+  const base = resolveLocalBaseline(repoRoot, options);
+  const read = reader(repoRoot, options);
+  const main = "src/middleware.ts";
+  const entries = [{ name: main, ...blobEntry(read.lookup(base.root, main)) }];
+  const directory = "src/lib/middleware";
+  const start = read.lookup(base.root, directory);
+  if (start.mode !== "40000") fail("TYPE");
+  function walk(oid, prefix, depth) {
+    if (depth > 32) fail("SIZE");
+    for (const entry of read.tree(oid).values()) {
+      const name = `${prefix}/${entry.name}`;
+      assertRelativePath(name);
+      if (entry.mode === "40000" && !name.endsWith(".ts")) walk(entry.oid, name, depth + 1);
+      else {
+        const blob = blobEntry(entry);
+        if (name.endsWith(".ts")) entries.push({ name, ...blob });
       }
     }
-    if (!SHA.test(sha) || !SHA.test(head)) throw new Error("invalid commit identity");
-    run(repoRoot, "git", ["cat-file", "-e", `${sha}^{commit}`], diagnostic, options);
-    return { sha, source: `${authority} @ ${sha}` };
-  } catch {
-    throw new Error(`${diagnostic}: cannot establish checked-out PR/default-branch authority; provide runner event evidence or authenticated gh PR metadata and fetch the base commit`);
   }
+  walk(start.oid, directory, 0);
+  entries.sort((a, b) => a.name === main ? -1 : b.name === main ? 1 : a.name < b.name ? -1 : 1);
+  const files = read.objects(entries).map((bytes, i) => ({ name: entries[i].name, source: utf8(bytes) }));
+  return { files, sources: entries.map(() => base.source) };
 }
 
-export function validateExportSurface(surface, source) {
+/** Compare the working fixture to the selected local baseline, then re-derive
+ * its inventory from the pinned local monolith. All are PR-controlled checks;
+ * neither comparison supplies independent tamper resistance.
+ */
+export function loadLocalExportSurface(repoRoot, fixturePath, provenance, options = {}) {
+  assertRelativePath(fixturePath);
+  const origin = readLocalBaselineFile(repoRoot, fixturePath, options);
+  let bytes;
+  let fd;
+  try {
+    fd = openSync(path.join(repoRoot, fixturePath), constants.O_RDONLY | constants.O_NOFOLLOW);
+    const buffer = Buffer.alloc(OBJECT_LIMIT + 1);
+    const size = readSync(fd, buffer, 0, buffer.length, 0);
+    if (size > OBJECT_LIMIT) fail("SIZE");
+    bytes = utf8(buffer.subarray(0, size));
+  } catch (error) {
+    if (error.message.startsWith("SPLIT_BASE_")) throw error;
+    fail("TOOL");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  if (bytes !== origin.text) throw new Error(`SPLIT_BASE_FIXTURE: differs byte-for-byte from selected local baseline; ${NOTICE}`);
+  let fixture;
+  try { fixture = JSON.parse(bytes); } catch { fail("MALFORMED"); }
+  if (!fixture || typeof fixture !== "object" || Array.isArray(fixture)) fail("MALFORMED");
+  if (!provenance || !SHA.test(provenance.sha) || fixture.sha !== provenance.sha || fixture.file !== provenance.file) throw new Error(`SPLIT_PROVENANCE: recorded commit/path mismatch; ${NOTICE}`);
+  const read = reader(repoRoot, options);
+  const root = read.commitTree(provenance.sha);
+  const before = utf8(read.objects([blobEntry(read.lookup(root, provenance.file))])[0]);
+  let derived;
+  try { derived = provenance.derive(before, provenance.file); }
+  catch { throw new Error(`SPLIT_PROVENANCE: local monolith derivation failed; ${NOTICE}`); }
+  const surface = validateExportSurface(fixture, "local fixture");
+  for (const key of ["all", "values", "types"]) {
+    if (!surface[key].length || JSON.stringify(surface[key]) !== JSON.stringify(derived[key])) throw new Error(`SPLIT_PROVENANCE: partition differs from pinned local monolith or is empty; ${NOTICE}`);
+  }
+  return { bytes, source: origin.source, surface };
+}
+export function validateExportSurface(surface) {
+  const source = NOTICE;
   if (!surface || typeof surface !== "object" || Array.isArray(surface)) throw new Error(`${source}: export surface must be an object`);
   if ("sha" in surface && !SHA.test(surface.sha)) throw new Error(`${source}: export surface sha must be 40 lowercase hex characters`);
   if ("file" in surface && (typeof surface.file !== "string" || !surface.file)) throw new Error(`${source}: export surface file must be a non-empty string`);
@@ -161,93 +266,10 @@ export function validateExportSurface(surface, source) {
     groups[key] = [...names];
   }
   const overlap = groups.values.filter(name => groups.types.includes(name));
-  if (overlap.length) throw new Error(`${source}: export surface classifies ${overlap.join(", ")} as both value and type`);
+  if (overlap.length) throw new Error(`${source}: export surface classifies a name as both value and type`);
   const partition = new Set([...groups.values, ...groups.types]);
   const missing = groups.all.filter(name => !partition.has(name));
   const extra = [...partition].filter(name => !groups.all.includes(name));
-  if (missing.length || extra.length) throw new Error(`${source}: export surface partition drifted; unclassified [${missing.join(", ")}]; extra [${extra.join(", ")}]`);
+  if (missing.length || extra.length) throw new Error(`${source}: export surface partition drifted`);
   return groups;
-}
-
-// Legacy API names retained for callers; origin/main is not consulted.
-export function readOriginMainFile(repoRoot, relativePath, options = {}) {
-  assertRelativePath(relativePath);
-  const base = resolveSplitBase(repoRoot, options);
-  const source = `${base.source}:${relativePath}`;
-  const text = run(repoRoot, "git", ["show", `${base.sha}:${relativePath}`], `SPLIT_BASE_READ ${source}`, options);
-  if (!text.length) throw new Error(`SPLIT_BASE_READ ${source}: empty output`);
-  return { text, source };
-}
-
-/** Both fixtures must match the authoritative base AND the immutable monolith.
- * No shallow-checkout skip: fetch the recorded split commit if it is absent.
- */
-export function loadAnchoredExportSurface(repoRoot, fixturePath, provenance, options = {}) {
-  assertRelativePath(fixturePath);
-  const bytes = readFileSync(path.join(repoRoot, fixturePath), "utf8");
-  const origin = readOriginMainFile(repoRoot, fixturePath, options);
-  if (bytes !== origin.text) throw new Error(`${fixturePath} differs byte-for-byte from authoritative base; source: ${origin.source}`);
-  const fixture = JSON.parse(bytes);
-  if (!provenance || !SHA.test(provenance.sha) || fixture.sha !== provenance.sha || fixture.file !== provenance.file) throw new Error(`SPLIT_PROVENANCE ${fixturePath}: recorded split commit/path does not match the exact pin`);
-  assertRelativePath(provenance.file);
-  const source = `${provenance.sha}:${provenance.file}`;
-  const before = run(repoRoot, "git", ["show", source], `SPLIT_PROVENANCE ${source}: fetch the pinned split commit`, options);
-  const derived = provenance.derive(before, provenance.file);
-  const surface = validateExportSurface(fixture, fixturePath);
-  for (const key of ["all", "values", "types"]) {
-    if (!surface[key].length || JSON.stringify(surface[key]) !== JSON.stringify(derived[key])) throw new Error(`SPLIT_PROVENANCE ${fixturePath}: ${key} differs from pinned monolith ${source} or is empty`);
-  }
-  return { bytes, source: origin.source, surface };
-}
-
-/** Decode exactly the requested blobs; sizes are bytes, not UTF-16 characters. */
-export function decodeBlobBatch(output, entries, source) {
-  const fail = () => { throw new Error(`SPLIT_BASE_BATCH ${source}: malformed, missing, duplicate or unexpected entry`); };
-  if (!Buffer.isBuffer(output) || output.length > LIMIT || !entries.length) fail();
-  const paths = new Set();
-  let offset = 0;
-  const files = [];
-  for (const { name, oid } of entries) {
-    assertRelativePath(name);
-    if (paths.has(name) || !SHA.test(oid)) fail();
-    paths.add(name);
-    const end = output.indexOf(10, offset);
-    if (end < 0) fail();
-    const match = /^([0-9a-f]{40}) blob ([1-9][0-9]*)$/.exec(output.subarray(offset, end).toString("ascii"));
-    if (!match || match[1] !== oid) fail();
-    const size = Number(match[2]);
-    offset = end + 1;
-    if (!Number.isSafeInteger(size) || size > LIMIT || offset + size >= output.length || output[offset + size] !== 10) fail();
-    const blob = output.subarray(offset, offset + size);
-    const text = blob.toString("utf8");
-    if (!Buffer.from(text).equals(blob) || createHash("sha1").update(`blob ${size}\0`).update(blob).digest("hex") !== oid) fail();
-    files.push({ name, source: text });
-    offset += size + 1;
-  }
-  if (offset !== output.length) fail();
-  return files;
-}
-
-export function readOriginMainMiddlewareSources(repoRoot, options = {}) {
-  const base = resolveSplitBase(repoRoot, options);
-  const source = `${base.source}:src/middleware.ts,src/lib/middleware`;
-  const tree = run(repoRoot, "git", ["ls-tree", "-rz", base.sha, "--", "src/middleware.ts", "src/lib/middleware"], `SPLIT_BASE_READ ${source}`, { ...options, binary: true });
-  const listed = tree.toString("utf8");
-  if (!Buffer.from(listed).equals(tree)) throw new Error(`SPLIT_BASE_READ ${source}: invalid path encoding`);
-  const entries = [];
-  const seen = new Set();
-  if (!listed.endsWith("\0")) throw new Error(`SPLIT_BASE_READ ${source}: missing tree entries`);
-  for (const record of listed.slice(0, -1).split("\0")) {
-    const match = /^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(record);
-    if (!match) throw new Error(`SPLIT_BASE_READ ${source}: malformed tree entry`);
-    const [, , oid, name] = match;
-    assertRelativePath(name);
-    if (seen.has(name) || (name !== "src/middleware.ts" && !name.startsWith("src/lib/middleware/"))) throw new Error(`SPLIT_BASE_READ ${source}: duplicate or unexpected path`);
-    seen.add(name);
-    if (name.endsWith(".ts")) entries.push({ name, oid });
-  }
-  if (!seen.has("src/middleware.ts")) throw new Error(`SPLIT_BASE_READ ${source}: missing middleware entry`);
-  entries.sort((a, b) => a.name === "src/middleware.ts" ? -1 : b.name === "src/middleware.ts" ? 1 : a.name < b.name ? -1 : 1);
-  const output = run(repoRoot, "git", ["cat-file", "--batch"], `SPLIT_BASE_BATCH ${source}`, { ...options, binary: true, input: entries.map(entry => entry.oid).join("\n") + "\n" });
-  return { files: decodeBlobBatch(output, entries, source), sources: entries.map(entry => `${base.source}:${entry.name} (${entry.oid})`) };
 }

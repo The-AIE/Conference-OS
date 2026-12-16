@@ -5,11 +5,12 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import path from "node:path";
-import { load } from "js-yaml";
+import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import * as baseline from "./lib/split-surface-baseline.mjs";
 import { publicSurface as dataSurface } from "./check-data-subject-rights-split.mjs";
 import { publicSurface as installSurface } from "./check-install-updates-split.mjs";
@@ -20,9 +21,9 @@ const FIXTURES = [
 ];
 const SURFACE = { all: ["id", "keep", "Shape"], values: ["id", "keep"], types: ["Shape"] };
 const MONOLITH = "export function id() {}\nexport const keep = true;\nexport type Shape = string;\n";
-const REHEARSAL_IMAGE = "node:22-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e";
 const MIDDLEWARE = [
   { name: "src/middleware.ts", source: "export const route = '/original';\n" },
+  { name: "src/lib/middleware/empty.ts", source: "" },
   { name: "src/lib/middleware/nested/rules.ts", source: "export const rule = true;\n" },
   { name: "src/lib/middleware/routes.ts", source: "export const route = '/private';\n" },
 ];
@@ -55,11 +56,9 @@ function fixture(t) {
   const base = commit();
   git("update-ref", "refs/remotes/origin/main", base);
   git("checkout", "-b", "topic");
-  const options = { env: { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "upstream/project", GITHUB_EVENT_PATH: path.join(dir, ".git/event.json") } };
-  const event = (sha = base, ref = "main") => write(".git/event.json", JSON.stringify({ repository: { full_name: "upstream/project" }, pull_request: { base: { sha, ref, repo: { full_name: "upstream/project" } }, head: { sha: git("rev-parse", "HEAD") } } }));
-  event();
+  const options = {};
   const provenance = { sha: pin, file: "src/monolith.ts", derive: dataSurface };
-  return { dir, git, write, commit, base, pin, frozen, options, event, provenance };
+  return { dir, git, write, commit, base, pin, frozen, options, provenance };
 }
 
 test("disposable repositories stay outside the repository status and glob surface", (t) => {
@@ -74,177 +73,21 @@ test("disposable repositories stay outside the repository status and glob surfac
   assert.ok(!visible.some(name => name === f.dir || name.startsWith(`${f.dir}${path.sep}`)));
 });
 
-function prepareRehearsalMerge(f) {
-  f.write("topic.txt", "topic\n");
-  const head = f.commit();
-  f.git("checkout", "main");
-  f.git("merge", "--no-ff", "topic", "-m", "rehearsal merge");
-  return head;
-}
-
-function rehearsalFixture(t) {
-  const f = fixture(t);
-  const head = prepareRehearsalMerge(f);
-  const merge = f.git("rev-parse", "HEAD");
-  f.git("update-ref", "refs/remotes/pull/1/merge", merge);
-  f.git("remote", "add", "origin", "https://github.com/The-AIE/Conference-OS.git");
-  const work = path.join(f.dir, "work");
-  f.git("clone", "--no-local", f.dir, work);
-  const bin = path.join(f.dir, ".git/rehearsal-bin");
-  mkdirSync(bin, { recursive: true });
-  const git = path.join(bin, "git");
-  if (!existsSync(git)) symlinkSync(execFileSync("which", ["git"], { encoding: "utf8" }).trim(), git);
-  const options = {
-    env: { PATH: bin },
-    rehearsalAuthority: {
-      sourceRoot: f.dir,
-      mountInfo: `1 0 0:1 / ${f.dir} ro,nosuid - ext4 fixture ro\n`,
-    },
-  };
-  const workGit = (...args) => execFileSync("git", args, { cwd: work, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, encoding: "utf8" }).trim();
-  return { ...f, head, merge, work, workGit, options };
-}
-
-function containerRehearsalFixture(t) {
-  const f = fixture(t);
-  chmodSync(f.dir, 0o755);
-  for (const name of ["scripts/lib/pinned-history.mjs", "scripts/lib/split-surface-baseline.mjs"]) {
-    f.write(name, readFileSync(name, "utf8"));
-  }
-  const head = f.commit();
-  f.git("checkout", "main");
-  f.git("merge", "--no-ff", "topic", "-m", "container rehearsal merge");
-  const merge = f.git("rev-parse", "HEAD");
-  f.git("update-ref", "refs/remotes/pull/1/merge", merge);
-  f.git("remote", "add", "origin", "https://github.com/The-AIE/Conference-OS.git");
-  return { ...f, head, merge };
-}
-
-function dockerIsAvailable() {
-  try {
-    execFileSync("docker", ["info"], { stdio: "ignore", timeout: 10_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-test("rehearsal authority works without GITHUB variables, gh, credentials, or network", (t) => {
-  const f = rehearsalFixture(t);
-  assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.work, f.options).files, MIDDLEWARE);
-  for (const fixturePath of FIXTURES) {
-    assert.deepEqual(baseline.loadAnchoredExportSurface(f.work, fixturePath, f.provenance, f.options).surface, SURFACE);
-  }
-});
-
-test("pinned rehearsal container narrowly trusts the runner-owned read-only source", { skip: !dockerIsAvailable() }, (t) => {
-  const f = containerRehearsalFixture(t);
-  const configBefore = readFileSync(path.join(f.dir, ".git/config"));
-  const script = [
-    "set -euo pipefail",
-    "test \"$(stat -c %u /source)\" != \"$(id -u)\"",
-    "! env | grep -q '^GITHUB_'",
-    "! command -v gh >/dev/null 2>&1",
-    "! git -C /source rev-parse --show-toplevel >/dev/null 2>/tmp/dubious.err",
-    "grep -q 'dubious ownership' /tmp/dubious.err",
-    "cp -R --no-preserve=ownership /source/. /work/",
-    "env -i PATH=\"$PATH\" HOME=/tmp NO_COLOR=1 node --input-type=module -e 'import { resolveSplitBase } from \"./scripts/lib/split-surface-baseline.mjs\"; console.log(JSON.stringify(resolveSplitBase(\"/work\")))'",
-  ].join("\n");
-  const result = spawnSync("docker", [
-    "run", "--rm", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--network", "none",
-    "--mount", `type=bind,source=${f.dir},target=/source,readonly`, "--workdir", "/work",
-    REHEARSAL_IMAGE, "bash", "-euo", "pipefail", "-c", script,
-  ], { encoding: "utf8", maxBuffer: 1024 * 1024, timeout: 120_000 });
-  assert.equal(result.status, 0, `container failed\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
-  assert.deepEqual(JSON.parse(result.stdout), {
-    sha: f.base,
-    source: `runner read-only PR merge The-AIE/Conference-OS:refs/remotes/pull/1/merge @ ${f.base}`,
-  });
-  assert.deepEqual(readFileSync(path.join(f.dir, ".git/config")), configBefore, "child Git config must not modify the source repository");
-});
-
-for (const fault of ["missing mount", "writable mount", "malformed authority", "wildcard path", "wrong repository", "missing pull ref", "substituted pull ref", "substituted checkout", "substituted merge object"]) {
-  test(`rehearsal authority fails closed: ${fault}`, (t) => {
-    const f = rehearsalFixture(t);
-    if (fault === "missing mount") f.options.rehearsalAuthority.mountInfo = "";
-    if (fault === "writable mount") f.options.rehearsalAuthority.mountInfo = f.options.rehearsalAuthority.mountInfo.replace(" ro,", " rw,");
-    if (fault === "malformed authority") f.options.rehearsalAuthority.mountInfo = "not mountinfo\n";
-    if (fault === "wildcard path") f.options.rehearsalAuthority.sourceRoot = "*";
-    if (fault === "wrong repository") f.git("remote", "set-url", "origin", "https://github.com/other/project.git");
-    if (fault === "missing pull ref") f.git("update-ref", "-d", "refs/remotes/pull/1/merge");
-    if (fault === "substituted pull ref") f.git("update-ref", "refs/remotes/pull/1/merge", f.base);
-    if (fault === "substituted checkout") f.workGit("checkout", "--detach", f.base);
-    if (fault === "substituted merge object") {
-      f.git("update-ref", "refs/heads/main", f.base);
-      f.git("update-ref", "refs/remotes/pull/1/merge", f.base);
-      f.workGit("checkout", "--detach", f.base);
-    }
-    assert.throws(() => baseline.readOriginMainMiddlewareSources(f.work, f.options), /SPLIT_BASE_UNAVAILABLE/);
-  });
-}
-
-const REHEARSAL_WORKFLOWS = [
-  "neon-rehearsal-cow-v2.yml",
-  "neon-rehearsal-cow-v3.yml",
-  "neon-rehearsal-cow-complete.yml",
-];
-
-function assertRehearsalAuthorityContract(doc) {
-  assert.deepEqual(doc.jobs.rehearse.env, {
-    DATABASE_URL: "${{ needs.provision.outputs.database_url }}",
-    NODE_OPTIONS: "--max-old-space-size=6144",
-  });
-  const run = doc.jobs.rehearse.steps.find(step => step.run?.includes("docker run"))?.run;
-  assert.equal(typeof run, "string");
-  assert.match(run, /--mount "type=bind,source=\$GITHUB_WORKSPACE,target=\/source,readonly" --workdir \/work/);
-  assert.match(run, /--env DATABASE_URL --env NODE_OPTIONS/);
-  assert.match(run, /cp -R --no-preserve=ownership \/source\/\. \/work\//);
-  assert.doesNotMatch(run, /--env (?:GITHUB_|SPLIT_|GIT_)|safe\.directory=\*|\bgh\b/);
-}
-
-test("all containerized rehearsal workflows expose only the read-only runner checkout as split authority", () => {
-  for (const name of REHEARSAL_WORKFLOWS) {
-    const doc = load(readFileSync(path.join(".github/workflows", name), "utf8"));
-    assertRehearsalAuthorityContract(doc);
-  }
-});
-
-test("rehearsal workflow contract rejects missing, writable, or substituted authority mounts", () => {
-  for (const name of REHEARSAL_WORKFLOWS) {
-    const original = load(readFileSync(path.join(".github/workflows", name), "utf8"));
-    for (const mutate of [
-      run => run.replace(",readonly", ""),
-      run => run.replace("target=/source", "target=/other"),
-      run => run.replace("--workdir /work", "--workdir /source"),
-      run => run.replace("cp -R --no-preserve=ownership /source/. /work/", ""),
-      run => run.replace("--env DATABASE_URL", "--env GITHUB_TOKEN --env DATABASE_URL"),
-      run => run.replace("--env DATABASE_URL", "--env GIT_CONFIG_COUNT --env DATABASE_URL"),
-      run => `${run}\ngit -c safe.directory=* status`,
-    ]) {
-      const changed = structuredClone(original);
-      const step = changed.jobs.rehearse.steps.find(item => item.run?.includes("docker run"));
-      step.run = mutate(step.run);
-      assert.throws(() => assertRehearsalAuthorityContract(changed));
-    }
-  }
-});
-
 for (const fixturePath of FIXTURES) {
-  test(`${fixturePath} is byte-anchored to current origin/main`, (t) => {
+  test(`${fixturePath} is compared with the local baseline (no independent tamper resistance)`, (t) => {
     const f = fixture(t);
-    const anchored = baseline.loadAnchoredExportSurface(f.dir, fixturePath, f.provenance, f.options);
+    const anchored = baseline.loadLocalExportSurface(f.dir, fixturePath, f.provenance, f.options);
     assert.equal(anchored.bytes, JSON.stringify(f.frozen));
     assert.deepEqual(anchored.surface, SURFACE);
     assert.match(anchored.source, new RegExp(f.base));
   });
-  test(`${fixturePath} cannot replace current-main evidence`, (t) => {
+  test(`${fixturePath} cannot replace the selected local baseline`, (t) => {
     const f = fixture(t);
     const changed = { ...f.frozen, all: ["other", "Shape"], values: ["other"] };
     f.write(fixturePath, JSON.stringify(changed));
     f.write("src/monolith.ts", "export function other() {}\nexport type Shape = string;\n");
     f.commit();
-    f.event();
-    assert.throws(() => baseline.loadAnchoredExportSurface(f.dir, fixturePath, f.provenance, f.options), /differs byte-for-byte/);
+    assert.throws(() => baseline.loadLocalExportSurface(f.dir, fixturePath, f.provenance, f.options), /differs byte-for-byte/);
   });
   for (const mutation of ["missing export", "value/type misclassification", "SHA substitution"]) {
     test(`${fixturePath} rejects coordinated base drift: ${mutation}`, (t) => {
@@ -257,39 +100,37 @@ for (const fixturePath of FIXTURES) {
       f.write("src/monolith.ts", "export const Shape = '';\nexport type id = string;\n");
       const driftedBase = f.commit();
       f.git("update-ref", "refs/remotes/origin/main", driftedBase);
-      f.event(driftedBase);
       const provenance = { ...f.provenance, derive: fixturePath.includes("install-updates") ? installSurface : dataSurface };
-      assert.throws(() => baseline.loadAnchoredExportSurface(f.dir, fixturePath, provenance, f.options), /SPLIT_PROVENANCE/);
+      assert.throws(() => baseline.loadLocalExportSurface(f.dir, fixturePath, provenance, f.options), /SPLIT_PROVENANCE/);
     });
   }
 }
 
-test("middleware baseline bytes and paths come directly from current origin/main", (t) => {
+test("middleware baseline recursively includes exact local object bytes and paths", (t) => {
   const f = fixture(t);
-  const actual = baseline.readOriginMainMiddlewareSources(f.dir, f.options);
+  const actual = baseline.readLocalBaselineMiddlewareSources(f.dir, f.options);
   assert.deepEqual(actual.files, MIDDLEWARE);
   assert.ok(actual.sources.every(source => source.includes(f.base)));
 });
 
-test("a working-tree middleware addition cannot replace current-main evidence", (t) => {
+test("a working-tree middleware addition cannot replace the selected local baseline", (t) => {
   const f = fixture(t);
   f.write("src/lib/middleware/untracked.ts", "import 'forbidden';\n");
   assert.match(f.git("status", "--porcelain"), /\?\? src\/lib\/middleware\/untracked.ts/);
   f.write("src/middleware.ts", "export const route = '/changed';\n");
   rmSync(path.join(f.dir, "src/lib/middleware/routes.ts"));
-  assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
+  assert.deepEqual(baseline.readLocalBaselineMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
   f.commit();
-  f.event();
-  assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
+  assert.deepEqual(baseline.readLocalBaselineMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
 });
 
 for (const layout of ["non-main base", "fork-style remote layout", "shallow checkout"]) {
-  test(`base authority supports ${layout}`, (t) => {
+  test(`explicit local baseline supports ${layout}`, (t) => {
     const f = fixture(t);
     f.write("src/middleware.ts", "wrong origin/main\n");
     const wrong = f.commit();
     f.git("update-ref", "refs/remotes/origin/main", wrong);
-    f.event(f.base, "release");
+    f.options.baseSha = f.base;
     if (layout === "fork-style remote layout") {
       f.git("remote", "add", "origin", "https://example.invalid/fork/project.git");
       f.git("remote", "add", "upstream", "https://example.invalid/upstream/project.git");
@@ -299,32 +140,19 @@ for (const layout of ["non-main base", "fork-style remote layout", "shallow chec
       f.write(".git/shallow", `${f.base}\n`);
       assert.equal(f.git("rev-parse", "--is-shallow-repository"), "true");
     }
-    assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
-  });
-}
-
-for (const fault of ["missing", "unreadable", "malformed", "wrong repository", "invalid SHA", "absent object"]) {
-  test(`base authority fails closed: ${fault}`, (t) => {
-    const f = fixture(t);
-    if (fault === "missing") delete f.options.env.GITHUB_EVENT_PATH;
-    if (fault === "unreadable") rmSync(f.options.env.GITHUB_EVENT_PATH);
-    if (fault === "malformed") f.write(".git/event.json", "{");
-    if (fault === "wrong repository") f.options.env.GITHUB_REPOSITORY = "other/project";
-    if (fault === "invalid SHA") f.event("HEAD;touch bad");
-    if (fault === "absent object") f.event("f".repeat(40));
-    assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, f.options), /SPLIT_BASE_UNAVAILABLE/);
+    assert.deepEqual(baseline.readLocalBaselineMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
   });
 }
 
 test("export-surface validation fails closed on duplicates and partition drift", () => {
   assert.deepEqual(baseline.validateExportSurface(SURFACE, "fixture"), SURFACE);
-  assert.throws(() => baseline.validateExportSurface({ all: ["value", "value"], values: ["value"], types: ["Shape"] }, "fixture"), /fixture: export surface all contains a duplicate name/);
-  assert.throws(() => baseline.validateExportSurface({ all: ["value", "Shape"], values: ["value"], types: ["Other"] }, "fixture"), /fixture: export surface partition drifted; unclassified \[Shape\]; extra \[Other\]/);
+  assert.throws(() => baseline.validateExportSurface({ all: ["value", "value"], values: ["value"], types: ["Shape"] }, "fixture"), /export surface all contains a duplicate name/);
+  assert.throws(() => baseline.validateExportSurface({ all: ["value", "Shape"], values: ["value"], types: ["Other"] }, "fixture"), /export surface partition drifted/);
 });
 
-test("current-main read failures pin their source attribution", (t) => {
+test("local read failures have bounded diagnostics", (t) => {
   const f = fixture(t);
-  assert.throws(() => baseline.readOriginMainFile(f.dir, "missing.json", f.options), new RegExp(`SPLIT_BASE_READ.*${f.base}.*missing.json`));
+  assert.throws(() => baseline.readLocalBaselineFile(f.dir, "missing.json", f.options), /SPLIT_BASE_MISSING/);
 });
 
 for (const fault of ["malformed", "missing", "duplicate", "unexpected"]) {
@@ -337,7 +165,7 @@ for (const fault of ["malformed", "missing", "duplicate", "unexpected"]) {
     if (fault === "missing") output = `${oid} missing\n`;
     if (fault === "duplicate") output += record;
     if (fault === "unexpected") output = record.replace(oid, "b".repeat(40));
-    assert.throws(() => baseline.decodeBlobBatch(Buffer.from(output), entries, "fixture batch"), /SPLIT_BASE_BATCH/);
+    assert.throws(() => baseline.decodeBlobBatch(Buffer.from(output), entries, "fixture batch"), /SPLIT_BASE_(MALFORMED|MISSING|IDENTITY|TYPE)/);
   });
 }
 
@@ -366,8 +194,7 @@ for (const fixturePath of FIXTURES) {
       f.write(fixturePath, JSON.stringify(changed));
       const base = f.commit();
       f.git("update-ref", "refs/remotes/origin/main", base);
-      f.event(base);
-      assert.throws(() => baseline.loadAnchoredExportSurface(f.dir, fixturePath, { ...f.provenance, derive: () => changed }, f.options), /SPLIT_PROVENANCE/);
+      assert.throws(() => baseline.loadLocalExportSurface(f.dir, fixturePath, { ...f.provenance, derive: () => changed }, f.options), /SPLIT_PROVENANCE/);
     });
   }
 }
@@ -389,102 +216,10 @@ test("a genuine depth-one clone requires and accepts explicitly fetched split pr
   const git = (...args) => f.git("-C", clone, ...args);
   assert.equal(git("rev-parse", "--show-toplevel"), clone);
   assert.equal(git("rev-parse", "--is-shallow-repository"), "true");
-  assert.deepEqual(baseline.readOriginMainMiddlewareSources(clone, f.options).files, MIDDLEWARE);
-  assert.throws(() => baseline.loadAnchoredExportSurface(clone, FIXTURES[0], f.provenance, f.options), /SPLIT_PROVENANCE.*fetch the pinned split commit/);
+  assert.deepEqual(baseline.readLocalBaselineMiddlewareSources(clone, f.options).files, MIDDLEWARE);
+  assert.throws(() => baseline.loadLocalExportSurface(clone, FIXTURES[0], f.provenance, f.options), /SPLIT_BASE_MISSING/);
   git("fetch", "--depth", "1", "origin", f.pin);
-  assert.deepEqual(baseline.loadAnchoredExportSurface(clone, FIXTURES[0], f.provenance, f.options).surface, SURFACE);
-});
-
-test("a shallow PR merge checkout binds both parents to event evidence", (t) => {
-  const f = fixture(t);
-  f.write("topic.txt", "topic\n");
-  const head = f.commit();
-  f.event();
-  f.git("checkout", "main");
-  f.git("merge", "--no-ff", "topic", "-m", "merge fixture");
-  f.write(".git/shallow", `${f.git("rev-parse", "HEAD")}\n`);
-  assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
-  f.write(".git/event.json", JSON.stringify({ repository: { full_name: "upstream/project" }, pull_request: { base: { sha: head, ref: "main", repo: { full_name: "upstream/project" } }, head: { sha: head } } }));
-  assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, f.options), /SPLIT_BASE_UNAVAILABLE/);
-});
-
-test("default-branch push uses runner commit authority and rejects branch pushes", (t) => {
-  const f = fixture(t);
-  const event = { repository: { full_name: "upstream/project", default_branch: "main" }, ref: "refs/heads/main", after: f.base };
-  f.options.env.GITHUB_EVENT_NAME = "push";
-  f.options.env.GITHUB_REF = event.ref;
-  f.write(".git/event.json", JSON.stringify(event));
-  assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
-  event.ref = "refs/heads/topic";
-  f.options.env.GITHUB_REF = event.ref;
-  f.write(".git/event.json", JSON.stringify(event));
-  assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, f.options), /SPLIT_BASE_UNAVAILABLE/);
-});
-
-for (const eventName of ["schedule", "workflow_dispatch"]) {
-  test(`default-branch ${eventName} binds the immutable checkout and rejects substituted authority`, (t) => {
-    const f = fixture(t);
-    const event = { repository: { full_name: "upstream/project", default_branch: "main" } };
-    if (eventName === "workflow_dispatch") event.ref = "main";
-    f.options.env.GITHUB_EVENT_NAME = eventName;
-    f.options.env.GITHUB_REF = "refs/heads/main";
-    f.options.env.GITHUB_SHA = f.base;
-    f.write(".git/event.json", JSON.stringify(event));
-
-    f.git("update-ref", "refs/remotes/origin/main", f.pin);
-    assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
-
-    for (const mutate of [
-      () => { f.options.env.GITHUB_REPOSITORY = "other/project"; },
-      () => { delete f.options.env.GITHUB_REPOSITORY; },
-      () => { f.options.env.GITHUB_REF = "refs/heads/release"; },
-      () => { delete f.options.env.GITHUB_REF; },
-      () => { f.options.env.GITHUB_SHA = "origin/main"; },
-      () => { f.options.env.GITHUB_SHA = f.base.toUpperCase(); },
-      () => { delete f.options.env.GITHUB_SHA; },
-      () => { f.options.env.GITHUB_SHA = f.pin; },
-      () => { event.repository.default_branch = "release"; },
-      () => { delete event.repository.default_branch; },
-      ...(eventName === "workflow_dispatch" ? [() => { event.ref = "release"; }, () => { delete event.ref; }] : []),
-    ]) {
-      const savedOptions = structuredClone(f.options);
-      const savedEvent = structuredClone(event);
-      mutate();
-      f.write(".git/event.json", JSON.stringify(event));
-      assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, f.options), /SPLIT_BASE_UNAVAILABLE/);
-      f.options.env = savedOptions.env;
-      Object.assign(event, savedEvent);
-    }
-
-    const absent = "f".repeat(40);
-    f.options.env.GITHUB_SHA = absent;
-    f.write(".git/event.json", JSON.stringify(event));
-    f.write(".git/refs/heads/topic", `${absent}\n`);
-    assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, f.options), /SPLIT_BASE_UNAVAILABLE/);
-  });
-}
-
-test("local PR metadata selects upstream base and permits unpushed descendants only", (t) => {
-  const f = fixture(t);
-  const gh = path.join(f.dir, ".git/bin/gh");
-  const metadata = head => {
-    f.write(".git/bin/gh", `#!/bin/sh\n[ "$*" = 'pr view --json baseRefOid,headRefOid,url' ] || exit 1\nprintf '%s\\n' '${JSON.stringify({ baseRefOid: f.base, headRefOid: head, url: "https://github.com/upstream/project/pull/1" })}'\n`);
-    chmodSync(gh, 0o755);
-  };
-  metadata(f.base);
-  f.write("src/middleware.ts", "branch-controlled bytes\n");
-  const head = f.commit();
-  f.git("update-ref", "refs/remotes/origin/main", head);
-  const options = { env: { GITHUB_ACTIONS: "false", PATH: `${path.dirname(gh)}:${process.env.PATH}` } };
-  assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, options).files, MIDDLEWARE);
-  f.git("checkout", "--orphan", "unrelated");
-  f.write("unrelated.txt", "unrelated\n");
-  metadata(f.commit());
-  f.git("checkout", "topic");
-  assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, options), /SPLIT_BASE_UNAVAILABLE/);
-  rmSync(gh);
-  options.env.PATH = path.dirname(gh);
-  assert.throws(() => baseline.readOriginMainMiddlewareSources(f.dir, options), /SPLIT_BASE_UNAVAILABLE/);
+  assert.deepEqual(baseline.loadLocalExportSurface(clone, FIXTURES[0], f.provenance, f.options).surface, SURFACE);
 });
 
 test("middleware batch validates blob contents, boundaries and requested paths", () => {
@@ -493,17 +228,199 @@ test("middleware batch validates blob contents, boundaries and requested paths",
   const record = Buffer.from(`${oid} blob 1\nx\n`);
   assert.deepEqual(baseline.decodeBlobBatch(record, entries, "batch"), [{ name: "src/middleware.ts", source: "x" }]);
   for (const bad of [record.subarray(0, -1), Buffer.from(`${oid} blob 1\ny\n`), Buffer.from(`${oid} blob 999\nx\n`), Buffer.concat([record, record])]) {
-    assert.throws(() => baseline.decodeBlobBatch(bad, entries, "batch"), /SPLIT_BASE_BATCH/);
+    assert.throws(() => baseline.decodeBlobBatch(bad, entries, "batch"), /SPLIT_BASE_(MALFORMED|MISSING|IDENTITY|TYPE)/);
   }
-  assert.throws(() => baseline.decodeBlobBatch(Buffer.concat([record, record]), [...entries, ...entries], "batch"), /SPLIT_BASE_BATCH/);
+  assert.throws(() => baseline.decodeBlobBatch(Buffer.concat([record, record]), [...entries, ...entries], "batch"), /SPLIT_BASE_(MALFORMED|MISSING|IDENTITY|TYPE)/);
   assert.throws(() => baseline.decodeBlobBatch(record, [{ name: "../escape.ts", oid }], "batch"), /SPLIT_BASE_PATH/);
 });
 
-test("branch Git replacements cannot replace the authoritative commit", (t) => {
+test("branch Git replacements cannot replace the selected local commit", (t) => {
   const f = fixture(t);
   f.write("src/middleware.ts", "replaced bytes\n");
   const replacement = f.commit();
-  f.event();
   f.git("replace", f.base, replacement);
-  assert.deepEqual(baseline.readOriginMainMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
+  assert.deepEqual(baseline.readLocalBaselineMiddlewareSources(f.dir, f.options).files, MIDDLEWARE);
 });
+
+// These PR-controlled tests are local regression checks, not independent tamper resistance.
+for (const branch of ["main", "fresh-pre-pr", "topic"]) {
+  test(`local baseline works offline without gh, authentication or an open PR on ${branch}`, (t) => {
+    const f = fixture(t);
+    if (branch === "main") f.git("checkout", "main");
+    if (branch === "fresh-pre-pr") f.git("checkout", "-b", branch);
+    const bin = path.join(f.dir, ".git/bin");
+    mkdirSync(bin);
+    symlinkSync(execFileSync("which", ["git"], { encoding: "utf8" }).trim(), path.join(bin, "git"));
+    const options = { env: { PATH: bin, GH_TOKEN: "", GITHUB_TOKEN: "", GITHUB_ACTIONS: "true", GITHUB_EVENT_PATH: "/absent" } };
+    assert.deepEqual(baseline.readLocalBaselineMiddlewareSources(f.dir, options).files, MIDDLEWARE);
+    assert.deepEqual(baseline.loadLocalExportSurface(f.dir, FIXTURES[0], f.provenance, options).surface, SURFACE);
+    assert.match(baseline.resolveLocalBaseline(f.dir, options).source, /PR-controlled local regression check; no independent tamper resistance/);
+  });
+}
+
+test("local baseline is resolved once per process and remains pinned when its ref changes", (t) => {
+  const f = fixture(t);
+  assert.equal(baseline.resolveLocalBaseline(f.dir).sha, f.base);
+  f.git("update-ref", "refs/remotes/origin/main", f.pin);
+  assert.equal(baseline.resolveLocalBaseline(f.dir).sha, f.base);
+  assert.deepEqual(baseline.readLocalBaselineMiddlewareSources(f.dir).files, MIDDLEWARE);
+});
+
+for (const fault of ["missing baseline", "missing object", "ambiguous input", "wrong type", "tool failure"]) {
+  test(`local baseline fails closed with a privacy-safe diagnostic: ${fault}`, (t) => {
+    const f = fixture(t);
+    let code;
+    if (fault === "missing baseline") { f.git("update-ref", "-d", "refs/remotes/origin/main"); code = "MISSING"; }
+    if (fault === "missing object") { f.options.baseSha = "f".repeat(40); code = "MISSING"; }
+    if (fault === "ambiguous input") { f.options.baseSha = "private-path/HEAD~1"; code = "INPUT"; }
+    if (fault === "wrong type") { f.options.baseSha = f.git("rev-parse", `${f.base}:src/middleware.ts`); code = "TYPE"; }
+    if (fault === "tool failure") { f.options.env = { PATH: "/absent-private-path" }; code = "TOOL"; }
+    assert.throws(() => baseline.resolveLocalBaseline(f.dir, f.options), error => {
+      assert.match(error.message, new RegExp(`^SPLIT_BASE_${code}:`));
+      assert.doesNotMatch(error.message, /private-path|original|fixture@example/);
+      assert.match(error.message, /no independent tamper resistance/);
+      return true;
+    });
+  });
+}
+
+function corruptLooseObject(f, oid, type, content) {
+  const target = path.join(f.dir, ".git/objects", oid.slice(0, 2), oid.slice(2));
+  rmSync(target);
+  writeFileSync(target, deflateSync(Buffer.concat([Buffer.from(`${type} ${Buffer.byteLength(content)}\0`), Buffer.from(content)])));
+}
+for (const kind of ["blob", "commit", "tree"]) {
+  test(`hash-mismatched loose ${kind} fails closed before its contents are used`, (t) => {
+    const f = fixture(t);
+    const oid = kind === "commit" ? f.base : f.git("rev-parse", `${f.base}:${kind === "tree" ? "src/lib/middleware" : "src/middleware.ts"}`);
+    const bytes = execFileSync("git", ["cat-file", kind, oid], { cwd: f.dir });
+    const changed = Buffer.from(bytes);
+    changed[changed.length - 2] ^= 1;
+    corruptLooseObject(f, oid, kind, changed);
+    assert.throws(() => baseline.readLocalBaselineMiddlewareSources(f.dir), /SPLIT_BASE_IDENTITY/);
+  });
+}
+
+for (const kind of ["symlink", "tree", "gitlink"]) {
+  test(`middleware rejects a ${kind} where a TypeScript blob is required`, (t) => {
+    const f = fixture(t);
+    const name = "src/lib/middleware/wrong.ts";
+    if (kind === "symlink") symlinkSync("routes.ts", path.join(f.dir, name));
+    if (kind === "tree") f.write(`${name}/child.ts`, "export const child = true;\n");
+    if (kind === "gitlink") f.git("update-index", "--add", "--cacheinfo", `160000,${f.pin},${name}`);
+    if (kind === "gitlink") { f.git("commit", "-m", "fixture gitlink"); f.options.baseSha = f.git("rev-parse", "HEAD"); }
+    else f.options.baseSha = f.commit();
+    assert.throws(() => baseline.readLocalBaselineMiddlewareSources(f.dir, f.options), /SPLIT_BASE_TYPE/);
+  });
+}
+
+test("nested-source omission is detected by an exact independent inventory assertion", (t) => {
+  const f = fixture(t);
+  const files = baseline.readLocalBaselineMiddlewareSources(f.dir).files;
+  assert.deepEqual(files, MIDDLEWARE);
+  assert.throws(() => assert.deepEqual(files.filter(file => !file.name.includes("/nested/")), MIDDLEWARE));
+});
+
+test("zero-byte modules are valid but each independent malformed batch mutation fails", () => {
+  const name = "src/lib/middleware/empty.ts";
+  const oid = createHash("sha1").update("blob 0\0").digest("hex");
+  const entries = [{ name, oid }];
+  const record = `${oid} blob 0\n\n`;
+  assert.deepEqual(baseline.decodeBlobBatch(Buffer.from(record), entries), [{ name, source: "" }]);
+  for (const [output, code] of [
+    [record.replace("blob 0", "blob -1"), "MALFORMED"],
+    [record.replace("blob 0", "blob 01"), "MALFORMED"],
+    [record.replace("blob 0", "tree 0"), "TYPE"],
+    [record.replace("blob 0", "blob 999999999"), "SIZE"],
+    [record.slice(0, -1), "MALFORMED"],
+    [record + record, "MALFORMED"],
+    [record.replace(oid, "a".repeat(40)), "IDENTITY"],
+  ]) assert.throws(() => baseline.decodeBlobBatch(Buffer.from(output), entries), new RegExp(`SPLIT_BASE_${code}`));
+});
+
+test("missing baseline content never falls back to a working-tree shadow", (t) => {
+  const f = fixture(t);
+  f.write("shadow.ts", "throw new Error('must never execute');\n");
+  assert.throws(() => baseline.readLocalBaselineFile(f.dir, "shadow.ts"), /SPLIT_BASE_MISSING/);
+});
+
+function storeObject(f, type, content) {
+  const bytes = Buffer.concat([Buffer.from(`${type} ${Buffer.byteLength(content)}\0`), Buffer.from(content)]);
+  const oid = createHash("sha1").update(bytes).digest("hex");
+  const folder = `.git/objects/${oid.slice(0, 2)}`;
+  mkdirSync(path.join(f.dir, folder), { recursive: true });
+  writeFileSync(path.join(f.dir, folder, oid.slice(2)), deflateSync(bytes));
+  return oid;
+}
+function selectTree(f, tree) {
+  f.options.baseSha = storeObject(f, "commit", `tree ${tree}\n\nlocal fixture\n`);
+}
+
+for (const kind of ["blob", "commit"]) {
+  test(`pinned monolith ${kind} identity is verified before deriving its inventory`, (t) => {
+    const f = fixture(t);
+    const oid = kind === "commit" ? f.pin : f.git("rev-parse", `${f.pin}:src/monolith.ts`);
+    corruptLooseObject(f, oid, kind, kind === "commit" ? `tree ${f.git("rev-parse", `${f.base}^{tree}`)}\n\nchanged\n` : MONOLITH + "// changed\n");
+    assert.throws(() => baseline.loadLocalExportSurface(f.dir, FIXTURES[0], f.provenance), /SPLIT_BASE_IDENTITY/);
+  });
+}
+
+for (const fault of ["object bytes", "entry count", "depth", "duplicate tree entry", "truncated tree", "tree object type", "missing blob", "malformed commit"]) {
+  test(`bounded local object graph rejects ${fault}`, (t) => {
+    const f = fixture(t);
+    const blob = f.git("rev-parse", `${f.base}:src/middleware.ts`);
+    const entry = (name, oid = blob) => Buffer.concat([Buffer.from(`100644 ${name}\0`), Buffer.from(oid, "hex")]);
+    let code = "SIZE";
+    if (fault === "object bytes") selectTree(f, storeObject(f, "tree", Buffer.alloc(4 * 1024 * 1024 + 1)));
+    if (fault === "entry count") selectTree(f, storeObject(f, "tree", Buffer.concat(Array.from({ length: 4097 }, (_, i) => entry(`entry-${i}`)))));
+    if (fault === "depth") { f.write(`src/lib/middleware/${"nested/".repeat(34)}rule.ts`, ""); f.options.baseSha = f.commit(); }
+    if (fault === "duplicate tree entry") { selectTree(f, storeObject(f, "tree", Buffer.concat([entry("src"), entry("src")]))); code = "MALFORMED"; }
+    if (fault === "truncated tree") { selectTree(f, storeObject(f, "tree", entry("src").subarray(0, -1))); code = "MALFORMED"; }
+    if (fault === "tree object type") { selectTree(f, blob); code = "TYPE"; }
+    if (fault === "missing blob") { rmSync(path.join(f.dir, ".git/objects", blob.slice(0, 2), blob.slice(2))); code = "MISSING"; }
+    if (fault === "malformed commit") { f.options.baseSha = storeObject(f, "commit", "tree invalid\n\nmessage\n"); code = "MALFORMED"; }
+    assert.throws(() => baseline.readLocalBaselineMiddlewareSources(f.dir, f.options), new RegExp(`SPLIT_BASE_${code}`));
+  });
+}
+
+test("a similarly named local ref cannot substitute for missing origin/main", (t) => {
+  const f = fixture(t);
+  f.git("update-ref", "-d", "refs/remotes/origin/main");
+  f.git("update-ref", "refs/remotes/origin/main/other", f.base);
+  assert.throws(() => baseline.resolveLocalBaseline(f.dir), /SPLIT_BASE_INPUT/);
+});
+
+for (const mutation of ["omit nested sources", "skip object hash verification"]) {
+  test(`local assertions kill the helper mutation: ${mutation}`, (t) => {
+    const f = fixture(t);
+    const original = readFileSync("scripts/lib/split-surface-baseline.mjs", "utf8");
+    const changed = mutation === "omit nested sources"
+      ? original.replace("walk(entry.oid, name, depth + 1)", "void 0")
+      : original.replace('if (createHash("sha1").update(`${type} ${size}\\0`).update(bytes).digest("hex") !== oid) fail("IDENTITY");', "// mutation: hash check removed");
+    assert.notEqual(changed, original, "the intended mutation must actually change the helper");
+    if (mutation === "skip object hash verification") {
+      const oid = f.git("rev-parse", `${f.base}:src/middleware.ts`);
+      corruptLooseObject(f, oid, "blob", "export const different = true;\n");
+    }
+    const file = ".git/mutated-helper.mjs";
+    f.write(file, changed);
+    const check = mutation === "omit nested sources"
+      ? "assert.deepEqual(helper.readLocalBaselineMiddlewareSources(process.cwd()).files, JSON.parse(process.argv[1]));"
+      : "assert.throws(() => helper.readLocalBaselineMiddlewareSources(process.cwd()), /SPLIT_BASE_IDENTITY/);";
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `import assert from 'node:assert/strict'; import * as helper from './${file}'; ${check}`, JSON.stringify(MIDDLEWARE)], {
+      cwd: f.dir, encoding: "utf8", timeout: 30_000, maxBuffer: 1024 * 1024,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /AssertionError/);
+  });
+}
+
+for (const value of [null, [], false, "text", 17]) {
+  test(`local fixture rejects non-object JSON with a bounded diagnostic: ${JSON.stringify(value)}`, (t) => {
+    const f = fixture(t);
+    f.write(FIXTURES[0], JSON.stringify(value));
+    f.git("update-ref", "refs/remotes/origin/main", f.commit());
+    assert.throws(() => baseline.loadLocalExportSurface(f.dir, FIXTURES[0], f.provenance), /SPLIT_BASE_MALFORMED: PR-controlled local regression check; no independent tamper resistance/);
+  });
+}
