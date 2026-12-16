@@ -6,7 +6,7 @@
 import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import type * as DsarIndexValidity from "../../scripts/dsar-index-validity.mjs";
@@ -1801,14 +1801,13 @@ describe("ephemeral rehearsal main opt-in", () => {
 
   function armProducer(flag: string | undefined, install = "conference-os-ata") {
     snapshotEnv();
-    runnerTemp = mkdtempSync(join(tmpdir(), "ephemeral-main-"));
-    const checkoutDir = join(runnerTemp, "checkout"); mkdirSync(join(checkoutDir, "config"), { recursive: true }); writeFileSync(join(checkoutDir, "config/install-database-map.json"),
+    const checkoutDir = join(mkdtempSync(join(tmpdir(), "ephemeral-main-")), "checkout");
+    runnerTemp = dirname(checkoutDir); mkdirSync(join(checkoutDir, "config"), { recursive: true }); writeFileSync(join(checkoutDir, "config/install-database-map.json"),
       readFileSync(join(process.cwd(), "config/install-database-map.json")));
     execFileSync("git", ["init", "-q"], { cwd: checkoutDir, stdio: "pipe" });
     execFileSync("git", ["add", "config"], { cwd: checkoutDir, stdio: "pipe" });
     execFileSync("git", ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"], { cwd: checkoutDir, stdio: "pipe" });
-    const branch = execFileSync("git", ["symbolic-ref", "--short", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim();
-    const head = readFileSync(join(checkoutDir, ".git", "refs", "heads", branch), "utf8").trim(); ephemeralHarness.checkoutDir = checkoutDir;
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim(); ephemeralHarness.checkoutDir = checkoutDir;
     const runId = "424242";
     const attempt = "3";
     const admissionPath = resolveAdmissionPath(runnerTemp, attempt);

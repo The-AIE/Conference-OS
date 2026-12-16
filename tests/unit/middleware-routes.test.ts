@@ -4,14 +4,13 @@
  */
 
 import { readdirSync, readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { DEMO_SESSION_COOKIE } from "../../src/lib/demo-mode";
-import baseMiddlewareImports from "../fixtures/split-base-surfaces/middleware-imports.json";
+import { originMainMiddlewareSpecifiers, verifySurface } from "../../scripts/split-base-surface-guard.mjs";
 import {
   compilePattern,
   isDemoOrganizerPreviewBypass,
@@ -448,11 +447,7 @@ function importSpecifiers(fileName: string, source: string): Set<string> {
 }
 
 function baseMiddlewareSpecifiers(): Set<string> {
-  const fixturePath = path.resolve("tests/fixtures/split-base-surfaces/middleware-imports.json");
-  const digest = createHash("sha256").update(readFileSync(fixturePath)).digest("hex");
-  expect(digest).toBe("6340b4dd12e8102b40c4b2b514cecc54633853ca29bf7404ba831c8b7bd9315c");
-  expect(baseMiddlewareImports.sha).toBe("8c007250b21944e6010078c3d650d9173fd84ed2");
-  const specs = new Set(baseMiddlewareImports.specifiers);
+  const specs = new Set(originMainMiddlewareSpecifiers());
   if (specs.size === 0) {
     throw new Error("base middleware import fixture is empty — cannot evaluate");
   }
@@ -563,6 +558,17 @@ describe("middleware module imports", () => {
       { ...exact, source: 'import "@/lib/marketing-consent-contract-extra";' },
       { ...exact, source: 'import "@/lib/marketing-consent";' },
     ]) expect(middlewareEdgeImportProblems([file], allowed)).toHaveLength(1);
+  });
+
+  it("cannot self-authorize a widened baseline and accepts an honest main advance", () => {
+    const surface = { fixture: "tests/fixtures/split-base-surfaces/middleware-imports.json", source: "src/middleware.ts", kind: "middleware", sha: "pr-controlled" };
+    const original = 'import "next/server";';
+    const widened = `${original}\nimport "new-package";`;
+    const coordinated = { sha: "pr-controlled", specifiers: ["new-package", "next/server"] };
+    expect(() => verifySurface(surface, coordinated, () => original, () => "")).toThrow(/origin\/main/);
+    expect(middlewareEdgeImportProblems([{ name: "mutated.ts", source: widened }], new Set(["next/server"]))).toHaveLength(1);
+    expect(() => verifySurface(surface, coordinated, () => widened, () => "")).not.toThrow();
+    expect(middlewareEdgeImportProblems([{ name: "advanced.ts", source: widened }], new Set(coordinated.specifiers))).toEqual([]);
   });
 
   it("fails closed when it cannot evaluate", () => {

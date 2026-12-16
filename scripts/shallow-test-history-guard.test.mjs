@@ -350,8 +350,8 @@ test("targeted mutations prove builtin, alias, and separator parser boundaries",
     await commandsForMutation(
       "command-string-alias",
       (source) => source.replace(
-        "return classifyGitTokens(tokens.slice(1));",
-        "return classifyGitCommand(tokens[1], tokens.slice(2));",
+        "return classifyGitTokens(tokens.slice(index + 1));",
+        "return classifyGitCommand(tokens[index + 1], tokens.slice(index + 2));",
       ),
       `import { execSync } from "node:child_process";
        execSync("git -c alias.s=show s ${PINNED_SHA}:x");`,
@@ -516,5 +516,133 @@ test("scanner covers spec files and resolves the repository root from its module
     }
   } finally {
     rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+});
+
+test("shell strings fail closed around environment and compound history reads", () => {
+  const source = `
+    import { execSync } from "node:child_process";
+    execSync("MODE=test git show ${PINNED_SHA}:x");
+    execSync("env MODE=test git describe HEAD");
+    execSync("cd fixture && git log -1");
+    execSync("echo ok; git blame x");
+    execSync("printf x | git name-rev HEAD");
+    execSync("echo $(git shortlog HEAD)");
+    execSync("git status --short");
+    execSync("echo harmless");
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "show", "describe", "malformed-command-string", "malformed-command-string",
+    "malformed-command-string", "malformed-command-string",
+  ]);
+});
+
+test("createRequire aliases resolve only the real child-process module", () => {
+  const source = `
+    import { createRequire as makeRequire } from "node:module";
+    import * as moduleApi from "node:module";
+    const req = makeRequire(import.meta.url);
+    const req2 = moduleApi.createRequire(import.meta.url);
+    const { execSync: run } = req("node:child_process");
+    req2("child_process").execFileSync("git", ["blame", "x"]);
+    run("git describe HEAD");
+    const harmless = req("node:path");
+    function createRequire() { return () => ({ execSync() {} }); }
+    createRequire()("node:child_process").execSync("git log HEAD");
+    harmless.join("a", "b");
+  `;
+  assert.deepEqual(commandsFor(source), ["blame", "describe"]);
+});
+
+test("every additional history reader and deepening operation is rejected", () => {
+  const commands = [
+    "blame", "diff-tree", "describe", "shortlog", "reflog", "whatchanged",
+    "format-patch", "show-branch", "name-rev",
+  ];
+  const argv = commands.map((command) =>
+    `execFileSync("git", ["${command}", "HEAD"]);`,
+  ).join("\n");
+  const strings = commands.map((command) =>
+    `execSync("git ${command} HEAD");`,
+  ).join("\n");
+  const source = `
+    import { execFileSync, execSync } from "node:child_process";
+    ${argv}
+    ${strings}
+    execFileSync("git", ["fetch", "--deepen=2", "origin"]);
+    execFileSync("git", ["fetch", "--unshallow", "origin"]);
+    execSync("git pull --depth 2 origin main");
+    execFileSync("git", ["status", "--short"]);
+    execFileSync("git", ["diff", "--cached", "--", "x"]);
+    execFileSync("git", ["ls-files", "--", "x"]);
+  `;
+  assert.deepEqual(commandsFor(source), [
+    ...commands, ...commands, "fetch", "fetch", "pull",
+  ]);
+});
+
+test("constant dataflow, later aliases, and invocation wrappers cannot bypass classification", () => {
+  const source = `
+    import { execFileSync, execSync } from "node:child_process";
+    const git = "git";
+    const argv = ["show", "${PINNED_SHA}:x"];
+    const command = "git blame x";
+    let later;
+    later = execSync;
+    execFileSync(git, argv);
+    later(command);
+    execFileSync.call(null, "git", ["describe", "HEAD"]);
+    Reflect.apply(execSync, null, ["git shortlog HEAD"]);
+    execSync.apply(null, dynamicArguments);
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "show", "blame", "describe", "shortlog", "dynamic-child-process-invocation",
+  ]);
+});
+
+test("mutated or ambiguous aliases and values fail closed", () => {
+  const source = `
+    import { execSync } from "node:child_process";
+    let run = execSync;
+    run = other;
+    run("git show HEAD:x");
+    let command = "git show HEAD:x";
+    command = harmless;
+    execSync(command);
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "dynamic-child-process-invocation", "dynamic-command-string",
+  ]);
+});
+
+test("only a statically proved temporary-repository local HEAD lookup is safe", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    import { mkdtempSync } from "node:fs";
+    import { join } from "node:path";
+    import { tmpdir } from "node:os";
+    const fixture = join(mkdtempSync(join(tmpdir(), "head-")), "repo");
+    execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture, encoding: "utf8" });
+    execFileSync("git", ["rev-parse", "HEAD~1"], { cwd: fixture, encoding: "utf8" });
+    execFileSync("git", ["rev-parse", "HEAD"], { cwd: process.cwd(), encoding: "utf8" });
+    execFileSync("git", dynamicArgs, { cwd: fixture });
+    execFileSync("git", ["rev-parse", "HEAD"], { cwd: dynamicCwd });
+  `;
+  assert.deepEqual(commandsFor(source), [
+    "rev-parse", "rev-parse", "dynamic-git-arguments", "rev-parse",
+  ]);
+});
+
+test("targeted mutations prove the new shell, loader, family, dataflow, wrapper, and local-HEAD boundaries", async () => {
+  const cases = [
+    ["env-prefix", 'while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index] ?? "")) index += 1;', "while (false) index += 1;", 'import { execSync } from "node:child_process"; execSync("MODE=x git show HEAD:x");'],
+    ["create-require", 'callee?.family === "module" && callee.api === "createRequire"', "false", 'import { createRequire } from "node:module"; const r=createRequire(import.meta.url); r("node:child_process").execSync("git show HEAD:x");'],
+    ["history-family", '"archive", "blame",', '"archive",', 'import { execSync } from "node:child_process"; execSync("git blame x");'],
+    ["constant-data", "if (scope && ts.isIdentifier(node)) {", "if (false && scope && ts.isIdentifier(node)) {", 'import { execFileSync } from "node:child_process"; const c="git"; execFileSync(c,["show","HEAD:x"]);'],
+    ["call-wrapper", "if (ts.isPropertyAccessExpression(call.expression)) {\n    const wrapper", "if (false && ts.isPropertyAccessExpression(call.expression)) {\n    const wrapper", 'import { execSync } from "node:child_process"; execSync.call(null, "git show HEAD:x");'],
+    ["local-head", 'stringValue(argv[1], scope) !== "HEAD"', 'stringValue(argv[1], scope) !== "HEAD~1"', 'import { execFileSync } from "node:child_process"; import { mkdtempSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os"; const d=join(mkdtempSync(join(tmpdir(),"x-")),"r"); execFileSync("git",["rev-parse","HEAD~1"],{cwd:d});'],
+  ];
+  for (const [name, before, after, source] of cases) {
+    assert.deepEqual(await commandsForMutation(name, (text) => text.replace(before, after), source), [], name);
   }
 });

@@ -9,7 +9,15 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
 
-const FORBIDDEN_COMMANDS = new Set(["show", "cat-file", "log", "ls-tree", "rev-parse", "rev-list", "merge-base", "archive"]);
+const FORBIDDEN_COMMANDS = new Set([
+  "archive", "blame", "cat-file", "describe", "diff-tree", "format-patch",
+  "log", "ls-tree", "merge-base", "name-rev", "reflog", "rev-list",
+  "rev-parse", "shortlog", "show", "show-branch", "whatchanged",
+]);
+const DEEPEN_OPTIONS = new Set([
+  "--deepen", "--depth", "--shallow-exclude", "--shallow-since",
+  "--unshallow", "--update-shallow",
+]);
 const GIT_BUILTIN_COMMANDS = new Set(`
   add am annotate apply archive backfill bisect blame branch bugreport bundle
   cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout--worker checkout-index
@@ -98,9 +106,15 @@ export const SHALLOW_HISTORY_EXCEPTIONS = Object.freeze([
   },
 ]);
 
-function stringValue(node) {
+function stringValue(node, scope, seen = new Set()) {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
     return node.text;
+  }
+  if (scope && ts.isIdentifier(node)) {
+    const binding = bindingInScope(scope, node.text);
+    if (!binding || binding.kind !== "expression" || seen.has(binding)) return null;
+    seen.add(binding);
+    return stringValue(binding.expression, binding.scope, seen);
   }
   return null;
 }
@@ -113,11 +127,14 @@ function bindingInScope(scope, name) {
 }
 
 function isChildProcessRequire(node, scope) {
+  const callee = ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+    ? bindingInScope(scope, node.expression.text)
+    : null;
   return (
     ts.isCallExpression(node) &&
     ts.isIdentifier(node.expression) &&
-    node.expression.text === "require" &&
-    bindingInScope(scope, "require") === null &&
+    ((node.expression.text === "require" && callee === null) ||
+      resolvedBinding(callee, new Set())?.kind === "require") &&
     node.arguments.length === 1 &&
     CHILD_PROCESS_MODULES.has(stringValue(node.arguments[0]))
   );
@@ -134,6 +151,11 @@ function loadedModule(node, scope) {
         CHILD_PROCESS_MODULES.has(moduleName)) return "child-process";
   }
   return null;
+}
+
+function isImportMetaUrl(node) {
+  return ts.isPropertyAccessExpression(node) && node.name.text === "url" &&
+    ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword;
 }
 
 function propertyName(node, sourceFile) {
@@ -161,7 +183,7 @@ function registerVariableBinding(declaration, targetScope, lexicalScope, sourceF
       name.text,
       initializer
         ? { expression: initializer, kind: "expression", scope: lexicalScope }
-        : { kind: "other" },
+        : { kind: "uninitialized", scope: lexicalScope },
     );
     return;
   }
@@ -220,6 +242,35 @@ function collectLexicalBindings(sourceFile) {
         }
       }
       return;
+    }
+    if (ts.isImportDeclaration(node) && node.importClause && !node.importClause.isTypeOnly) {
+      const moduleName = stringValue(node.moduleSpecifier);
+      const clause = node.importClause;
+      if (moduleName === "node:module" || moduleName === "module") {
+        if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
+          scope.bindings.set(clause.namedBindings.name.text, { family: "module", kind: "namespace" });
+        } else if (clause.namedBindings) {
+          for (const specifier of clause.namedBindings.elements) {
+            const imported = (specifier.propertyName ?? specifier.name).text;
+            scope.bindings.set(specifier.name.text, imported === "createRequire"
+              ? { api: imported, family: "module", kind: "direct" }
+              : { kind: "other" });
+          }
+        }
+      }
+      const trusted = new Map([
+        ["node:fs", new Set(["mkdtempSync"])],
+        ["node:os", new Set(["tmpdir"])],
+        ["node:path", new Set(["join"])],
+      ]).get(moduleName);
+      if (trusted && clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+        for (const specifier of clause.namedBindings.elements) {
+          const imported = (specifier.propertyName ?? specifier.name).text;
+          if (trusted.has(imported)) {
+            scope.bindings.set(specifier.name.text, { api: imported, family: "trusted-fixture", kind: "direct" });
+          }
+        }
+      }
     }
 
     if (ts.isFunctionLike(node)) {
@@ -286,6 +337,15 @@ function collectLexicalBindings(sourceFile) {
       registerVariableBinding(node, targetScope, scope, sourceFile);
     }
 
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left)) {
+      const binding = bindingInScope(scope, node.left.text);
+      if (binding?.kind === "uninitialized") {
+        Object.assign(binding, { expression: node.right, kind: "expression", scope });
+      } else if (binding) {
+        Object.assign(binding, { kind: "ambiguous", wasChildProcess: !!resolvedBinding(binding, new Set()) });
+      }
+    }
+
     ts.forEachChild(node, (child) => walk(child, scope));
   };
 
@@ -294,7 +354,7 @@ function collectLexicalBindings(sourceFile) {
 }
 
 function resolvedBinding(binding, seen) {
-  if (!binding || binding.kind === "other") return null;
+  if (!binding || binding.kind === "other" || binding.kind === "uninitialized" || binding.kind === "ambiguous") return null;
   if (binding.kind === "direct" || binding.kind === "namespace") return binding;
   if (seen.has(binding)) return null;
   seen.add(binding);
@@ -314,6 +374,13 @@ function resolvedExpression(node, scope, seen = new Set()) {
     return resolvedBinding(bindingInScope(scope, node.text), seen);
   }
   if (ts.isAwaitExpression(node)) return resolvedExpression(node.expression, scope, seen);
+  if (ts.isCallExpression(node)) {
+    const callee = resolvedExpression(node.expression, scope, seen);
+    if (callee?.family === "module" && callee.api === "createRequire" &&
+        node.arguments.length === 1 && isImportMetaUrl(node.arguments[0])) {
+      return { kind: "require" };
+    }
+  }
   const moduleFamily = loadedModule(node, scope);
   if (moduleFamily) return { family: moduleFamily, kind: "namespace" };
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
@@ -321,7 +388,8 @@ function resolvedExpression(node, scope, seen = new Set()) {
       ? node.name.text
       : stringValue(node.argumentExpression);
     const object = resolvedExpression(node.expression, scope, seen);
-    const apis = object?.family === "execa" ? EXECA_APIS : SUPPORTED_APIS;
+    const apis = object?.family === "execa" ? EXECA_APIS
+      : object?.family === "module" ? new Set(["createRequire"]) : SUPPORTED_APIS;
     if (!member || !apis.has(member)) return null;
     return object?.kind === "namespace" ? { api: member, family: object.family, kind: "direct" } : null;
   }
@@ -342,6 +410,40 @@ function childProcessApi(call, scope) {
   return binding?.kind === "direct" ? binding.api : null;
 }
 
+function invocationForCall(call, scope) {
+  const direct = childProcessApi(call, scope);
+  if (direct) return { api: direct, args: [...call.arguments] };
+  if (ts.isPropertyAccessExpression(call.expression)) {
+    const wrapper = call.expression.name.text;
+    const binding = resolvedExpression(call.expression.expression, scope);
+    if (binding?.kind === "direct" && (wrapper === "call" || wrapper === "apply")) {
+      if (wrapper === "call") return { api: binding.api, args: [...call.arguments].slice(1) };
+      const packed = call.arguments[1];
+      return ts.isArrayLiteralExpression(packed)
+        ? { api: binding.api, args: [...packed.elements] }
+        : { api: binding.api, ambiguous: true };
+    }
+    if (ts.isIdentifier(call.expression.expression)) {
+      const raw = bindingInScope(scope, call.expression.expression.text);
+      if (raw?.kind === "ambiguous" && raw.wasChildProcess) return { ambiguous: true };
+    }
+  }
+  if (ts.isPropertyAccessExpression(call.expression) && call.expression.expression.getText() === "Reflect" && call.expression.name.text === "apply") {
+    const binding = call.arguments[0] && resolvedExpression(call.arguments[0], scope);
+    if (binding?.kind === "direct") {
+      const packed = call.arguments[2];
+      return ts.isArrayLiteralExpression(packed)
+        ? { api: binding.api, args: [...packed.elements] }
+        : { api: binding.api, ambiguous: true };
+    }
+  }
+  if (ts.isIdentifier(call.expression)) {
+    const raw = bindingInScope(scope, call.expression.text);
+    if (raw?.kind === "ambiguous" && raw.wasChildProcess) return { ambiguous: true };
+  }
+  return null;
+}
+
 function classifyGitCommand(command, args) {
   if (!command) return null;
   if (FORBIDDEN_COMMANDS.has(command)) return command;
@@ -356,6 +458,10 @@ function classifyGitCommand(command, args) {
     const divider = args.indexOf("--");
     const tail = args.slice(0, divider === -1 ? undefined : divider).filter((token) => token && !token.startsWith("-"));
     if (tail.length > 1) return "grep";
+  }
+  if (command === "fetch" || command === "pull") {
+    if (args.some((token) => token === null)) return "dynamic-git-arguments";
+    if (args.some((token) => DEEPEN_OPTIONS.has(token.split("=", 1)[0]))) return command;
   }
   return null;
 }
@@ -482,26 +588,70 @@ function tokenizeLiteralCommand(command) {
   return tokens;
 }
 
-function commandForCall(call, api) {
+function resolvedArray(node, scope) {
+  if (ts.isIdentifier(node)) {
+    const binding = bindingInScope(scope, node.text);
+    if (binding?.kind === "expression") return resolvedArray(binding.expression, binding.scope);
+  }
+  return ts.isArrayLiteralExpression(node) ? [...node.elements] : null;
+}
+
+function trustedCall(node, scope, api) {
+  if (!ts.isCallExpression(node)) return false;
+  const binding = resolvedExpression(node.expression, scope);
+  return binding?.family === "trusted-fixture" && binding.api === api;
+}
+
+function temporaryRepositoryCwd(node, scope) {
+  if (ts.isIdentifier(node)) {
+    const binding = bindingInScope(scope, node.text);
+    if (binding?.kind !== "expression") return false;
+    return temporaryRepositoryCwd(binding.expression, binding.scope);
+  }
+  if (!trustedCall(node, scope, "join") || node.arguments.length !== 2 ||
+      stringValue(node.arguments[1], scope) === null) return false;
+  const made = node.arguments[0];
+  if (!trustedCall(made, scope, "mkdtempSync") || made.arguments.length !== 1) return false;
+  const prefix = made.arguments[0];
+  return trustedCall(prefix, scope, "join") && prefix.arguments.length === 2 &&
+    trustedCall(prefix.arguments[0], scope, "tmpdir") &&
+    stringValue(prefix.arguments[1], scope) !== null;
+}
+
+function safeLocalHead(args, api, scope) {
+  if (api !== "execFileSync" || args.length < 3 || stringValue(args[0], scope) !== "git") return false;
+  const argv = resolvedArray(args[1], scope);
+  if (!argv || argv.length !== 2 || stringValue(argv[0], scope) !== "rev-parse" ||
+      stringValue(argv[1], scope) !== "HEAD") return false;
+  const options = args[2];
+  if (!ts.isObjectLiteralExpression(options)) return false;
+  const cwd = options.properties.find((property) =>
+    ts.isPropertyAssignment(property) && propertyName(property.name, property.getSourceFile()) === "cwd",
+  );
+  return !!cwd && ts.isPropertyAssignment(cwd) && temporaryRepositoryCwd(cwd.initializer, scope);
+}
+
+function commandForCall(args, api, scope) {
   if (api === "exec" || api === "execSync") {
-    const first = call.arguments[0];
-    const literal = first && stringValue(first);
+    const first = args[0];
+    const literal = first && stringValue(first, scope);
     if (literal === null) {
-      const text = first?.getText() ?? "";
-      return /(?:^|[`"'])git\s/.test(text) ? "dynamic-command-string" : null;
+      return "dynamic-command-string";
     }
     const tokens = tokenizeLiteralCommand(literal);
     if (!tokens) {
-      return /^\s*git(?:\s|$)/.test(literal) ? "malformed-command-string" : null;
+      return /(?:^|\s|[;&|()`])git(?:\s|$)/.test(literal) ? "malformed-command-string" : null;
     }
-    if (tokens[0] !== "git") return null;
-    return classifyGitTokens(tokens.slice(1));
+    let index = tokens[0] === "env" ? 1 : 0;
+    while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index] ?? "")) index += 1;
+    if (tokens[index] !== "git") return null;
+    return classifyGitTokens(tokens.slice(index + 1));
   }
-  if (call.arguments.length < 2 || stringValue(call.arguments[0]) !== "git") return null;
-  const argv = call.arguments[1];
-  if (!ts.isArrayLiteralExpression(argv)) return "dynamic-git-arguments";
-  const args = argv.elements.map((element) => stringValue(element));
-  return classifyGitTokens(args);
+  if (safeLocalHead(args, api, scope)) return null;
+  if (args.length < 2 || stringValue(args[0], scope) !== "git") return null;
+  const argv = resolvedArray(args[1], scope);
+  if (!argv) return "dynamic-git-arguments";
+  return classifyGitTokens(argv.map((element) => stringValue(element)));
 }
 
 function findingIdentityMatches(finding, exception) {
@@ -551,9 +701,9 @@ export function applyExactHistoryExceptions(findings, exceptions) {
 }
 
 /**
- * Find direct child-process-style Git history reads in one unit-test source.
- * The check intentionally applies to every direct `git show`, `git cat-file`,
- * and `git log` invocation; unit tests must use checked-in fixtures instead.
+ * Find child-process-style Git object/history reads and shallow-deepening
+ * operations in one unit-test source. Only explicitly proved working-tree
+ * forms and an exact temporary-repository local-HEAD lookup are accepted.
  */
 export function findForbiddenTestHistoryCommands(filePath, source) {
   const sourceFile = ts.createSourceFile(
@@ -567,8 +717,12 @@ export function findForbiddenTestHistoryCommands(filePath, source) {
   const findings = [];
   const visit = (node) => {
     if (ts.isCallExpression(node)) {
-      const api = childProcessApi(node, nodeScopes.get(node) ?? rootScope);
-      const command = api && commandForCall(node, api);
+      const scope = nodeScopes.get(node) ?? rootScope;
+      const invocation = invocationForCall(node, scope);
+      const api = invocation?.api ?? "ambiguous";
+      const command = invocation?.ambiguous
+        ? "dynamic-child-process-invocation"
+        : invocation && commandForCall(invocation.args, invocation.api, scope);
       if (command) {
         const location = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
         findings.push({

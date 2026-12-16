@@ -27,6 +27,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { isMainModule } from "./lib/is-main.mjs";
+import { publicSurface as sharedPublicSurface } from "./lib/split-surface.mjs";
 
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
@@ -240,23 +241,7 @@ export function parseTopLevel(text, fileName) {
  * @returns {{ all: string[], values: string[], types: string[] }}
  */
 export function publicSurface(text, fileName) {
-  const parsed = parseTopLevel(text, fileName);
-  /** @type {string[]} */
-  const all = [];
-  /** @type {string[]} */
-  const values = [];
-  /** @type {string[]} */
-  const types = [];
-  for (const declaration of parsed.declarations) {
-    if (!declaration.exported) continue;
-    all.push(declaration.name);
-    if (declaration.kind === "type" || declaration.kind === "interface") {
-      types.push(declaration.name);
-    } else {
-      values.push(declaration.name);
-    }
-  }
-  return { all, values, types };
+  return sharedPublicSurface(fileName, text);
 }
 
 /**
