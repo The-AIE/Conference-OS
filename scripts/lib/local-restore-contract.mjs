@@ -12,6 +12,9 @@ const NEXT_SECTION = "## 3. Upgrade a self-hosted install";
 const SOURCE_DATABASE = "conference_os_local";
 const RESTORE_DATABASE = "conference_os_restore_test";
 const RESTORE_ARCHIVE = "../conference-os-local-backup/conference-os-before-upgrade.dump";
+const MAX_COMMAND_LINES = 4_096;
+const MAX_COMMAND_CHARACTERS = 1_048_576;
+const MAX_SHELL_DEPTH = 16;
 
 const RESTORE_BLOCK_MODEL = [
   { literal: "unset DATABASE_URL" },
@@ -230,38 +233,341 @@ function requireExactArgv(argv, expected, command) {
   }
 }
 
+function semanticLines(source) {
+  const withoutCrlf = source.replaceAll("\r\n", "");
+  if (withoutCrlf.includes("\r")) throw new Error("bare carriage return is unsupported");
+  if (source.includes("\r\n") && withoutCrlf.includes("\n")) {
+    throw new Error("mixed line endings are unsupported");
+  }
+  return source.replaceAll("\r\n", "\n").split("\n");
+}
+
 function localSectionLines(source) {
-  const lines = source.split("\n");
+  const lines = semanticLines(source);
   const starts = lines.flatMap((line, index) => line === LOCAL_SECTION ? [index] : []);
   const ends = lines.flatMap((line, index) => line === NEXT_SECTION ? [index] : []);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] <= starts[0]) return null;
   return { lines, start: starts[0] + 1, end: ends[0] };
 }
 
-function fencedBashBlocks(section) {
+function commandLineValue(value) {
+  const trimmed = value.replace(/^[ \t]*/, "").replace(/[ \t]*$/, "");
+  if (/^\s|\s$/u.test(trimmed)) {
+    throw new Error("non-ASCII leading or trailing command whitespace is unsupported");
+  }
+  return trimmed;
+}
+
+function commandBlocks(section) {
   const blocks = [];
-  let block = null;
+  let fence = null;
+  let indented = null;
   for (let index = section.start; index < section.end; index += 1) {
     const lineNumber = index + 1;
-    const line = section.lines[index].replace(/^ {0,3}/, "");
-    if (/^```bash[ \t]*$/.test(line)) {
-      if (block) throw Object.assign(new Error("nested bash fence is unsupported"), { line: lineNumber });
-      block = { start: lineNumber, lines: [] };
+    const raw = section.lines[index];
+    if (fence) {
+      const closer = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(raw);
+      if (
+        closer &&
+        closer[2][0] === fence.marker[0] &&
+        closer[2].length >= fence.marker.length
+      ) {
+        blocks.push(fence.block);
+        fence = null;
+        continue;
+      }
+      const leading = /^ */.exec(raw)?.[0].length ?? 0;
+      const content = raw.slice(Math.min(leading, fence.indent));
+      fence.block.lines.push({ line: lineNumber, value: commandLineValue(content) });
       continue;
     }
-    if (/^```[ \t]*$/.test(line) && block) {
-      blocks.push(block);
-      block = null;
+
+    const opener = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(raw);
+    if (opener && !(opener[2][0] === "`" && opener[3].includes("`"))) {
+      if (indented) {
+        blocks.push(indented);
+        indented = null;
+      }
+      fence = {
+        marker: opener[2],
+        indent: opener[1].length,
+        block: { start: lineNumber, lines: [] },
+      };
       continue;
     }
-    if (block) block.lines.push({ line: lineNumber, value: line.trim() });
+
+    if (/^ {4}/.test(raw)) {
+      indented ??= { start: lineNumber, lines: [] };
+      indented.lines.push({ line: lineNumber, value: commandLineValue(raw.slice(4)) });
+    } else if (indented) {
+      blocks.push(indented);
+      indented = null;
+    }
   }
-  if (block) {
-    throw Object.assign(new Error("local upgrade section has an unclosed bash fence"), {
+  if (fence) {
+    throw Object.assign(new Error("local upgrade section has an unclosed code fence"), {
       line: section.end,
     });
   }
+  if (indented) blocks.push(indented);
   return blocks;
+}
+
+function commandSubstitution(source, start) {
+  let depth = 1;
+  let quote = null;
+  for (let index = start + 2; index < source.length; index += 1) {
+    const character = source[index];
+    if (quote === "'") {
+      if (character === "'") quote = null;
+      continue;
+    }
+    if (character === "\\") {
+      index += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (character === '"') quote = null;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (source.startsWith("$(", index)) {
+      depth += 1;
+      index += 1;
+    } else if (character === ")" && --depth === 0) {
+      return { content: source.slice(start + 2, index), end: index + 1 };
+    }
+  }
+  throw new Error("unterminated command substitution");
+}
+
+function shellTokens(source) {
+  const tokens = [];
+  let word = null;
+  const startWord = () => (word ??= { kind: "word", value: "", dynamic: false });
+  const endWord = () => {
+    if (word) tokens.push(word);
+    word = null;
+  };
+  for (let index = 0; index < source.length;) {
+    const character = source[index];
+    if (character === " " || character === "\t") {
+      endWord();
+      index += 1;
+      continue;
+    }
+    if (character === "#" && !word) break;
+    if (";|&(){}<>".includes(character)) {
+      endWord();
+      const pair = source.slice(index, index + 2);
+      const value = ["||", "&&", ">>", "<<", ">&", "<&"].includes(pair)
+        ? pair
+        : character;
+      tokens.push({ kind: "operator", value });
+      index += value.length;
+      continue;
+    }
+    if (character === "\\") {
+      if (index + 1 >= source.length) throw new Error("unterminated escape");
+      startWord().value += source[index + 1];
+      index += 2;
+      continue;
+    }
+    if (character === "'") {
+      const close = source.indexOf("'", index + 1);
+      if (close === -1) throw new Error("unterminated single quote");
+      startWord().value += source.slice(index + 1, close);
+      index = close + 1;
+      continue;
+    }
+    if (character === '"') {
+      startWord();
+      index += 1;
+      while (index < source.length && source[index] !== '"') {
+        if (source[index] === "\\") {
+          if (index + 1 >= source.length) throw new Error("unterminated escape");
+          word.value += source[index + 1];
+          index += 2;
+        } else if (source.startsWith("$(", index)) {
+          const substitution = commandSubstitution(source, index);
+          tokens.push({ kind: "substitution", value: substitution.content });
+          word.dynamic = true;
+          index = substitution.end;
+        } else if (source[index] === "`") {
+          throw new Error("unsupported shell expansion");
+        } else if (source[index] === "$") {
+          word.dynamic = true;
+          const parameter = /^\$\{[^}]*\}|^\$[A-Za-z_][A-Za-z0-9_]*|^\$./.exec(
+            source.slice(index),
+          );
+          if (!parameter) throw new Error("unsupported parameter expansion");
+          index += parameter[0].length;
+        } else {
+          word.value += source[index];
+          index += 1;
+        }
+      }
+      if (source[index] !== '"') throw new Error("unterminated double quote");
+      index += 1;
+      continue;
+    }
+    if (source.startsWith("$(", index)) {
+      const substitution = commandSubstitution(source, index);
+      tokens.push({ kind: "substitution", value: substitution.content });
+      startWord().dynamic = true;
+      index = substitution.end;
+      continue;
+    }
+    if (character === "`" || character === "$") {
+      throw new Error("unsupported shell expansion");
+    }
+    startWord().value += character;
+    index += 1;
+  }
+  endWord();
+  return tokens;
+}
+
+function readOnlySql(value) {
+  let quote = null;
+  let visible = "";
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (quote) {
+      if (character === quote && value[index + 1] === quote) index += 1;
+      else if (character === quote) quote = null;
+      continue;
+    }
+    if (character === "'" || character === '"') quote = character;
+    else visible += character;
+  }
+  if (quote) return false;
+  const statements = visible.split(";").map((part) => part.trim()).filter(Boolean);
+  return statements.length === 1 && /^SELECT\b/i.test(statements[0]);
+}
+
+function commandSegments(tokens) {
+  const segments = [];
+  let current = [];
+  for (const token of tokens) {
+    if (token.kind === "substitution") continue;
+    if (token.kind === "operator" && [";", "|", "||", "&&", "&", "(", ")", "{", "}"].includes(token.value)) {
+      if (current.length) segments.push(current);
+      current = [];
+    } else {
+      current.push(token);
+    }
+  }
+  if (current.length) segments.push(current);
+  return segments;
+}
+
+function firstCommandWord(segment) {
+  let index = 0;
+  while (index < segment.length) {
+    const token = segment[index];
+    if (token.kind === "operator" && [">", ">>", "<", "<<", ">&", "<&"].includes(token.value)) {
+      index += 2;
+      continue;
+    }
+    if (token.kind !== "word") return null;
+    if (["if", "then", "elif", "else", "while", "until", "do", "!"].includes(token.value)) {
+      index += 1;
+      continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token.value)) {
+      index += 1;
+      continue;
+    }
+    if (["fi", "done"].includes(token.value)) return null;
+    return { index, token };
+  }
+  return null;
+}
+
+function scanShellSource(source, line, depth = 0) {
+  if (depth > MAX_SHELL_DEPTH) throw new Error("shell nesting limit exceeded");
+  const tokens = shellTokens(source);
+  const operations = [];
+  for (const token of tokens) {
+    if (token.kind === "substitution") {
+      operations.push(...scanShellSource(token.value, line, depth + 1));
+    }
+  }
+  for (const segment of commandSegments(tokens)) {
+    const command = firstCommandWord(segment);
+    if (!command) continue;
+    if (command.token.dynamic) throw new Error("dynamic command word is unsupported");
+    const name = command.token.value.split("/").at(-1);
+    const args = segment.slice(command.index + 1).filter((token) => token.kind === "word");
+    if (["pg_restore", "dropdb", "createdb"].includes(name)) {
+      operations.push({ line, name });
+    } else if (name === "psql") {
+      const sqlCommands = [];
+      for (let index = 0; index < args.length; index += 1) {
+        if (args[index].value.startsWith("--command=")) {
+          sqlCommands.push({ value: args[index].value.slice(10), dynamic: args[index].dynamic });
+        } else if (["--command", "-c"].includes(args[index].value)) {
+          sqlCommands.push({
+            value: args[index + 1]?.value ?? "",
+            dynamic: args[index + 1]?.dynamic ?? true,
+          });
+          index += 1;
+        }
+      }
+      if (
+        sqlCommands.length !== 1 ||
+        sqlCommands[0].dynamic ||
+        !readOnlySql(sqlCommands[0].value)
+      ) {
+        operations.push({ line, name: "psql-write" });
+      }
+    } else if (["bash", "sh", "dash", "zsh", "ksh"].includes(name)) {
+      const commandIndex = args.findIndex((argument) => argument.value === "-c");
+      const nested = args[commandIndex + 1];
+      if (commandIndex === -1 || !nested || nested.dynamic) {
+        throw new Error("unmodeled shell wrapper is unsupported");
+      }
+      operations.push(...scanShellSource(nested.value, line, depth + 1));
+    } else if (
+      [
+        "command", "exec", "env", "sudo", "xargs", "parallel", "find", "nohup", "timeout",
+        "setsid", "nice",
+      ].includes(name)
+    ) {
+      throw new Error("unmodeled command wrapper is unsupported");
+    }
+  }
+  return operations;
+}
+
+function shellOperations(block) {
+  if (block.lines.length > MAX_COMMAND_LINES) {
+    throw Object.assign(new Error("command block exceeds 4,096-line limit"), { line: block.start });
+  }
+  if (block.lines.reduce((total, record) => total + record.value.length, 0) > MAX_COMMAND_CHARACTERS) {
+    throw Object.assign(new Error("command block exceeds character limit"), { line: block.start });
+  }
+  const logical = [];
+  for (const record of block.lines) {
+    const previous = logical.at(-1);
+    const slashes = /\\+$/.exec(record.value)?.[0].length ?? 0;
+    if (previous?.continued) {
+      previous.value += record.value;
+      previous.continued = slashes % 2 === 1;
+      if (previous.continued) previous.value = previous.value.slice(0, -1);
+    } else {
+      logical.push({ ...record, continued: slashes % 2 === 1 });
+      if (slashes % 2 === 1) logical.at(-1).value = record.value.slice(0, -1);
+    }
+  }
+  if (logical.at(-1)?.continued) {
+    throw Object.assign(new Error("unterminated line continuation"), { line: logical.at(-1).line });
+  }
+  return logical.flatMap((record) => scanShellSource(record.value, record.line));
 }
 
 function blockCandidates(blocks, predicate) {
@@ -353,12 +659,20 @@ export function checkLocalRestoreSemantics(value) {
   } catch {
     return semanticFailure(1, "guide is not valid UTF-8");
   }
-  const section = localSectionLines(source);
+  let section;
+  try {
+    section = localSectionLines(source);
+  } catch (error) {
+    return semanticFailure(
+      1,
+      `cannot safely model local command: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   if (!section) return semanticFailure(1, "local upgrade section boundaries must be unique and ordered");
 
   let blocks;
   try {
-    blocks = fencedBashBlocks(section);
+    blocks = commandBlocks(section);
   } catch (error) {
     return semanticFailure(
       error?.line ?? section.start + 1,
@@ -377,22 +691,25 @@ export function checkLocalRestoreSemantics(value) {
   if (cleanupBlocks.length !== 1) {
     return semanticFailure(section.start + 1, "local procedure must contain exactly one cleanup block");
   }
-  for (const block of blocks) {
-    if (block === restoreBlocks[0] || block === cleanupBlocks[0]) continue;
-    const dangerous = block.lines.find(({ value }) => /\b(?:pg_restore|dropdb)\b/.test(value));
-    if (dangerous) {
-      return semanticFailure(
-        dangerous.line,
-        "restore and cleanup commands are forbidden outside their governed blocks",
-      );
-    }
-  }
-
   let restore;
   let cleanup;
   try {
     ({ restore } = modelGovernedBlock(restoreBlocks[0], RESTORE_BLOCK_MODEL, "restore"));
     ({ cleanup } = modelGovernedBlock(cleanupBlocks[0], CLEANUP_BLOCK_MODEL, "cleanup"));
+    for (const block of blocks) {
+      const allowed = block === restoreBlocks[0]
+        ? new Set(["createdb", "pg_restore"])
+        : block === cleanupBlocks[0]
+          ? new Set(["dropdb"])
+          : new Set();
+      const dangerous = shellOperations(block).find(({ name }) => !allowed.has(name));
+      if (dangerous) {
+        throw Object.assign(
+          new Error("restore, create, drop, and cleanup commands are forbidden outside their governed models"),
+          { line: dangerous.line },
+        );
+      }
+    }
   } catch (error) {
     return semanticFailure(
       error?.line ?? section.start + 1,

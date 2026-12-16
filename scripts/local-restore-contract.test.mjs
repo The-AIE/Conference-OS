@@ -208,9 +208,11 @@ test("command lines strip only ASCII indentation and reject non-ASCII edge white
 test("quote removal, escapes, continuations, and substitutions cannot hide restore commands", async (t) => {
   for (const [label, command] of [
     ["adjacent quotes", "pg_''restore --version"],
+    ["path-qualified", "/usr/bin/pg_restore --version"],
     ["backslash escape", "pg_\\restore --version"],
     ["line continuation", "pg_\\\n   restore --version"],
     ["command substitution", "$(echo pg_rest)ore --version"],
+    ["backtick substitution", '"pg_`echo rest`ore" --version'],
     ["wrapped adjacent quotes", "bash -c \"pg_''restore --version\""],
   ]) {
     await t.test(label, () =>
@@ -241,8 +243,14 @@ test("all CommonMark command-code surfaces are governed", async (t) => {
 test("sibling database create and drop semantics fail closed directly and through wrappers", async (t) => {
   for (const [label, command] of [
     ["psql drop", 'psql --command="DROP DATABASE conference_os_local"'],
+    ["quote-removed psql drop", 'p\'\'sql --command="DROP DATABASE conference_os_local"'],
     ["psql create", 'psql --command="CREATE DATABASE conference_os_restore_test"'],
+    [
+      "psql multiple commands",
+      'psql --command="DROP DATABASE conference_os_local" --command="SELECT current_database();"',
+    ],
     ["createdb direct", "createdb conference_os_restore_test"],
+    ["quote-removed createdb", "create''db conference_os_restore_test"],
     ["createdb wrapped", "bash -c 'createdb conference_os_restore_test'"],
     ["dropdb wrapped", "bash -c 'dropdb conference_os_local'"],
   ]) {
