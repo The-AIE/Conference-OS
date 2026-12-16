@@ -47,7 +47,7 @@ export const DRIVER_URL_ASSIGNMENT = 'LOCAL_RESTORE_URL="$(node --input-type=mod
 const COMMAND_ROLES = [
   ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "restore-url", "require-pgpass", "backup-directory", "dump"],
   ["preserve-agents", "fetch", "checkout", "install", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url"],
-  ["ledger-preflight", "migrate", "expected-commit", "start-source"],
+  ["clear-libpq", "environment-files", "ledger-preflight", "migrate", "expected-commit", "start-source"],
   ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "require-pgpass", "expected-commit", "source-status", "status-check", "source-registration"],
   ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "source-url", "restore-url", "require-pgpass", "restore-absence", "create-restore", "driver-url", "driver-identity", "libpq-identity", "restore", "start-restore"],
   ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "environment-files", "require-database-url", "restore-url", "require-pgpass", "expected-commit", "restore-status", "status-check", "restore-registration"],

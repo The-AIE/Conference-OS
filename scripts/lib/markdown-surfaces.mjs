@@ -55,12 +55,20 @@ function htmlBlockEnd(line, paragraphOpen) {
   return !paragraphOpen && COMPLETE_HTML_TAG.test(line) ? { end: BLANK_HTML_BLOCK_END, blank: true, attributes: true } : null;
 }
 
-function renderedHtmlTags(text, states) {
+function renderedHtmlTags(text, states, blocks) {
   const output = Array(text.length).fill('\0');
+  const topLevel = new Set(blocks.filter(({ kind }) => kind === 'html').map(({ start }) => start));
   let line = 0;
   for (let start = 0; start < text.length; start += 1) {
     if (text[start] === '\n') { line += 1; continue; }
-    if (text[start] !== '<' || !states[line]?.htmlAttributes || !/[A-Za-z/]/.test(text[start + 1] ?? '')) continue;
+    if (text[start] !== '<' || !states[line]?.htmlAttributes) continue;
+    if (text.startsWith('<!--', start)) {
+      const close = text.indexOf('-->', start + 4), end = close < 0 ? text.length : close + 3;
+      for (; start < end; start += 1) if (text[start] === '\n') line += 1;
+      start -= 1;
+      continue;
+    }
+    if (!/[A-Za-z/]/.test(text[start + 1] ?? '')) continue;
     let quote, cursor = start + 1, tagLine = line, skipUntil = 0, visible = [start];
     for (; cursor < text.length; cursor += 1) {
       if (cursor < skipUntil) continue;
@@ -71,6 +79,8 @@ function renderedHtmlTags(text, states) {
       else if (character === '"' || character === "'") quote = character;
       else if (character === '>') {
         for (const index of visible) output[index] = text[index];
+        const executable = /^<(pre|textarea|xmp|listing)(?=[\s/>])/i.exec(text.slice(start, cursor + 1));
+        if (executable && !topLevel.delete(line + 1)) blocks.push({ start: line + 1, kind: 'html', lines: [{ line: line + 1, value: executable[0] }] });
         start = cursor;
         line = tagLine;
         break;
@@ -198,5 +208,7 @@ export function parseMarkdown(text) {
     previousCode = code;
   }
   const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
-  return { headings, blocks, lines, records, states, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
+  const html = renderedHtmlTags(text, states, blocks);
+  blocks.sort((a, b) => a.start - b.start);
+  return { headings, blocks, lines, records, states, unclosedFence: fence ? openedAt : 0, masked, html };
 }

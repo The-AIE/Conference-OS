@@ -435,7 +435,7 @@ test("restore, verification, create, and cleanup consumers clear ambient libpq s
     guide.indexOf("## Upgrade and restore a local install"),
     guide.indexOf("## 3. Upgrade a self-hosted install"),
   );
-  assert.equal(section.split(clearedLibpqSelectors).length - 1, 6);
+  assert.equal(section.split(clearedLibpqSelectors).length - 1, 7);
 
   for (const selector of [
     "PGHOST",
@@ -1085,4 +1085,113 @@ test("exact-head review: setext section boundaries participate in uniqueness", (
   const changed = mutatedGuide(`## ${title}`, `${title}\n---\n\n\`\`\`bash\npg_restore --version\n\`\`\`\n\n## ${title}`);
   assert.notEqual(checkLocalRestoreSemantics(changed), null);
   assert.equal(checkLocalRestoreSemantics(mutatedGuide(`## ${title}`, `${title}\n---`)), null);
+});
+
+test("round-ten HTML descendants are rejected through both exported checks", () => {
+  for (const tag of ["pre", "textarea", "xmp", "listing"]) {
+    for (const surface of [`<div><${tag}>dropdb conference_os_local</${tag}></div>`, `<div>\n<section>\n<${tag}>\ndropdb conference_os_local\n</${tag}>\n</section>\n</div>`]) {
+      const input = guideWithSiblingCommandSurface(surface);
+      assert.notEqual(checkLocalRestoreSemantics(input), null, surface);
+      assert.notEqual(checkLocalRestoreContract(input, input), null, surface);
+      const overrides = new Map([[LOCAL_RESTORE_GUIDE, input], [LOCAL_RESTORE_REVIEWED_COPY, input]]);
+      for (const run of [checkDocumentation, checkOperationalDocContracts]) {
+        assert.equal(contractViolations(run(root, { readFile: injectedReadFile(overrides) })).length, 1, surface);
+      }
+    }
+  }
+  const boundary = guideWithSiblingCommandSurface('<div><script>\n\ninert </script>\n\n<div><pre>dropdb conference_os_local</pre></div>');
+  assert.notEqual(checkLocalRestoreSemantics(boundary), null);
+  assert.notEqual(checkLocalRestoreContract(boundary, boundary), null);
+  const closingTag = guideWithSiblingCommandSurface('<div><script>inert</script data-inert><pre>dropdb conference_os_local</pre></div>');
+  assert.notEqual(checkLocalRestoreSemantics(closingTag), null);
+  assert.notEqual(checkLocalRestoreContract(closingTag, closingTag), null);
+});
+
+test("round-ten ledger phase independently requires selector clearing and environment checks", () => {
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
+  const ledger = '   DATABASE_URL="$DATABASE_URL" node --input-type=module -e \'import { connectAndApplyLedgerRenames }';
+  const guards = `   ${clearedLibpqSelectors}\n   ${localRestoreContract.CHECK_ENV_FILES}\n`;
+  const safe = guide.includes(guards + ledger) ? guide : guide.replace(ledger, guards + ledger);
+  for (const guard of [`   ${clearedLibpqSelectors}\n`, `   ${localRestoreContract.CHECK_ENV_FILES}\n`]) {
+    const input = Buffer.from(safe.replace(guards + ledger, guards.replace(guard, "") + ledger));
+    assert.notEqual(checkLocalRestoreSemantics(input), null);
+    assert.notEqual(checkLocalRestoreContract(input, input), null);
+  }
+  const unsafe = Buffer.from(safe.replace(guards + ledger, ledger));
+  assert.notEqual(checkLocalRestoreSemantics(unsafe), null);
+  assert.equal(checkLocalRestoreSemantics(Buffer.from(safe)), null);
+  assert.equal(checkLocalRestoreContract(Buffer.from(safe), Buffer.from(safe)), null);
+});
+
+test("round-ten ledger pg configuration blocks ambient options without connecting", async () => {
+  const { default: pg } = await import("pg");
+  const { connectAndApplyLedgerRenames } = await import("./migration-ledger-renames.mjs");
+  const prior = process.env.PGOPTIONS;
+  process.env.PGOPTIONS = "-c search_path=inert_schema";
+  try {
+    for (const suffix of ["", "?options=", "?options=-c%20search_path%3Dpublic", "?options=inert&options=", "?options=&options=-c%20search_path%3Dpublic"]) {
+      let parameters;
+      class ConfigOnlyClient {
+        constructor(config) { parameters = new pg.Client(config).connectionParameters; }
+        async connect() { throw new Error("inert config-only stop"); }
+        async end() {}
+      }
+      await assert.rejects(connectAndApplyLedgerRenames(`postgresql://conference_os@127.0.0.1:55432/conference_os_local${suffix}`, { Client: ConfigOnlyClient }));
+      assert.equal(parameters.options.trim(), suffix.includes("public") ? "-c search_path=public" : "");
+      assert.equal(parameters.host, "127.0.0.1");
+      assert.equal(parameters.database, "conference_os_local");
+      assert.equal(parameters.ssl, false);
+    }
+  } finally {
+    if (prior === undefined) delete process.env.PGOPTIONS;
+    else process.env.PGOPTIONS = prior;
+  }
+});
+
+test("round-ten HTML extraction preserves comments, quoted attributes and top-level controls", async () => {
+  const { parseMarkdown } = await import("./lib/markdown-surfaces.mjs");
+  for (const surface of ['<div><!-- <pre>inert</pre> --></div>', '<div>\n<!--\n<textarea>inert</textarea>\n-->\n</div>', '<!-- <div><pre>inert</pre></div> -->', '<div title="<pre>inert</pre>"></div>']) {
+    const input = guideWithSiblingCommandSurface(surface);
+    assert.equal(checkLocalRestoreSemantics(input), null, surface);
+    assert.equal(checkLocalRestoreContract(input, input), null, surface);
+  }
+  for (const surface of ['<pre>inert</pre>', '<textarea>inert</textarea>', '<div><!-- <pre>hidden</pre> --><PRE>inert</PRE></div>', '<div>\n<pre\n title="inert">inert</pre>\n</div>']) {
+    const input = guideWithSiblingCommandSurface(surface);
+    assert.notEqual(checkLocalRestoreSemantics(input), null, surface);
+    assert.notEqual(checkLocalRestoreContract(input, input), null, surface);
+  }
+  assert.deepEqual(parseMarkdown('<div><pre>one</pre><textarea>two</textarea>\n<xmp>three</xmp><listing>four</listing></div>').blocks.map(({ start, kind }) => [start, kind]), [[1, 'html'], [1, 'html'], [2, 'html'], [2, 'html']]);
+});
+
+test("round-ten descendant extraction and phase-two roles are independently mutation-proven", async () => {
+  const parser = readFileSync(new URL("./lib/markdown-surfaces.mjs", import.meta.url), "utf8");
+  const removed = parser.replace('if (executable && !topLevel.delete(line + 1))', 'if (false && !topLevel.delete(line + 1))');
+  assert.notEqual(removed, parser);
+  const mutant = await checkerWithParser(removed);
+  const input = guideWithSiblingCommandSurface('<div>\n<pre>dropdb conference_os_local</pre>\n</div>');
+  for (const name of ["checkLocalRestoreSemantics", "checkLocalRestoreContract"]) {
+    assert.notEqual(localRestoreContract[name](input, input), null);
+    assert.equal(mutant[name](input, input), null);
+  }
+  const source = readFileSync(new URL("./lib/local-restore-contract.mjs", import.meta.url), "utf8");
+  const role = '["clear-libpq", "environment-files", "ledger-preflight",';
+  assert.equal(source.includes(role), true);
+  const roleMutant = await importMutant(source.replace(role, '["environment-files", "ledger-preflight",'));
+  const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
+  const phase = guide.toString().indexOf('4. Clear ambient');
+  const index = guide.toString().indexOf(`   ${clearedLibpqSelectors}\n`, phase);
+  assert.ok(phase > 0 && index > phase);
+  const unsafe = Buffer.from(guide.toString().slice(0, index) + guide.toString().slice(index + clearedLibpqSelectors.length + 4));
+  assert.notEqual(checkLocalRestoreSemantics(unsafe), null);
+  assert.equal(roleMutant.checkLocalRestoreSemantics(unsafe), null);
+  assert.notEqual(roleMutant.checkLocalRestoreSemantics(guide), null);
+  assert.equal(checkLocalRestoreSemantics(guide), null);
+});
+
+test("round-ten every inventoried selector including empty values fails with key-only diagnostics", () => {
+  for (const selector of localRestoreContract.LIBPQ_SELECTORS) for (const value of ["", "inert-private-value"]) {
+    const expected = { message: `local environment contains libpq selectors: ${selector}` };
+    assert.throws(() => localRestoreContract.assertLocalEnvironment({ [selector]: value }), expected);
+    assert.throws(() => localRestoreContract.assertLocalEnvironmentText(`${selector}=${value}`), expected);
+  }
 });
