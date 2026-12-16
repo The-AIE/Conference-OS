@@ -14,9 +14,11 @@ test('unmatched source citations preserve route-claim boundaries', () => {
     'The page guarded by middleware (notes. /admin redirects. See README.md.',
     'The page handled by middleware (notes! /admin is public. See foo.md.',
     'Pages are protected by middleware (see notes; /admin redirects. Details: scripts/foo.mjs.',
+    'The page is protected by middleware (see scripts/foo.mjs:42 at /admin).',
   ];
   const claims = [
     'The page is protected by middleware (see scripts/foo.mjs:42 at /admin.',
+    'The page is protected by middleware (see scripts/foo.mjs:42) at /admin.',
     'Middleware protects /admin.',
     'The /admin page is protected by middleware.',
   ];
@@ -29,6 +31,16 @@ test('unmatched source citations preserve route-claim boundaries', () => {
       claim,
     );
   }
+});
+test('reminder-scoped scheduling does not claim exclusive global ownership', () => {
+  assert.deepEqual(
+    scanText('Scheduled work runs on Inngest for reminders, not Vercel Cron.'),
+    [],
+  );
+  assert.deepEqual(
+    scanText('Context.\nScheduled work runs on Inngest, not Vercel Cron.').map(({ line, ruleId }) => ({ line, ruleId })),
+    [{ line: 2, ruleId: 'cron-ownership' }],
+  );
 });
 test('legacy documentation rules reject retired route claims without false positives', () => {
   const claims = ['Admin pages live under `src/app/(admin)/admin/.`', 'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'Middleware guards `/sponsor`, `/speaker`, and `/admin` routes.', '`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'Middleware protects\nthe `/admin` page path.', 'The `/admin` page path is protected by middleware.', 'Middleware protects `/admin`, `/speaker`, and `/sponsor`. It does not protect public routes.', 'Middleware protects `/admin` routes. Public pages are not `/admin`.'];
