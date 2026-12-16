@@ -139,23 +139,34 @@ test('quantified scheduler subjects are not narrowed by trailing reminder adjunc
   ]);
 });
 test('ownership negation is local to its bounded scheduler predicate', () => {
-  assertCronClaims(['We do not need Vercel since every cron runs on Inngest.']);
+  assertCronClaims([
+    'We do not need Vercel since every cron runs on Inngest.',
+    'We do not use Vercel although every scheduled job runs on Inngest.',
+    'It is not false all scheduled jobs run on Inngest.',
+    'Scheduled work runs on Inngest, but not all scheduled jobs run on Inngest.',
+  ]);
   assertCronTruths(['We do not need Vercel since not every cron runs on Inngest.']);
+  assertCronTruths(['Every cron does not run on Inngest.']);
 });
 test('Meetup ownership negation is local to the Meetup predicate', () => {
   assertCronClaims([
     'We do not use Vercel Cron because Meetup sync is a daily Inngest function.',
     'It is not surprising Meetup sync is a daily Inngest function.',
+    'It is not problem Meetup sync daily Inngest function.',
   ]);
-  assertCronTruths(['Meetup sync is not a daily Inngest function.']);
+  assertCronTruths(['Meetup sync is not a daily Inngest function.', 'Meetup sync not daily Inngest function.']);
 });
 test('coordinated predicate-only continuations inherit their lexical subject', () => {
-  assert.deepEqual(
-    docScan('Middleware guards /organizer and protects /admin.').map(({ ruleId }) => ruleId),
-    ['documentation-middleware-routes'],
-  );
-  assertCronClaims(['Inngest handles reminders and owns all crons.']);
+  for (const claim of [
+    'Middleware guards /organizer and protects /admin.',
+    'Middleware guards /organizer and also protects /admin.',
+    'Middleware guards /organizer and protects /admin routes.',
+  ]) {
+    assert.deepEqual(docScan(claim).map(({ ruleId }) => ruleId), ['documentation-middleware-routes'], claim);
+  }
+  assertCronClaims(['Inngest handles reminders and owns all crons.', 'Inngest handles reminders or also owns every cron.']);
   assert.deepEqual(docScan('Middleware guards /organizer and the router protects /admin.'), []);
+  assert.deepEqual(docScan('Middleware guards /organizer and router protects /admin.'), []);
   assertCronTruths(['Inngest handles reminders and operators audited all crons.']);
 });
 test('review boundary matrix keeps retired claims local to their semantic span', () => {
@@ -257,8 +268,26 @@ test('non-citation balanced spans keep cross-boundary retired claims', () => {
     );
   }
   assertCronClaims(['The docs, say scheduled work runs on Inngest, stale.']);
-  assert.deepEqual(docScan('The organizer route (`/organizer`) is protected by middleware.'), []);
-  assert.deepEqual(docScan('The page is protected by middleware (see scripts/foo.mjs:42 at /admin).'), []);
+  for (const truth of [
+    'The organizer route (`/organizer`) is protected by middleware.',
+    'The page is protected by middleware (see scripts/foo.mjs:42 at /admin).',
+    'The organizer routes protected by middleware (old /admin retired).',
+    'The organizer console protected by middleware (bookmarks may say /admin).',
+    'Middleware protects /organizer (the retired name /admin).',
+  ]) assert.deepEqual(docScan(truth), [], truth);
+  assert.deepEqual(docScan('The guide is current (middleware protects /admin).').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+});
+test('quantified subjects inherit only unnegated ownership continuations', () => {
+  assertCronTruths([
+    'All scheduled jobs: do not run on Inngest.',
+    'All crons: not on Inngest.',
+    'All scheduled jobs exist and sit on Inngest hardware.',
+  ]);
+  assertCronClaims(['All scheduled jobs: run on Inngest.', 'All scheduled jobs — they run on Inngest.']);
+});
+test('admin redirects remain a middleware protection complement', () => {
+  assert.deepEqual(docScan('Middleware protects /admin redirects.').map(({ ruleId }) => ruleId), ['documentation-middleware-routes']);
+  assert.deepEqual(docScan('The /organizer routes protected middleware, and old /admin path redirects.'), []);
 });
 test('middleware route matching requires the admin complement of its predicate', () => {
   const truths = [
