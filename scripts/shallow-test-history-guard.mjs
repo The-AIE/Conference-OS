@@ -5,12 +5,15 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
 
-const FORBIDDEN_COMMANDS = new Set(["show", "cat-file", "log"]);
+const FORBIDDEN_COMMANDS = new Set(["show", "cat-file", "log", "ls-tree", "rev-parse", "rev-list", "merge-base", "archive"]);
 const CHILD_PROCESS_MODULES = new Set(["child_process", "node:child_process"]);
-const SUPPORTED_APIS = new Set(["exec", "execSync", "execFile", "execFileSync"]);
+const EXECA_MODULES = new Set(["execa"]);
+const SUPPORTED_APIS = new Set(["exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync"]);
+const EXECA_APIS = new Set(["execa", "execaSync"]);
 const GIT_GLOBAL_FLAGS = new Set([
   "--bare",
   "--no-pager",
@@ -28,16 +31,55 @@ const GIT_GLOBAL_OPTIONS_WITH_VALUES = new Set([
 ]);
 const EXACT_EXCEPTION_FIELDS = [
   "api",
-  "column",
   "command",
   "invocation",
-  "line",
   "path",
 ];
 
 // Production exceptions stay empty until a checked-in unit test has a reviewed,
 // exact invocation that genuinely must read history.
-export const SHALLOW_HISTORY_EXCEPTIONS = Object.freeze([]);
+export const SHALLOW_HISTORY_EXCEPTIONS = Object.freeze([
+  {
+    api: "execFileSync",
+    command: "dynamic-git-arguments",
+    invocation: `execFileSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        input: opts.input,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "r9",
+          GIT_AUTHOR_EMAIL: "r9@example.test",
+          GIT_COMMITTER_NAME: "r9",
+          GIT_COMMITTER_EMAIL: "r9@example.test",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+      })`,
+    path: "tests/unit/neon-rehearsal-rollback.test.ts",
+    justification: "The helper operates only on a new temporary fixture repository and its exact invocation is reviewed.",
+  },
+  {
+    api: "execFileSync",
+    command: "dynamic-git-arguments",
+    invocation: `execFileSync(
+        "git",
+        [
+          "diff",
+          "--raw",
+          "-z",
+          "--no-renames",
+          "--abbrev=40",
+          range,
+          "--",
+          "prisma/migrations",
+          "prisma/schema.prisma",
+        ],
+        { cwd: dir, encoding: "utf8" },
+      )`,
+    path: "tests/unit/neon-rehearsal-rollback.test.ts",
+    justification: "The exact call compares commits created inside a new temporary fixture repository.",
+  },
+]);
 
 function stringValue(node) {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
@@ -62,6 +104,19 @@ function isChildProcessRequire(node, scope) {
     node.arguments.length === 1 &&
     CHILD_PROCESS_MODULES.has(stringValue(node.arguments[0]))
   );
+}
+
+function loadedModule(node, scope) {
+  if (isChildProcessRequire(node, scope)) return "child-process";
+  if (ts.isCallExpression(node) && node.arguments.length >= 1) {
+    const moduleName = stringValue(node.arguments[0]);
+    if (!moduleName) return null;
+    if (node.expression.kind === ts.SyntaxKind.ImportKeyword && CHILD_PROCESS_MODULES.has(moduleName)) return "child-process";
+    if ((ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)) &&
+        propertyName(ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression.argumentExpression, node.getSourceFile()) === "importActual" &&
+        CHILD_PROCESS_MODULES.has(moduleName)) return "child-process";
+  }
+  return null;
 }
 
 function propertyName(node, sourceFile) {
@@ -128,19 +183,20 @@ function collectLexicalBindings(sourceFile) {
     nodeScopes.set(node, scope);
     if (
       ts.isImportDeclaration(node) &&
-      CHILD_PROCESS_MODULES.has(stringValue(node.moduleSpecifier)) &&
+      (CHILD_PROCESS_MODULES.has(stringValue(node.moduleSpecifier)) || EXECA_MODULES.has(stringValue(node.moduleSpecifier))) &&
       node.importClause &&
       !node.importClause.isTypeOnly
     ) {
       const clause = node.importClause;
-      if (clause.name) scope.bindings.set(clause.name.text, { kind: "namespace" });
+      const execa = EXECA_MODULES.has(stringValue(node.moduleSpecifier));
+      if (clause.name) scope.bindings.set(clause.name.text, { family: execa ? "execa" : "child-process", kind: "namespace" });
       if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
-        scope.bindings.set(clause.namedBindings.name.text, { kind: "namespace" });
+        scope.bindings.set(clause.namedBindings.name.text, { family: execa ? "execa" : "child-process", kind: "namespace" });
       } else if (clause.namedBindings) {
         for (const specifier of clause.namedBindings.elements) {
           const imported = (specifier.propertyName ?? specifier.name).text;
-          if (!specifier.isTypeOnly && SUPPORTED_APIS.has(imported)) {
-            scope.bindings.set(specifier.name.text, { api: imported, kind: "direct" });
+          if (!specifier.isTypeOnly && (execa ? EXECA_APIS : SUPPORTED_APIS).has(imported)) {
+            scope.bindings.set(specifier.name.text, { api: imported, family: execa ? "execa" : "child-process", kind: "direct" });
           } else if (!specifier.isTypeOnly) {
             scope.bindings.set(specifier.name.text, { kind: "other" });
           }
@@ -229,8 +285,9 @@ function resolvedBinding(binding, seen) {
     return resolvedExpression(binding.expression, binding.scope, seen);
   }
   const object = resolvedExpression(binding.expression, binding.scope, seen);
-  if (object?.kind === "namespace" && SUPPORTED_APIS.has(binding.member)) {
-    return { api: binding.member, kind: "direct" };
+  const apis = object?.family === "execa" ? EXECA_APIS : SUPPORTED_APIS;
+  if (object?.kind === "namespace" && apis.has(binding.member)) {
+    return { api: binding.member, family: object.family, kind: "direct" };
   }
   return null;
 }
@@ -239,14 +296,17 @@ function resolvedExpression(node, scope, seen = new Set()) {
   if (ts.isIdentifier(node)) {
     return resolvedBinding(bindingInScope(scope, node.text), seen);
   }
-  if (isChildProcessRequire(node, scope)) return { kind: "namespace" };
+  if (ts.isAwaitExpression(node)) return resolvedExpression(node.expression, scope, seen);
+  const moduleFamily = loadedModule(node, scope);
+  if (moduleFamily) return { family: moduleFamily, kind: "namespace" };
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     const member = ts.isPropertyAccessExpression(node)
       ? node.name.text
       : stringValue(node.argumentExpression);
-    if (!member || !SUPPORTED_APIS.has(member)) return null;
     const object = resolvedExpression(node.expression, scope, seen);
-    return object?.kind === "namespace" ? { api: member, kind: "direct" } : null;
+    const apis = object?.family === "execa" ? EXECA_APIS : SUPPORTED_APIS;
+    if (!member || !apis.has(member)) return null;
+    return object?.kind === "namespace" ? { api: member, family: object.family, kind: "direct" } : null;
   }
   if (
     ts.isParenthesizedExpression(node) ||
@@ -263,6 +323,27 @@ function resolvedExpression(node, scope, seen = new Set()) {
 function childProcessApi(call, scope) {
   const binding = resolvedExpression(call.expression, scope);
   return binding?.kind === "direct" ? binding.api : null;
+}
+
+function classifyGitCommand(command, args) {
+  if (command === "malformed-global-option" || command === "unknown-global-option") return command;
+  if (!command) return args.some((token) => token === null) ? "dynamic-git-arguments" : null;
+  if (FORBIDDEN_COMMANDS.has(command)) return command;
+  if (command === "diff") {
+    if (args.some((token) => token === null)) return "dynamic-git-arguments";
+    const divider = args.indexOf("--");
+    const commandIndex = args.indexOf(command);
+    const before = args.slice(commandIndex + 1, divider === -1 ? undefined : divider);
+    if (before.some((token) => token && !token.startsWith("-"))) return "diff";
+  }
+  if (command === "grep") {
+    if (args.some((token) => token === null)) return "dynamic-git-arguments";
+    const commandIndex = args.indexOf(command);
+    const divider = args.indexOf("--");
+    const tail = args.slice(commandIndex + 1, divider === -1 ? undefined : divider).filter((token) => token && !token.startsWith("-"));
+    if (tail.length > 1) return "grep";
+  }
+  return null;
 }
 
 function gitSubcommand(tokens) {
@@ -352,19 +433,31 @@ function tokenizeLiteralCommand(command) {
 
 function commandForCall(call, api) {
   if (api === "exec" || api === "execSync") {
-    const literal = call.arguments[0] && stringValue(call.arguments[0]);
-    if (literal === null) return null;
+    const first = call.arguments[0];
+    const literal = first && stringValue(first);
+    if (literal === null) {
+      const text = first?.getText() ?? "";
+      return /(?:^|[`"'])git\s/.test(text) ? "dynamic-command-string" : null;
+    }
     const tokens = tokenizeLiteralCommand(literal);
     if (!tokens) {
       return /^\s*git(?:\s|$)/.test(literal) ? "malformed-command-string" : null;
     }
     if (tokens[0] !== "git") return null;
-    return gitSubcommand(tokens.slice(1));
+    const gitArgs = tokens.slice(1);
+    const command = gitSubcommand(gitArgs);
+    return classifyGitCommand(command, gitArgs);
   }
   if (call.arguments.length < 2 || stringValue(call.arguments[0]) !== "git") return null;
   const argv = call.arguments[1];
-  if (!ts.isArrayLiteralExpression(argv)) return null;
-  return gitSubcommand(argv.elements.map((element) => stringValue(element)));
+  if (!ts.isArrayLiteralExpression(argv)) return "dynamic-git-arguments";
+  const args = argv.elements.map((element) => stringValue(element));
+  let command = gitSubcommand(args);
+  for (const token of args) {
+    const alias = token?.match(/^alias\.([^=]+)=(.+)$/);
+    if (alias && alias[1] === command) command = alias[2].trim().split(/\s+/)[0];
+  }
+  return classifyGitCommand(command, args);
 }
 
 function findingIdentityMatches(finding, exception) {
@@ -392,11 +485,7 @@ function validateExactException(exception) {
     throw new Error("exact history exception path must name one exact unit-test file");
   }
   for (const field of EXACT_EXCEPTION_FIELDS) {
-    if (field === "line" || field === "column") {
-      if (!Number.isInteger(exception[field]) || exception[field] < 1) {
-        throw new Error(`exact history exception ${field} must be a positive integer`);
-      }
-    } else if (typeof exception[field] !== "string" || !exception[field]) {
+    if (typeof exception[field] !== "string" || !exception[field]) {
       throw new Error(`exact history exception ${field} must be a non-empty string`);
     }
   }
@@ -436,10 +525,7 @@ export function findForbiddenTestHistoryCommands(filePath, source) {
     if (ts.isCallExpression(node)) {
       const api = childProcessApi(node, nodeScopes.get(node) ?? rootScope);
       const command = api && commandForCall(node, api);
-      if (
-        command &&
-        (FORBIDDEN_COMMANDS.has(command) || command.endsWith("-global-option") || command === "malformed-command-string")
-      ) {
+      if (command) {
         const location = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
         findings.push({
           api,
@@ -457,17 +543,18 @@ export function findForbiddenTestHistoryCommands(filePath, source) {
   return findings;
 }
 
-export function scanUnitTestsForPinnedHistory(root = process.cwd()) {
-  const unitDir = path.join(root, "tests/unit");
+const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+export function scanUnitTestsForPinnedHistory(root = REPOSITORY_ROOT) {
   const files = [];
   const visit = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const absolute = path.join(dir, entry.name);
       if (entry.isDirectory()) visit(absolute);
-      else if (entry.isFile() && /\.test\.[cm]?[jt]sx?$/.test(entry.name)) files.push(absolute);
+      else if (entry.isFile() && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) files.push(absolute);
     }
   };
-  visit(unitDir);
+  for (const directory of ["tests/unit", "tests/spec"]) visit(path.join(root, directory));
   const findings = files.sort().flatMap((absolute) => {
     const relative = path.relative(root, absolute).split(path.sep).join("/");
     return findForbiddenTestHistoryCommands(
@@ -475,7 +562,7 @@ export function scanUnitTestsForPinnedHistory(root = process.cwd()) {
       readFileSync(absolute, "utf8"),
     );
   });
-  return applyExactHistoryExceptions(findings, SHALLOW_HISTORY_EXCEPTIONS);
+  return applyExactHistoryExceptions(findings, path.resolve(root) === REPOSITORY_ROOT ? SHALLOW_HISTORY_EXCEPTIONS : []);
 }
 
 function main() {

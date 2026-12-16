@@ -4,6 +4,8 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import {
   applyExactHistoryExceptions,
@@ -57,6 +59,75 @@ test("guard rejects literal exec and execSync history commands with supported ca
     run("git log -1 ${PINNED_SHA}", { cwd: process.cwd() }, () => {});
   `;
   assert.deepEqual(commandsFor(source), ["show", "cat-file", "log"]);
+});
+
+test("guard rejects interpolated and partially dynamic Git command strings", () => {
+  const source = `
+    import { execSync } from "node:child_process";
+    const sha = "${PINNED_SHA}";
+    execSync(\`git show \${sha}:x\`);
+    execSync("git " + command);
+  `;
+  assert.deepEqual(commandsFor(source), ["dynamic-command-string", "dynamic-command-string"]);
+});
+
+test("guard rejects spawn APIs and execa aliases while preserving unrelated calls", () => {
+  const source = `
+    import { spawn as run, spawnSync } from "node:child_process";
+    import { execa as x, execaSync } from "execa";
+    import * as ex from "execa";
+    run("git", ["show", "${PINNED_SHA}:x"]);
+    spawnSync("git", ["log", "${PINNED_SHA}"]);
+    x("git", ["cat-file", "blob", "${PINNED_SHA}:x"]);
+    execaSync("git", ["ls-tree", "${PINNED_SHA}"]);
+    ex.execa("git", ["rev-list", "${PINNED_SHA}"]);
+    run("node", ["safe.mjs"]);
+  `;
+  assert.deepEqual(commandsFor(source), ["show", "log", "cat-file", "ls-tree", "rev-list"]);
+});
+
+test("guard rejects every history-capable Git form and accepts worktree-only forms", () => {
+  const source = `
+    import { execFileSync } from "node:child_process";
+    execFileSync("git", ["ls-tree", "${PINNED_SHA}"]);
+    execFileSync("git", ["rev-parse", "HEAD"]);
+    execFileSync("git", ["rev-list", "HEAD"]);
+    execFileSync("git", ["merge-base", "HEAD", "main"]);
+    execFileSync("git", ["diff", "HEAD", "--", "x"]);
+    execFileSync("git", ["archive", "HEAD"]);
+    execFileSync("git", ["grep", "needle", "HEAD"]);
+    execFileSync("git", ["-c", "alias.s=show", "s", "${PINNED_SHA}:x"]);
+    execFileSync("git", ["--no-pager", "status", "--short"]);
+    execFileSync("git", ["diff", "--cached", "--", "x"]);
+    execFileSync("git", ["grep", "needle", "--", "x"]);
+    execFileSync("git", ["ls-files", "--", dynamicPath]);
+  `;
+  assert.deepEqual(commandsFor(source), ["ls-tree", "rev-parse", "rev-list", "merge-base", "diff", "archive", "grep", "show"]);
+});
+
+test("guard fails closed for dynamic Git argv and subcommands", () => {
+  const source = `
+    import { execFileSync, spawnSync } from "node:child_process";
+    const cmd = "show";
+    execFileSync("git", [cmd, "${PINNED_SHA}:x"]);
+    execFileSync("git", args);
+    spawnSync("git", ["diff", revision]);
+  `;
+  assert.deepEqual(commandsFor(source), ["dynamic-git-arguments", "dynamic-git-arguments", "dynamic-git-arguments"]);
+});
+
+test("guard resolves awaited imports, importActual, function aliases, and shadowing", () => {
+  const source = `
+    async function reads() {
+      const cp = await import("node:child_process");
+      const actual = await vi.importActual("node:child_process");
+      const run = cp.execFileSync;
+      run("git", ["show", "${PINNED_SHA}:x"]);
+      actual.spawnSync("git", ["log", "${PINNED_SHA}"]);
+    }
+    function shadow(cp) { cp.execFileSync("git", ["show", "${PINNED_SHA}:x"]); }
+  `;
+  assert.deepEqual(commandsFor(source), ["show", "log"]);
 });
 
 test("guard accepts a literal non-history exec command", () => {
@@ -222,7 +293,7 @@ test("an exact justified history exception suppresses only its approved call", (
   `;
   const findings = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source);
   const approved = {
-    ...findings[0],
+    api: findings[0].api, command: findings[0].command, invocation: findings[0].invocation, path: findings[0].path,
     justification: "This synthetic entry proves exact exception matching.",
   };
   assert.deepEqual(applyExactHistoryExceptions(findings, [approved]), []);
@@ -235,7 +306,7 @@ test("history exceptions fail closed when any exact field is mutated", () => {
   `;
   const [finding] = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source);
   const approved = {
-    ...finding,
+    api: finding.api, command: finding.command, invocation: finding.invocation, path: finding.path,
     justification: "This synthetic entry proves exact exception matching.",
   };
   const mutations = [
@@ -281,10 +352,38 @@ test("a history exception cannot exempt duplicate invocations broadly", () => {
   `;
   const findings = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source);
   const approved = {
-    ...findings[0],
+    api: findings[0].api, command: findings[0].command, invocation: findings[0].invocation, path: findings[0].path,
     justification: "Only the first exact source location is approved.",
   };
-  assert.deepEqual(applyExactHistoryExceptions(findings, [approved]), [
-    findings[1],
-  ]);
+  assert.throws(() => applyExactHistoryExceptions(findings, [approved]), /exact history exception/);
+});
+
+test("history exceptions ignore preceding-line edits but reject invocation near misses", () => {
+  const source = `import { execFileSync } from "node:child_process";\nexecFileSync("git", ["show", "${PINNED_SHA}:x"]);`;
+  const [finding] = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source);
+  const approved = { api: finding.api, command: finding.command, invocation: finding.invocation, path: finding.path, justification: "exact stable invocation" };
+  const shifted = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, `// preceding line\n${source}`);
+  assert.deepEqual(applyExactHistoryExceptions(shifted, [approved]), []);
+  const nearMiss = findForbiddenTestHistoryCommands(SYNTHETIC_PATH, source.replace(":x", ":y"));
+  assert.throws(() => applyExactHistoryExceptions(nearMiss, [approved]), /exact history exception/);
+});
+
+test("scanner covers spec files and resolves the repository root from its module", () => {
+  const fixtureRoot = mkdtempSync(join(process.cwd(), ".shallow-history-root-"));
+  try {
+    mkdirSync(join(fixtureRoot, "tests", "unit"), { recursive: true });
+    mkdirSync(join(fixtureRoot, "tests", "spec"), { recursive: true });
+    writeFileSync(join(fixtureRoot, "tests", "unit", "safe.test.ts"), "export {};\n");
+    writeFileSync(join(fixtureRoot, "tests", "spec", "bad.spec.ts"), `import { execFileSync } from "node:child_process"; execFileSync("git", ["show", "${PINNED_SHA}:x"]);`);
+    assert.equal(scanUnitTestsForPinnedHistory(fixtureRoot)[0].path, "tests/spec/bad.spec.ts");
+    const previous = process.cwd();
+    try {
+      process.chdir(fixtureRoot);
+      assert.deepEqual(scanUnitTestsForPinnedHistory(), []);
+    } finally {
+      process.chdir(previous);
+    }
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  }
 });

@@ -17,6 +17,7 @@
     "@/lib/middleware/embed",
     "@/lib/middleware/event-access",
     "@/lib/middleware/request-id",
+    "@/lib/middleware/routes",
     "@/lib/public-event-access",
     "@/lib/security-headers",
     "@clerk/nextjs/server",

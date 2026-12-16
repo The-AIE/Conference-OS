@@ -4,6 +4,7 @@
  */
 
 import { readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { NextRequest } from "next/server";
@@ -447,6 +448,9 @@ function importSpecifiers(fileName: string, source: string): Set<string> {
 }
 
 function baseMiddlewareSpecifiers(): Set<string> {
+  const fixturePath = path.resolve("tests/fixtures/split-base-surfaces/middleware-imports.json");
+  const digest = createHash("sha256").update(readFileSync(fixturePath)).digest("hex");
+  expect(digest).toBe("6340b4dd12e8102b40c4b2b514cecc54633853ca29bf7404ba831c8b7bd9315c");
   expect(baseMiddlewareImports.sha).toBe("8c007250b21944e6010078c3d650d9173fd84ed2");
   const specs = new Set(baseMiddlewareImports.specifiers);
   if (specs.size === 0) {

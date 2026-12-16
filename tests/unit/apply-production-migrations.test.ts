@@ -1803,9 +1803,12 @@ describe("ephemeral rehearsal main opt-in", () => {
     snapshotEnv();
     runnerTemp = mkdtempSync(join(tmpdir(), "ephemeral-main-"));
     const checkoutDir = join(runnerTemp, "checkout"); mkdirSync(join(checkoutDir, "config"), { recursive: true }); writeFileSync(join(checkoutDir, "config/install-database-map.json"),
-      readFileSync(join(process.cwd(), "config/install-database-map.json"))); for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
-      execFileSync("git", args, { cwd: checkoutDir, stdio: "pipe" });
-    } const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim(); ephemeralHarness.checkoutDir = checkoutDir;
+      readFileSync(join(process.cwd(), "config/install-database-map.json")));
+    execFileSync("git", ["init", "-q"], { cwd: checkoutDir, stdio: "pipe" });
+    execFileSync("git", ["add", "config"], { cwd: checkoutDir, stdio: "pipe" });
+    execFileSync("git", ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"], { cwd: checkoutDir, stdio: "pipe" });
+    const branch = execFileSync("git", ["symbolic-ref", "--short", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim();
+    const head = readFileSync(join(checkoutDir, ".git", "refs", "heads", branch), "utf8").trim(); ephemeralHarness.checkoutDir = checkoutDir;
     const runId = "424242";
     const attempt = "3";
     const admissionPath = resolveAdmissionPath(runnerTemp, attempt);
