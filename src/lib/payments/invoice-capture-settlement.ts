@@ -8,7 +8,7 @@ import { stripe } from "@/lib/stripe";
 import { createLogger } from "@/lib/logger";
 import { runInventoryTransaction } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { stripeObjectId } from "./stripe-object-id";
-import { captureId, captureSchema, recordCapture, recordCaptureReview, type CaptureReviewReason } from "./invoice-capture-evidence";
+import { captureId, captureSchema, lockInvoiceFunding, recordCapture, recordCaptureReview, type CaptureReviewReason } from "./invoice-capture-evidence";
 import { refundCapturedPayment } from "./rejected-payment-refund";
 import type { markInvoicePaidInTransaction, cancelInvoiceInTransaction } from "./ticket-invoice";
 
@@ -72,7 +72,7 @@ async function settle(event: Event, { mark, cancel }: Settlement) {
       stripeObjectId(charge.payment_intent, "pi") === paymentId && charge.paid && charge.captured : intent.latest_charge == null);
   const result = await runInventoryTransaction(async tx => {
     // Payment ownership and invoice disposition serialize before any refund can be requested.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${paymentId ?? invoiceId}, 665))`;
+    await lockInvoiceFunding(tx, invoiceId);
     const current = await tx.ticketInvoice.findUnique({ where: { id: local.id },
       include: { ticketOrder: { include: { groupOrder: true, registrations: true } } } });
     if (!current || current.ticketOrder.stripeInvoiceId !== invoiceId) return null;
