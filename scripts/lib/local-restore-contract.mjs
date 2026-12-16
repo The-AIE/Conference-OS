@@ -258,6 +258,18 @@ function commandLineValue(value) {
   return trimmed;
 }
 
+function indentedCodeValue(value) {
+  let columns = 0;
+  let index = 0;
+  while (index < value.length && columns < 4) {
+    if (value[index] === " ") columns += 1;
+    else if (value[index] === "\t") columns += 4 - (columns % 4);
+    else break;
+    index += 1;
+  }
+  return columns >= 4 ? value.slice(index) : null;
+}
+
 function commandBlocks(section) {
   const blocks = [];
   let fence = null;
@@ -296,9 +308,10 @@ function commandBlocks(section) {
       continue;
     }
 
-    if (/^ {4}/.test(raw)) {
+    const indentedValue = indentedCodeValue(raw);
+    if (indentedValue !== null) {
       indented ??= { start: lineNumber, lines: [] };
-      indented.lines.push({ line: lineNumber, value: commandLineValue(raw.slice(4)) });
+      indented.lines.push({ line: lineNumber, value: commandLineValue(indentedValue) });
     } else if (indented) {
       blocks.push(indented);
       indented = null;
@@ -360,6 +373,12 @@ function shellTokens(source) {
       continue;
     }
     if (character === "#" && !word) break;
+    if ("*?[]".includes(character) || (character === "@" && source[index + 1] === "(")) {
+      throw new Error("unsupported shell expansion");
+    }
+    if ((character === "{" || character === "}") && word) {
+      throw new Error("unsupported shell expansion");
+    }
     if (";|&(){}<>".includes(character)) {
       endWord();
       const pair = source.slice(index, index + 2);
@@ -518,7 +537,18 @@ function scanShellSource(source, line, depth = 0) {
           index += 1;
         }
       }
+      const hasRedirection = segment.some(
+        (token) => token.kind === "operator" && [">", ">>", "<", "<<", ">&", "<&"].includes(token.value),
+      );
+      const exactVerificationArgv =
+        args.length === 4 &&
+        args[0].value === "--dbname=" && args[0].dynamic &&
+        args[1].value === "--tuples-only" && !args[1].dynamic &&
+        args[2].value === "--no-align" && !args[2].dynamic &&
+        args[3].value.startsWith("--command=") && !args[3].dynamic;
       if (
+        hasRedirection ||
+        !exactVerificationArgv ||
         sqlCommands.length !== 1 ||
         sqlCommands[0].dynamic ||
         !readOnlySql(sqlCommands[0].value)
@@ -535,10 +565,12 @@ function scanShellSource(source, line, depth = 0) {
     } else if (
       [
         "command", "exec", "env", "sudo", "xargs", "parallel", "find", "nohup", "timeout",
-        "setsid", "nice",
+        "setsid", "nice", "busybox", "eval",
       ].includes(name)
     ) {
       throw new Error("unmodeled command wrapper is unsupported");
+    } else if (/^(?:python(?:[0-9]+(?:\.[0-9]+)?)?|perl|ruby|php|lua|deno|bun)$/.test(name)) {
+      throw new Error("unmodeled interpreter is unsupported");
     }
   }
   return operations;

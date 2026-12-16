@@ -221,6 +221,22 @@ test("quote removal, escapes, continuations, and substitutions cannot hide resto
   }
 });
 
+test("shell expansion and additional execution wrappers fail closed", async (t) => {
+  for (const [label, command] of [
+    ["glob", "pg_*restore --version"],
+    ["braces", "pg_{,}restore --version"],
+    ["extglob", "pg_@(restore) --version"],
+    ["bracket expression", "pg_[r]estore --version"],
+    ["busybox shell", "busybox sh -c 'pg_restore --version'"],
+    ["eval", "eval 'pg_restore --version'"],
+    ["python", "python -c 'print(1)' pg_restore"],
+  ]) {
+    await t.test(label, () =>
+      rejectsSiblingCommandSurface(`   \`\`\`bash\n   ${command}\n   \`\`\``),
+    );
+  }
+});
+
 test("all CommonMark command-code surfaces are governed", async (t) => {
   for (const [label, surface] of [
     ["tilde shell fence", "   ~~~bash\n   pg_restore --version\n   ~~~"],
@@ -235,6 +251,8 @@ test("all CommonMark command-code surfaces are governed", async (t) => {
       "   ~~~bash\n   harmless\n   ```\n   pg_restore --version\n   ~~~",
     ],
     ["four-space indented command", "    pg_restore --version"],
+    ["tab-indented command", "\tpg_restore --version"],
+    ["mixed space-tab indented command", " \tpg_restore --version"],
   ]) {
     await t.test(label, () => rejectsSiblingCommandSurface(surface));
   }
@@ -248,6 +266,14 @@ test("sibling database create and drop semantics fail closed directly and throug
     [
       "psql multiple commands",
       'psql --command="DROP DATABASE conference_os_local" --command="SELECT current_database();"',
+    ],
+    [
+      "psql file alongside select",
+      'psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1;" --file=commands.sql',
+    ],
+    [
+      "psql redirected input alongside select",
+      'psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1;" < commands.sql',
     ],
     ["createdb direct", "createdb conference_os_restore_test"],
     ["quote-removed createdb", "create''db conference_os_restore_test"],
