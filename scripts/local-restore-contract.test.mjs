@@ -970,16 +970,27 @@ test("round-eight container-aware classifications are mutation-proven", async ()
   const parser = readFileSync(new URL("./lib/markdown-surfaces.mjs", import.meta.url), "utf8");
   const rawFence = parser.replace("const opening = fenceMarker(surfaceLine, 0);", "const opening = fenceMarker(line, base);");
   const listFirst = parser.replace("const thematicAtContainer = activeLine != null && isThematicBreak(activeLine);", "const thematicAtContainer = false;");
+  const unicodeTrim = parser
+    .replace('text: line.replace(/^[ \\t]*/, "").replace(/[ \\t]*$/, "")', "text: line.trim()")
+    .replace("/^ {0,3}(?:=+|-+)[ \\t]*$/.test(surfaceLine)", "/^ {0,3}(?:=+|-+)[ \\t]*$/.test(surfaceLine.trimStart())");
   assert.notEqual(rawFence, parser);
   assert.notEqual(listFirst, parser);
+  assert.notEqual(unicodeTrim, parser);
   const rawFenceChecker = await checkerWithParser(rawFence);
   const listFirstChecker = await checkerWithParser(listFirst);
+  const unicodeTrimChecker = await checkerWithParser(unicodeTrim);
   const fenceInput = guideWithSiblingCommandSurface("- ```bash\n  dropdb conference_os_local");
   const thematicInput = guideWithSiblingCommandSurface("- paragraph\n  - - -\n      dropdb conference_os_local");
+  const boundaryInput = mutatedGuide(
+    "## 3. Upgrade a self-hosted install",
+    "\u00a03. Upgrade a self-hosted install\n    ---\n\n```bash\ndropdb conference_os_local\n```",
+  );
   assert.notEqual(checkLocalRestoreSemantics(fenceInput), null);
   assert.equal(rawFenceChecker.checkLocalRestoreSemantics(fenceInput), null);
   assert.notEqual(checkLocalRestoreSemantics(thematicInput), null);
   assert.equal(listFirstChecker.checkLocalRestoreSemantics(thematicInput), null);
+  assert.notEqual(checkLocalRestoreSemantics(boundaryInput), null);
+  assert.equal(unicodeTrimChecker.checkLocalRestoreSemantics(boundaryInput), null);
 });
 
 test("exact-head review: setext section boundaries participate in uniqueness", () => {

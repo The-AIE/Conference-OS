@@ -185,13 +185,13 @@ export function parseMarkdown(text) {
     }
     if (code) appendCode(lineIndex + 1, item ? stripColumns(surfaceLine, 4) : stripColumns(line, base + 4));
     const heading = !open && !code && !view.quoteDepth && !base && /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
-    const structuralHeading = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line.trimStart());
-    const underline = paragraphOpen && !open && !code && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line.trimStart());
+    const structuralHeading = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(surfaceLine);
+    const underline = paragraphOpen && !open && !code && /^ {0,3}(?:=+|-+)[ \t]*$/.test(surfaceLine);
     const thematic = isThematicBreak(surfaceLine);
     if (heading) headings.push({ index: lineIndex, text: heading[1] });
     else if (underline && headingParagraph.length && !base && !view.quoteDepth) headings.push({ index: headingParagraph[0].index, text: headingParagraph.map(({ text }) => text).join(" ") });
     if (structuralHeading || underline || thematic || open || code || base || view.quoteDepth) headingParagraph = [];
-    else headingParagraph.push({ index: lineIndex, text: line.trim() });
+    else headingParagraph.push({ index: lineIndex, text: line.replace(/^[ \t]*/, "").replace(/[ \t]*$/, "") });
     paragraphOpen = !open && !code && !structuralHeading && !underline && !thematic;
     previousBlank = false;
     previousCode = code;
