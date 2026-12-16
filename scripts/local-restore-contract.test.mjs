@@ -142,7 +142,8 @@ const clearedLibpqSelectors =
   "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT";
 
 function guideWithSiblingCommandSurface(surface) {
-  return mutatedGuide(cleanupFence, `${surface}\n\n${cleanupFence}`);
+  const heading = "## Upgrade and restore a local install";
+  return mutatedGuide(heading, `${heading}\n\n${surface}`);
 }
 
 function rejectsSiblingCommandSurface(surface) {
@@ -652,7 +653,7 @@ test("a large adversarial restore block stays bounded and fails closed", () => {
   const command =
     'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1';
   const inertLines = Array.from(
-    { length: 4_096 },
+    { length: 40_000 },
     (_, index) => `bash -c 'pg_restore --dbname=conference_os_local archive-${index}.dump' || exit 1`,
   );
   const failure = checkLocalRestoreSemantics(
@@ -660,7 +661,7 @@ test("a large adversarial restore block stays bounded and fails closed", () => {
   );
   assert.equal(
     failure?.detail,
-    "local restore command contract: cannot safely model local command: command block exceeds 4,096-line limit",
+    "local restore command contract: guide exceeds the 2 MiB semantic-input limit",
   );
 });
 
@@ -743,6 +744,10 @@ test("semantic safety does not depend on a second complete command transcript", 
   rejectsSemanticMutation(
     'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
     'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local || exit 1',
+  );
+  rejectsSemanticMutation(
+    'LIMIT 1;")" = \'Ada Attendee\' || exit 1',
+    'LIMIT 1; DROP DATABASE conference_os_local;")" = \'Ada Attendee\' || exit 1',
   );
 });
 

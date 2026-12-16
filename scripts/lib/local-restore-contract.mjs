@@ -12,107 +12,18 @@ const NEXT_SECTION = "## 3. Upgrade a self-hosted install";
 const SOURCE_DATABASE = "conference_os_local";
 const RESTORE_DATABASE = "conference_os_restore_test";
 const CLEAR_LIBPQ_SELECTORS =
-  "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE";
-const RESTORE_URL_ASSIGNMENT =
-  'LOCAL_RESTORE_URL="$(node --input-type=module -e \'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/^postgresql:\\/\\/conference_os(?::[^@/?#]*)?@127\\.0\\.0\\.1:55432\\/conference_os_local(?:\\?schema=public)?$/.test(value) || url.protocol !== "postgresql:" || url.username !== "conference_os" || url.hostname !== "127.0.0.1" || url.port !== "55432" || url.pathname !== "/conference_os_local" || (url.search !== "" && url.search !== "?schema=public") || url.hash !== "") process.exit(1); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href); } catch { process.exit(1); }\')" || exit 1';
-const RESTORE_DRIVER_IDENTITY_CHECK =
-  'DATABASE_URL="$LOCAL_RESTORE_URL" node --input-type=module -e \'import { createPrismaClient } from "./scripts/lib/prisma-client.mjs"; const db = createPrismaClient(process.env.DATABASE_URL); try { const [target] = await db.$queryRawUnsafe("SELECT current_database() AS database, current_user AS username, inet_server_addr()::text AS hostname, inet_server_port()::text AS port"); if (target?.hostname !== "127.0.0.1" || target?.port !== "55432" || target?.username !== "conference_os" || target?.database !== "conference_os_restore_test") process.exitCode = 1; } finally { await db.$disconnect(); }\' || exit 1';
-const MAX_COMMAND_BLOCKS = 32;
-const MAX_COMMAND_LINES = 4_096;
-const MAX_COMMAND_CHARACTERS = 1_048_576;
+  "unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT";
+const MAX_SEMANTIC_INPUT_BYTES = 2 * 1024 * 1024;
 
-// Every executable CommonMark surface in the bounded local procedure is literal. This is
-// intentionally a narrow documentation contract, not a general shell interpreter.
-const EXPECTED_CODE_BLOCKS = [
-  [
-    "unset DATABASE_URL",
-    "set -a",
-    ". ./.env || { set +a; exit 1; }",
-    "set +a",
-    CLEAR_LIBPQ_SELECTORS,
-    'test -n "${DATABASE_URL:-}" || exit 1',
-    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
-    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
-    'test -r "$PGPASSFILE" || exit 1',
-    "install -d -m 700 ../conference-os-local-backup || exit 1",
-    'pg_dump --format=custom --dbname="$LOCAL_LIBPQ_URL" --file=../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
-  ],
-  [
-    "git diff --quiet -- AGENTS.md || git stash push -- AGENTS.md || exit 1",
-    "git fetch origin || exit 1",
-    "git checkout --detach TARGET_COMMIT || exit 1",
-    "npm ci || exit 1",
-    "unset DATABASE_URL",
-    "set -a",
-    ". ./.env || { set +a; exit 1; }",
-    "set +a",
-    CLEAR_LIBPQ_SELECTORS,
-    'test -n "${DATABASE_URL:-}" || exit 1',
-  ],
-  [
-    'DATABASE_URL="$DATABASE_URL" node --input-type=module -e \'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);\' || exit 1',
-    "npx prisma migrate deploy || exit 1",
-    'EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1',
-    'SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev -- --hostname 127.0.0.1',
-  ],
-  [
-    "unset DATABASE_URL",
-    "set -a",
-    ". ./.env || { set +a; exit 1; }",
-    "set +a",
-    CLEAR_LIBPQ_SELECTORS,
-    'test -n "${DATABASE_URL:-}" || exit 1',
-    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
-    'test -r "$PGPASSFILE" || exit 1',
-    'EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1',
-    'STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3111/api/status)" || exit 1',
-    "printf '%s\\n' \"$STATUS_JSON\" | jq -e --arg expected \"$EXPECTED_COMMIT\" '.commitSha == $expected' || exit 1",
-    'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT \\"firstName\\" || \' \' || \\"lastName\\" FROM \\"Registration\\" WHERE \\"firstName\\" = \'Ada\' AND \\"lastName\\" = \'Attendee\' LIMIT 1;")" = \'Ada Attendee\' || exit 1',
-  ],
-  [
-    "unset DATABASE_URL",
-    "set -a",
-    ". ./.env || { set +a; exit 1; }",
-    "set +a",
-    CLEAR_LIBPQ_SELECTORS,
-    'test -n "${DATABASE_URL:-}" || exit 1',
-    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
-    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
-    'test -r "$PGPASSFILE" || exit 1',
-    'if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = \'conference_os_restore_test\';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi',
-    'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
-    RESTORE_URL_ASSIGNMENT,
-    RESTORE_DRIVER_IDENTITY_CHECK,
-    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
-    'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
-  ],
-  [
-    "unset DATABASE_URL",
-    "set -a",
-    ". ./.env || { set +a; exit 1; }",
-    "set +a",
-    CLEAR_LIBPQ_SELECTORS,
-    'test -n "${DATABASE_URL:-}" || exit 1',
-    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
-    'test -r "$PGPASSFILE" || exit 1',
-    'EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1',
-    'STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3112/api/status)" || exit 1',
-    "printf '%s\\n' \"$STATUS_JSON\" | jq -e --arg expected \"$EXPECTED_COMMIT\" '.commitSha == $expected' || exit 1",
-    'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command="SELECT \\"firstName\\" || \' \' || \\"lastName\\" FROM \\"Registration\\" WHERE \\"firstName\\" = \'Ada\' AND \\"lastName\\" = \'Attendee\' LIMIT 1;")" = \'Ada Attendee\' || exit 1',
-  ],
-  [
-    'node --input-type=module -e \'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));\' || exit 1',
-    "unset DATABASE_URL",
-    "set -a",
-    ". ./.env || { set +a; exit 1; }",
-    "set +a",
-    CLEAR_LIBPQ_SELECTORS,
-    'test -n "${DATABASE_URL:-}" || exit 1',
-    'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
-    'test -r "$PGPASSFILE" || exit 1',
-    'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
-    'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
-  ],
+// This is an outline of semantic roles, not a second copy of the reviewed commands.
+const COMMAND_ROLES = [
+  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "source-url", "restore-url", "require-pgpass", "backup-directory", "dump"],
+  ["preserve-agents", "fetch", "checkout", "install", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url"],
+  ["ledger-preflight", "migrate", "expected-commit", "start-source"],
+  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "source-url", "require-pgpass", "expected-commit", "source-status", "status-check", "source-registration"],
+  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "source-url", "restore-url", "require-pgpass", "restore-absence", "create-restore", "driver-url", "driver-identity", "restore", "start-restore"],
+  ["unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "restore-url", "require-pgpass", "expected-commit", "restore-status", "status-check", "restore-registration"],
+  ["closed-port", "unset-database-url", "export-env", "load-env", "stop-export", "clear-libpq", "require-database-url", "source-url", "require-pgpass", "source-identity", "drop-restore"],
 ];
 
 function semanticFailure(line, detail) {
@@ -134,6 +45,7 @@ function semanticLines(source) {
 function containerLine(raw) {
   let value = raw;
   const containers = [];
+  const listIndents = [];
   while (true) {
     const quote = /^ {0,3}>[ \t]?/.exec(value);
     if (quote) {
@@ -145,15 +57,23 @@ function containerLine(raw) {
     if (!list) break;
     if (list[2] === "" && list[3] !== "") break;
     let padding = list[2];
-    let columns = 0;
-    for (const character of padding) {
-      columns = character === "\t" ? columns + 4 - (columns % 4) : columns + 1;
-    }
+    const columns = indentationColumns(padding);
     if (columns > 4) padding = padding[0];
     containers.push("list");
+    listIndents.push(list[1].length + 1 + indentationColumns(padding));
     value = value.slice(list[0].length - list[2].length - list[3].length + padding.length);
   }
-  return { value, containers };
+  return { value, containers, listIndents };
+}
+
+function indentationColumns(value) {
+  let columns = 0;
+  for (const character of value) {
+    if (character === " ") columns += 1;
+    else if (character === "\t") columns += 4 - (columns % 4);
+    else break;
+  }
+  return columns;
 }
 
 function atxHeading(value) {
@@ -168,6 +88,7 @@ function renderedMarkdown(lines) {
   let fence = null;
   let indented = null;
   let rawHtml = null;
+  let listContinuation = null;
 
   const finishIndented = () => {
     if (indented) blocks.push(indented);
@@ -204,7 +125,33 @@ function renderedMarkdown(lines) {
       continue;
     }
 
-    const value = parsed.value;
+    let value = parsed.value;
+    if (parsed.listIndents.length > 0) {
+      listContinuation = {
+        indent: parsed.listIndents.at(-1),
+        paragraph: value.trim() !== "",
+      };
+    } else if (listContinuation && value.trim() === "") {
+      listContinuation.paragraph = false;
+    } else if (listContinuation) {
+      const columns = indentationColumns(value);
+      if (columns >= listContinuation.indent) {
+        value = value.slice(listContinuation.indent);
+        const startsCodeContainer = /^(?: {0,3})(?:`{3,}|~{3,}|<(?:pre|textarea)(?:[ \t>]|$))/i.test(
+          value,
+        );
+        if (
+          listContinuation.paragraph ||
+          (indentationColumns(value) < 4 && !startsCodeContainer)
+        ) {
+          listContinuation.paragraph = true;
+          finishIndented();
+          continue;
+        }
+      } else {
+        listContinuation = null;
+      }
+    }
     const commentStart = value.indexOf("<!--");
     if (commentStart !== -1) {
       finishIndented();
@@ -309,17 +256,7 @@ function indentedCodeValue(value) {
   return columns >= 4 ? value.slice(index) : null;
 }
 
-function commandBlocks(section) {
-  const blocks = section.blocks;
-  if (blocks.length > MAX_COMMAND_BLOCKS) {
-    throw Object.assign(new Error("local upgrade section exceeds the code-surface limit"), {
-      line: blocks[MAX_COMMAND_BLOCKS].start,
-    });
-  }
-  return blocks;
-}
-
-function mutationDiagnostic(actual, expected) {
+function unsupportedSyntaxDiagnostic(actual, expectedCommand) {
   if (actual.includes("$'")) return "ANSI-C quoting is unsupported";
   if (/\$[0-9@*#?$!-]/.test(actual)) return "positional expansion is unsupported";
   if (/\$\(/.test(actual) || actual.includes("`")) return "command substitution is unsupported";
@@ -337,14 +274,138 @@ function mutationDiagnostic(actual, expected) {
   if (/^(?:python(?:[0-9]+(?:\.[0-9]+)?)?|perl|ruby|php|lua|deno|bun)$/.test(first ?? "")) {
     return "interpreter is unsupported";
   }
-  const expectedFirst = expected.trimStart().split(/[ \t]/, 1)[0].split("/").at(-1)?.toLowerCase();
-  if (first !== expectedFirst) return "unknown command is unsupported";
+  if (first !== expectedCommand) return "unknown command is unsupported";
   return "unmodeled command or shell syntax is unsupported";
 }
 
+function urlAssignment(line, variable, expectedDatabase) {
+  const match = new RegExp(`^${variable}="([^"]+)"$`).exec(line);
+  if (!match) return false;
+  try {
+    return databaseName(match[1]) === expectedDatabase;
+  } catch {
+    return false;
+  }
+}
+
+function documentedDriverUrlIsSafe(line) {
+  const prefix =
+    'LOCAL_RESTORE_URL="$(node --input-type=module -e \'try { const value = process.env.DATABASE_URL; const url = new URL(value); if (!/';
+  const regexEnd = "/.test(value) || ";
+  const conditionEnd = ') process.exit(1); url.pathname = "';
+  const pathEnd = '"; process.stdout.write(url.href); } catch { process.exit(1); }\')" || exit 1';
+  if (!line.startsWith(prefix) || !line.endsWith(pathEnd)) return false;
+  const regexEndIndex = line.indexOf(regexEnd, prefix.length);
+  if (regexEndIndex === -1) return false;
+  const conditionEndIndex = line.indexOf(conditionEnd, regexEndIndex + regexEnd.length);
+  if (conditionEndIndex === -1) return false;
+  const pathEndIndex = line.indexOf(pathEnd, conditionEndIndex + conditionEnd.length);
+  if (pathEndIndex === -1) return false;
+
+  const regexSource = line.slice(prefix.length, regexEndIndex);
+  const conditions = line.slice(regexEndIndex + regexEnd.length, conditionEndIndex);
+  const restorePath = line.slice(conditionEndIndex + conditionEnd.length, pathEndIndex);
+  const requiredConditions = [
+    'url.protocol !== "postgresql:"',
+    'url.username !== "conference_os"',
+    'url.hostname !== "127.0.0.1"',
+    'url.port !== "55432"',
+    'url.pathname !== "/conference_os_local"',
+    '(url.search !== "" && url.search !== "?schema=public")',
+    'url.hash !== ""',
+  ];
+  if (conditions !== requiredConditions.join(" || ")) return false;
+  if (restorePath !== `/${RESTORE_DATABASE}`) return false;
+
+  let documentedPattern;
+  try {
+    documentedPattern = new RegExp(regexSource);
+  } catch {
+    return false;
+  }
+  const allowed = [
+    "postgresql://conference_os@127.0.0.1:55432/conference_os_local",
+    "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public",
+  ];
+  const rejected = [
+    "postgresql://other_user@127.0.0.1:55432/conference_os_local",
+    "postgresql://conference_os@localhost:55432/conference_os_local",
+    "postgresql://conference_os@127.0.0.1:5432/conference_os_local",
+    "postgresql://conference_os@127.0.0.1:55432/other_source",
+    "postgresql://conference_os@127.0.0.1:55432/conference_os_local?schema=other",
+    "postgresql://conference_os@127.0.0.1:55432/conference_os_local?host=localhost",
+  ];
+  return allowed.every((value) => documentedPattern.test(value)) &&
+    rejected.every((value) => !documentedPattern.test(value));
+}
+
+function roleMatches(role, line) {
+  const exact = {
+    "unset-database-url": "unset DATABASE_URL",
+    "export-env": "set -a",
+    "load-env": ". ./.env || { set +a; exit 1; }",
+    "stop-export": "set +a",
+    "clear-libpq": CLEAR_LIBPQ_SELECTORS,
+    "require-database-url": 'test -n "${DATABASE_URL:-}" || exit 1',
+    "require-pgpass": 'test -r "$PGPASSFILE" || exit 1',
+    "backup-directory": "install -d -m 700 ../conference-os-local-backup || exit 1",
+    dump: 'pg_dump --format=custom --dbname="$LOCAL_LIBPQ_URL" --file=../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
+    "preserve-agents": "git diff --quiet -- AGENTS.md || git stash push -- AGENTS.md || exit 1",
+    fetch: "git fetch origin || exit 1",
+    checkout: "git checkout --detach TARGET_COMMIT || exit 1",
+    install: "npm ci || exit 1",
+    "ledger-preflight": 'DATABASE_URL="$DATABASE_URL" node --input-type=module -e \'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);\' || exit 1',
+    migrate: "npx prisma migrate deploy || exit 1",
+    "expected-commit": 'EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1',
+    "start-source": 'SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev -- --hostname 127.0.0.1',
+    "source-status": 'STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3111/api/status)" || exit 1',
+    "restore-status": 'STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3112/api/status)" || exit 1',
+    "status-check": "printf '%s\\n' \"$STATUS_JSON\" | jq -e --arg expected \"$EXPECTED_COMMIT\" '.commitSha == $expected' || exit 1",
+    "create-restore": 'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+    restore: 'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
+    "start-restore": 'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
+    "closed-port": 'node --input-type=module -e \'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));\' || exit 1',
+    "source-identity": 'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
+    "drop-restore": 'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+  };
+  if (Object.hasOwn(exact, role)) return line === exact[role];
+  if (role === "source-url") return urlAssignment(line, "LOCAL_LIBPQ_URL", SOURCE_DATABASE);
+  if (role === "restore-url") {
+    return urlAssignment(line, "LOCAL_RESTORE_LIBPQ_URL", RESTORE_DATABASE);
+  }
+  if (role === "driver-url") return documentedDriverUrlIsSafe(line);
+  if (role === "restore-absence") {
+    return /^if test "\$\(psql --dbname="\$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';"\)" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying\." >&2; exit 1; fi$/.test(
+      line,
+    );
+  }
+  if (role === "driver-identity") {
+    return /^DATABASE_URL="\$LOCAL_RESTORE_URL" node --input-type=module -e 'import \{ createPrismaClient \} from "\.\/scripts\/lib\/prisma-client\.mjs"; const db = createPrismaClient\(process\.env\.DATABASE_URL\); try \{ const \[target\] = await db\.\$queryRawUnsafe\("SELECT current_database\(\) AS database, current_user AS username, inet_server_addr\(\)::text AS hostname, inet_server_port\(\)::text AS port"\); if \(target\?\.hostname !== "127\.0\.0\.1" \|\| target\?\.port !== "55432" \|\| target\?\.username !== "conference_os" \|\| target\?\.database !== "conference_os_restore_test"\) process\.exitCode = 1; \} finally \{ await db\.\$disconnect\(\); \}' \|\| exit 1$/.test(
+      line,
+    );
+  }
+  if (role === "source-registration" || role === "restore-registration") {
+    const variable = role === "source-registration" ? "LOCAL_LIBPQ_URL" : "LOCAL_RESTORE_LIBPQ_URL";
+    return line ===
+      `test "$(psql --dbname="$${variable}" --tuples-only --no-align --command="SELECT \\"firstName\\" || ' ' || \\"lastName\\" FROM \\"Registration\\" WHERE \\"firstName\\" = 'Ada' AND \\"lastName\\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1`;
+  }
+  return false;
+}
+
+function roleDiagnostic(role, actual) {
+  if (role === "expected-commit") return "expected commit assignment must use git rev-parse HEAD";
+  if (role === "restore-absence") {
+    return "restore database existence guard must query the exact disposable target";
+  }
+  if (role === "status-check") return "status check must compare commitSha to the expected commit";
+  if (role === "driver-url") return "documented DATABASE_URL validator must preserve the exact approved local driver target";
+  if (role === "restore") return unsupportedSyntaxDiagnostic(actual, "pg_restore");
+  return `documented ${role} command is missing or malformed`;
+}
+
 function validateCodeSurfaces(blocks) {
-  if (blocks.length !== EXPECTED_CODE_BLOCKS.length) {
-    const extra = blocks[EXPECTED_CODE_BLOCKS.length] ?? blocks.at(-1);
+  if (blocks.length !== COMMAND_ROLES.length) {
+    const extra = blocks[COMMAND_ROLES.length] ?? blocks.at(-1);
     throw Object.assign(new Error("local procedure must contain exactly the documented code surfaces"), {
       line: extra?.start ?? 1,
     });
@@ -352,26 +413,21 @@ function validateCodeSurfaces(blocks) {
 
   for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
     const block = blocks[blockIndex];
-    const expected = EXPECTED_CODE_BLOCKS[blockIndex];
+    const roles = COMMAND_ROLES[blockIndex];
     if (block.kind !== "fenced" || block.marker !== "```" || block.info !== "bash") {
       throw Object.assign(new Error("unsupported executable code surface"), { line: block.start });
     }
-    if (block.lines.length > MAX_COMMAND_LINES) {
-      throw Object.assign(new Error("command block exceeds 4,096-line limit"), { line: block.start });
-    }
-    if (block.lines.reduce((total, record) => total + record.value.length, 0) > MAX_COMMAND_CHARACTERS) {
-      throw Object.assign(new Error("command block exceeds character limit"), { line: block.start });
-    }
-    if (block.lines.length !== expected.length) {
-      const extra = block.lines[expected.length] ?? block.lines.at(-1);
+    if (block.lines.length !== roles.length) {
+      const extra = block.lines[roles.length] ?? block.lines.at(-1);
       throw Object.assign(new Error("restore block must contain exactly the documented commands"), {
         line: extra?.line ?? block.start,
       });
     }
-    for (let lineIndex = 0; lineIndex < expected.length; lineIndex += 1) {
+    for (let lineIndex = 0; lineIndex < roles.length; lineIndex += 1) {
       const actual = block.lines[lineIndex];
-      if (actual.value !== expected[lineIndex]) {
-        throw Object.assign(new Error(mutationDiagnostic(actual.value, expected[lineIndex])), {
+      const role = roles[lineIndex];
+      if (!roleMatches(role, actual.value)) {
+        throw Object.assign(new Error(roleDiagnostic(role, actual.value)), {
           line: actual.line,
         });
       }
@@ -398,17 +454,6 @@ function databaseName(urlValue) {
     throw new Error("database URL must use the exact loopback PostgreSQL connection fields");
   }
   return decodeURIComponent(parsed.pathname.slice(1));
-}
-
-function validateDatabaseInvariants() {
-  const source = databaseName("postgresql://conference_os@127.0.0.1:55432/conference_os_local");
-  const restore = databaseName("postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test");
-  if (source !== SOURCE_DATABASE) throw new Error(`source database must remain "${SOURCE_DATABASE}"`);
-  if (restore !== RESTORE_DATABASE) throw new Error(`restore database must remain "${RESTORE_DATABASE}"`);
-
-  resolveLocalRestoreUrl(
-    "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public",
-  );
 }
 
 export function resolveLocalRestoreUrl(urlValue) {
@@ -441,6 +486,9 @@ export function checkLocalRestoreSemantics(value) {
   if (!Buffer.isBuffer(value)) {
     throw new TypeError("local restore semantic contract input must be a raw byte buffer");
   }
+  if (value.length > MAX_SEMANTIC_INPUT_BYTES) {
+    return semanticFailure(1, "guide exceeds the 2 MiB semantic-input limit");
+  }
   let source;
   try {
     source = new TextDecoder("utf-8", { fatal: true }).decode(value);
@@ -459,8 +507,7 @@ export function checkLocalRestoreSemantics(value) {
   if (!section) return semanticFailure(1, "local upgrade section boundaries must be unique and ordered");
 
   try {
-    validateCodeSurfaces(commandBlocks(section));
-    validateDatabaseInvariants();
+    validateCodeSurfaces(section.blocks);
   } catch (error) {
     return semanticFailure(
       error?.line ?? section.start + 1,
