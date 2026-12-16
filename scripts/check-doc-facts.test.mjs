@@ -25,6 +25,7 @@ test('an earlier Vercel Cron Meetup clause bounds a later Inngest clause', () =>
 test('balanced parenthetical modifiers preserve the surrounding scheduler predicate', () => {
   assertCronClaims([
     'Scheduled work (backups too) runs on Inngest.',
+    'Notes (scheduled work runs on Inngest) remain published.',
   ]);
   assertCronTruths([
     'We audited scheduled work (backups too), then moved reminders to Inngest.',
@@ -34,8 +35,10 @@ test('balanced parenthetical modifiers preserve the surrounding scheduler predic
 });
 test('scheduler negation belongs to the grammatical predicate it negates', () => {
   assertCronClaims([
+    'We not surprised all scheduled jobs run on Inngest.',
     'We were not surprised all scheduled jobs run on Inngest.',
     'We were not surprised Meetup sync is a daily Inngest function.',
+    "It's not surprising Meetup sync daily Inngest function.",
     "It's not surprising that Meetup sync is a daily Inngest function.",
   ]);
   assertCronTruths([
@@ -44,23 +47,32 @@ test('scheduler negation belongs to the grammatical predicate it negates', () =>
   ]);
 });
 test('Meetup negation cannot exempt a sibling global ownership claim', () => {
-  assertCronClaims(['Meetup sync is not a daily Inngest function as every cron runs on Inngest.']);
+  assertCronClaims([
+    'Meetup sync not daily Inngest function every cron runs on Inngest.',
+    'Meetup sync is not a daily Inngest function as every cron runs on Inngest.',
+  ]);
   assertCronTruths(['Meetup sync is not a daily Inngest function.']);
 });
 test('appositive scheduler predicates bind after optional lead-ins', () => {
   assertCronClaims([
+    'Per runbook, scheduled work, runs only on Inngest, is documented.',
     'Per the runbook, scheduled work, which runs only on Inngest, is documented.',
     'According to the guide, scheduled work, which runs only on Inngest, is documented.',
     'Scheduled work, which runs only on Inngest, is documented.',
+    'Scheduled work, runs only on Inngest, is documented.',
   ]);
   assertCronTruths(['Per the runbook, scheduled work, which runs on Inngest for reminders, is documented.']);
 });
 test('reminder wording narrows only a genuinely reminder-bounded subject', () => {
-  assertCronClaims(['Scheduled work runs on Inngest for reminders and other jobs.']);
+  assertCronClaims([
+    'Scheduled work runs on Inngest reminders and other jobs.',
+    'Scheduled work runs on Inngest for reminders and other jobs.',
+  ]);
   assertCronTruths(['Scheduled work for reminders runs on Inngest.', 'Reminder jobs run on Inngest.']);
 });
 test('only ownership claims honor bounded negation and meta-claim allowances', () => {
   assertCronTruths([
+    'It false scheduled work runs only on Inngest.',
     'It is false that scheduled work runs only on Inngest.',
     'The docs should never claim scheduled work runs only on Inngest.',
   ]);
