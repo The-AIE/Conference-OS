@@ -17,6 +17,9 @@ function fenceMarker(line, base = 0) {
   const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(relative);
   return !match || (match[1][0] === '`' && match[2].includes('`')) ? null : { marker: match[1], base, indent: relative.indexOf(match[1]), info: match[2].trim() };
 }
+function isThematicBreak(line) {
+  return /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/.test(line);
+}
 function closesFence(line, fence) {
   const view = referenceLineView(line.replace(/\r$/, ''), fence.base, fence.quoteDepth);
   const relative = stripColumns(view.content, fence.base);
@@ -141,19 +144,21 @@ export function parseMarkdown(text) {
       continue;
     }
     indented = null;
-    let item = records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
+    const activeLine = stripColumns(line, base);
+    const thematicAtContainer = activeLine != null && isThematicBreak(activeLine);
+    let item = thematicAtContainer ? null : records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
     if (item) {
       const marker = /^([ \t]*(?:[-+*]|\d{1,9}[.)]))([ \t]+)/.exec(line);
       if (marker && indentationColumns(marker[2]) > 4) item = { ...item, content: indentationColumns(marker[1]) + marker[1].trimStart().length + 1, index: marker[1].length + 1 };
     }
     if (item) { while (stack.length && item.marker <= stack.at(-1).marker) stack.pop(); stack.push(item); base = item.content; }
     if (stack.length > 64) throw new Error("Markdown container nesting exceeds 64 levels");
-    let htmlLine = item ? line.slice(item.index) : stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
-    if (blockEnd && !item && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; htmlLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(htmlLine, paragraphOpen); }
+    let surfaceLine = item ? line.slice(item.index) : stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(surfaceLine, paragraphOpen);
+    if (blockEnd && !item && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; surfaceLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(surfaceLine, paragraphOpen); }
     if (blockEnd) {
-      if (blockEnd.code) { blockEnd.block = { start: lineIndex + 1, kind: "html", lines: [{ line: lineIndex + 1, value: htmlLine }] }; blocks.push(blockEnd.block); }
+      if (blockEnd.code) { blockEnd.block = { start: lineIndex + 1, kind: "html", lines: [{ line: lineIndex + 1, value: surfaceLine }] }; blocks.push(blockEnd.block); }
       states.push({ code: false, fenced: false, html: !blockEnd.comment, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + (item?.index ?? 0), listContent: base });
-      if (!blockEnd.end.test(htmlLine.slice(htmlLine.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
+      if (!blockEnd.end.test(surfaceLine.slice(surfaceLine.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
       paragraphOpen = false;
       headingParagraph = [];
       previousBlank = previousCode = false;
@@ -167,8 +172,10 @@ export function parseMarkdown(text) {
       indent = indentationColumns(line);
     }
     base = stack.at(-1)?.content ?? 0;
-    const open = fenceMarker(line, base);
-    const code = !open && (item ? indentationColumns(line.slice(item.index)) >= 4 : indent >= base + 4 && (previousBlank || previousCode || !paragraphOpen));
+    surfaceLine = item ? line.slice(item.index) : stripColumns(line, base) ?? line;
+    const opening = fenceMarker(surfaceLine, 0);
+    const open = opening && { ...opening, base };
+    const code = !open && (item ? indentationColumns(surfaceLine) >= 4 : indent >= base + 4 && (previousBlank || previousCode || !paragraphOpen));
     states.push({ code, fenced: Boolean(open), listContent: base });
     if (open) {
       const block = { start: lineIndex + 1, kind: "fenced", marker: open.marker, info: open.info, lines: [] };
@@ -176,11 +183,11 @@ export function parseMarkdown(text) {
       fence = { ...open, quoteDepth: view.quoteDepth, block };
       openedAt = states.length;
     }
-    if (code) appendCode(lineIndex + 1, stripColumns(line, base + 4));
+    if (code) appendCode(lineIndex + 1, item ? stripColumns(surfaceLine, 4) : stripColumns(line, base + 4));
     const heading = !open && !code && !view.quoteDepth && !base && /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
     const structuralHeading = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line.trimStart());
     const underline = paragraphOpen && !open && !code && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line.trimStart());
-    const thematic = /^ {0,3}(?:\*[ \t]*){3,}$|^ {0,3}(?:_[ \t]*){3,}$|^ {0,3}(?:-[ \t]*){3,}$/.test(line.trimStart());
+    const thematic = isThematicBreak(surfaceLine);
     if (heading) headings.push({ index: lineIndex, text: heading[1] });
     else if (underline && headingParagraph.length && !base && !view.quoteDepth) headings.push({ index: headingParagraph[0].index, text: headingParagraph.map(({ text }) => text).join(" ") });
     if (structuralHeading || underline || thematic || open || code || base || view.quoteDepth) headingParagraph = [];

@@ -902,11 +902,11 @@ test("shared parser and role enforcement mutations retain every earlier negative
   const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
   const cases = [
     ["substring comment opening", parser.replace("if (!/^ {0,3}</.test(line)) return null;", "if (!line.includes('<')) return null;").replace("body.startsWith('<!--')", "body.includes('<!--')"), guideWithSiblingCommandSurface("Notes <!--\n\n```bash\npg_restore --version\n```\n\n-->"), false],
-    ["list paragraph short circuit", parser.replace("    let htmlLine =", "    if (paragraphOpen && stack.length && line.trim()) { states.push({}); continue; }\n    let htmlLine ="), guideWithSiblingCommandSurface("- prose\n  ~~~bash\n  pg_restore --version\n  ~~~"), false],
+    ["list paragraph short circuit", parser.replace("    let surfaceLine =", "    if (paragraphOpen && stack.length && line.trim()) { states.push({}); continue; }\n    let surfaceLine ="), guideWithSiblingCommandSurface("- prose\n  ~~~bash\n  pg_restore --version\n  ~~~"), false],
     ["heading inside raw HTML", parser.replace("    if (htmlEnd) {", '    if (htmlEnd) {\n      if (raw.startsWith("## ")) headings.push({ index: lineIndex, text: raw.slice(3) });'), injectedBeforeNextSection("<script>\n## 3. Upgrade a self-hosted install\n</script>"), true],
     ["separator ends paragraph", parser.replaceAll(" || !paragraphOpen", ""), guideWithSiblingCommandSurface("- paragraph\n  ---\n      pg_restore --version"), false],
     ["setext heading uniqueness", parser.replace("else if (underline && headingParagraph.length", "else if (false && headingParagraph.length"), mutatedGuide("## Upgrade and restore a local install", "Upgrade and restore a local install\n---\n\n```bash\npg_restore --version\n```\n\n## Upgrade and restore a local install"), false],
-    ["shared tilde fence", parser.replace("const open = fenceMarker(line, base);", 'const open = line.trimStart().startsWith("~~~") ? null : fenceMarker(line, base);'), guideWithSiblingCommandSurface("~~~bash\npg_restore --version\n~~~"), false],
+    ["shared tilde fence", parser.replace("const opening = fenceMarker(surfaceLine, 0);", 'const opening = surfaceLine.trimStart().startsWith("~~~") ? null : fenceMarker(surfaceLine, 0);'), guideWithSiblingCommandSurface("~~~bash\npg_restore --version\n~~~"), false],
   ];
   for (const [label, source, input, valid] of cases) await t.test(label, async () => {
     assert.notEqual(source, parser);
