@@ -9,6 +9,7 @@ import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { checkDocumentation, checkOperationalDocContracts } from "./check-front-door-docs.mjs";
+import * as localRestoreContract from "./lib/local-restore-contract.mjs";
 import {
   LOCAL_RESTORE_GUIDE,
   LOCAL_RESTORE_REVIEWED_COPY,
@@ -150,6 +151,17 @@ function rejectsSiblingCommandSurface(surface) {
   assert.match(failure.detail, /^local restore command contract:/);
 }
 
+function siblingCommandSurfaceFailure(surface) {
+  const guide = guideWithSiblingCommandSurface(surface);
+  const failure = checkLocalRestoreSemantics(guide);
+  assert.notEqual(failure, null, `command surface must fail closed: ${surface}`);
+  return { failure, guide: guide.toString("utf8") };
+}
+
+function injectedBeforeNextSection(injection) {
+  return mutatedGuide("## 3. Upgrade a self-hosted install", `${injection}\n\n## 3. Upgrade a self-hosted install`);
+}
+
 test("both production checker entry points invoke the raw-byte contract", () => {
   const changed = changedByte(fixture, 0);
   const overrides = new Map([
@@ -287,6 +299,63 @@ test("all CommonMark command-code surfaces are governed", async (t) => {
   }
 });
 
+test("section boundaries use rendered headings outside inert Markdown and HTML surfaces", async (t) => {
+  for (const [label, injection, commandSurface] of [
+    [
+      "comment-hidden heading",
+      "<!--\n## 3. Upgrade a self-hosted install\n-->\n```bash\npg_restore --version\n```",
+      "```bash",
+    ],
+    [
+      "raw HTML code-contained heading",
+      "<pre>\n## 3. Upgrade a self-hosted install\n</pre>\n```bash\npg_restore --version\n```",
+      "<pre>",
+    ],
+    [
+      "fenced-code-contained heading",
+      "```text\n## 3. Upgrade a self-hosted install\npg_restore --version\n```",
+      "```text",
+    ],
+    [
+      "textarea-contained heading",
+      "<textarea>\n## 3. Upgrade a self-hosted install\npg_restore --version\n</textarea>",
+      "<textarea>",
+    ],
+  ]) {
+    await t.test(label, () => {
+      const guide = injectedBeforeNextSection(injection);
+      const text = guide.toString("utf8");
+      const failure = checkLocalRestoreSemantics(guide);
+      assert.notEqual(failure, null);
+      assert.equal(failure.line, text.slice(0, text.indexOf(commandSurface)).split("\n").length);
+      assert.doesNotMatch(failure.detail, /section boundaries must be unique and ordered/);
+    });
+  }
+});
+
+test("container prefixes and raw HTML cannot hide executable code surfaces", async (t) => {
+  for (const [label, surface] of [
+    ["quoted backtick fence", "> ```bash\n> pg_restore --version\n> ```"],
+    ["nested quoted tilde fence", "> > ~~~bash\n> > pg_restore --version\n> > ~~~"],
+    ["lazy quoted fence continuation", "> ```bash\n> harmless\npg_restore --version\n> ```"],
+    ["quoted indentation", ">     pg_restore --version"],
+    ["list-contained fence", "- ```bash\n  pg_restore --version\n  ```"],
+    ["nested list and quote fence", "1. > ~~~bash\n   > pg_restore --version\n   > ~~~"],
+    ["list-contained indentation", "- item\n\n      pg_restore --version"],
+    ["raw pre body", "<pre>\npg_restore --version\n</pre>"],
+    ["raw textarea body", "<textarea>pg_restore --version</textarea>"],
+  ]) {
+    await t.test(label, () => rejectsSiblingCommandSurface(surface));
+  }
+});
+
+test("container-prefix recognition is independently mutation-pinned", () => {
+  const { failure, guide } = siblingCommandSurfaceFailure("> ```bash\n> harmless\n> ```");
+  const opener = "> ```bash";
+  assert.equal(failure.line, guide.slice(0, guide.indexOf(opener)).split("\n").length);
+  assert.match(failure.detail, /documented code surfaces|unsupported executable code surface/);
+});
+
 test("sibling database create and drop semantics fail closed directly and through wrappers", async (t) => {
   for (const [label, command] of [
     ["psql drop", 'psql --command="DROP DATABASE conference_os_local"'],
@@ -321,21 +390,41 @@ test("sibling database create and drop semantics fail closed directly and throug
   }
 });
 
-test("the restore server URL uses parsed URL semantics and preserves a normal Prisma query", () => {
+test("the restore server URL resolves only the exact approved driver target", () => {
   const previous = 'LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"';
+  const pathnameOnly =
+    'LOCAL_RESTORE_URL="$(node --input-type=module -e \'const url = new URL(process.env.DATABASE_URL); url.pathname = "/conference_os_restore_test"; process.stdout.write(url.href);\')" || exit 1';
   const guide = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url), "utf8");
-  assert.equal(guide.includes(restoreUrlAssignment), true);
+  assert.equal(typeof localRestoreContract.resolveLocalRestoreUrl, "function");
+  assert.equal(guide.includes(pathnameOnly), false);
   assert.equal(checkLocalRestoreSemantics(Buffer.from(guide)), null);
   const suffixMutation = Buffer.from(guide.replace(restoreUrlAssignment, previous));
   assert.notDeepEqual(suffixMutation, Buffer.from(guide));
   assert.notEqual(checkLocalRestoreSemantics(suffixMutation), null);
 
-  const source = new URL("postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public");
-  source.pathname = "/conference_os_restore_test";
-  assert.equal(
-    source.href,
-    "postgresql://conference_os:local@127.0.0.1:55432/conference_os_restore_test?schema=public",
-  );
+  for (const query of ["", "?schema=public"]) {
+    assert.equal(
+      localRestoreContract.resolveLocalRestoreUrl(
+        `postgresql://conference_os:local@127.0.0.1:55432/conference_os_local${query}`,
+      ),
+      `postgresql://conference_os:local@127.0.0.1:55432/conference_os_restore_test${query}`,
+    );
+  }
+
+  for (const [label, value] of [
+    ["query host", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public&host=203.0.113.10"],
+    ["query port", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?schema=public&port=5432"],
+    ["hostaddr", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?hostaddr=203.0.113.10"],
+    ["service", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local?service=other"],
+    ["fragment", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_local#other"],
+    ["encoded user", "postgresql://conference%5fos:local@127.0.0.1:55432/conference_os_local"],
+    ["encoded database", "postgresql://conference_os:local@127.0.0.1:55432/conference_os_%6cocal"],
+    ["authority host", "postgresql://conference_os:local@203.0.113.10:55432/conference_os_local"],
+    ["authority port", "postgresql://conference_os:local@127.0.0.1:5432/conference_os_local"],
+    ["mixed authority/query", "postgresql://conference_os:local@203.0.113.10:55432/conference_os_local?host=127.0.0.1"],
+  ]) {
+    assert.throws(() => localRestoreContract.resolveLocalRestoreUrl(value), undefined, label);
+  }
 });
 
 test("restore, verification, create, and cleanup consumers clear ambient libpq selectors", () => {
