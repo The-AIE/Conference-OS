@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { ZodError } from "zod";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/webhooks/stripe/route";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -112,6 +113,104 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     return { db, client, order, event, capture, a, b, charge, invoicePayments, reader, deliver, seats, history, groups, calls, rootCalls,
       fault: (v: boolean) => { fault = v; }, conflicts: (n: number) => { conflicts = n; } };
   }
+  it.each(["charge-only", "dispute-only", "both", "mismatch", "expanded charge", "expanded dispute"])("refuses invalid PaymentIntent evidence %s in service and route", async mode => {
+    const f = await fixture(), publish = vi.fn();
+    if (mode === "charge-only") { f.charge.payment_intent = "private-canary"; Reflect.deleteProperty(f.a, "payment_intent"); }
+    if (mode === "dispute-only") { f.a.payment_intent = "private-canary"; Reflect.set(f.charge, "payment_intent", null); }
+    if (mode === "both") f.a.payment_intent = f.charge.payment_intent = "private-canary";
+    if (mode === "mismatch") f.a.payment_intent = "pi_foreign";
+    if (mode === "expanded charge") { Reflect.set(f.charge, "payment_intent", { id: "private-canary" }); Reflect.deleteProperty(f.a, "payment_intent"); }
+    if (mode === "expanded dispute") { Reflect.set(f.a, "payment_intent", { id: "private-canary" }); Reflect.set(f.charge, "payment_intent", null); }
+    const before = { seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany(),
+      invoice: await f.db.ticketInvoice.findUnique({ where: { id: f.capture.ticketInvoiceId } }),
+      order: await f.db.ticketOrder.findUnique({ where: { id: f.order.id } }) };
+    const event = { id: `evt_identity${f.order.id}`, type: "charge.dispute.created", data: { object: { id: f.a.id } } };
+    await expect(handlePaymentLifecycleEvent({ event, stripe: f.reader, onTransitionsCommitted: publish })).rejects.toMatchObject({ category: "ownership_evidence" });
+    vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
+    seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge } };
+    const response = await POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", body: "{}", headers: { "stripe-signature": "synthetic" } }));
+    expect(response.status).toBe(500);
+    expect(seam.log).toHaveBeenCalledWith("Failed to apply Stripe payment lifecycle event", undefined,
+      { code: "PAY_INVOICE_DISPUTE_FAILED", category: "ownership_evidence", eventType: event.type });
+    expect(JSON.stringify([seam.log.mock.calls, await response.json()])).not.toMatch(/private-canary|pi_|dp_|ch_|evt_/);
+    expect(publish).not.toHaveBeenCalled(); expect(f.reader.listInvoicePayments).not.toHaveBeenCalled();
+    expect({ seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany(),
+      invoice: await f.db.ticketInvoice.findUnique({ where: { id: f.capture.ticketInvoiceId } }),
+      order: await f.db.ticketOrder.findUnique({ where: { id: f.order.id } }) }).toEqual(before);
+  });
+  it("classifies a malformed stored sibling capture as ownership evidence and rolls back", async () => {
+    const f = await fixture(), publish = vi.fn();
+    const sibling = { ...f.capture, paymentId: "pi_sibling", chargeId: "ch_sibling", capturedAt: "private-canary" };
+    await f.db.auditLog.create({ data: { id: "stripe-invoice-capture:pi_sibling", action: "invoice.capture", actorType: "SYSTEM", actorId: "stripe",
+      entityType: "StripeCapture", entityId: sibling.paymentId, diff: sibling } });
+    const before = { seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany() };
+    await expect(handlePaymentLifecycleEvent({ event: { id: `evt_sibling${f.order.id}`, type: "charge.dispute.created",
+      data: { object: { id: f.a.id } } }, stripe: f.reader, onTransitionsCommitted: publish })).rejects.toMatchObject({ category: "ownership_evidence" });
+    expect(seam.log.mock.calls).toEqual([["Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED", category: "ownership_evidence" }]]);
+    expect(JSON.stringify(seam.log.mock.calls)).not.toMatch(/private-canary|pi_|dp_|ch_|evt_/);
+    expect(f.calls).toContain("$executeRaw"); expect(f.calls).toContain("auditLog.findMany");
+    expect(publish).not.toHaveBeenCalled();
+    expect({ seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany() }).toEqual(before);
+    expect(await f.history()).toEqual([]);
+    await expect(createInvoiceRefundStore(f.client).findCapture({ paymentId: sibling.paymentId,
+      chargeId: sibling.chargeId, refundId: "re_sibling" })).rejects.toBeInstanceOf(ZodError);
+  });
+  it.each(["funded", "null charge", "missing charge", "fully refunded", "partially refunded", "malformed refund", "missing refund",
+    "uncaptured", "unpaid", "partial capture", "zero amount", "unsafe amount", "wrong currency", "refunded flag"])("checks legacy won funding before restoration for %s", async mode => {
+    const f = await fixture("GROUP_RESERVED");
+    await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    await f.deliver();
+    const before = { seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany() };
+    expect(before.seats.every(row => row.status === "DISPUTED")).toBe(true);
+    f.a.status = "won"; seam.log.mockClear();
+    if (mode === "null charge") Reflect.set(f.a, "charge", null);
+    if (mode === "missing charge") Reflect.deleteProperty(f.a, "charge");
+    if (mode === "fully refunded") { f.charge.amount_refunded = f.charge.amount; f.charge.refunded = true; }
+    if (mode === "partially refunded") f.charge.amount_refunded = 1;
+    if (mode === "malformed refund") Reflect.set(f.charge, "amount_refunded", "private-canary");
+    if (mode === "missing refund") Reflect.deleteProperty(f.charge, "amount_refunded");
+    if (mode === "uncaptured") f.charge.captured = false;
+    if (mode === "unpaid") f.charge.paid = false;
+    if (mode === "partial capture") f.charge.amount_captured--;
+    if (mode === "zero amount") f.charge.amount = f.charge.amount_captured = 0;
+    if (mode === "unsafe amount") f.charge.amount = f.charge.amount_captured = Number.MAX_SAFE_INTEGER + 1;
+    if (mode === "wrong currency") f.charge.currency = "eur";
+    if (mode === "refunded flag") f.charge.refunded = true;
+    const publish = vi.fn(), event = { id: `evt_funding${f.order.id}`, type: "charge.dispute.closed", data: { object: { id: f.a.id } } };
+    const deliver = () => handlePaymentLifecycleEvent({ event, stripe: f.reader, idempotencyStore: createMemoryIdempotencyStore(), onTransitionsCommitted: publish });
+    if (mode === "funded") {
+      expect((await deliver()).transitions).toHaveLength(2);
+      expect((await f.seats()).every(row => row.status === "GROUP_RESERVED")).toBe(true);
+      expect((await f.groups()).seats.every(row => row.revokedAt === null)).toBe(true);
+      const closed = await f.db.auditLog.findMany({ where: { action: "registration.dispute_closed", entityId: { in: f.order.registrations.map(row => row.id) } } });
+      expect(closed).toHaveLength(2); expect(closed.every(row => (row.diff as Prisma.JsonObject).outcome === "won")).toBe(true);
+      expect(publish).toHaveBeenCalledTimes(1);
+    } else {
+      await expect(deliver()).rejects.toMatchObject({ category: "ownership_evidence" });
+      expect(seam.log.mock.calls).toEqual([["Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED", category: "ownership_evidence" }]]);
+      vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
+      seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge } };
+      const response = await POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", body: "{}", headers: { "stripe-signature": "synthetic" } }));
+      expect(response.status).toBe(500);
+      expect(JSON.stringify([seam.log.mock.calls, await response.json()])).not.toMatch(/private-canary|pi_|dp_|ch_|evt_/);
+      expect({ seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany() }).toEqual(before);
+      expect(publish).not.toHaveBeenCalled();
+    }
+    expect(f.reader.listInvoicePayments).not.toHaveBeenCalled(); expect(await f.history()).toEqual([]);
+  });
+  it.each(["charge.dispute.created", "charge.dispute.closed"])("checks warning-closed legacy funding for delivered %s", async type => {
+    const f = await fixture();
+    await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    await f.deliver(); f.a.status = "warning_closed"; f.charge.amount_refunded = 1;
+    const event = { id: `evt_warning${f.order.id}`, type, data: { object: { id: f.a.id } } };
+    const idempotencyStore = createMemoryIdempotencyStore();
+    await expect(handlePaymentLifecycleEvent({ event, stripe: f.reader, idempotencyStore })).rejects.toMatchObject({ category: "ownership_evidence" });
+    expect((await f.seats()).every(row => row.status === "DISPUTED")).toBe(true);
+    expect(await f.db.auditLog.count({ where: { action: "registration.dispute_closed", entityId: { in: f.order.registrations.map(row => row.id) } } })).toBe(0);
+    f.charge.amount_refunded = 0;
+    expect((await handlePaymentLifecycleEvent({ event, stripe: f.reader, idempotencyStore })).transitions).toHaveLength(2);
+    expect((await f.seats()).every(row => row.status === "CONFIRMED")).toBe(true);
+  });
   it.each([0, 1, 2])("audits every actual group cancellation with %s changed seats", async changed => {
     const f = await fixture("CANCELLED");
     await f.db.registration.updateMany({ where: { id: { in: f.order.registrations.slice(0, changed).map(row => row.id) } }, data: { status: "CONFIRMED" } });

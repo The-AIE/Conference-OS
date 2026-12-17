@@ -66,7 +66,11 @@ export async function loadInvoiceCaptures(tx: Prisma.TransactionClient, capture:
   const refundStates = includeRefunds ? rows.filter(row => row.action === "invoice.refund_state") : [];
   if (refundStates.length > 100) throw invalid();
   const captures = rows.filter(row => !refundStates.includes(row)).map(row => {
-    const value = readCapture(row)!;
+    let value: InvoiceCapture;
+    try { value = readCapture(row)!; } catch {
+      // Stored sibling corruption is local ownership evidence, not provider shape.
+      throw invalid();
+    }
     if (value.orderId !== capture.orderId || value.ticketInvoiceId !== capture.ticketInvoiceId ||
       value.eventId !== capture.eventId || value.invoiceId !== capture.invoiceId || value.currency !== capture.currency) throw invalid();
     return value;

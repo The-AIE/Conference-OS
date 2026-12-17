@@ -54,6 +54,8 @@ it("wraps asynchronous legacy failure without exposing diagnostics", async () =>
   vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
   f.invoiceDisputeStore.classify.mockResolvedValue("legacy");
   f.invoiceDisputeStore.apply.mockResolvedValue(null as never);
+  f.stripe.retrieveCharge.mockResolvedValue({ id: "ch_exact", payment_intent: "pi_exact", amount: 1000, amount_captured: 1000,
+    paid: true, captured: true, currency: "usd", amount_refunded: 0, refunded: false } as never);
   seam.legacy.mockRejectedValue(new Error("private database diagnostics"));
   await expect(handlePaymentLifecycleEvent(f)).rejects.toThrow(/^Invoice dispute processing failed$/);
   expect(seam.log).toHaveBeenCalledWith("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED", category: "unexpected" });
@@ -70,4 +72,8 @@ it("pins capture-owned ineligible history and unknown correlation policy", () =>
 
 it("pins exact audit counts and privacy-safe diagnostic policy", () => {
   expect(readFileSync("docs/user/organizer.md", "utf8")).toContain('Dispute results count newly created durable audit rows: delivery history, a new canonical state, registration or group evidence, and reviews. Updating an existing canonical state adds no row; exact committed replay returns zero before mutable funding checks. An actual group cancellation has exactly one attributable audit even when all its seats were already cancelled. Failure diagnostics use only the bounded categories `provider_shape`, `ownership_evidence`, `transaction_conflict`, and `unexpected`, without raw errors or provider identifiers.');
+});
+
+it("pins the legacy funding refusal contract", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("When the flag is enabled, receipt-less legacy registrations still use the legacy dispute handler. A won or warning-closed dispute can restore those registrations only with a validated, paid, fully captured Charge in the dispute currency, with zero refunded amount and a false refunded flag. Missing, malformed, partial, or refunded funding produces a retryable failure without changing registration or group state or writing a success audit. Existing transition-history and group restoration checks still apply.");
 });

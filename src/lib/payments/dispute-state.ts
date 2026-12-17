@@ -68,6 +68,10 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
       const historyId = `invoice-dispute-delivery:${eventId}`;
       const chargeId = stripeObjectId(identity.charge, "ch");
       const chargeIdentity = z.object({ id: z.string(), payment_intent: z.unknown().optional(), invoice: z.unknown().optional() }).nullable().parse(chargeInput);
+      // A supplied malformed identity is never evidence of missing ownership.
+      for (const value of [chargeIdentity?.payment_intent, identity.payment_intent]) {
+        if (value != null && !stripeObjectId(value, "pi")) throw invalid();
+      }
       const paymentId = stripeObjectId(chargeIdentity?.payment_intent, "pi")
         ?? (chargeIdentity === null ? stripeObjectId(identity.payment_intent, "pi") : null);
       if ((identity.charge != null && !chargeId) || (chargeId && chargeIdentity?.id !== chargeId) ||

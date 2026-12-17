@@ -83,7 +83,19 @@ export async function handlePaymentLifecycleEvent(input: Input): Promise<Payment
         if (!reader.listInvoicePayments) throw new DisputeProblem("ownership_evidence");
         return reader.listInvoicePayments(paymentId);
       });
-      if (!result) return await applyLegacy(legacyInput);
+      if (!result) {
+        // Registration ownership authorizes routing, not restoration. Require a
+        // fully held canonical Charge before the legacy writer can thaw a seat.
+        const paymentId = stripeObjectId(dispute.payment_intent, "pi")
+          ?? stripeObjectId((charge as { payment_intent?: unknown } | null)?.payment_intent, "pi");
+        if (paymentId && ["won", "warning_closed"].includes(dispute.status)) {
+          const funding = chargeSchema.extend({ amount: z.number().int().positive().safe(),
+            amount_refunded: z.literal(0), refunded: z.literal(false) }).safeParse(charge);
+          if (!funding.success || funding.data.amount_captured !== funding.data.amount ||
+            funding.data.currency !== dispute.currency) throw new DisputeProblem("ownership_evidence");
+        }
+        return await applyLegacy(legacyInput);
+      }
       await publish(input, result.transitions);
       return result;
     } catch (error) {
