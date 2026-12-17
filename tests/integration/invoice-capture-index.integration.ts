@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { DisputeProblem } from "@/lib/payments/dispute-failure";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -236,8 +237,9 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     const rows = await getDb().client.$transaction(tx => loadInvoiceCaptures(tx, value, invoice(value, 1500)));
     expect(rows.captures).toHaveLength(2);
     expect(rows.captures).toEqual(expect.arrayContaining([value, winner.value]));
-    await expect(getDb().client.$transaction(tx => loadInvoiceCaptures(tx,
-      { ...value, paymentId: "pi_foreign", chargeId: "ch_foreign" }, invoice(value, 1500))))
-      .rejects.toThrow("Invoice capture ownership invalid");
+    const rejected = getDb().client.$transaction(tx => loadInvoiceCaptures(tx,
+      { ...value, paymentId: "pi_foreign", chargeId: "ch_foreign" }, invoice(value, 1500)));
+    await expect(rejected).rejects.toBeInstanceOf(DisputeProblem);
+    await expect(rejected).rejects.toMatchObject({ category: "ownership_evidence" });
   });
 }, { runChild: createSetsidPostgresRunner() });
