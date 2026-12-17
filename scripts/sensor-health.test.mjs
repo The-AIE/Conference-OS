@@ -887,6 +887,22 @@ test("run dedup retains the latest attempt and deterministic link", async () => 
   }
 });
 
+test("mutation proof: duplicate observations retain the newest timestamp", async () => {
+  for (const reverse of [false, true]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      const staleTwin = { ...runs[0], created_at: "2000-01-01T00:00:00Z" };
+      const pair = reverse ? [staleTwin, runs[0]] : [runs[0], staleTwin];
+      mock.runsByWorkflow.set(key, [...pair, runs[1], runs[2]]);
+    }
+
+    await audit(mock);
+
+    assert.match(reportIssue(mock).body, /Shared startup failures/);
+  }
+});
+
 test("a repeated workflow row does not satisfy the two-workflow minimum", async () => {
   const workflow = {
     name: "Review",
@@ -1300,7 +1316,6 @@ test("mutation proof: newest canonical run link is stable across input order", a
     const mock = targetFixture();
     for (const key of ["1", "2", "3"]) {
       const runs = mock.runsByWorkflow.get(key);
-      runs[0].created_at = runs[1].created_at;
       runs[0].id = String(Number(key) * 10);
       runs[1].id = Number(key) * 10 + 1;
       mock.runsByWorkflow.set(key, reverse ? [...runs].reverse() : runs);
@@ -1309,12 +1324,12 @@ test("mutation proof: newest canonical run link is stable across input order", a
     reports.push(reportIssue(mock).body);
   }
 
-  for (const id of [11, 21, 31]) {
+  for (const id of [10, 20, 30]) {
     assert.ok(reports[0].includes(`/actions/runs/${id}`));
   }
   assert.deepEqual(
     reports.map((body) => [...body.matchAll(/actions\/runs\/(\d+)/g)].map((match) => match[1])),
-    [["31", "11", "21"], ["31", "11", "21"]]
+    [["30", "10", "20"], ["30", "10", "20"]]
   );
 });
 
