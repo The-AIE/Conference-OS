@@ -339,16 +339,14 @@ function strictUtcTimestamp(value) {
   return timestamp;
 }
 
-function preferLatestAttempt(current, candidate) {
-  const currentAttempt = Number.isSafeInteger(current.run.run_attempt)
-    ? current.run.run_attempt
-    : 0;
-  const candidateAttempt = Number.isSafeInteger(candidate.run.run_attempt)
-    ? candidate.run.run_attempt
-    : 0;
-  if (candidateAttempt !== currentAttempt) {
-    return candidateAttempt > currentAttempt ? candidate : current;
-  }
+function canonicalPositiveId(value) {
+  if (Number.isSafeInteger(value) && value > 0) return value;
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && String(parsed) === value ? parsed : null;
+}
+
+function preferDeterministicSample(current, candidate) {
   if (candidate.timestamp !== current.timestamp) {
     return candidate.timestamp > current.timestamp ? candidate : current;
   }
@@ -356,28 +354,38 @@ function preferLatestAttempt(current, candidate) {
 }
 
 function targetStartupSample(runs, cutoff) {
-  const samples = [];
   const identified = new Map();
   for (const [index, run] of runs.entries()) {
     if (run.event !== "pull_request_target" || run.status !== "completed") continue;
     const timestamp = strictUtcTimestamp(run.created_at);
     if (timestamp === null) return null;
     if (timestamp < cutoff) continue;
+    const runId = canonicalPositiveId(run.id);
+    if (runId === null) return null;
+    const attempt = run.run_attempt;
+    if (!Number.isSafeInteger(attempt) || attempt <= 0) return null;
     const sample = { run, timestamp, index };
-    if (Number.isSafeInteger(run.id) && run.id > 0) {
-      const current = identified.get(run.id);
-      identified.set(run.id, current ? preferLatestAttempt(current, sample) : sample);
-    } else {
-      samples.push(sample);
+    const current = identified.get(runId);
+    if (!current || attempt > current.attempt) {
+      identified.set(runId, {
+        attempt,
+        sample,
+        conflict: run.conclusion !== "startup_failure",
+      });
+    } else if (attempt === current.attempt) {
+      current.conflict ||= run.conclusion !== "startup_failure";
+      current.sample = preferDeterministicSample(current.sample, sample);
     }
   }
-  samples.push(...identified.values());
-  const targets = samples
+  const latest = [...identified.values()];
+  if (latest.some((entry) => entry.conflict)) return null;
+  const targets = latest
+    .map((entry) => entry.sample)
     .sort((a, b) => b.timestamp - a.timestamp || a.index - b.index)
     .map((sample) => sample.run);
   if (targets.length < MIN_RUNS_FOR_BLIND ||
       !targets.every((r) => r.conclusion === "startup_failure")) return null;
-  return { count: targets.length, runId: targets[0].id };
+  return { count: targets.length, runId: canonicalPositiveId(targets[0].id) };
 }
 
 function sharedStartupRows(rows) {
@@ -385,10 +393,9 @@ function sharedStartupRows(rows) {
   const workflowIds = new Set();
   for (const row of rows) {
     if (!row.targetStartup) continue;
-    if (Number.isSafeInteger(row.id) && row.id > 0) {
-      if (workflowIds.has(row.id)) continue;
-      workflowIds.add(row.id);
-    }
+    const workflowId = canonicalPositiveId(row.id);
+    if (workflowId === null || workflowIds.has(workflowId)) continue;
+    workflowIds.add(workflowId);
     shared.push(row);
   }
   return shared;
