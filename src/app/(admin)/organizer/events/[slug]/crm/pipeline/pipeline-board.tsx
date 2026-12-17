@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import SponsorInvoiceIndicator from "@/components/organizer/sponsor-invoice-indicator";
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
@@ -24,6 +25,8 @@ export interface PipelineDealCard {
   stage: string;
   href: string;
   openTaskCount: number;
+  paid: boolean;
+  invoiceSentDate: string | null;
 }
 
 interface UnmatchedPipelineDeals {
@@ -55,6 +58,7 @@ function DealCard({
         {deal.name}
       </Link>
       <p className="mt-1 text-xs text-gray-400">{deal.tierName}</p>
+      <SponsorInvoiceIndicator paid={deal.paid} invoiceSentDate={deal.invoiceSentDate} />
       {deal.contactName || deal.contactEmail ? (
         <p className="mt-1 text-xs text-gray-500">
           {[deal.contactName, deal.contactEmail].filter(Boolean).join(' · ')}

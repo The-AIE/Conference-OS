@@ -254,3 +254,16 @@ test('retry hardening baseline reductions still reject growth and stale counts (
     assert.ok(audit.problems.some((problem) => problem.includes(filePath)));
   }
 });
+
+test('invoice read extraction lowers exact caps and rejects renewed growth (#564)', async () => {
+  for (const filePath of ['src/lib/crm/sponsorship-deal-detail-read.ts', 'src/lib/crm/sponsorship-workspace-read.ts']) {
+    const entry = entries.find(row => row.path === filePath);
+    const source = readFileSync(path.join(repoRoot, filePath), 'utf8');
+    assert.equal(countEffectiveLines(source, filePath), entry.lines);
+    const messages = await maxLinesMessages(`${source}\nvoid 0;`, filePath);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].severity, 2);
+    const raised = entries.map(row => row.path === filePath ? { ...row, lines: row.lines + 1 } : row);
+    assert.ok(baselineRatchetProblems(raised, entries).some(problem => problem.includes(filePath)));
+  }
+});

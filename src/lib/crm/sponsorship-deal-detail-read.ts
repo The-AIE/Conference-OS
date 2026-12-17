@@ -4,6 +4,7 @@
  */
 
 import "server-only";
+import { SPONSOR_DEAL_SELECT } from "./sponsorship-invoice-selects";
 
 import type {
   CrmDeliverableKind,
@@ -138,6 +139,8 @@ export type SponsorDealDetailDto = {
     stage: CrmPipelineStage;
     amountCents: number | null;
     expectedCloseAt: string | null;
+    invoiceSentDate: string | null;
+    invoiceReference: string | null;
     notes: string | null;
     createdAt: string;
   };
@@ -170,6 +173,8 @@ export type SponsorDealSourceRow = {
   id: string;
   sponsorId: string;
   paid: boolean;
+  invoiceSentDate: Date | null;
+  invoiceReference: string | null;
   pipelineStage: CrmPipelineStage | null;
   pipelineAmountCents: number | null;
   expectedCloseAt: Date | null;
@@ -574,6 +579,8 @@ export function createSponsorshipDealDetailReader(
         stage: resolvePipelineStage(deal),
         amountCents: deal.pipelineAmountCents,
         expectedCloseAt: deal.expectedCloseAt?.toISOString() ?? null,
+        invoiceSentDate: deal.invoiceSentDate?.toISOString().slice(0, 10) ?? null,
+        invoiceReference: deal.invoiceReference ?? null,
         notes: deal.notes,
         createdAt: deal.createdAt.toISOString(),
       },
@@ -657,24 +664,7 @@ const defaultDependencies: SponsorshipDealDetailReadDependencies = {
   findDeal(eventSlug, eventSponsorId) {
     return prisma.eventSponsor.findFirst({
       where: { id: eventSponsorId, event: { slug: eventSlug } },
-      select: {
-        id: true,
-        sponsorId: true,
-        paid: true,
-        pipelineStage: true,
-        pipelineAmountCents: true,
-        expectedCloseAt: true,
-        notes: true,
-        createdAt: true,
-        event: { select: { id: true, slug: true, name: true } },
-        sponsor: {
-          select: {
-            companyName: true,
-            website: true,
-          },
-        },
-        tier: { select: { name: true } },
-      },
+      select: SPONSOR_DEAL_SELECT,
     });
   },
   findDealPeople(eventId, eventSponsorId) {
