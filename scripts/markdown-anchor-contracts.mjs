@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { inlineHtmlTagEnds, markdownEscaped } from "./lib/inline-html-tags.mjs";
 const blank = (text) => text.replace(/[^\r\n]/g, " ");
 export const markdownColumns = (indent = "") => [...indent].reduce((n, char) => char === "\t" ? n + 4 - n % 4 : n + 1, 0);
 export const indentationColumns = (text) => markdownColumns(text.match(/^[ \t]*/)?.[0] ?? "");
@@ -85,11 +86,6 @@ const codeEnd = (markdown, start, records, diagnostics) => {
     let end = begin; while (markdown[end] === "`") end += 1;
     if (end - begin === length) return end; cursor = end;
   } };
-const escapedBacktick = (markdown, cursor) => {
-  let backslashes = 0;
-  while (markdown[cursor - backslashes - 1] === "\\") backslashes += 1;
-  return backslashes % 2 === 1;
-};
 const commentEnds = (markdown, diagnostics) => {
   const ends = new Map();
   let nextEnd;
@@ -107,14 +103,20 @@ const commentEnds = (markdown, diagnostics) => {
 export const maskInline = (markdown, diagnostics, records = markdownLineRecords(markdown, diagnostics)) => {
   if (records && diagnostics && diagnostics.structureSteps === undefined) diagnostics.structureSteps = records.length;
   const comments = commentEnds(markdown, diagnostics);
+  const tags = inlineHtmlTagEnds(markdown, diagnostics, records);
   let output = "", headingOutput = "", cursor = 0;
   while (cursor < markdown.length) {
     if (diagnostics) diagnostics.inlineSteps = (diagnostics.inlineSteps ?? 0) + 1;
-    if (markdown[cursor] === "`" && !escapedBacktick(markdown, cursor)) {
+    const tagEnd = tags.get(cursor);
+    if (tagEnd && !markdownEscaped(markdown, cursor) && tagEnd <= inlineBoundary(cursor, records) + 1) {
+      const source = markdown.slice(cursor, tagEnd);
+      output += source; headingOutput += source; cursor = tagEnd; continue;
+    }
+    if (markdown[cursor] === "`" && !markdownEscaped(markdown, cursor)) {
       const end = codeEnd(markdown, cursor, records, diagnostics);
       if (end !== undefined) { const source = markdown.slice(cursor, end); output += blank(source); headingOutput += source; cursor = end; continue; }
     }
-    if (markdown.startsWith("<!--", cursor) && !escapedBacktick(markdown, cursor)) {
+    if (markdown.startsWith("<!--", cursor) && !markdownEscaped(markdown, cursor)) {
       const end = comments.get(cursor), record = records[recordAt(records, cursor)], block = cursor === record.blockCommentStart, boundary = block ? markdown.length : inlineBoundary(cursor, records);
       if (end !== undefined && end <= boundary + 1) { const hidden = blank(markdown.slice(cursor, end)); output += hidden; headingOutput += hidden; cursor = end; continue; }
       if (block && end === undefined) { const hidden = blank(markdown.slice(cursor)); output += hidden; headingOutput += hidden; break; }
