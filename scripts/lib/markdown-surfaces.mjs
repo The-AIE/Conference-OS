@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { MAX_SEMANTIC_INPUT_BYTES } from "./input-bounds.mjs";
-import { indentationColumns, listItemIndent, markdownLineRecords, referenceLineView } from "../markdown-anchor-contracts.mjs";
+import { inlineHtmlTagEnds, markdownEscaped } from "./inline-html-tags.mjs";
+import { commentEnds, indentationColumns, listItemIndent, markdownLineRecords, maskInline, referenceLineView } from "../markdown-anchor-contracts.mjs";
 function stripColumns(line, columns) {
   let index = 0, used = 0;
   while (index < line.length && used < columns && /[ \t]/.test(line[index])) {
@@ -55,42 +56,54 @@ function htmlBlockEnd(line, paragraphOpen) {
   return !paragraphOpen && COMPLETE_HTML_TAG.test(line) ? { end: BLANK_HTML_BLOCK_END, blank: true, attributes: true } : null;
 }
 
-function renderedHtmlTags(text, states, blocks) {
+function renderedHtmlTags(text, states, blocks, records, diagnostics) {
   const output = Array(text.length).fill('\0');
+  const tags = inlineHtmlTagEnds(text, diagnostics, records, states.map((state) => state.htmlAttributes ? state.containerPrefix ?? 0 : undefined));
+  const comments = commentEnds(text, diagnostics), limits = [], rawLimits = [];
+  let boundary = text.length, rawBoundary = text.length;
+  for (let index = states.length - 1; index >= 0; index -= 1) {
+    limits[index] = boundary;
+    rawLimits[index] = rawBoundary;
+    if (!states[index].htmlAttributes) rawBoundary = records[index]?.start ?? rawBoundary;
+    if (states[index].code || states[index].fenced || states[index].metadata || states[index].html && !states[index].htmlAttributes) boundary = records[index]?.start ?? boundary;
+  }
   const topLevel = new Set(blocks.filter(({ kind }) => kind === 'html').map(({ start }) => start));
   let line = 0;
   for (let start = 0; start < text.length; start += 1) {
+    if (diagnostics) diagnostics.htmlScannerSteps = (diagnostics.htmlScannerSteps ?? 0) + 1;
     if (text[start] === '\n') { line += 1; continue; }
-    if (text[start] !== '<' || !states[line]?.htmlAttributes) continue;
-    if (text.startsWith('<!--', start)) {
-      const close = text.indexOf('-->', start + 4), end = close < 0 ? text.length : close + 3;
+    if (text[start] !== '<') continue;
+    if (!states[line]?.htmlAttributes && markdownEscaped(text, start)) continue;
+    const limit = states[line]?.htmlAttributes ? rawLimits[line] : Math.min(limits[line], (records[line]?.inlineBoundary ?? text.length) + 1);
+    // Inline comments have already been masked only when closed within their
+    // paragraph. Consume-to-boundary is reserved for raw HTML block comments.
+    if (states[line]?.htmlAttributes && text.startsWith('<!--', start)) {
+      const end = Math.min(comments.get(start) ?? text.length, limit);
       for (; start < end; start += 1) if (text[start] === '\n') line += 1;
       start -= 1;
       continue;
     }
-    if (!/[A-Za-z/]/.test(text[start + 1] ?? '')) continue;
-    let quote, cursor = start + 1, tagLine = line, skipUntil = 0, visible = [start];
-    for (; cursor < text.length; cursor += 1) {
+    const end = tags.get(start);
+    if (!end || end > limit) continue;
+    let tagLine = line, skipUntil = 0;
+    for (let cursor = start; cursor < end; cursor += 1) {
+      if (diagnostics) diagnostics.htmlScannerSteps = (diagnostics.htmlScannerSteps ?? 0) + 1;
       if (cursor < skipUntil) continue;
-      const character = text[cursor];
-      visible.push(cursor);
-      if (character === '\n') { tagLine += 1; if (!states[tagLine]?.htmlAttributes) break; skipUntil = cursor + 1 + (states[tagLine].containerPrefix ?? 0); }
-      else if (quote) { if (character === quote) quote = null; }
-      else if (character === '"' || character === "'") quote = character;
-      else if (character === '>') {
-        for (const index of visible) output[index] = text[index];
-        const executable = /^<(pre|textarea|xmp|listing)(?=[\s/>])/i.exec(text.slice(start, cursor + 1));
-        if (executable && !topLevel.delete(line + 1)) blocks.push({ start: line + 1, kind: 'html', lines: [{ line: line + 1, value: executable[0] }] });
-        start = cursor;
-        line = tagLine;
-        break;
+      output[cursor] = text[cursor];
+      if (text[cursor] === '\n') {
+        tagLine += 1;
+        skipUntil = cursor + 1 + (states[tagLine]?.containerPrefix ?? records[tagLine]?.context.quoted.contentIndex ?? 0);
       }
     }
+    const executable = /^<(pre|textarea|xmp|listing)(?=[\s/>])/i.exec(text.slice(start, end));
+    if (executable && !topLevel.delete(line + 1)) blocks.push({ start: line + 1, kind: 'html', lines: [{ line: line + 1, value: executable[0] }] });
+    start = end - 1;
+    line = tagLine;
   }
   return output.join('');
 }
 
-export function parseMarkdown(text) {
+export function parseMarkdown(text, diagnostics) {
   if (Buffer.byteLength(text) > MAX_SEMANTIC_INPUT_BYTES) throw new Error('Markdown exceeds 2 MiB');
   const lines = text.split('\n');
   // Bound container prefixes before shared reference/continuation analysis.
@@ -208,7 +221,11 @@ export function parseMarkdown(text) {
     previousCode = code;
   }
   const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
-  const html = renderedHtmlTags(text, states, blocks);
+  // Complete inline tags precede code-span masking; raw blocks do not parse
+  // Markdown escapes or backticks. Both paths keep original source offsets.
+  const inline = maskInline(masked, diagnostics, records).visible.split('\n');
+  const rendered = lines.map((line, index) => states[index].htmlAttributes ? line : inline[index]).join('\n');
+  const html = renderedHtmlTags(rendered, states, blocks, records, diagnostics);
   blocks.sort((a, b) => a.start - b.start);
   return { headings, blocks, lines, records, states, unclosedFence: fence ? openedAt : 0, masked, html };
 }
