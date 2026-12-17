@@ -22,12 +22,12 @@ const refuses = (source, code, analyze = analyzeSource) => {
 
 test("exact literal API, module, executable and argv controls", () => {
   for (const api of ["spawn", "spawnSync", "execFile", "execFileSync"]) {
-    for (const module of ["child_process", "node:child_process"]) {
+    for (const moduleName of ["child_process", "node:child_process"]) {
       for (const [exe, args] of [
         ["git", ["--version"]], ["node", ["--version"]],
         ["git", ["ls-files", "--cached"]],
         ["git", ["ls-files", "--others", "--exclude-standard"]],
-      ]) accepts(`import { ${api} } from "${module}"; ${api}(${JSON.stringify(exe)}, ${JSON.stringify(args)});`);
+      ]) accepts(`import { ${api} } from "${moduleName}"; ${api}(${JSON.stringify(exe)}, ${JSON.stringify(args)});`);
     }
   }
 });
@@ -223,8 +223,8 @@ const implementation = readFileSync(new URL('./shallow-test-history-guard.mjs', 
 async function mutated(before, after) {
   assert.equal(implementation.split(before).length, 2, "mutation seam must be unique");
   const modified = implementation.replace(before, after);
-  const module = await import('data:text/javascript;base64,' + Buffer.from(modified).toString('base64'));
-  return module.analyzeSource;
+  const analyzerModule = await import('data:text/javascript;base64,' + Buffer.from(modified).toString('base64'));
+  return analyzerModule.analyzeSource;
 }
 const wideningMutations = [
   ['process member', '["platform", "arch", "version"]', '["platform", "arch", "version", "env"]', 'const x=process.env;'],
