@@ -552,4 +552,5 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261201144025_dsar_copied_identity_parent_indexes_6",
   "20261206162844_event_checkin_assignment",
   "20261211222609_cfp_co_presenters",
+  "20261216221500_invoice_capture_order_index",
 ] as const;
