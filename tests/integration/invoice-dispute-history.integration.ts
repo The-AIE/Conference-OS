@@ -254,6 +254,17 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
       const closed = await f.db.auditLog.findMany({ where: { action: "registration.dispute_closed", entityId: { in: f.order.registrations.map(row => row.id) } } });
       expect(closed).toHaveLength(2); expect(closed.every(row => (row.diff as Prisma.JsonObject).outcome === "won")).toBe(true);
       expect(publish).toHaveBeenCalledTimes(1);
+    } else if (["fully refunded", "partially refunded", "wrong currency", "refunded flag"].includes(mode)) {
+      expect(await deliver()).toMatchObject({ handled: true, transitions: [], audits: 1 });
+      const reviews = await f.db.auditLog.findMany({ where: { id: `invoice-dispute-restoration:${f.a.id}` } });
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]).toMatchObject({ entityType: "StripeDispute", entityId: f.a.id,
+        diff: { reason: "restoration_evidence", disposition: "manual_review", disputeId: f.a.id } });
+      expect(await deliver()).toMatchObject({ replayed: true, audits: 0 });
+      await serviceAndWebhook(f, event, true);
+      expect(await f.db.auditLog.findMany({ where: { id: reviews[0].id } })).toEqual(reviews);
+      expect(await f.seats()).toEqual(before.seats); expect(await f.groups()).toEqual(before.groups);
+      expect(publish).not.toHaveBeenCalled();
     } else {
       await expect(deliver()).rejects.toMatchObject({ category: "ownership_evidence" });
       expect(seam.log.mock.calls).toEqual([["Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED", category: "ownership_evidence" }]]);
@@ -273,7 +284,7 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     await f.deliver(); f.a.status = "warning_closed"; f.charge.amount_refunded = 1;
     const event = { id: `evt_warning${f.order.id}`, type, data: { object: { id: f.a.id } } };
     const idempotencyStore = createMemoryIdempotencyStore();
-    await expect(handlePaymentLifecycleEvent({ event, stripe: f.reader, idempotencyStore })).rejects.toMatchObject({ category: "ownership_evidence" });
+    expect(await handlePaymentLifecycleEvent({ event, stripe: f.reader, idempotencyStore })).toMatchObject({ handled: true, audits: 1, transitions: [] });
     expect((await f.seats()).every(row => row.status === "DISPUTED")).toBe(true);
     expect(await f.db.auditLog.count({ where: { action: "registration.dispute_closed", entityId: { in: f.order.registrations.map(row => row.id) } } })).toBe(0);
     f.charge.amount_refunded = 0;
@@ -296,14 +307,18 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect((await f.deliver(f.a, "another")).audits).toBe(1);
     expect(await f.db.auditLog.count() - after).toBe(1);
   });
-  it.each([false, true])("repairs cancelled groups from aggregate loss regardless of delivered dispute reverse=%s", async reverse => {
+  it.each([false, true])("does not inherit another dispute loss for group effects reverse=%s", async reverse => {
     const f = await fixture("CANCELLED"); f.a.status = "lost";
     if (reverse) await f.deliver(f.b);
     await f.deliver(f.a);
-    // A later independent local change must not make B forget A's canonical loss.
+    // A separate dispute cannot claim a prior loss as its own cancellation authority.
     await f.db.groupOrder.update({ where: { id: (await f.groups()).id }, data: { status: "ACTIVE" } });
+    await f.db.groupSeat.updateMany({ where: { groupOrderId: (await f.groups()).id }, data: { revokedAt: null } });
+    const group = await f.groups();
     const result = await f.deliver(f.b, "later");
-    expect((await f.groups()).status).toBe("CANCELLED");
+    expect(await f.groups()).toEqual(group);
+    expect((await f.groups()).status).toBe("ACTIVE");
+    expect(await f.db.auditLog.count({ where: { action: "registration.dispute_closed", diff: { path: ["stripeDisputeId"], equals: f.b.id } } })).toBe(0);
     expect(result.transitions).toEqual([]);
     expect(await f.deliver(f.b, "later")).toMatchObject({ replayed: true, audits: 0 });
   });
@@ -358,7 +373,7 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     }
     expect((await f.seats()).map(row => row.status)).toEqual(Array(2).fill(["capture", "legacy"].includes(mode) ? "DISPUTED" : "CONFIRMED"));
     expect(await f.history()).toHaveLength(mode === "capture" ? 1 : 0);
-    expect(await f.db.auditLog.count({ where: { action: "invoice.dispute_review", entityId: f.a.id } })).toBe(["missing charge", "unknown"].includes(mode) ? 1 : 0);
+    expect(await f.db.auditLog.count({ where: { action: "invoice.dispute_review", entityId: f.a.id } })).toBe(["missing charge", "null payment", "unknown"].includes(mode) ? 1 : 0);
   });
   it("retries unknown to capture races before partial work and fetches one exact snapshot next delivery", async () => {
     const f = await fixture(), before = await f.seats();
@@ -798,6 +813,48 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     f.a.status = "lost"; await f.deliver(); await denied(f);
     expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
     expect((await f.groups()).status).toBe("CANCELLED"); expect(await f.history()).toEqual([]);
+  });
+  for (const route of ["capture", "legacy"]) it.each(["matching", "charge only", "dispute only", "null dispute", "missing charge field", "conflicting", "malformed", "both null"])(`normalizes ${route} identity for %s`, async mode => {
+    const f = await fixture();
+    if (route === "legacy") await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    if (mode === "charge only") Reflect.deleteProperty(f.a, "payment_intent");
+    if (mode === "dispute only") Reflect.set(f.charge, "payment_intent", null);
+    if (mode === "null dispute") Reflect.set(f.a, "payment_intent", null);
+    if (mode === "missing charge field") Reflect.deleteProperty(f.charge, "payment_intent");
+    if (mode === "conflicting") f.a.payment_intent = "pi_foreign";
+    if (mode === "malformed") Reflect.set(f.charge, "payment_intent", { id: "malformed" });
+    if (mode === "both null") { Reflect.set(f.a, "payment_intent", null); Reflect.set(f.charge, "payment_intent", null); Reflect.set(f.charge, "invoice", null); }
+    const before = await businessSnapshot(f);
+    if (["conflicting", "malformed"].includes(mode)) {
+      await expect(f.deliver()).rejects.toMatchObject({ category: "ownership_evidence" });
+      expect(await businessSnapshot(f)).toEqual(before);
+    } else {
+      const result = await f.deliver();
+      expect(result.transitions).toHaveLength(mode === "both null" ? 0 : 2);
+      expect((await f.seats()).every(row => row.status === (mode === "both null" ? "CONFIRMED" : "DISPUTED"))).toBe(true);
+      const after = await businessSnapshot(f);
+      const replay = await f.deliver();
+      // The legacy idempotency store returns its original cached result.
+      if (route === "legacy" && mode !== "both null") expect(replay).toEqual(result);
+      else expect(replay).toMatchObject({ transitions: [], audits: 0, replayed: true });
+      expect(await businessSnapshot(f)).toEqual(after);
+    }
+  });
+  it("records concurrent Charges API unknown ownership immutably through service and webhook", async () => {
+    const f = await fixture(), before = await f.seats(), group = await f.groups();
+    Reflect.set(f.a, "payment_intent", null); Reflect.set(f.charge, "payment_intent", null); Reflect.set(f.charge, "invoice", null);
+    const results = await Promise.all([f.deliver(), f.deliver()]);
+    expect(results.reduce((sum, row) => sum + row.audits, 0)).toBe(1);
+    const reviews = await f.db.auditLog.findMany({ where: { id: `invoice-dispute-unmapped:${f.a.id}` } });
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toMatchObject({ entityType: "StripeDispute", entityId: f.a.id,
+      diff: { reason: "dispute_ownership_unknown", disposition: "manual_review", disputeId: f.a.id, chargeId: f.charge.id, paymentId: null } });
+    const event = { id: `evt_${f.a.id}needs_response`, type: "charge.dispute.created", data: { object: { id: f.a.id } } };
+    await serviceAndWebhook(f, event, true);
+    f.a.status = "lost"; f.charge.payment_intent = "pi_later"; expect((await f.deliver()).audits).toBe(0);
+    expect(await f.db.auditLog.findMany({ where: { id: reviews[0].id } })).toEqual(reviews);
+    expect(await f.seats()).toEqual(before); expect(await f.groups()).toEqual(group); expect(await f.history()).toEqual([]);
+    expect(f.reader.listInvoicePayments).not.toHaveBeenCalled();
   });
   it("acknowledges unknown ownership with bounded durable review and exact replay", async () => {
     const f = await fixture(), before = await f.seats();

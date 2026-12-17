@@ -20,7 +20,7 @@ function fixture() {
   const tx = { $executeRaw: vi.fn(), auditLog: {
     findUnique: vi.fn(async ({ where }) => where.id === captureId(capture.paymentId) ? receipt(capture) : null),
     findMany: vi.fn(async ({ where, take }) => { if (where.action === "invoice.capture" || where.OR) { expect(take).toBe(where.OR ? 121 : 21); return rows; } return []; }),
-    create: write, upsert: write, createMany: write,
+    create: write, upsert: vi.fn(async (input) => { await write(input); return input.create; }), createMany: write,
   }, ticketInvoice: { findUnique: vi.fn(async () => invoice) }, pendingRefund: { findUnique: vi.fn(async () => null) },
   registration: { findMany: vi.fn(async () => [{ id: "seat", stripePaymentId: capture.paymentId, status: "CONFIRMED" }]), updateMany: vi.fn(async (input: unknown) => write(input)) },
   groupSeat: { findMany: vi.fn(async () => []) } };
@@ -75,10 +75,10 @@ it.each([0, 501])("keeps exact unknown dispute identifiers with %s candidate sea
   const f = fixture(); f.tx.auditLog.findUnique.mockResolvedValue(null);
   f.tx.registration.findMany.mockResolvedValue(Array.from({ length: count }, () => ({ id: "seat", stripePaymentId: f.capture.paymentId, status: "CONFIRMED" })));
   expect(await f.run("dispute")).toEqual({ handled: true, replayed: false, transitions: [], audits: 1 });
-  expect(f.writes).toEqual([{ data: [ {
+  expect(f.writes).toEqual([{ where: { id: "invoice-dispute-unmapped:dp_owned" }, update: {}, create: {
     id: "invoice-dispute-unmapped:dp_owned", actorType: "SYSTEM", actorId: "stripe", action: "invoice.dispute_review",
     entityType: "StripeDispute", entityId: "dp_owned", diff: { reason: "dispute_ownership_unknown", disposition: "manual_review",
-      disputeId: "dp_owned", chargeId: "ch_primary", paymentId: "pi_primary" } }], skipDuplicates: true }]);
+      disputeId: "dp_owned", chargeId: "ch_primary", paymentId: "pi_primary" } } }]);
   expect(f.tx.registration.findMany).toHaveBeenCalledWith({ where: { stripePaymentId: f.capture.paymentId }, select: { ticketOrderId: true, ticketOrder: { select: { stripeInvoiceId: true } } }, take: 501 });
 });
 

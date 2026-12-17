@@ -13,7 +13,6 @@ export function disputeFailureCategory(error: unknown): DisputeFailureCategory {
   if (error instanceof DisputeProblem) return error.category;
   if (isDriverSerializationConflict(error)) return "transaction_conflict";
   if (error instanceof ZodError) return "provider_shape";
-  if (error instanceof Error && ["Invoice capture ownership invalid", "Invoice dispute evidence invalid", "Dispute group inventory invalid"].includes(error.message)) return "ownership_evidence";
   return "unexpected";
 }
 

@@ -13,6 +13,7 @@ import { refundSchema } from "./invoice-refund-outcome";
 import { createInvoiceRefundStore, type InvoiceRefundStore, type RefundReason } from "./invoice-refund-store";
 import type { InvoiceCapture } from "./invoice-capture-evidence";
 import { createInvoiceDisputeStore, disputeSchema, type InvoiceDisputeStore } from "./dispute-state";
+import { normalizeDisputeCharge } from "./dispute-charge";
 import { DisputeProblem, disputeFailureCategory } from "./dispute-failure";
 export { isKnownStripeWebhookEventType, isPaymentLifecycleEventType } from "@/lib/registration-payment-state";
 
@@ -82,23 +83,10 @@ export async function handlePaymentLifecycleEvent(input: Input): Promise<Payment
         return reader.listInvoicePayments(paymentId);
       });
       if (!result) {
-        // apply has validated every supplied identity and local invoice claim.
-        // Preserve explicit null; only an omitted dispute PI inherits the Charge PI.
-        const legacyPaymentId = dispute.payment_intent === undefined
-          ? stripeObjectId((charge as { payment_intent?: unknown } | null)?.payment_intent, "pi")
-          : stripeObjectId(dispute.payment_intent, "pi");
+        // The store validates ownership and restoration funding before handing off.
+        const { paymentId } = normalizeDisputeCharge(dispute, charge);
         const legacyInput = { ...input, stripe: { ...reader, retrieveDispute: async () => ({ ...dispute,
-          charge: chargeId, payment_intent: legacyPaymentId }), retrieveCharge: async () => charge } };
-        // Registration ownership authorizes routing, not restoration. Require a
-        // fully held canonical Charge before the legacy writer can thaw a seat.
-        const paymentId = stripeObjectId(dispute.payment_intent, "pi")
-          ?? stripeObjectId((charge as { payment_intent?: unknown } | null)?.payment_intent, "pi");
-        if (paymentId && ["won", "warning_closed"].includes(dispute.status)) {
-          const funding = chargeSchema.extend({ amount: z.number().int().positive().safe(),
-            amount_refunded: z.literal(0), refunded: z.literal(false) }).safeParse(charge);
-          if (!funding.success || funding.data.amount_captured !== funding.data.amount ||
-            funding.data.currency !== dispute.currency) throw new DisputeProblem("ownership_evidence");
-        }
+          charge: chargeId, payment_intent: paymentId }), retrieveCharge: async () => charge } };
         return await applyLegacy(legacyInput);
       }
       await publish(input, result.transitions);

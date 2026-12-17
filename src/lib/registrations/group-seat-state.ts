@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { DisputeProblem } from "@/lib/payments/dispute-failure";
 import { Prisma, type RegistrationStatus } from "@prisma/client";
 
 /** Audited transitions survive benign row updates and pre-deploy cancellations. */
@@ -109,7 +110,7 @@ export async function syncDisputedGroupSeats(tx: Prisma.TransactionClient,
   if (!orderedIds.length) return evidence;
   const seats = await tx.groupSeat.findMany({ where: { registrationId: { in: orderedIds } },
     include: { groupOrder: { select: { id: true, status: true } } }, take: 501 });
-  if (seats.length > 500) throw new Error("Dispute group inventory invalid");
+  if (seats.length > 500) throw new DisputeProblem("ownership_evidence");
   const revokedAt = new Date();
   const revocable = seats.filter(seat => seat.claimedAt === null && seat.revokedAt === null);
   if (revocable.length) await tx.groupSeat.updateMany({ where: { id: { in: revocable.map(seat => seat.id) }, claimedAt: null, revokedAt: null }, data: { revokedAt } });

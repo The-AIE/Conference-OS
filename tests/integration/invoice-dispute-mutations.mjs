@@ -37,9 +37,22 @@ export function createMutationCopy(root, files) {
   } catch (error) { rmSync(directory, { recursive: true, force: true }); throw error; }
 }
 
+/** This Git-dependent nested Vitest proof runs only in the required hosted entrypoint. */
+function runHostedInventoryProof() {
+  const reference = spawnSync("git", ["rev-parse", "--verify", "refs/remotes/origin/main"], { encoding: "utf8", timeout: 10_000 });
+  if (reference.status !== 0) {
+    const fetch = spawnSync("git", ["fetch", "--no-tags", "--depth=1", "origin", "main:refs/remotes/origin/main"], { encoding: "utf8", timeout: 60_000 });
+    assert.equal(fetch.status, 0, "hosted proof requires origin/main; bounded fetch failed");
+  }
+  const proof = spawnSync(process.execPath, ["--test", "tests/hosted/fictional-inventory-import.test.mjs"], { encoding: "utf8", timeout: 300_000 });
+  assert.equal(proof.status, 0, proof.stdout + proof.stderr);
+  console.log("hosted fictional inventory proof passed");
+}
+
 // Each mutant runs ONLY its named case. The strict integration reporter also rejects
 // filtered-out tests; its exit code alone is never accepted as mutation proof.
 function main() {
+  runHostedInventoryProof();
   const path = "src/lib/payments/dispute-state.ts";
   const test = "tests/integration/invoice-dispute-history.integration.ts";
   const refundPath = "src/lib/payments/invoice-refund-store.ts";
@@ -64,7 +77,7 @@ function main() {
       'rejects canonical invoice payment invoice mismatch'],
     ["overlap", path, 'const clear = current.every(value => won(value.status));', 'const clear = won(next.status);', test,
       'keeps overlapping opens and closes in either order (reverse=false)'],
-    ["lost", path, 'if (current.some(value => value.status === "lost")) {', 'if (false) {', test,
+    ["lost", path, 'if (lostTransition) {', 'if (false) {', test,
       'persists missed-open lost closure for CONFIRMED and denies access'],
     ["checked-in", path, anchor, thaw, test, 'stores cancelled-seat opens and won closes without restoring cancelled or checked-in predecessors'],
     ["refund", path, anchor, thaw, test, 'never thaws an unrecorded successful refund with selected-after ordering'],
@@ -101,7 +114,7 @@ function main() {
   ]) mutations.push([`${consumer}-${mode.replaceAll(" ", "-")}`, capturePath, before, after, parityTest,
     `rejects ${mode} in ${consumer} capture inventory`]);
   mutations.push(
-    ["later-lost-exact", path, 'if (current.some(value => value.status === "lost")) {', 'if (false) {', test,
+    ["later-lost-exact", path, 'if (lostTransition) {', 'if (false) {', test,
       'commits later lost close with exact evidence under the shared lock and replays once'],
     ...["amount", "currency"].map(kind => [`later-lost-${kind}-drift`, path,
       'const drift = previous &&', 'const drift = false && previous &&', test,
@@ -141,23 +154,36 @@ function main() {
   mutations.push(
     ["group-only-audit", path, 'const audited = [...transitions, ...groupOnly];', 'const audited = [...transitions];', test,
       'audits every actual group cancellation with 0 changed seats'],
-    ["aggregate-group", path, 'const cancelled = current.some(value => value.status === "lost") ?', 'const cancelled = next.status === "lost" ?', test,
-      'repairs cancelled groups from aggregate loss regardless of delivered dispute reverse=false'],
+    ["aggregate-group", path, 'const cancelled = lostTransition ?', 'const cancelled = current.some(value => value.status === "lost") ?', test,
+      'does not inherit another dispute loss for group effects reverse=false'],
     ["audit-count", path, 'transitions, audits };', 'transitions, audits: 1 };', test,
       'audits every actual group cancellation with 2 changed seats'],
     ["unknown-dedup", path, 'const id = `invoice-dispute-unmapped:${identity.id}`;', 'const id = `invoice-dispute-unmapped:${eventId}`;', test,
       'deduplicates unknown created closed and replay observations against the real dispute'],
     ["locked-membership", capturePath, ' && value.capturedAt === capture.capturedAt', '', parityTest,
       'revalidates exact local receipt membership after the shared funding lock'],
-    ["committed-replay", path, 'const delivery = await client.auditLog.findUnique({ where: { id: historyId } });', 'const delivery = null;', test,
+    ["committed-replay", path, 'const delivery = known === undefined ? await client.auditLog.findUnique({ where: { id: historyId } }) : known;', 'const delivery = null;', test,
       'acknowledges committed delivery before mutable inventory funding checks'],
   );
   mutations.push(
-    ["legacy-charge-pi", "src/lib/payments/payment-lifecycle.ts", 'const legacyPaymentId = dispute.payment_intent === undefined',
-      'const legacyPaymentId = false && dispute.payment_intent === undefined', "tests/unit/invoice-dispute-routing.test.ts",
+    ["legacy-charge-pi", "src/lib/payments/payment-lifecycle.ts", 'payment_intent: paymentId',
+      'payment_intent: null', "tests/unit/invoice-dispute-routing.test.ts",
       'passes validated legacy PaymentIntent snapshot for missing dispute identity'],
-    ["invoice-shape", path, 'if (chargeIdentity?.invoice != null && !invoiceId) throw invalid();', '', test,
+    ["invoice-shape", "src/lib/payments/dispute-charge.ts", 'if (charge?.invoice != null && !invoiceId) throw invalid();', '', test,
       'validates exact replay invoice malformed in service and webhook'],
+    ["charges-api", path, 'return review(tx, id, identity.id, chargeId, paymentId, "dispute_ownership_unknown", !!claims?.some(row => row.id === id));',
+      'return null;', test, 'records concurrent Charges API unknown ownership immutably through service and webhook'],
+    ["immutable-review", path, 'where: { id }, update: {}, create: data', 'where: { id }, update: { diff: data.diff }, create: data', test,
+      'records concurrent Charges API unknown ownership immutably through service and webhook'],
+    ["permanent-funding", path, 'won(dispute.status) && legacyRestorationEvidence(chargeInput, dispute.currency)', 'false', test,
+      'checks legacy won funding before restoration for partially refunded'],
+    ["shared-identity", "src/lib/payments/dispute-charge.ts", 'paymentId: chargePayment ?? disputePayment', 'paymentId: chargePayment', test,
+      'normalizes capture identity for dispute only'],
+    ["shared-legacy-identity", "src/lib/payments/dispute-charge.ts", 'paymentId: chargePayment ?? disputePayment', 'paymentId: chargePayment', test,
+      'normalizes legacy identity for dispute only'],
+    ["typed-category", "src/lib/payments/dispute-failure.ts", 'if (error instanceof DisputeProblem) return error.category;',
+      'if (error instanceof Error && error.message === "Invoice capture ownership invalid") return "ownership_evidence";',
+      "tests/unit/dispute-problem-source.test.ts", 'preserves typed ownership categories from throwing helpers after wording changes'],
     ["legacy-invoice", path, 'if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();', '', test,
       'validates every supplied invoice before legacy effects or acknowledgement'],
     ["unknown-invoice", path, 'if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();', '', test,

@@ -24,7 +24,7 @@ it("pins the shared payment audit row and canonical dispute review ID without al
 it.each(["refund", "dispute"])("constructs %s review rows through the shared factory with unchanged identity and scope", async consumer => {
   vi.mocked(Audit.paymentAuditData).mockClear();
   const rows: unknown[] = [];
-  const tx = { auditLog: { createMany: vi.fn(async ({ data }) => { rows.push(...data); return { count: data.length }; }), findUnique: vi.fn(async () => null), upsert: vi.fn(async ({ create }) => { rows.push(create); }) },
+  const tx = { auditLog: { findMany: vi.fn(async () => []), createMany: vi.fn(async ({ data }) => { rows.push(...data); return { count: data.length }; }), findUnique: vi.fn(async () => null), upsert: vi.fn(async ({ create }) => { rows.push(create); return create; }) },
     registration: { findMany: vi.fn(async () => []) } };
   const db = { ...tx, $transaction: (work: (client: typeof tx) => unknown) => work(tx) } as unknown as PrismaClient;
   if (consumer === "refund") await createInvoiceRefundStore(db).review("contract", "refund_capture_missing");
@@ -37,7 +37,7 @@ it.each(["refund", "dispute"])("constructs %s review rows through the shared fac
   expect(rows).toEqual([expected]);
   expect(Audit.paymentAuditData).toHaveBeenCalledExactlyOnceWith(expected.id, expected.action, expected.entityId, expected.diff);
   if (consumer === "refund") expect(tx.auditLog.upsert).toHaveBeenCalledExactlyOnceWith({ where: { id: expected.id }, update: {}, create: expected });
-  else expect(tx.auditLog.createMany).toHaveBeenCalledExactlyOnceWith({ data: [expected], skipDuplicates: true });
+  else expect(tx.auditLog.upsert).toHaveBeenCalledExactlyOnceWith({ where: { id: expected.id }, update: {}, create: expected });
 });
 it.each(["dispute_terminal_reopen", "dispute_seat_effects_blocked", "dispute_restoration_blocked"])("uses the canonical review ID and invoice scope for %s", async reason => {
   vi.mocked(Audit.paymentAuditData).mockClear(); vi.mocked(Audit.disputeReviewId).mockClear();
@@ -50,7 +50,7 @@ it.each(["dispute_terminal_reopen", "dispute_seat_effects_blocked", "dispute_res
   const tx = { $executeRaw: vi.fn(), auditLog: {
     findUnique: vi.fn(async ({ where }) => where.id === receipt.id ? receipt : reason === "dispute_terminal_reopen" && where.id === state.id ? state : null),
     findMany: vi.fn(async ({ where }) => where.action === "invoice.capture" ? [receipt] : reason === "dispute_terminal_reopen" ? [state] : []),
-    create: vi.fn(async ({ data }) => { rows.push(data); }), upsert: vi.fn(async ({ create }) => { rows.push(create); }),
+    create: vi.fn(async ({ data }) => { rows.push(data); }), upsert: vi.fn(async ({ create }) => { rows.push(create); return create; }),
   }, ticketInvoice: { findUnique: vi.fn(async () => ({ ticketOrderId: "order", amountCents: 100, currency: "usd", status: "PAID",
     ticketOrder: { eventId: "event", stripeInvoiceId: "in_contract", amountCents: 100, currency: "usd", paymentStatus: "PAID" } })) },
   registration: { findMany: vi.fn(async () => reason === "dispute_seat_effects_blocked" ? [] : [{ id: "seat", status: "CANCELLED", stripePaymentId: "pi_contract" }]) } };

@@ -2,8 +2,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import type { Prisma, PrismaClient, RegistrationStatus } from "@prisma/client";
+import type { AuditLog, Prisma, PrismaClient, RegistrationStatus } from "@prisma/client";
 import { z } from "zod";
+import { normalizeDisputeCharge, disputeChargeSchema, legacyRestorationEvidence } from "./dispute-charge";
 import { DisputeProblem } from "./dispute-failure";
 import { paymentAuditData as auditLogCreateData, disputeReviewId } from "./payment-audit";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
@@ -29,11 +30,6 @@ const effects = {
 } as const satisfies Record<Dispute["status"], "freeze" | "review" | "won" | "lost">;
 const won = (status: Dispute["status"]) => effects[status] === "won";
 const invalid = () => new DisputeProblem("ownership_evidence");
-const chargeSchema = z.object({ id: z.string(), payment_intent: z.unknown(), invoice: z.unknown().optional(),
-  amount: z.number().int().positive().safe(), amount_captured: z.number().int().positive().safe(),
-  currency: z.string(), paid: z.literal(true), captured: z.literal(true),
-  amount_refunded: z.number().int().nonnegative().safe(), refunded: z.boolean(),
-});
 const invoicePaymentsSchema = z.object({ has_more: z.literal(false), data: z.array(z.object({
   id: z.string().refine(id => stripeObjectId(id, "inpay") === id), object: z.literal("invoice_payment"),
   invoice: z.unknown(), payment: z.object({ type: z.literal("payment_intent"), payment_intent: z.unknown() }),
@@ -68,6 +64,15 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
     }
     return { kind: legacy.length > 0 && legacy.length <= 500 ? "legacy" as const : "unknown" as const, capture: null };
   }
+  async function review(tx: Prisma.TransactionClient, id: string, disputeId: string, chargeId: string | null,
+    paymentId: string | null, reason: "dispute_ownership_unknown" | "restoration_evidence", previous: boolean): Promise<PaymentLifecycleResult> {
+    const data = { ...auditLogCreateData(id, "invoice.dispute_review", disputeId, {
+      reason, disposition: "manual_review", disputeId, chargeId, paymentId,
+    }), entityType: "StripeDispute" };
+    const row = await tx.auditLog.upsert({ where: { id }, update: {}, create: data });
+    if (row.entityType !== data.entityType || row.entityId !== disputeId || row.action !== data.action) throw invalid();
+    return { handled: true, replayed: !!previous, transitions: [], audits: previous ? 0 : 1 };
+  }
   return {
     classify: async (paymentId: string) => (await ownership(db, paymentId)).kind,
     async apply(input: unknown, chargeInput: unknown, eventId: string, eventType: string,
@@ -76,20 +81,9 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
       if (!["charge.dispute.created", "charge.dispute.closed"].includes(eventType) || !stripeObjectId(eventId, "evt")) throw invalid();
       const historyAction = eventType === "charge.dispute.created" ? "invoice.dispute_opened" : "invoice.dispute_closed";
       const historyId = `invoice-dispute-delivery:${eventId}`;
-      const chargeId = stripeObjectId(identity.charge, "ch");
-      const chargeIdentity = z.object({ id: z.string(), payment_intent: z.unknown().optional(), invoice: z.unknown().optional() }).nullable().parse(chargeInput);
-      // A supplied malformed identity is never evidence of missing ownership.
-      for (const value of [chargeIdentity?.payment_intent, identity.payment_intent]) {
-        if (value != null && !stripeObjectId(value, "pi")) throw invalid();
-      }
-      const invoiceId = stripeObjectId(chargeIdentity?.invoice, "in");
-      if (chargeIdentity?.invoice != null && !invoiceId) throw invalid();
-      const paymentId = stripeObjectId(chargeIdentity?.payment_intent, "pi")
-        ?? (chargeIdentity === null ? stripeObjectId(identity.payment_intent, "pi") : null);
-      if ((identity.charge != null && !chargeId) || (chargeId && chargeIdentity?.id !== chargeId) ||
-        (identity.payment_intent != null && stripeObjectId(identity.payment_intent, "pi") !== paymentId)) throw invalid();
-      async function replay(client: Pick<Prisma.TransactionClient, "auditLog">) {
-        const delivery = await client.auditLog.findUnique({ where: { id: historyId } });
+      const { chargeId, paymentId, invoiceId } = normalizeDisputeCharge(identity, chargeInput);
+      async function replay(client: Pick<Prisma.TransactionClient, "auditLog">, known?: AuditLog | null) {
+        const delivery = known === undefined ? await client.auditLog.findUnique({ where: { id: historyId } }) : known;
         if (delivery) {
           const parsed = stateSchema.safeParse(delivery.diff);
           if (!parsed.success) throw invalid();
@@ -112,25 +106,24 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         invoicePaymentsInput = capture ? await invoicePaymentsInput(paymentId) : null;
       }
       return runInventoryTransactionWithClient(db, async tx => {
-        const committed = await replay(tx);
+        // Read delivery and immutable review claims together; Serializable retry protects counts.
+        const claims = preparedCapture ? null : await tx.auditLog.findMany({ where: { id: { in: [historyId,
+          `invoice-dispute-unmapped:${identity.id}`, `invoice-dispute-restoration:${identity.id}`] } }, take: 3 });
+        const committed = await replay(tx, claims ? claims.find(row => row.id === historyId) ?? null : undefined);
         if (committed) return committed;
-        // Charges-API payments with an explicit null PI and no invoice claim are legacy.
-        if (chargeId && chargeIdentity?.payment_intent === null && chargeIdentity.invoice == null && identity.payment_intent == null) return null;
         const owned = preparedCapture ? { kind: "capture", capture: preparedCapture }
           : paymentId ? await ownership(tx, paymentId, invoiceId) : { kind: "unknown", capture: null };
-        if (owned.kind === "legacy") return null;
+        if (owned.kind === "legacy") {
+          const dispute = disputeSchema.parse(input);
+          if (won(dispute.status) && legacyRestorationEvidence(chargeInput, dispute.currency)) {
+            return review(tx, `invoice-dispute-restoration:${identity.id}`, identity.id, chargeId, paymentId, "restoration_evidence", !!claims?.some(row => row.id === `invoice-dispute-restoration:${identity.id}`));
+          }
+          return null;
+        }
         if (!paymentId && invoiceId) throw invalid();
         if (!owned.capture || !chargeId) {
           const id = `invoice-dispute-unmapped:${identity.id}`;
-          const data = { ...auditLogCreateData(id, "invoice.dispute_review", identity.id, {
-            reason: "dispute_ownership_unknown", disposition: "manual_review", disputeId: identity.id, chargeId, paymentId,
-          }), entityType: "StripeDispute" };
-          const created = await tx.auditLog.createMany({ data: [{ ...data, actorType: data.actorType }], skipDuplicates: true });
-          if (!created.count) {
-            const prior = await tx.auditLog.findUnique({ where: { id } });
-            if (!prior || prior.entityType !== data.entityType || prior.entityId !== identity.id || prior.action !== data.action) throw invalid();
-          }
-          return { handled: true, replayed: created.count === 0, transitions: [], audits: created.count };
+          return review(tx, id, identity.id, chargeId, paymentId, "dispute_ownership_unknown", !!claims?.some(row => row.id === id));
         }
         const capture = owned.capture;
         // All funding captures serialize on the same order, including concurrent A/B closes.
@@ -139,7 +132,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         if (!invoice) throw invalid();
         // This membership read revalidates the exact local receipt under the shared lock.
         const { captures } = await loadInvoiceCaptures(tx, capture, invoice);
-        const dispute = disputeSchema.parse(input), charge = chargeSchema.parse(chargeInput);
+        const dispute = disputeSchema.parse(input), charge = disputeChargeSchema.parse(chargeInput);
         if (invoicePaymentsInput == null) throw invalid();
         const [payment] = invoicePaymentsSchema.parse(invoicePaymentsInput).data;
         if (capture.chargeId !== chargeId || (invoiceId !== null && invoiceId !== capture.invoiceId) ||
@@ -202,11 +195,12 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         }
         const transitions: PaymentLifecycleResult["transitions"] = [];
         const clear = current.every(value => won(value.status));
+        const lostTransition = dispute.status === "lost" && next.status === "lost" && previous?.status !== "lost";
         for (const seat of seats) {
           let target: RegistrationStatus = seat.status;
-          if (current.some(value => value.status === "lost")) {
+          if (lostTransition) {
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN", "DISPUTED"].includes(seat.status)) target = "CANCELLED";
-          } else if (!clear) {
+          } else if (!clear && !previous && !won(next.status) && next.status !== "lost") {
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN"].includes(seat.status)) target = "DISPUTED";
           }
           // No approved authority proves every funding capture refund-safe through commit.
@@ -219,7 +213,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           // Serializable retries protect the predecessor snapshot; one write covers the batch.
           await tx.registration.updateMany({ where: { id: { in: transitions.map(row => row.registrationId) } }, data: { status: target } });
         }
-        const cancelled = current.some(value => value.status === "lost") ? seats.filter(seat => seat.status === "CANCELLED").map(seat => seat.id) : [];
+        const cancelled = lostTransition ? seats.filter(seat => seat.status === "CANCELLED").map(seat => seat.id) : [];
         const groupEvidence = await syncDisputedGroupSeats(tx, [...transitions.map(row => row.registrationId), ...cancelled],
           transitions.map(row => row.registrationId), target === "DISPUTED" ? "DISPUTED" : "CANCELLED");
         const groupOnly = seats.filter(seat => !transitions.some(row => row.registrationId === seat.id) && groupEvidence.get(seat.id)?.groupOrderCancelled)
