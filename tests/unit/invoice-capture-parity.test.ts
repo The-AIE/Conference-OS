@@ -79,7 +79,7 @@ it.each([0, 501])("keeps exact unknown dispute identifiers with %s candidate sea
     id: "invoice-dispute-unmapped:dp_owned", actorType: "SYSTEM", actorId: "stripe", action: "invoice.dispute_review",
     entityType: "StripeDispute", entityId: "dp_owned", diff: { reason: "dispute_ownership_unknown", disposition: "manual_review",
       disputeId: "dp_owned", chargeId: "ch_primary", paymentId: "pi_primary" } }], skipDuplicates: true }]);
-  expect(f.tx.registration.findMany).toHaveBeenCalledWith({ where: { stripePaymentId: f.capture.paymentId }, select: { ticketOrderId: true }, take: 501 });
+  expect(f.tx.registration.findMany).toHaveBeenCalledWith({ where: { stripePaymentId: f.capture.paymentId }, select: { ticketOrderId: true, ticketOrder: { select: { stripeInvoiceId: true } } }, take: 501 });
 });
 
 for (const caller of ["classify", "apply"]) it.each(["row id", "action", "entity type", "entity id", "schema", "payment binding"])(`rejects %s at the ${caller} receipt boundary`, async mode => {

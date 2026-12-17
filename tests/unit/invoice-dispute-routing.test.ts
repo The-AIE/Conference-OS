@@ -75,5 +75,18 @@ it("pins exact audit counts and privacy-safe diagnostic policy", () => {
 });
 
 it("pins the legacy funding refusal contract", () => {
-  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("When the flag is enabled, receipt-less legacy registrations still use the legacy dispute handler. A won or warning-closed dispute can restore those registrations only with a validated, paid, fully captured Charge in the dispute currency, with zero refunded amount and a false refunded flag. Missing, malformed, partial, or refunded funding produces a retryable failure without changing registration or group state or writing a success audit. Existing transition-history and group restoration checks still apply.");
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("When the flag is enabled, receipt-less legacy registrations still use the legacy dispute handler. A won or warning-closed dispute can restore those registrations only with a validated, paid, fully captured Charge in the dispute currency, with zero refunded amount and a false refunded flag. Missing, malformed, partial, or refunded funding produces a retryable failure without changing registration or group state or writing a success audit. Existing transition-history and group restoration checks still apply. Every supplied non-null Charge invoice must be valid and agree with known legacy orders before routing or acknowledgement; an unknown-ownership invoice claim must resolve locally and must not conflict with a known group payment order. Null or missing invoices retain the legacy path. Exact committed replay also checks any supplied invoice against the original delivery invoice. An omitted Dispute PaymentIntent inherits the validated Charge PaymentIntent; supplied identities must agree.");
+});
+
+it.each(["missing", "null", "expanded"])("passes validated legacy PaymentIntent snapshot for %s dispute identity", async mode => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
+  if (mode === "missing") Reflect.deleteProperty(f.dispute, "payment_intent");
+  if (mode === "null") Reflect.set(f.dispute, "payment_intent", null);
+  if (mode === "expanded") Reflect.set(f.dispute, "payment_intent", { id: "pi_exact" });
+  f.dispute.status = "needs_response"; f.invoiceDisputeStore.apply.mockResolvedValue(null as never);
+  seam.legacy.mockImplementation(async input => {
+    expect(await input.stripe.retrieveDispute()).toMatchObject({ payment_intent: mode === "null" ? null : "pi_exact" });
+    return f.result;
+  });
+  expect(await handlePaymentLifecycleEvent(f)).toEqual(f.result);
 });

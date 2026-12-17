@@ -148,3 +148,29 @@ it("rejects omitted, reordered, optional, unbounded or advisory dispute proofs",
     expect(() => postgresContract(mutated)).toThrow();
   }
 });
+
+function collectionContract(doc: Workflow, collected: string[], source: string) {
+  expect(collected).toContain("tests/unit/fictional-inventory-import.test.ts");
+  const step = doc.jobs.quality.steps.find(value => value.name === "Unit + spec tests")!;
+  expect(step.run).toBe("npx vitest run --reporter=verbose");
+  expect(step.if).toBe("steps.fast_lane.outputs.lane == 'full' || steps.fast_lane.outputs.lane == ''");
+  expect(step).not.toHaveProperty("continue-on-error"); unconditional(doc.jobs.quality);
+  expect(source).toContain('test("fictional fixture and Vitest import from main plus the PR diff without the example",');
+  expect(source).not.toMatch(/test\.(?:skip|todo)|\b(?:skip|todo):\s*true/);
+}
+it("collects the fictional inventory proof in the mandatory unit gate", async () => {
+  const { globSync } = await import("tinyglobby");
+  const { default: config } = await import("../../vitest.config");
+  const proof = "tests/unit/fictional-inventory-import.test.ts";
+  const collected = globSync(config.test!.include!, { ignore: config.test!.exclude });
+  const source = readFileSync(proof, "utf8");
+  collectionContract(workflow(), collected, source);
+  for (const paths of [collected.filter(file => file !== proof), collected.map(file => file === proof ? file + ".unmatched" : file)]) {
+    expect(() => collectionContract(workflow(), paths, source)).toThrow();
+  }
+  for (const mutation of [{ if: "false" }, { "continue-on-error": true }, { run: "true" }]) {
+    const doc = workflow(); Object.assign(doc.jobs.quality.steps.find(step => step.name === "Unit + spec tests")!, mutation);
+    expect(() => collectionContract(doc, collected, source)).toThrow();
+  }
+  expect(() => collectionContract(workflow(), collected, source.replace('test("fictional', 'test.skip("fictional'))).toThrow();
+});

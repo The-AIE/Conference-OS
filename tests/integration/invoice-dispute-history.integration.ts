@@ -113,6 +113,75 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     return { db, client, order, event, capture, a, b, charge, invoicePayments, reader, deliver, seats, history, groups, calls, rootCalls,
       fault: (v: boolean) => { fault = v; }, conflicts: (n: number) => { conflicts = n; } };
   }
+  async function businessSnapshot(f: Awaited<ReturnType<typeof fixture>>) {
+    return { seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany({ orderBy: { id: "asc" } }),
+      orders: await f.db.ticketOrder.findMany(), invoices: await f.db.ticketInvoice.findMany(), tickets: await f.db.ticketType.findMany() };
+  }
+  async function serviceAndWebhook(f: Awaited<ReturnType<typeof fixture>>, event: { id: string; type: string; data: { object: { id: string } } }, valid: boolean) {
+    const before = await businessSnapshot(f), publish = vi.fn(); seam.log.mockClear();
+    const pending = handlePaymentLifecycleEvent({ event, stripe: f.reader, onTransitionsCommitted: publish });
+    if (valid) expect(await pending).toMatchObject({ handled: true, replayed: true, audits: 0 });
+    else await expect(pending).rejects.toMatchObject({ category: "ownership_evidence" });
+    vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
+    seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge } };
+    const response = await POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", body: "{}", headers: { "stripe-signature": "synthetic" } }));
+    expect(response.status).toBe(valid ? 200 : 500);
+    if (!valid) expect(seam.log).toHaveBeenCalledWith("Failed to apply Stripe payment lifecycle event", undefined,
+      { code: "PAY_INVOICE_DISPUTE_FAILED", category: "ownership_evidence", eventType: event.type });
+    expect(JSON.stringify([seam.log.mock.calls, await response.json()])).not.toMatch(/private-canary|pi_|dp_|ch_|evt_|in_/);
+    expect(await businessSnapshot(f)).toEqual(before); expect(publish).not.toHaveBeenCalled();
+  }
+  it.each(["needs_response", "lost", "won"])("preserves Charge-only PaymentIntent for legacy %s", async status => {
+    const f = await fixture("GROUP_RESERVED");
+    await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    if (status === "won") await f.deliver();
+    Reflect.deleteProperty(f.a, "payment_intent"); f.a.status = status;
+    const publish = vi.fn();
+    const result = await handlePaymentLifecycleEvent({ event: { id: `evt_chargeonly${f.order.id}`, type: status === "needs_response" ? "charge.dispute.created" : "charge.dispute.closed",
+      data: { object: { id: f.a.id } } }, stripe: f.reader, onTransitionsCommitted: publish });
+    const target = status === "won" ? "GROUP_RESERVED" : status === "lost" ? "CANCELLED" : "DISPUTED";
+    expect(result.transitions).toHaveLength(2); expect((await f.seats()).every(row => row.status === target)).toBe(true);
+    expect((await f.groups()).seats.every(row => (row.revokedAt === null) === (status === "won"))).toBe(true);
+    expect(publish).toHaveBeenCalledTimes(1); expect(await f.history()).toEqual([]);
+    expect(f.reader.listInvoicePayments).not.toHaveBeenCalled();
+  });
+  it.each(["mismatch", "malformed charge", "malformed dispute"])("rejects legacy PaymentIntent %s without effects", async mode => {
+    const f = await fixture(); await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    await f.deliver(); f.a.status = "won";
+    if (mode === "mismatch") f.a.payment_intent = "pi_foreign";
+    if (mode === "malformed charge") { Reflect.deleteProperty(f.a, "payment_intent"); f.charge.payment_intent = "private-canary"; }
+    if (mode === "malformed dispute") f.a.payment_intent = "private-canary";
+    await serviceAndWebhook(f, { id: `evt_pinegative${f.order.id}`, type: "charge.dispute.closed", data: { object: { id: f.a.id } } }, false);
+  });
+  it.each(["legacy", "unknown"])("validates every supplied invoice before %s effects or acknowledgement", async route => {
+    const f = await fixture("GROUP_RESERVED"); await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    await f.deliver(); f.a.status = "won";
+    if (route === "unknown") await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { stripePaymentId: null } });
+    const other = await fixture();
+    for (const invoice of ["private-canary", { id: "private-canary" }, "in_foreign", other.capture.invoiceId]) {
+      Reflect.set(f.charge, "invoice", invoice);
+      await serviceAndWebhook(f, { id: `evt_invoicenegative${f.order.id}`, type: "charge.dispute.closed", data: { object: { id: f.a.id } } }, false);
+      expect((await f.seats()).every(row => row.status === "DISPUTED")).toBe(true);
+    }
+  });
+  it.each(["matching", "null", "missing"])("preserves legacy and unknown invoice %s controls", async mode => {
+    const f = await fixture("GROUP_RESERVED"); await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    await f.deliver(); f.a.status = "won";
+    if (mode === "null") Reflect.set(f.charge, "invoice", null);
+    if (mode === "missing") Reflect.deleteProperty(f.charge, "invoice");
+    expect((await f.deliver()).transitions).toHaveLength(2);
+    expect((await f.seats()).every(row => row.status === "GROUP_RESERVED")).toBe(true);
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { stripePaymentId: null } });
+    expect(await f.deliver(f.a, "unknown")).toMatchObject({ handled: true, audits: 1, transitions: [] });
+  });
+  it.each(["malformed", "foreign", "matching", "null", "missing"])("validates exact replay invoice %s in service and webhook", async mode => {
+    const f = await fixture(); await f.deliver();
+    if (mode === "malformed") f.charge.invoice = "private-canary";
+    if (mode === "foreign") f.charge.invoice = "in_foreign";
+    if (mode === "null") Reflect.set(f.charge, "invoice", null);
+    if (mode === "missing") Reflect.deleteProperty(f.charge, "invoice");
+    await serviceAndWebhook(f, { id: `evt_${f.a.id}${f.a.status}`, type: "charge.dispute.created", data: { object: { id: f.a.id } } }, !["malformed", "foreign"].includes(mode));
+  });
   it.each(["charge-only", "dispute-only", "both", "mismatch", "expanded charge", "expanded dispute"])("refuses invalid PaymentIntent evidence %s in service and route", async mode => {
     const f = await fixture(), publish = vi.fn();
     if (mode === "charge-only") { f.charge.payment_intent = "private-canary"; Reflect.deleteProperty(f.a, "payment_intent"); }

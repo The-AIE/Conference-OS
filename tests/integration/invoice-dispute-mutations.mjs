@@ -152,6 +152,16 @@ function main() {
     ["committed-replay", path, 'const delivery = await client.auditLog.findUnique({ where: { id: historyId } });', 'const delivery = null;', test,
       'acknowledges committed delivery before mutable inventory funding checks'],
   );
+  mutations.push(
+    ["invoice-shape", path, 'if (chargeIdentity?.invoice != null && !invoiceId) throw invalid();', '', test,
+      'validates exact replay invoice malformed in service and webhook'],
+    ["legacy-invoice", path, 'if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();', '', test,
+      'validates every supplied invoice before legacy effects or acknowledgement'],
+    ["unknown-invoice", path, 'if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();', '', test,
+      'validates every supplied invoice before unknown effects or acknowledgement'],
+    ["replay-invoice", path, '(invoiceId !== null && invoiceId !== prior.invoiceId)', 'false', test,
+      'validates exact replay invoice foreign in service and webhook'],
+  );
   function run(name, file, title) {
     const jsonPath = `${receipt}/${name}.json`;
     rmSync(jsonPath, { force: true });

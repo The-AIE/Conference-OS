@@ -51,11 +51,21 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
       return capture;
     } catch { throw invalid(); } // Refuse local evidence without exposing its contents.
   }
-  async function ownership(client: Pick<Prisma.TransactionClient, "auditLog" | "registration">, paymentId: string) {
+  async function ownership(client: Pick<Prisma.TransactionClient, "auditLog" | "registration" | "ticketOrder">, paymentId: string, invoiceId: string | null = null) {
     if (!stripeObjectId(paymentId, "pi")) throw invalid();
     const capture = await captureFor(client, paymentId);
     if (capture) return { kind: "capture" as const, capture };
-    const legacy = await client.registration.findMany({ where: { stripePaymentId: paymentId }, select: { ticketOrderId: true }, take: 501 });
+    const legacy = await client.registration.findMany({ where: { stripePaymentId: paymentId }, select: { ticketOrderId: true, ticketOrder: { select: { stripeInvoiceId: true } } }, take: 501 });
+    if (invoiceId) {
+      // A supplied invoice must agree with every known legacy order. Without
+      // registrations, validate the local invoice claim before recording unknown
+      // ownership; a group payment link can still identify a conflicting order.
+      const orders = legacy.length ? legacy.map(row => row.ticketOrder) : await client.ticketOrder.findMany({
+        where: { OR: [{ stripeInvoiceId: invoiceId }, { groupOrder: { stripePaymentId: paymentId } }] },
+        select: { stripeInvoiceId: true }, take: 2,
+      });
+      if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();
+    }
     return { kind: legacy.length > 0 && legacy.length <= 500 ? "legacy" as const : "unknown" as const, capture: null };
   }
   return {
@@ -72,6 +82,8 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
       for (const value of [chargeIdentity?.payment_intent, identity.payment_intent]) {
         if (value != null && !stripeObjectId(value, "pi")) throw invalid();
       }
+      const invoiceId = stripeObjectId(chargeIdentity?.invoice, "in");
+      if (chargeIdentity?.invoice != null && !invoiceId) throw invalid();
       const paymentId = stripeObjectId(chargeIdentity?.payment_intent, "pi")
         ?? (chargeIdentity === null ? stripeObjectId(identity.payment_intent, "pi") : null);
       if ((identity.charge != null && !chargeId) || (chargeId && chargeIdentity?.id !== chargeId) ||
@@ -83,7 +95,8 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           if (!parsed.success) throw invalid();
           const prior = parsed.data;
           if (delivery.id !== historyId || delivery.entityType !== "TicketInvoice" || delivery.entityId !== prior.ticketInvoiceId ||
-            delivery.action !== historyAction || prior.disputeId !== identity.id || prior.chargeId !== chargeId || prior.paymentId !== paymentId) throw invalid();
+            delivery.action !== historyAction || prior.disputeId !== identity.id || prior.chargeId !== chargeId || prior.paymentId !== paymentId ||
+            (invoiceId !== null && invoiceId !== prior.invoiceId)) throw invalid();
           return { handled: true, replayed: true, transitions: [], audits: 0 } satisfies PaymentLifecycleResult;
         }
         return null;
@@ -104,8 +117,9 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         // Charges-API payments with an explicit null PI and no invoice claim are legacy.
         if (chargeId && chargeIdentity?.payment_intent === null && chargeIdentity.invoice == null && identity.payment_intent == null) return null;
         const owned = preparedCapture ? { kind: "capture", capture: preparedCapture }
-          : paymentId ? await ownership(tx, paymentId) : { kind: "unknown", capture: null };
+          : paymentId ? await ownership(tx, paymentId, invoiceId) : { kind: "unknown", capture: null };
         if (owned.kind === "legacy") return null;
+        if (!paymentId && invoiceId) throw invalid();
         if (!owned.capture || !chargeId) {
           const id = `invoice-dispute-unmapped:${identity.id}`;
           const data = { ...auditLogCreateData(id, "invoice.dispute_review", identity.id, {
@@ -128,7 +142,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         const dispute = disputeSchema.parse(input), charge = chargeSchema.parse(chargeInput);
         if (invoicePaymentsInput == null) throw invalid();
         const [payment] = invoicePaymentsSchema.parse(invoicePaymentsInput).data;
-        if (capture.chargeId !== chargeId || (charge.invoice != null && stripeObjectId(charge.invoice, "in") !== capture.invoiceId) ||
+        if (capture.chargeId !== chargeId || (invoiceId !== null && invoiceId !== capture.invoiceId) ||
           stripeObjectId(payment.invoice, "in") !== capture.invoiceId || stripeObjectId(payment.payment.payment_intent, "pi") !== paymentId ||
           payment.amount_paid !== capture.amountCents || payment.currency !== capture.currency ||
           charge.amount !== capture.amountCents || charge.amount_captured !== capture.amountCents || charge.currency !== capture.currency) throw invalid();
