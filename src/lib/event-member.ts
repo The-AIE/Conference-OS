@@ -98,6 +98,7 @@ export function pickHighestEventMemberRole(
 export async function getEventMemberAccess(
   eventId: string,
   resolveIdentity = resolveCurrentIdentity,
+  options: { linkIdentity?: boolean } = {},
 ): Promise<EventMemberAccess | null> {
   if (!eventId || !isIdentityProviderConfigured()) {
     return null;
@@ -178,7 +179,7 @@ export async function getEventMemberAccess(
   }
 
   // Auto-link clerk userId on first authenticated match.
-  if (member.userId !== userId) {
+  if (options.linkIdentity !== false && member.userId !== userId) {
     try {
       await prisma.eventMember.update({
         where: { id: member.id },
@@ -217,12 +218,16 @@ export function eventMemberAllows(
 /**
  * Server Action / page helper: require EventMember (or global admin) for action.
  * Returns access or null (caller maps to error). Fail-closed.
+ * Set linkIdentity=false when denied attempts must perform no incidental writes.
  */
 export async function requireEventMemberAction(
   eventId: string,
-  action: AuthzAction
+  action: AuthzAction,
+  options: { linkIdentity?: boolean } = {},
 ): Promise<EventMemberAccess | null> {
-  const access = await getEventMemberAccess(eventId);
+  const access = await getEventMemberAccess(
+    eventId, resolveCurrentIdentity, options,
+  );
   if (!eventMemberAllows(access, action)) {
     return null;
   }

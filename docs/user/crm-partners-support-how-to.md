@@ -129,6 +129,22 @@ Open **CRM → Pipeline** for the event's sponsorship portfolio and revenue view
 the revenue view aggregates the saved event and deal values. A pipeline amount
 is a forecast, not proof of signed contract, payment, or recognized revenue.
 
+## Record an invoice sent outside ConferenceOS
+
+On a sponsor deal page, or an expanded sponsor in the event sponsorship view,
+use **Invoice sent** to record an invoice you have already sent. The date defaults
+to your browser's local calendar date. Choose a date and optionally enter an
+invoice reference, then select **Save invoice tracking**. References allow up to
+120 Unicode code points; leading and trailing whitespace is removed.
+
+Edit either value and save again to correct the record. **Clear invoice tracking**
+clears both values together. Each change is recorded in the sponsor's CRM activity
+history with the organizer, timestamp, and previous/new values.
+
+The pipeline board and portfolio show **Invoiced** when an invoice sent date is
+present and payment is not recorded. Recording or clearing an invoice does not
+change payment status or pipeline stage, send email, or generate an invoice.
+
 ## Create and fulfill a sponsorship
 
 ![ConferenceOS sponsor portal](../../public/help/images/1.0/sponsor-portal.jpg)

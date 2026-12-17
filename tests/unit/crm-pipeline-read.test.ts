@@ -93,6 +93,8 @@ describe("CRM sponsor-pipeline read boundary", () => {
       {
         id: "deal-1",
         paid: false,
+        invoiceSentDate: null,
+        invoiceReference: null,
         pipelineStage: "PROPOSAL",
         pipelineStageId: null,
         pipelineStageDef: null,
@@ -127,6 +129,8 @@ describe("CRM sponsor-pipeline read boundary", () => {
       select: {
         id: true,
         paid: true,
+        invoiceSentDate: true,
+        invoiceReference: true,
         pipelineStage: true,
         pipelineStageId: true,
         pipelineStageDef: {
@@ -182,6 +186,8 @@ describe("CRM sponsor-pipeline read boundary", () => {
         tierName: "Platinum",
         stage: "PROPOSAL",
         paid: false,
+        invoiceSentDate: null,
+        invoiceReference: null,
         amountCents: 125_000,
         expectedCloseAt: "2026-09-10T15:30:00.000Z",
         tags: ["AI Partner"],
@@ -206,4 +212,14 @@ describe("CRM sponsor-pipeline read boundary", () => {
       listCrmOrgs("event-1", "summit", { q: "not-present" }),
     ).resolves.toEqual([]);
   });
+});
+
+it('returns both invoice fields through the pipeline read allowlist without leaking an extra database field', async () => {
+  mocks.eventSponsorFindMany.mockResolvedValue([{ id: 'invoice-deal', paid: false, pipelineStage: 'PROPOSAL', pipelineStageId: null, pipelineStageDef: null,
+    invoiceSentDate: new Date('2026-12-17T00:00:00Z'), invoiceReference: 'ref 😀', pipelineAmountCents: null, expectedCloseAt: null,
+    notes: 'must not leak', sponsor: { companyName: 'Synthetic', contactName: '', contactEmail: '', contacts: [] }, tier: { name: 'Gold' } }]);
+  const result = await listCrmPipelineDeals('event-1', 'summit');
+  expect(result.deals[0]).toEqual({ kind: 'EVENT_SPONSOR', id: 'invoice-deal', name: 'Synthetic', contactName: '', contactEmail: '', tierName: 'Gold', stage: 'proposal', stageConfigured: true,
+    paid: false, invoiceSentDate: '2026-12-17', invoiceReference: 'ref 😀', amountCents: null, expectedCloseAt: null, tags: [], openTaskCount: 0,
+    href: '/organizer/events/summit/crm/pipeline/deals/invoice-deal' });
 });
