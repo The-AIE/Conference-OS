@@ -53,6 +53,8 @@ function jsonResponse(status, body) {
 
 function failedRuns(count = 5) {
   return Array.from({ length: count }, (_, i) => ({
+    id: 10_000 + i,
+    run_attempt: 1,
     status: "completed",
     conclusion: "failure",
     created_at: new Date(Date.now() - i * 86400_000).toISOString(),
@@ -631,6 +633,8 @@ const UNDECLARED_WORKFLOW = {
 
 function actorRuns({ count, conclusion, login, status = "completed" }) {
   return Array.from({ length: count }, (_, i) => ({
+    id: 20_000 + i,
+    run_attempt: 1,
     status,
     conclusion,
     actor: { login },
@@ -839,9 +843,14 @@ test("two unique target runs plus a repeated attempt do not form a shared incide
     ]);
   }
 
-  await audit(mock);
+  const { rows, fingerprint } = await audit(mock, { dates: THREE_DAYS });
 
   assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  for (const name of ["Review", "Triage"]) {
+    assert.notEqual(rows.find((row) => row.name === name).state, "BLIND");
+    assert.equal(createdIssues(mock, blindIssueTitle(name)).length, 0);
+  }
+  assert.doesNotMatch(fingerprint, /Review|Triage/);
   assert.equal(
     mock.calls.filter((call) => call.method === "GET" && call.pathname.endsWith("/runs")).length,
     3
@@ -890,12 +899,14 @@ test("a repeated workflow row does not satisfy the two-workflow minimum", async 
     conclusion: "startup_failure",
   })));
 
-  await audit(mock);
+  const { rows } = await audit(mock);
 
   assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  assert.equal(rows.length, 1);
+  assert.equal(reportIssue(mock).body.match(/Review \(`/g)?.length, 1);
   assert.equal(
     mock.calls.filter((call) => call.method === "GET" && call.pathname.endsWith("/runs")).length,
-    2
+    1
   );
 });
 
@@ -933,19 +944,33 @@ test("one qualifying workflow adds no shared detail to digest or BLIND text", as
   }
 });
 
-test("only safe positive run IDs enter shared-diagnosis links", async () => {
-  const unsafeIds = ["malformed", 1.5, Number.MAX_SAFE_INTEGER + 1, 0, -1];
+test("an invalid in-window run identity refuses BLIND and shared inference", async () => {
+  const unsafeIds = [
+    undefined,
+    null,
+    "",
+    "malformed",
+    "01",
+    "1.0",
+    " 1",
+    1.5,
+    Number.MAX_SAFE_INTEGER + 1,
+    String(Number.MAX_SAFE_INTEGER + 1),
+    0,
+    -1,
+  ];
 
   for (const unsafeId of unsafeIds) {
     const mock = targetFixture();
     mock.runsByWorkflow.get("1")[0].id = unsafeId;
 
-    await audit(mock);
+    const { rows, fingerprint } = await audit(mock, { dates: THREE_DAYS });
 
     const body = reportIssue(mock).body;
-    assert.match(body, /Shared startup failures/);
-    const links = [...body.matchAll(/actions\/runs\/([^\s)]+)/g)].map((match) => match[1]);
-    assert.deepEqual(links.sort(), ["20", "30"]);
+    assert.doesNotMatch(body, /Shared startup failures/);
+    assert.notEqual(rows.find((row) => row.name === "Review").state, "BLIND");
+    assert.doesNotMatch(fingerprint, /Review/);
+    assert.equal(createdIssues(mock, blindIssueTitle("Review")).length, 0);
   }
 });
 
@@ -1131,4 +1156,170 @@ test("a higher trustworthy cancelled or successful attempt vetoes grouping", asy
 
     assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
   }
+});
+
+test("mutation proof: workflows are canonicalized before run fetches and reporting", async () => {
+  const workflows = [
+    { id: "1", name: "Zulu alias", path: ".github/workflows/zulu.yml", state: "active" },
+    { id: 1, name: "Alpha canonical", path: ".github/workflows/alpha.yml", state: "active" },
+    { id: "bad", name: "Invalid", path: ".github/workflows/invalid.yml", state: "active" },
+    { id: 2, name: "Distinct", path: ".github/workflows/distinct.yml", state: "active" },
+    { id: 3, name: "Inactive", path: ".github/workflows/inactive.yml", state: "disabled_manually" },
+  ];
+  const mock = createGitHubMock({ workflows });
+  mock.runsByWorkflow.set("1", targetFixture().runsByWorkflow.get("1"));
+  mock.runsByWorkflow.set("2", targetFixture().runsByWorkflow.get("2"));
+
+  const { rows } = await audit(mock);
+
+  assert.deepEqual(rows.map(({ id, name }) => ({ id, name })), [
+    { id: 1, name: "Alpha canonical" },
+    { id: 2, name: "Distinct" },
+  ]);
+  assert.deepEqual(
+    mock.calls
+      .filter((call) => call.method === "GET" && call.pathname.endsWith("/runs"))
+      .map((call) => call.pathname),
+    [
+      `/repos/${REPO}/actions/workflows/1/runs`,
+      `/repos/${REPO}/actions/workflows/2/runs`,
+    ]
+  );
+  assert.equal(reportIssue(mock).body.match(/Alpha canonical \(`/g)?.length, 1);
+  assert.doesNotMatch(reportIssue(mock).body, /Zulu alias|Invalid|Inactive/);
+});
+
+test("mutation proof: run attempts are canonicalized before BLIND and shared consumers", async () => {
+  const workflow = {
+    id: 1,
+    name: "Review",
+    path: ".github/workflows/review.yml",
+    state: "active",
+  };
+  const mock = createGitHubMock({ workflows: [workflow] });
+  const [first, second] = targetFixture().runsByWorkflow.get("1");
+  mock.runsByWorkflow.set("1", [
+    { ...first, run_attempt: 2 },
+    { ...first, created_at: second.created_at, run_attempt: 1 },
+    second,
+  ]);
+
+  const { rows, fingerprint } = await audit(mock, { dates: THREE_DAYS });
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].state, "OK");
+  assert.match(rows[0].detail, /last green n\/a/);
+  assert.equal(fingerprint, "clean");
+  assert.equal(createdIssues(mock, blindIssueTitle("Review")).length, 0);
+});
+
+test("mutation proof: one strict UTC parser accepts equivalent forms and rejects normalization", async () => {
+  const originalNow = Date.now;
+  Date.now = () => Date.parse("2026-12-17T12:00:00.000Z");
+  try {
+    for (const oldTimestamp of [
+      "2026-09-01T10:00:00.123456Z",
+      "2026-09-01T10:00:00+00:00",
+    ]) {
+      const mock = targetFixture();
+      for (const key of ["1", "2"]) {
+        mock.runsByWorkflow.get(key).unshift({
+          ...mock.runsByWorkflow.get(key)[0],
+          id: Number(key) * 100,
+          conclusion: "cancelled",
+          created_at: oldTimestamp,
+        });
+      }
+      await audit(mock);
+      assert.match(reportIssue(mock).body, /Shared startup failures/);
+    }
+
+    const boundary = targetFixture();
+    for (const key of ["1", "2"]) {
+      boundary.runsByWorkflow.get(key)[2].created_at = "2026-12-03T12:00:00+00:00";
+      boundary.runsByWorkflow.get(key)[1].created_at = "2026-12-16T12:00:00.123456Z";
+    }
+    await audit(boundary);
+    assert.match(reportIssue(boundary).body, /Shared startup failures/);
+
+    for (const invalidTimestamp of [
+      "2000-01-01T24:00:00Z",
+      "2026-02-29T12:00:00Z",
+      "2026-12-17T12:00:00+01:00",
+      "2026-12-17T12:00:00-00:00",
+      "2026-12-17T12:00:00Z trailing",
+      "2026-12-17T12:00:00.1234567Z",
+    ]) {
+      const mock = targetFixture();
+      for (const key of ["1", "2"]) {
+        mock.runsByWorkflow.get(key).unshift({
+          ...mock.runsByWorkflow.get(key)[0],
+          id: Number(key) * 100,
+          conclusion: "cancelled",
+          created_at: invalidTimestamp,
+        });
+      }
+      await audit(mock);
+      assert.doesNotMatch(
+        reportIssue(mock).body,
+        /Shared startup failures/,
+        `${invalidTimestamp} must fail closed`
+      );
+    }
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("mutation proof: newest canonical run link is stable across input order", async () => {
+  const reports = [];
+  for (const reverse of [false, true]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2", "3"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      runs[0].created_at = runs[1].created_at;
+      runs[0].id = String(Number(key) * 10);
+      runs[1].id = Number(key) * 10 + 1;
+      mock.runsByWorkflow.set(key, reverse ? [...runs].reverse() : runs);
+    }
+    await audit(mock);
+    reports.push(reportIssue(mock).body);
+  }
+
+  for (const id of [11, 21, 31]) {
+    assert.ok(reports[0].includes(`/actions/runs/${id}`));
+  }
+  assert.deepEqual(
+    reports.map((body) => [...body.matchAll(/actions\/runs\/(\d+)/g)].map((match) => match[1])),
+    [["11", "21", "31"], ["11", "21", "31"]]
+  );
+});
+
+test("mutation proof: normalized shared diagnosis renders one byte-stable result", async () => {
+  const bodies = [];
+  const fingerprints = [];
+  for (const reverse of [false, true]) {
+    const base = targetFixture();
+    const workflows = [
+      { id: "1", name: "Zulu alias", path: ".github/workflows/zulu.yml", state: "active" },
+      { id: 1, name: "Alpha canonical", path: ".github/workflows/alpha.yml", state: "active" },
+      { id: 2, name: "Triage", path: ".github/workflows/Triage.yml", state: "active" },
+    ];
+    const mock = createGitHubMock({ workflows: reverse ? [...workflows].reverse() : workflows });
+    mock.runsByWorkflow.set("1", reverse
+      ? [...base.runsByWorkflow.get("1")].reverse()
+      : base.runsByWorkflow.get("1"));
+    mock.runsByWorkflow.set("2", reverse
+      ? [...base.runsByWorkflow.get("2")].reverse()
+      : base.runsByWorkflow.get("2"));
+
+    const result = await audit(mock, { utcDate: TODAY });
+    bodies.push(reportIssue(mock).body);
+    fingerprints.push(result.fingerprint);
+  }
+
+  assert.equal(bodies[0], bodies[1]);
+  assert.equal(fingerprints[0], fingerprints[1]);
+  assert.match(bodies[0], /Shared startup failures in 2 workflows/);
+  assert.equal(bodies[0].match(/Alpha canonical \(`/g)?.length, 1);
 });
