@@ -153,6 +153,9 @@ function main() {
       'acknowledges committed delivery before mutable inventory funding checks'],
   );
   mutations.push(
+    ["legacy-charge-pi", "src/lib/payments/payment-lifecycle.ts", 'const legacyPaymentId = dispute.payment_intent === undefined',
+      'const legacyPaymentId = false && dispute.payment_intent === undefined', "tests/unit/invoice-dispute-routing.test.ts",
+      'passes validated legacy PaymentIntent snapshot for missing dispute identity'],
     ["invoice-shape", path, 'if (chargeIdentity?.invoice != null && !invoiceId) throw invalid();', '', test,
       'validates exact replay invoice malformed in service and webhook'],
     ["legacy-invoice", path, 'if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();', '', test,
