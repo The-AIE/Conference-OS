@@ -322,6 +322,18 @@ export function nextBlindStreaks(previous, blindRows, { previousDate = null, utc
   return next;
 }
 
+// Compare the same event across workflows, even when a different trigger
+// succeeded. API conclusions identify the symptom, not the policy decision.
+function targetStartupSample(runs, cutoff) {
+  const targets = runs.filter((r) =>
+    r.event === "pull_request_target" && r.status === "completed" &&
+    Date.parse(r.created_at) >= cutoff
+  );
+  if (targets.length < MIN_RUNS_FOR_BLIND ||
+      !targets.every((r) => r.conclusion === "startup_failure")) return null;
+  return { count: targets.length, runId: targets[0].id };
+}
+
 function renderReport({
   repo,
   windowDays,
@@ -331,12 +343,18 @@ function renderReport({
   preservedStreakComment = null,
 }) {
   const findings = rows.filter((r) => r.state === "BLIND" || r.state === "FAILING");
+  const shared = rows.filter((r) => r.targetStartup);
   const icon = { BLIND: "🔴", FAILING: "🟠", IDLE: "⚪", OK: "🟢" };
   const lines = [
     `Daily sensor-health audit for \`${repo}\` — window ${windowDays}d, sample ${RUN_SAMPLE} runs/workflow.`,
     "",
     "A **BLIND** sensor has never been green: its failures carry no information and whatever it guards is unverified.",
     "",
+    ...(shared.length >= 2 ? [
+      `**Shared startup failures** in ${shared.length} workflows. All sampled completed \`pull_request_target\` runs in the window failed at startup.`,
+      "Check the linked run annotations together before retrying individual PRs. If GitHub blocked the event, review the [public repository policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target) with a maintainer. Other triggers can still pass.",
+      "",
+    ] : []),
     "| Sensor | State | Detail |",
     "| --- | --- | --- |",
     ...rows.map((r) => `| ${r.name} (\`${r.path}\`) | ${icon[r.state]} ${r.state} | ${r.detail} |`),
@@ -515,6 +533,7 @@ export async function run({
   const { workflows } = await gh(`/repos/${repo}/actions/workflows?per_page=100`);
   const active = workflows.filter((w) => w.state === "active");
   const rows = [];
+  const cutoff = Date.now() - windowDays * 86400_000;
   for (const wf of active) {
     const { workflow_runs } = await gh(
       `/repos/${repo}/actions/workflows/${wf.id}/runs?per_page=${RUN_SAMPLE}`
@@ -524,9 +543,21 @@ export async function run({
       path: wf.path,
       id: wf.id,
       ...classify(workflow_runs, windowDays, wf),
+      targetStartup: targetStartupSample(workflow_runs, cutoff),
     });
   }
 
+  const shared = rows.filter((row) => row.targetStartup);
+  if (shared.length >= 2) {
+    // The same detail reaches existing escalation threads and the digest.
+    for (const row of shared) {
+      const { count, runId } = row.targetStartup;
+      row.detail += `; shared \`pull_request_target\` startup failures (${count} in window)`;
+      if (Number.isSafeInteger(runId) && runId > 0) {
+        row.detail += ` [run](https://github.com/${repo}/actions/runs/${runId})`;
+      }
+    }
+  }
   const order = { BLIND: 0, FAILING: 1, IDLE: 2, OK: 3 };
   rows.sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
 

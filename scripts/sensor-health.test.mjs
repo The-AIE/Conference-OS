@@ -171,7 +171,7 @@ function createGitHubMock({
     throw new Error(`unmocked ${method} ${path}`);
   }
 
-  return { fetchImpl, calls, issues, addIssue };
+  return { fetchImpl, calls, issues, addIssue, runsByWorkflow };
 }
 
 async function audit(mock, { times = 1, utcDate, dates } = {}) {
@@ -731,4 +731,52 @@ test("public report explains blind sensors without an internal ticket reference"
   const report = reportIssue(mock);
   assert.match(report.body, /A \*\*BLIND\*\* sensor has never been green/);
   assert.doesNotMatch(report.body, /Doctrine:|doctrine:|[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#\d+/);
+});
+
+function targetFixture() {
+  const workflows = ["Review", "Triage", "Checks"].map((name, id) => ({
+    name, id: id + 1, path: `.github/workflows/${name}.yml`, state: "active",
+  }));
+  const mock = createGitHubMock({ workflows });
+  for (const { id } of workflows) {
+    mock.runsByWorkflow.set(String(id), failedRuns(3).map((entry, i) => ({
+      ...entry, id: id * 10 + i, event: "pull_request_target", conclusion: "startup_failure",
+    })));
+  }
+  return mock;
+}
+
+test("one shared startup diagnosis includes mixed triggers and preserves BLIND escalations", async () => {
+  const mock = targetFixture();
+  mock.runsByWorkflow.get("1").unshift({
+    ...failedRuns(1)[0], event: "issue_comment", conclusion: "success",
+  });
+  const { rows } = await audit(mock, { dates: THREE_DAYS });
+  const body = reportIssue(mock).body;
+  assert.equal(body.match(/Shared startup failures/g)?.length, 1);
+  assert.match(body, /3 workflows/);
+  for (const id of [10, 20, 30]) assert.ok(body.includes(`https://github.com/${REPO}/actions/runs/${id}`));
+  assert.equal(rows.find((row) => row.name === "Review").state, "OK");
+  assert.equal(createdIssues(mock, blindIssueTitle("Review")).length, 0);
+  for (const name of ["Triage", "Checks"]) {
+    const issues = createdIssues(mock, blindIssueTitle(name));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].body.body, /shared.*pull_request_target/);
+  }
+});
+
+test("do not group sparse, recovered, unrelated, stale or incomplete runs", async () => {
+  for (const change of [
+    { event: "pull_request" }, { conclusion: "success" }, { conclusion: "failure" },
+    { created_at: "2000-01-01T00:00:00Z" }, { status: "in_progress" },
+  ]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      if (change.conclusion) runs.unshift({ ...runs[0], ...change });
+      else Object.assign(runs[0], change);
+    }
+    await audit(mock);
+    assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  }
 });
