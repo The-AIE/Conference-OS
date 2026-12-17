@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -36,6 +37,7 @@ const STREAK_KEY = sensorKey(SENSOR);
 const THREE_DAYS = ["2026-08-27", "2026-08-28", "2026-08-29"];
 const TWO_DAYS = ["2026-08-28", "2026-08-29"];
 const TODAY = "2026-08-29";
+const SENSOR_SOURCE = await readFile(new URL("./sensor-health.mjs", import.meta.url), "utf8");
 
 function jsonResponse(status, body) {
   const text = typeof body === "string" ? body : JSON.stringify(body);
@@ -631,9 +633,9 @@ const UNDECLARED_WORKFLOW = {
   name: "Never declared always skip",
 };
 
-function actorRuns({ count, conclusion, login, status = "completed" }) {
+function actorRuns({ count, conclusion, login, status = "completed", idOffset = 0 }) {
   return Array.from({ length: count }, (_, i) => ({
-    id: 20_000 + i,
+    id: 20_000 + idOffset + i,
     run_attempt: 1,
     status,
     conclusion,
@@ -695,6 +697,7 @@ test("target failure still fires", () => {
       count: 99,
       conclusion: "skipped",
       login: "mrhinkle",
+      idOffset: 100,
     }),
   ];
   const result = classify(runs, 14, DEPENDABOT_WORKFLOW);
@@ -853,7 +856,7 @@ test("two unique target runs plus a repeated attempt do not form a shared incide
   assert.doesNotMatch(fingerprint, /Review|Triage/);
   assert.equal(
     mock.calls.filter((call) => call.method === "GET" && call.pathname.endsWith("/runs")).length,
-    3
+    9
   );
 });
 
@@ -962,16 +965,35 @@ test("an invalid in-window run identity refuses BLIND and shared inference", asy
 
   for (const unsafeId of unsafeIds) {
     const mock = targetFixture();
-    mock.runsByWorkflow.get("1")[0].id = unsafeId;
+    for (const key of ["1", "2"]) {
+      const valid = mock.runsByWorkflow.get(key)[1];
+      const invalid = { ...mock.runsByWorkflow.get(key)[0], id: unsafeId };
+      mock.runsByWorkflow.set(key, [invalid, { ...invalid }, { ...invalid }, valid]);
+    }
 
     const { rows, fingerprint } = await audit(mock, { dates: THREE_DAYS });
 
     const body = reportIssue(mock).body;
     assert.doesNotMatch(body, /Shared startup failures/);
     assert.notEqual(rows.find((row) => row.name === "Review").state, "BLIND");
+    assert.notEqual(rows.find((row) => row.name === "Triage").state, "BLIND");
     assert.doesNotMatch(fingerprint, /Review/);
     assert.equal(createdIssues(mock, blindIssueTitle("Review")).length, 0);
   }
+});
+
+test("an invalid participant vetoes shared inference even beside three valid runs", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const runs = mock.runsByWorkflow.get(key);
+    runs.unshift({ ...runs[0], id: null });
+  }
+
+  const { rows } = await audit(mock);
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  assert.equal(rows.find((row) => row.name === "Review").state, "BLIND");
+  assert.equal(rows.find((row) => row.name === "Triage").state, "BLIND");
 });
 
 test("canonical run identities collapse numeric/string twins before the three-run minimum", async () => {
@@ -1130,13 +1152,14 @@ test("only a provably older conflict is superseded by a later startup retry", as
         run_attempt: 1,
       });
       runs[1].run_attempt = 2;
+      runs[1].created_at = runs[2].created_at;
     }
 
     await audit(mock);
 
     const body = reportIssue(mock).body;
     assert.match(body, /Shared startup failures/);
-    assert.ok(body.includes(`https://github.com/${REPO}/actions/runs/10`));
+    assert.match(body, /3 in window/);
   }
 });
 
@@ -1291,7 +1314,7 @@ test("mutation proof: newest canonical run link is stable across input order", a
   }
   assert.deepEqual(
     reports.map((body) => [...body.matchAll(/actions\/runs\/(\d+)/g)].map((match) => match[1])),
-    [["11", "21", "31"], ["11", "21", "31"]]
+    [["31", "11", "21"], ["31", "11", "21"]]
   );
 });
 
@@ -1320,6 +1343,22 @@ test("mutation proof: normalized shared diagnosis renders one byte-stable result
 
   assert.equal(bodies[0], bodies[1]);
   assert.equal(fingerprints[0], fingerprints[1]);
-  assert.match(bodies[0], /Shared startup failures in 2 workflows/);
+  assert.match(fingerprints[0], /SHARED_STARTUP:1,2/);
+  assert.match(bodies[0], /Shared startup failures\*\* in 2 workflows/);
   assert.equal(bodies[0].match(/Alpha canonical \(`/g)?.length, 1);
+});
+
+test("mutation proof: identity and shared-diagnosis consumers keep one canonical path", () => {
+  assert.equal(
+    [...SENSOR_SOURCE.matchAll(/\bsharedStartupDiagnosis\(/g)].length,
+    2,
+    "one declaration and one production computation are allowed"
+  );
+  assert.match(SENSOR_SOURCE, /const linkId = canonicalGitHubId\(runId\)/);
+  assert.doesNotMatch(SENSOR_SOURCE, /Number\.isSafeInteger\(runId\)/);
+  assert.match(SENSOR_SOURCE, /const active = canonicalActiveWorkflows\(workflows\)/);
+  assert.match(
+    SENSOR_SOURCE,
+    /const observations = canonicalRunObservations\(workflow_runs, cutoff\)/
+  );
 });

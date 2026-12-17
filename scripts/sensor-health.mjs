@@ -102,7 +102,7 @@ export const TARGET_ACTORS_BY_WORKFLOW = Object.freeze({
 
 const UTC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UTC_TIMESTAMP_RE =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(?:Z|\+00:00)$/;
 const STREAK_COMMENT_RE = /<!-- sensor-health-blind-streak: (.*) -->/;
 
 export function blindIssueTitle(sensorName) {
@@ -196,15 +196,17 @@ export function isNonTargetSkip(run, workflow) {
   return !targets.includes(actor);
 }
 
-export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null) {
+function classifyCanonicalRuns(
+  runs,
+  windowDays = WINDOW_DAYS_DEFAULT,
+  workflow = null,
+  cutoff = Date.now() - windowDays * 86400_000
+) {
   const completed = runs.filter((r) => r.status === "completed");
   const evidence = completed.filter((r) => !isNonTargetSkip(r, workflow));
   const successes = completed.filter((r) => r.conclusion === "success");
-  const cutoff = Date.now() - windowDays * 86400_000;
-  const inWindow = completed.filter((r) => new Date(r.created_at).getTime() >= cutoff);
-  const successInWindow = successes.some(
-    (r) => new Date(r.created_at).getTime() >= cutoff
-  );
+  const inWindow = completed.filter((r) => r.sensorTimestamp >= cutoff);
+  const successInWindow = successes.some((r) => r.sensorTimestamp >= cutoff);
   const latest = completed[0] ?? null;
 
   // Declared workflow, every completed run is a non-target skip: IDLE,
@@ -216,7 +218,10 @@ export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null
     };
   }
 
-  if (completed.length >= MIN_RUNS_FOR_BLIND && successes.length === 0) {
+  if (
+    completed.length >= MIN_RUNS_FOR_BLIND &&
+    successes.length === 0
+  ) {
     return { state: "BLIND", detail: `${completed.length} completed runs sampled, never green` };
   }
   if (
@@ -238,6 +243,17 @@ export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null
   }
   const lastGreen = successes[0]?.created_at?.slice(0, 10) ?? "n/a";
   return { state: "OK", detail: `last green ${lastGreen}` };
+}
+
+export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null) {
+  const cutoff = Date.now() - windowDays * 86400_000;
+  const normalized = canonicalRunObservations(runs, cutoff);
+  return classifyCanonicalRuns(
+    normalized.runs,
+    windowDays,
+    workflow,
+    cutoff
+  );
 }
 
 export function parseBlindStreaks(body) {
@@ -324,81 +340,135 @@ export function nextBlindStreaks(previous, blindRows, { previousDate = null, utc
   return next;
 }
 
-// Compare the same event across workflows, even when a different trigger
-// succeeded. API conclusions identify the symptom, not the policy decision.
-function strictUtcTimestamp(value) {
+function githubUtcTimestamp(value) {
   if (typeof value !== "string") return null;
   const match = value.match(UTC_TIMESTAMP_RE);
   if (!match) return null;
-  const milliseconds = (match[7] || "").padEnd(3, "0");
-  const canonical = `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.${milliseconds}Z`;
-  const timestamp = Date.parse(canonical);
-  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== canonical) {
+  const parts = match.slice(1, 7).map(Number);
+  const milliseconds = Number((match[7] || "").padEnd(3, "0").slice(0, 3));
+  const instant = new Date(0);
+  instant.setUTCFullYear(parts[0], parts[1] - 1, parts[2]);
+  instant.setUTCHours(parts[3], parts[4], parts[5], milliseconds);
+  if (
+    instant.getUTCFullYear() !== parts[0] ||
+    instant.getUTCMonth() !== parts[1] - 1 ||
+    instant.getUTCDate() !== parts[2] ||
+    instant.getUTCHours() !== parts[3] ||
+    instant.getUTCMinutes() !== parts[4] ||
+    instant.getUTCSeconds() !== parts[5] ||
+    instant.getUTCMilliseconds() !== milliseconds
+  ) {
     return null;
   }
-  return timestamp;
+  return instant.getTime();
 }
 
-function canonicalPositiveId(value) {
+function canonicalGitHubId(value) {
   if (Number.isSafeInteger(value) && value > 0) return value;
   if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && String(parsed) === value ? parsed : null;
 }
 
-function preferDeterministicSample(current, candidate) {
-  if (candidate.timestamp !== current.timestamp) {
-    return candidate.timestamp > current.timestamp ? candidate : current;
-  }
-  return candidate.index < current.index ? candidate : current;
+function canonicalRunAttempt(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-function targetStartupSample(runs, cutoff) {
+function canonicalWorkflowText(workflow) {
+  const path = typeof workflow.path === "string" ? workflow.path : "";
+  const name = typeof workflow.name === "string" ? workflow.name : "";
+  return `${path}\u0000${name}`;
+}
+
+function canonicalActiveWorkflows(workflows) {
   const identified = new Map();
-  for (const [index, run] of runs.entries()) {
-    if (run.event !== "pull_request_target" || run.status !== "completed") continue;
-    const timestamp = strictUtcTimestamp(run.created_at);
-    if (timestamp === null) return null;
-    if (timestamp < cutoff) continue;
-    const runId = canonicalPositiveId(run.id);
-    if (runId === null) return null;
-    const attempt = run.run_attempt;
-    if (!Number.isSafeInteger(attempt) || attempt <= 0) return null;
-    const sample = { run, timestamp, index };
-    const current = identified.get(runId);
-    if (!current || attempt > current.attempt) {
-      identified.set(runId, {
-        attempt,
-        sample,
-        conflict: run.conclusion !== "startup_failure",
-      });
-    } else if (attempt === current.attempt) {
-      current.conflict ||= run.conclusion !== "startup_failure";
-      current.sample = preferDeterministicSample(current.sample, sample);
+  for (const workflow of Array.isArray(workflows) ? workflows : []) {
+    if (workflow?.state !== "active") continue;
+    const id = canonicalGitHubId(workflow.id);
+    if (id === null) continue;
+    const candidate = { ...workflow, id };
+    const current = identified.get(id);
+    if (!current || canonicalWorkflowText(candidate) < canonicalWorkflowText(current)) {
+      identified.set(id, candidate);
     }
   }
-  const latest = [...identified.values()];
-  if (latest.some((entry) => entry.conflict)) return null;
-  const targets = latest
-    .map((entry) => entry.sample)
-    .sort((a, b) => b.timestamp - a.timestamp || a.index - b.index)
-    .map((sample) => sample.run);
-  if (targets.length < MIN_RUNS_FOR_BLIND ||
-      !targets.every((r) => r.conclusion === "startup_failure")) return null;
-  return { count: targets.length, runId: canonicalPositiveId(targets[0].id) };
+  return [...identified.values()].sort((a, b) => a.id - b.id);
 }
 
-function sharedStartupRows(rows) {
-  const shared = [];
-  const workflowIds = new Set();
-  for (const row of rows) {
-    if (!row.targetStartup) continue;
-    const workflowId = canonicalPositiveId(row.id);
-    if (workflowId === null || workflowIds.has(workflowId)) continue;
-    workflowIds.add(workflowId);
-    shared.push(row);
+function deterministicObservation(current, candidate) {
+  if (candidate.sensorTimestamp !== current.sensorTimestamp) {
+    return candidate.sensorTimestamp > current.sensorTimestamp ? candidate : current;
   }
-  return shared;
+  const observationText = (run) =>
+    [run.conclusion, run.event, run.created_at, runActorLogin(run)].join("\u0000");
+  const currentText = observationText(current);
+  const candidateText = observationText(candidate);
+  return candidateText < currentText ? candidate : current;
+}
+
+function canonicalRunObservations(runs, cutoff) {
+  const identified = new Map();
+  let inferenceEligible = true;
+  for (const run of Array.isArray(runs) ? runs : []) {
+    if (run?.status !== "completed") continue;
+    const sensorTimestamp = githubUtcTimestamp(run.created_at);
+    if (sensorTimestamp === null) {
+      inferenceEligible = false;
+      continue;
+    }
+    const id = canonicalGitHubId(run.id);
+    const attempt = canonicalRunAttempt(run.run_attempt);
+    if (id === null || attempt === null) {
+      if (sensorTimestamp >= cutoff) inferenceEligible = false;
+      continue;
+    }
+    const candidate = { ...run, id, run_attempt: attempt, sensorTimestamp };
+    const current = identified.get(id);
+    if (!current || attempt > current.attempt) {
+      identified.set(id, {
+        attempt,
+        run: candidate,
+        conclusions: new Set([candidate.conclusion]),
+      });
+    } else if (attempt === current.attempt) {
+      current.conclusions.add(candidate.conclusion);
+      current.run = deterministicObservation(current.run, candidate);
+    }
+  }
+
+  const canonical = [...identified.values()].map((entry) => {
+    const conflict = entry.conclusions.size > 1;
+    if (conflict && entry.run.sensorTimestamp >= cutoff) inferenceEligible = false;
+    return { ...entry.run, sensorConclusionConflict: conflict };
+  });
+  canonical.sort(
+    (a, b) => b.sensorTimestamp - a.sensorTimestamp || b.id - a.id
+  );
+  return { runs: canonical, inferenceEligible };
+}
+
+// Compare the same event across workflows, even when a different trigger
+// succeeded. API conclusions identify the symptom, not the policy decision.
+function targetStartupSample(runs, cutoff, inferenceEligible) {
+  if (!inferenceEligible) return null;
+  const targets = [];
+  for (const run of runs) {
+    if (run.event !== "pull_request_target" || run.status !== "completed") continue;
+    if (run.sensorTimestamp < cutoff) continue;
+    if (run.sensorConclusionConflict) return null;
+    targets.push(run);
+  }
+  if (targets.length < MIN_RUNS_FOR_BLIND ||
+      !targets.every((r) => r.conclusion === "startup_failure")) return null;
+  return { count: targets.length, runId: targets[0].id };
+}
+
+function sharedStartupDiagnosis(rows) {
+  const sharedRows = Object.freeze(rows.filter((row) => row.targetStartup));
+  const signature = sharedRows.length >= 2
+    ? `SHARED_STARTUP:${sharedRows.map((row) => row.id).sort((a, b) => a - b).join(",")}`
+    : null;
+  return Object.freeze({ rows: sharedRows, signature });
 }
 
 function renderReport({
@@ -406,11 +476,12 @@ function renderReport({
   windowDays,
   rows,
   fingerprint,
+  sharedDiagnosis,
   streakState = null,
   preservedStreakComment = null,
 }) {
   const findings = rows.filter((r) => r.state === "BLIND" || r.state === "FAILING");
-  const shared = sharedStartupRows(rows);
+  const shared = sharedDiagnosis.rows;
   const icon = { BLIND: "🔴", FAILING: "🟠", IDLE: "⚪", OK: "🟢" };
   const lines = [
     `Daily sensor-health audit for \`${repo}\` — window ${windowDays}d, sample ${RUN_SAMPLE} runs/workflow.`,
@@ -598,44 +669,70 @@ export async function run({
 
   const gh = createGh({ token, fetchImpl });
   const { workflows } = await gh(`/repos/${repo}/actions/workflows?per_page=100`);
-  const active = workflows.filter((w) => w.state === "active");
+  const active = canonicalActiveWorkflows(workflows);
   const rows = [];
   const cutoff = Date.now() - windowDays * 86400_000;
   for (const wf of active) {
     const { workflow_runs } = await gh(
       `/repos/${repo}/actions/workflows/${wf.id}/runs?per_page=${RUN_SAMPLE}`
     );
+    const observations = canonicalRunObservations(workflow_runs, cutoff);
     rows.push({
       name: wf.name,
       path: wf.path,
       id: wf.id,
-      ...classify(workflow_runs, windowDays, wf),
-      targetStartup: targetStartupSample(workflow_runs, cutoff),
+      ...classifyCanonicalRuns(
+        observations.runs,
+        windowDays,
+        wf,
+        cutoff
+      ),
+      targetStartup: targetStartupSample(
+        observations.runs,
+        cutoff,
+        observations.inferenceEligible
+      ),
     });
   }
 
-  const shared = sharedStartupRows(rows);
-  if (shared.length >= 2) {
+  const shared = sharedStartupDiagnosis(rows);
+  if (shared.rows.length >= 2) {
     // The same detail reaches existing escalation threads and the digest.
-    for (const row of shared) {
+    for (const row of shared.rows) {
       const { count, runId } = row.targetStartup;
       row.detail += `; shared \`pull_request_target\` startup failures (${count} in window)`;
-      if (Number.isSafeInteger(runId) && runId > 0) {
-        row.detail += ` [run](https://github.com/${repo}/actions/runs/${runId})`;
+      const linkId = canonicalGitHubId(runId);
+      if (linkId !== null) {
+        row.detail += ` [run](https://github.com/${repo}/actions/runs/${linkId})`;
       }
     }
   }
   const order = { BLIND: 0, FAILING: 1, IDLE: 2, OK: 3 };
-  rows.sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
+  rows.sort(
+    (a, b) =>
+      order[a.state] - order[b.state] ||
+      a.name.localeCompare(b.name) ||
+      a.path.localeCompare(b.path) ||
+      a.id - b.id
+  );
 
-  const fingerprint = rows
+  const findingFingerprint = rows
     .filter((r) => r.state === "BLIND" || r.state === "FAILING")
     .map((f) => `${f.state}:${f.path}`)
     .sort()
+    .join("|");
+  const fingerprint = [findingFingerprint, shared.signature]
+    .filter(Boolean)
     .join("|") || "clean";
 
   if (!post) {
-    const { body } = renderReport({ repo, windowDays, rows, fingerprint });
+    const { body } = renderReport({
+      repo,
+      windowDays,
+      rows,
+      fingerprint,
+      sharedDiagnosis: shared,
+    });
     console.log(body);
     return { rows, fingerprint, posted: false };
   }
@@ -668,6 +765,7 @@ export async function run({
     windowDays,
     rows,
     fingerprint,
+    sharedDiagnosis: shared,
     streakState: corrupt ? null : { date: today, streaks },
     preservedStreakComment: corrupt
       ? extractStreakComment(existingReport?.body || "")
