@@ -785,7 +785,9 @@ test("unplaceable target timestamps disqualify shared grouping without relabelin
   const invalidTimestamps = [
     "",
     null,
+    undefined,
     "   ",
+    "2026-13-40T99:99:99Z",
     new Date().toUTCString(),
   ];
 
@@ -840,6 +842,33 @@ test("two unique target runs plus a repeated attempt do not form a shared incide
     mock.calls.filter((call) => call.method === "GET" && call.pathname.endsWith("/runs")).length,
     3
   );
+});
+
+test("run dedup retains the latest attempt and deterministic link", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const base = mock.runsByWorkflow.get(key);
+    mock.runsByWorkflow.set(key, [
+      {
+        ...base[0],
+        created_at: base[1].created_at,
+        conclusion: "cancelled",
+        run_attempt: 1,
+      },
+      { ...base[1], run_attempt: 1 },
+      { ...base[0], run_attempt: 2 },
+      { ...base[2], run_attempt: 1 },
+    ]);
+  }
+
+  await audit(mock);
+
+  const body = reportIssue(mock).body;
+  assert.match(body, /Shared startup failures/);
+  assert.equal(body.match(/3 in window/g)?.length, 3);
+  for (const id of [10, 20, 30]) {
+    assert.ok(body.includes(`https://github.com/${REPO}/actions/runs/${id}`));
+  }
 });
 
 test("a repeated workflow row does not satisfy the two-workflow minimum", async () => {

@@ -101,6 +101,8 @@ export const TARGET_ACTORS_BY_WORKFLOW = Object.freeze({
 });
 
 const UTC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UTC_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$/;
 const STREAK_COMMENT_RE = /<!-- sensor-health-blind-streak: (.*) -->/;
 
 export function blindIssueTitle(sensorName) {
@@ -324,14 +326,72 @@ export function nextBlindStreaks(previous, blindRows, { previousDate = null, utc
 
 // Compare the same event across workflows, even when a different trigger
 // succeeded. API conclusions identify the symptom, not the policy decision.
+function strictUtcTimestamp(value) {
+  if (typeof value !== "string") return null;
+  const match = value.match(UTC_TIMESTAMP_RE);
+  if (!match) return null;
+  const milliseconds = (match[7] || "").padEnd(3, "0");
+  const canonical = `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.${milliseconds}Z`;
+  const timestamp = Date.parse(canonical);
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== canonical) {
+    return null;
+  }
+  return timestamp;
+}
+
+function preferLatestAttempt(current, candidate) {
+  const currentAttempt = Number.isSafeInteger(current.run.run_attempt)
+    ? current.run.run_attempt
+    : 0;
+  const candidateAttempt = Number.isSafeInteger(candidate.run.run_attempt)
+    ? candidate.run.run_attempt
+    : 0;
+  if (candidateAttempt !== currentAttempt) {
+    return candidateAttempt > currentAttempt ? candidate : current;
+  }
+  if (candidate.timestamp !== current.timestamp) {
+    return candidate.timestamp > current.timestamp ? candidate : current;
+  }
+  return candidate.index < current.index ? candidate : current;
+}
+
 function targetStartupSample(runs, cutoff) {
-  const targets = runs.filter((r) =>
-    r.event === "pull_request_target" && r.status === "completed" &&
-    Date.parse(r.created_at) >= cutoff
-  );
+  const samples = [];
+  const identified = new Map();
+  for (const [index, run] of runs.entries()) {
+    if (run.event !== "pull_request_target" || run.status !== "completed") continue;
+    const timestamp = strictUtcTimestamp(run.created_at);
+    if (timestamp === null) return null;
+    if (timestamp < cutoff) continue;
+    const sample = { run, timestamp, index };
+    if (Number.isSafeInteger(run.id) && run.id > 0) {
+      const current = identified.get(run.id);
+      identified.set(run.id, current ? preferLatestAttempt(current, sample) : sample);
+    } else {
+      samples.push(sample);
+    }
+  }
+  samples.push(...identified.values());
+  const targets = samples
+    .sort((a, b) => b.timestamp - a.timestamp || a.index - b.index)
+    .map((sample) => sample.run);
   if (targets.length < MIN_RUNS_FOR_BLIND ||
       !targets.every((r) => r.conclusion === "startup_failure")) return null;
   return { count: targets.length, runId: targets[0].id };
+}
+
+function sharedStartupRows(rows) {
+  const shared = [];
+  const workflowIds = new Set();
+  for (const row of rows) {
+    if (!row.targetStartup) continue;
+    if (Number.isSafeInteger(row.id) && row.id > 0) {
+      if (workflowIds.has(row.id)) continue;
+      workflowIds.add(row.id);
+    }
+    shared.push(row);
+  }
+  return shared;
 }
 
 function renderReport({
@@ -343,7 +403,7 @@ function renderReport({
   preservedStreakComment = null,
 }) {
   const findings = rows.filter((r) => r.state === "BLIND" || r.state === "FAILING");
-  const shared = rows.filter((r) => r.targetStartup);
+  const shared = sharedStartupRows(rows);
   const icon = { BLIND: "🔴", FAILING: "🟠", IDLE: "⚪", OK: "🟢" };
   const lines = [
     `Daily sensor-health audit for \`${repo}\` — window ${windowDays}d, sample ${RUN_SAMPLE} runs/workflow.`,
@@ -547,7 +607,7 @@ export async function run({
     });
   }
 
-  const shared = rows.filter((row) => row.targetStartup);
+  const shared = sharedStartupRows(rows);
   if (shared.length >= 2) {
     // The same detail reaches existing escalation threads and the digest.
     for (const row of shared) {
