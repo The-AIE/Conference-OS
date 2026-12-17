@@ -184,11 +184,12 @@ export function analyzeSource(source) {
       if (peek("import")) {
         expect("import"); expect("{");
         do {
-          if (peek(",")) expect(",");
           const api = take();
           if (api.kind !== "name" || !APIS.has(api.value) || imported.has(api.value)) refuse("IMPORT");
           imported.add(api.value);
-        } while (peek(","));
+          if (!peek(",")) break;
+          expect(",");
+        } while (true);
         expect("}"); expect("from");
         const specifier = take();
         if (specifier.kind !== "string" || !["child_process", "node:child_process"].includes(specifier.value)) refuse("IMPORT");

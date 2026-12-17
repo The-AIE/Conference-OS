@@ -32,6 +32,26 @@ test("exact literal API, module, executable and argv controls", () => {
   }
 });
 
+test("named imports preserve single and multiple specifiers across trivia", () => {
+  for (const names of ['spawnSync', 'spawnSync,spawn', 'spawnSync, spawn, execFile, execFileSync', '/* first */ spawnSync /* between */, // separator\n spawn']) {
+    for (const moduleName of ['child_process', 'node:child_process']) {
+      accepts(`import {${names}} from "${moduleName}"; spawnSync("git", ["--version"]);`);
+    }
+  }
+  accepts('import {spawnSync} from "child_process"; import {spawn} from "node:child_process"; spawn("node", ["--version"]);');
+});
+for (const [index, names] of [
+  ',spawnSync', ',spawnSync,spawn', '/* first */ , /* name */ spawnSync',
+  ',,spawnSync', 'spawnSync,,spawn', 'spawnSync, /* gap */ ,spawn',
+  'spawnSync,', 'spawnSync,,', 'spawnSync,spawn,', 'spawnSync,spawn,,',
+  '', ',', ',,', 'spawnSync spawn', 'spawnSync,spawn execFile',
+  '"spawnSync"', 'spawnSync "," spawn', 'spawnSync, "spawn"',
+  'spawnSync,spawnSync', 'spawnSync,spawn as run',
+].entries()) {
+  test(`named imports refuse malformed or unsupported specifiers / ${index + 1}`, () => {
+    refuses(`import {${names}} from "node:child_process"; spawnSync("git", ["--version"]);`);
+  });
+}
 const families = {
   executable: [
     '"unknown"',
@@ -227,6 +247,9 @@ async function mutated(before, after) {
   return analyzerModule.analyzeSource;
 }
 const wideningMutations = [
+  ['import leading separator', 'expect("import"); expect("{");', 'expect("import"); expect("{"); if (peek(",")) expect(",");', 'import {,spawnSync} from "node:child_process"; spawnSync("git", ["--version"]);'],
+  ['import missing separator', 'if (!peek(",")) break;', 'if (peek("}")) break; if (!peek(",")) continue;', 'import {spawnSync spawn} from "node:child_process"; spawnSync("git", ["--version"]);'],
+  ['import repeated separator', 'expect(",");\n        } while (true);', 'do { expect(","); } while (peek(","));\n        } while (true);', 'import {spawnSync,,spawn} from "node:child_process"; spawnSync("git", ["--version"]);'],
   ['process member', '["platform", "arch", "version"]', '["platform", "arch", "version", "env"]', 'const x=process.env;'],
   ['process declaration', 'declaration.value !== "const"', 'false', 'let x=process.arch;'],
   ['process export', 'exported || declaration.value', 'false || declaration.value', 'export const x=process.arch;'],
