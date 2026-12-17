@@ -66,15 +66,18 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     }), retrieveCharge: vi.fn(async () => { expect(inside.getStore()).not.toBe(true); return structuredClone(charge); }), retrieveRefund: vi.fn() };
     let fault = false, conflicts = 0;
     const calls: string[] = [], rootCalls: string[] = [];
+    const ownershipQueries: { model: string; args: unknown[] }[] = [];
     const client = new Proxy(db, { get(target, key, receiver) {
       if (key !== "$transaction") {
         if (inside.getStore()) throw new Error("Root read in transaction");
         const delegate = Reflect.get(target, key, receiver);
-        if (!["auditLog", "registration"].includes(String(key))) return delegate;
+        if (!["auditLog", "registration", "ticketOrder", "groupOrder"].includes(String(key))) return delegate;
         return new Proxy(delegate, { get(inner, method, context) {
           const fn = Reflect.get(inner, method, context);
           if (typeof fn !== "function") return fn;
-          return (...args: unknown[]) => { rootCalls.push(`${String(key)}.${String(method)}`); return fn.apply(inner, args); };
+          return (...args: unknown[]) => { rootCalls.push(`${String(key)}.${String(method)}`);
+            if (method === "findFirst") ownershipQueries.push({ model: String(key), args });
+            return fn.apply(inner, args); };
         } });
       }
       return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => {
@@ -87,11 +90,12 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
               if (model === "$executeRaw") expect(args).toEqual([expect.arrayContaining([expect.stringContaining("pg_advisory_xact_lock")]), capture.invoiceId]);
               return delegate.apply(inner, args);
             };
-            if (!["auditLog", "registration", "ticketInvoice", "groupSeat", "groupOrder"].includes(String(model))) return delegate;
+            if (!["auditLog", "registration", "ticketInvoice", "ticketOrder", "groupSeat", "groupOrder"].includes(String(model))) return delegate;
             return new Proxy(delegate, { get(d, method, r) {
               const fn = Reflect.get(d, method, r);
               if (typeof fn !== "function") return fn;
               return (...args: unknown[]) => { calls.push(`${String(model)}.${String(method)}`);
+                if (method === "findFirst") ownershipQueries.push({ model: String(model), args });
                 if (fault && model === "auditLog" && ["create", "upsert", "createMany"].includes(String(method))) throw new Error("Private provider detail");
                 return fn.apply(d, args); };
             } });
@@ -110,11 +114,11 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     const seats = () => db.registration.findMany({ where: { ticketOrderId: order.id }, orderBy: { id: "asc" } });
     const history = () => db.auditLog.findMany({ where: { entityId: capture.ticketInvoiceId, action: { in: ["invoice.dispute_opened", "invoice.dispute_closed"] } }, orderBy: { id: "asc" } });
     const groups = () => db.groupOrder.findUniqueOrThrow({ where: { id: group.id }, include: { seats: true } });
-    return { db, client, order, event, capture, a, b, charge, invoicePayments, reader, deliver, seats, history, groups, calls, rootCalls,
+    return { db, client, order, event, capture, a, b, charge, invoicePayments, reader, deliver, seats, history, groups, calls, rootCalls, ownershipQueries,
       fault: (v: boolean) => { fault = v; }, conflicts: (n: number) => { conflicts = n; } };
   }
   async function businessSnapshot(f: Awaited<ReturnType<typeof fixture>>) {
-    return { seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany({ orderBy: { id: "asc" } }),
+    return { seats: await f.seats(), groups: await f.groups(), allSeats: await f.db.registration.findMany({ orderBy: { id: "asc" } }), allGroups: await f.db.groupOrder.findMany({ orderBy: { id: "asc" }, include: { seats: true } }), audits: await f.db.auditLog.findMany({ orderBy: { id: "asc" } }),
       orders: await f.db.ticketOrder.findMany(), invoices: await f.db.ticketInvoice.findMany(), tickets: await f.db.ticketType.findMany() };
   }
   async function serviceAndWebhook(f: Awaited<ReturnType<typeof fixture>>, event: { id: string; type: string; data: { object: { id: string } } }, valid: boolean) {
@@ -123,7 +127,7 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     if (valid) expect(await pending).toMatchObject({ handled: true, replayed: true, audits: 0 });
     else await expect(pending).rejects.toMatchObject({ category: "ownership_evidence" });
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
-    seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge } };
+    seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge }, invoicePayments: { list: () => f.reader.listInvoicePayments(f.capture.paymentId) } };
     const response = await POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", body: "{}", headers: { "stripe-signature": "synthetic" } }));
     expect(response.status).toBe(valid ? 200 : 500);
     if (!valid) expect(seam.log).toHaveBeenCalledWith("Failed to apply Stripe payment lifecycle event", undefined,
@@ -163,6 +167,49 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
       await serviceAndWebhook(f, { id: `evt_invoicenegative${f.order.id}`, type: "charge.dispute.closed", data: { object: { id: f.a.id } } }, false);
       expect((await f.seats()).every(row => row.status === "DISPUTED")).toBe(true);
     }
+  });
+  it.each(["legacy", "capture", "replay", "unknown", "lost", "group-only", "over-bound", "over-bound agreeing", "null linked invoice", "malformed linked invoice", "orphan registration", "orphan group"])("rejects cross-order invoice disagreement for %s without effects", async mode => {
+    const f = await fixture("GROUP_RESERVED", mode.startsWith("over-bound") ? 501 : 2);
+    if (!["capture", "replay"].includes(mode)) await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    if (!mode.startsWith("over-bound")) await f.deliver();
+    f.a.status = mode === "lost" ? "lost" : "won";
+    if (mode === "replay") await f.deliver();
+    const other = await fixture();
+    if (!mode.startsWith("over-bound")) await f.db.groupOrder.update({ where: { id: (await other.groups()).id }, data: { stripePaymentId: f.capture.paymentId } });
+    if (mode === "over-bound") {
+      await f.db.registration.updateMany({ where: { ticketOrderId: other.order.id }, data: { stripePaymentId: f.capture.paymentId } });
+      expect(await f.db.registration.count({ where: { stripePaymentId: f.capture.paymentId } })).toBe(503);
+      const formerSample = await f.db.registration.findMany({ where: { stripePaymentId: f.capture.paymentId }, select: { ticketOrderId: true }, take: 501 });
+      expect(formerSample).toHaveLength(501); expect(formerSample.every(row => row.ticketOrderId === f.order.id)).toBe(true);
+    }
+    if (["unknown", "group-only"].includes(mode)) await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { stripePaymentId: null } });
+    if (mode === "null linked invoice") await f.db.ticketOrder.update({ where: { id: other.order.id }, data: { stripeInvoiceId: null } });
+    if (mode === "malformed linked invoice") await f.db.ticketOrder.update({ where: { id: other.order.id }, data: { stripeInvoiceId: "malformed" } });
+    if (mode === "orphan registration" || mode === "orphan group") {
+      await f.db.ticketOrder.update({ where: { id: other.order.id }, data: { stripeInvoiceId: f.capture.invoiceId } });
+      if (mode === "orphan registration") await f.db.registration.updateMany({ where: { ticketOrderId: other.order.id }, data: { stripePaymentId: f.capture.paymentId, ticketOrderId: null } });
+      else await f.db.groupOrder.update({ where: { id: (await other.groups()).id }, data: { ticketOrderId: null } });
+    }
+    const otherBefore = await businessSnapshot(other);
+    // fixture() changes the shared real-client seam; deliveries must use f's instrumented client.
+    seam.db = f.client;
+    await serviceAndWebhook(f, { id: `evt_${f.a.id}${f.a.status}`, type: "charge.dispute.closed", data: { object: { id: f.a.id } } }, false);
+    expect(await businessSnapshot(other)).toEqual(otherBefore);
+  });
+  it.each(["matching", "null", "missing"])("restores legacy seats with an agreeing directly linked group and %s invoice", async mode => {
+    const f = await fixture("GROUP_RESERVED");
+    await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    await f.deliver(); f.a.status = "won";
+    const other = await fixture();
+    await f.db.ticketOrder.update({ where: { id: other.order.id }, data: { stripeInvoiceId: f.capture.invoiceId } });
+    await f.db.groupOrder.update({ where: { id: (await other.groups()).id }, data: { stripePaymentId: f.capture.paymentId } });
+    seam.db = f.client;
+    if (mode === "null") Reflect.set(f.charge, "invoice", null);
+    if (mode === "missing") Reflect.deleteProperty(f.charge, "invoice");
+    const otherSeats = await other.seats(), publish = vi.fn();
+    const result = await handlePaymentLifecycleEvent({ event: { id: `evt_agree${f.order.id}`, type: "charge.dispute.closed", data: { object: { id: f.a.id } } }, stripe: f.reader, onTransitionsCommitted: publish });
+    expect(result.transitions).toHaveLength(2); expect((await f.seats()).every(row => row.status === "GROUP_RESERVED")).toBe(true);
+    expect(await other.seats()).toEqual(otherSeats); expect(publish).toHaveBeenCalledTimes(1);
   });
   it.each(["matching", "null", "missing"])("preserves legacy and unknown invoice %s controls", async mode => {
     const f = await fixture("GROUP_RESERVED"); await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
@@ -895,6 +942,7 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
   });
   it("correlates over-limit unknown ownership without leaking provider or database details", async () => {
     const f = await fixture("CONFIRMED", 501), before = await f.seats();
+    Reflect.set(f.charge, "invoice", null); // Absent invoice evidence retains the durable unknown-review path.
     await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
     f.reader.listInvoicePayments.mockRejectedValue(new Error("Private provider detail"));
     f.fault(true);
@@ -976,6 +1024,13 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
   it.each([1, 50, 500])("bounds history reads and provider calls for %s seats and replay", async quantity => {
     const f = await fixture("CONFIRMED", quantity); await f.deliver();
     expect(f.rootCalls).toEqual(["auditLog.findUnique", "auditLog.findUnique"]);
+    expect(f.ownershipQueries).toEqual([
+      { model: "ticketOrder", args: [{ where: { AND: [{ OR: [{ registrations: { some: { stripePaymentId: f.capture.paymentId } } },
+        { groupOrder: { stripePaymentId: f.capture.paymentId } }, { id: f.order.id }] },
+        { OR: [{ stripeInvoiceId: null }, { stripeInvoiceId: { not: f.capture.invoiceId } }] }] }, select: { id: true } }] },
+      { model: "registration", args: [{ where: { stripePaymentId: f.capture.paymentId, ticketOrderId: null }, select: { id: true } }] },
+      { model: "groupOrder", args: [{ where: { stripePaymentId: f.capture.paymentId, ticketOrderId: null }, select: { id: true } }] },
+    ]);
     expect(f.calls.filter(call => call === "$queryRaw")).toHaveLength(0);
     expect(f.calls.filter(call => call === "$executeRaw")).toHaveLength(1);
     expect(f.calls.length).toBeLessThanOrEqual(22);
@@ -987,7 +1042,7 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect(audits).toHaveLength(quantity);
     expect(audits.every(row => (row.diff as Prisma.JsonObject).previousStatus === "CONFIRMED" && (row.diff as Prisma.JsonObject).groupOrderWasActive === true)).toBe(true);
     f.calls.length = 0; f.rootCalls.length = 0; await f.deliver();
-    expect(f.rootCalls).toEqual(["auditLog.findUnique"]);
+    expect(f.rootCalls).toEqual(["auditLog.findUnique", "auditLog.findUnique", "ticketOrder.findFirst", "registration.findFirst", "groupOrder.findFirst"]);
     expect(f.calls).not.toContain("registration.findMany"); expect(f.calls).not.toContain("$queryRaw");
     expect(f.calls.filter(call => call === "$executeRaw")).toHaveLength(0);
     expect(f.calls.filter(call => call === "auditLog.findMany")).toHaveLength(0);

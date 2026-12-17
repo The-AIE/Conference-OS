@@ -47,20 +47,34 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
       return capture;
     } catch { throw invalid(); } // Refuse local evidence without exposing its contents.
   }
-  async function ownership(client: Pick<Prisma.TransactionClient, "auditLog" | "registration" | "ticketOrder">, paymentId: string, invoiceId: string | null = null) {
+  type OwnershipClient = Pick<Prisma.TransactionClient, "auditLog" | "registration" | "ticketOrder" | "groupOrder">;
+  async function assertInvoiceOwnership(client: OwnershipClient, paymentId: string, invoiceId: string | null, capture: InvoiceCapture | null) {
+    if (invoiceId === null) return; // Preserve genuinely absent legacy invoice evidence.
+    if (capture && capture.invoiceId !== invoiceId) throw invalid();
+    // Negative existence queries cover every linked order, independently of the
+    // bounded seat sample used for routing. SQL nulls are explicit disagreements.
+    const mismatch = await client.ticketOrder.findFirst({ where: {
+      AND: [{ OR: [{ registrations: { some: { stripePaymentId: paymentId } } },
+        { groupOrder: { stripePaymentId: paymentId } }, ...(capture ? [{ id: capture.orderId }] : [])] },
+      { OR: [{ stripeInvoiceId: null }, { stripeInvoiceId: { not: invoiceId } }] }],
+    }, select: { id: true } });
+    if (mismatch) throw invalid();
+    const orphan = await client.registration.findFirst({ where: { stripePaymentId: paymentId, ticketOrderId: null }, select: { id: true } });
+    const orphanGroup = await client.groupOrder.findFirst({ where: { stripePaymentId: paymentId, ticketOrderId: null }, select: { id: true } });
+    if (orphan || orphanGroup) throw invalid();
+  }
+  async function ownership(client: OwnershipClient, paymentId: string, invoiceId: string | null = null) {
     if (!stripeObjectId(paymentId, "pi")) throw invalid();
     const capture = await captureFor(client, paymentId);
+    await assertInvoiceOwnership(client, paymentId, invoiceId, capture);
     if (capture) return { kind: "capture" as const, capture };
     const legacy = await client.registration.findMany({ where: { stripePaymentId: paymentId }, select: { ticketOrderId: true, ticketOrder: { select: { stripeInvoiceId: true } } }, take: 501 });
     if (invoiceId) {
-      // A supplied invoice must agree with every known legacy order. Without
-      // registrations, validate the local invoice claim before recording unknown
-      // ownership; a group payment link can still identify a conflicting order.
-      const orders = legacy.length ? legacy.map(row => row.ticketOrder) : await client.ticketOrder.findMany({
-        where: { OR: [{ stripeInvoiceId: invoiceId }, { groupOrder: { stripePaymentId: paymentId } }] },
-        select: { stripeInvoiceId: true }, take: 2,
-      });
-      if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();
+      if (legacy.length > 500) throw invalid();
+      if (!legacy.length) {
+        const orders = await client.ticketOrder.findMany({ where: { stripeInvoiceId: invoiceId }, select: { id: true }, take: 2 });
+        if (orders.length !== 1) throw invalid();
+      }
     }
     return { kind: legacy.length > 0 && legacy.length <= 500 ? "legacy" as const : "unknown" as const, capture: null };
   }
@@ -82,7 +96,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
       const historyAction = eventType === "charge.dispute.created" ? "invoice.dispute_opened" : "invoice.dispute_closed";
       const historyId = `invoice-dispute-delivery:${eventId}`;
       const { chargeId, paymentId, invoiceId } = normalizeDisputeCharge(identity, chargeInput);
-      async function replay(client: Pick<Prisma.TransactionClient, "auditLog">, known?: AuditLog | null) {
+      async function replay(client: OwnershipClient, known?: AuditLog | null) {
         const delivery = known === undefined ? await client.auditLog.findUnique({ where: { id: historyId } }) : known;
         if (delivery) {
           const parsed = stateSchema.safeParse(delivery.diff);
@@ -91,6 +105,10 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           if (delivery.id !== historyId || delivery.entityType !== "TicketInvoice" || delivery.entityId !== prior.ticketInvoiceId ||
             delivery.action !== historyAction || prior.disputeId !== identity.id || prior.chargeId !== chargeId || prior.paymentId !== paymentId ||
             (invoiceId !== null && invoiceId !== prior.invoiceId)) throw invalid();
+          if (invoiceId !== null) {
+            if (!paymentId) throw invalid();
+            await assertInvoiceOwnership(client, paymentId, invoiceId, await captureFor(client, paymentId));
+          }
           return { handled: true, replayed: true, transitions: [], audits: 0 } satisfies PaymentLifecycleResult;
         }
         return null;
@@ -111,6 +129,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           `invoice-dispute-unmapped:${identity.id}`, `invoice-dispute-restoration:${identity.id}`] } }, take: 3 });
         const committed = await replay(tx, claims ? claims.find(row => row.id === historyId) ?? null : undefined);
         if (committed) return committed;
+        if (preparedCapture) await assertInvoiceOwnership(tx, preparedCapture.paymentId, invoiceId, preparedCapture);
         const owned = preparedCapture ? { kind: "capture", capture: preparedCapture }
           : paymentId ? await ownership(tx, paymentId, invoiceId) : { kind: "unknown", capture: null };
         if (owned.kind === "legacy") {

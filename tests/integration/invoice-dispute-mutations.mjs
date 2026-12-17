@@ -184,11 +184,14 @@ function main() {
     ["typed-category", "src/lib/payments/dispute-failure.ts", 'if (error instanceof DisputeProblem) return error.category;',
       'if (error instanceof Error && error.message === "Invoice capture ownership invalid") return "ownership_evidence";',
       "tests/unit/dispute-problem-source.test.ts", 'preserves typed ownership categories from throwing helpers after wording changes'],
-    ["legacy-invoice", path, 'if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();', '', test,
+    ["legacy-invoice", path, 'await assertInvoiceOwnership(client, paymentId, invoiceId, capture);', '', test,
       'validates every supplied invoice before legacy effects or acknowledgement'],
-    ["unknown-invoice", path, 'if (!orders.length || (!legacy.length && orders.length !== 1) || orders.some(order => order?.stripeInvoiceId !== invoiceId)) throw invalid();', '', test,
+    ["unknown-invoice", path, 'await assertInvoiceOwnership(client, paymentId, invoiceId, capture);', '', test,
       'validates every supplied invoice before unknown effects or acknowledgement'],
-    ["replay-invoice", path, '(invoiceId !== null && invoiceId !== prior.invoiceId)', 'false', test,
+    ["cross-order-invoice", path, 'if (mismatch) throw invalid();', '', test,
+      'rejects cross-order invoice disagreement for legacy without effects'],
+    ["replay-invoice", path, 'async function replay(client: OwnershipClient, known?: AuditLog | null) {',
+      'async function replay(client: OwnershipClient, known?: AuditLog | null) { const invoiceId = null;', test,
       'validates exact replay invoice foreign in service and webhook'],
   );
   function run(name, file, title) {
