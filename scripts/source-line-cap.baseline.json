@@ -217,11 +217,11 @@
   },
   {
     "path": "src/lib/crm/sponsorship-deal-detail-read.ts",
-    "lines": 734
+    "lines": 724
   },
   {
     "path": "src/lib/crm/sponsorship-workspace-read.ts",
-    "lines": 1133
+    "lines": 1118
   },
   {
     "path": "src/lib/crm/sync.ts",

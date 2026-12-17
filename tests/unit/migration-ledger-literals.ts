@@ -553,4 +553,5 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261206162844_event_checkin_assignment",
   "20261211222609_cfp_co_presenters",
   "20261216221500_invoice_capture_order_index",
+  "20261217032905_sponsor_invoice_tracking",
 ] as const;

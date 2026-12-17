@@ -221,6 +221,8 @@ describe("CRM subject resolver boundary", () => {
     mocks.eventSponsorFindFirst.mockResolvedValue({
       id: "deal-1",
       paid: true,
+      invoiceSentDate: new Date("2026-12-17T00:00:00Z"),
+      invoiceReference: "ref 😀",
       pipelineStage: "PROPOSAL",
       pipelineAmountCents: 0,
       expectedCloseAt: new Date("2026-09-01T12:00:00.000Z"),
@@ -247,6 +249,8 @@ describe("CRM subject resolver boundary", () => {
         tier: "Platinum",
         stage: "PAID",
         paid: "yes",
+        invoiceSentDate: "2026-12-17",
+        invoiceReference: "ref 😀",
         amountCents: "0",
         expectedCloseAt: "2026-09-01T12:00:00.000Z",
         boothNumber: "B-12",
@@ -258,6 +262,8 @@ describe("CRM subject resolver boundary", () => {
       select: {
         id: true,
         paid: true,
+        invoiceSentDate: true,
+        invoiceReference: true,
         pipelineStage: true,
         pipelineAmountCents: true,
         expectedCloseAt: true,

@@ -30,6 +30,8 @@ function workspace(): SponsorshipWorkspaceDto {
           },
           tierName: "Gold",
           stage: "PROPOSAL",
+          invoiceSentDate: null,
+          invoiceReference: null,
           paid: false,
           amountCents: 25_000,
           expectedCloseAt: "2026-10-15T12:00:00.000Z",
@@ -129,4 +131,10 @@ describe("CRM sponsorship portfolio presentation (#1697)", () => {
     expect(markup).toContain("No event sponsorship deals yet.");
     expect(markup).not.toContain("Sponsor inquiries needing a link");
   });
+});
+
+it.each([true, false])('portfolio indicator depends on paid=%s, even when stage disagrees', paid => {
+  const data = workspace();
+  Object.assign(data.portfolio.rows[0], { paid, stage: paid ? 'PROPOSAL' : 'PAID', invoiceSentDate: '2026-12-17' });
+  expect(renderToStaticMarkup(createElement(SponsorshipPortfolio, { workspace: data })).includes('Invoiced')).toBe(!paid);
 });

@@ -57,6 +57,8 @@ describe("PipelineBoard unmatched legacy deals", () => {
               stage: "qualified",
               href: "/organizer/events/event/crm/pipeline/deals/deal-unmatched",
               openTaskCount: 0,
+              paid: false,
+              invoiceSentDate: null,
             },
           ],
         },
@@ -77,4 +79,11 @@ describe("PipelineBoard unmatched legacy deals", () => {
       within(bucket).getByRole("button", { name: "→ Nurture" }),
     ).toBeTruthy();
   });
+});
+
+it.each([true, false])('board indicator depends on paid=%s even in a paid column', paid => {
+  render(createElement(PipelineBoard, { slug: 'event', stages: [{ id: 'paid', key: 'paid', name: 'Paid' }],
+    columns: { paid: [{ id: 'invoice-deal', name: 'Invoice deal', contactName: null, contactEmail: null, tierName: 'Gold', stage: 'paid', href: '/', openTaskCount: 0, paid, invoiceSentDate: '2026-12-17' }] },
+    unmatched: { key: 'unmatched_legacy_stage', name: 'Needs stage mapping', deals: [] } }));
+  expect(screen.queryByText('Invoiced') !== null).toBe(!paid);
 });

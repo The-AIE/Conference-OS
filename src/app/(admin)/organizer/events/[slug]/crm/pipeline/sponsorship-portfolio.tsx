@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import SponsorInvoiceIndicator from "@/components/organizer/sponsor-invoice-indicator";
 import Link from "next/link";
 import type {
   SponsorPortfolioRow,
@@ -45,6 +46,7 @@ function PortfolioCard({ deal }: { deal: SponsorPortfolioRow }) {
             {deal.tierName} · {deal.stage}
             {amount ? ` · ${amount} pipeline amount` : ""}
           </p>
+          <SponsorInvoiceIndicator paid={deal.paid} invoiceSentDate={deal.invoiceSentDate} />
           {expectedClose ? (
             <p className="mt-1 text-xs text-gray-500">
               Expected close {expectedClose}
