@@ -8,20 +8,23 @@ import { stripe } from "@/lib/stripe";
 import { createLogger } from "@/lib/logger";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
 import { handlePaymentLifecycleEvent as legacy, createPrismaPaymentStateStore, type PaymentLifecycleResult } from "@/lib/registration-payment-state";
-import { stripeObjectId } from "./stripe-object-id";
+import { stripeDisputeId, stripeObjectId } from "./stripe-object-id";
 import { refundSchema } from "./invoice-refund-outcome";
 import { createInvoiceRefundStore, type InvoiceRefundStore, type RefundReason } from "./invoice-refund-store";
 import type { InvoiceCapture } from "./invoice-capture-evidence";
+import { createInvoiceDisputeStore, disputeSchema, type InvoiceDisputeStore } from "./dispute-state";
 export { isKnownStripeWebhookEventType, isPaymentLifecycleEventType } from "@/lib/registration-payment-state";
 
 type Reader = {
   retrieveRefund(id: string): Promise<unknown>;
   retrieveCharge(id: string): Promise<unknown>;
+  listInvoicePayments?(paymentId: string): Promise<unknown>;
   listRefunds?(chargeId: string, after?: string): Promise<unknown>;
 };
 type Input = Omit<Parameters<typeof legacy>[0], "stripe"> & {
   stripe?: Reader & Partial<Pick<NonNullable<Parameters<typeof legacy>[0]["stripe"]>, "retrieveDispute">>;
   invoiceRefundStore?: InvoiceRefundStore;
+  invoiceDisputeStore?: InvoiceDisputeStore;
   onTransitionsCommitted?: (transitions: PaymentLifecycleResult["transitions"]) => void | Promise<void>;
 };
 const log = createLogger("invoice-refund");
@@ -40,6 +43,7 @@ function defaultReader(): Reader {
   return {
     retrieveRefund: id => stripe.refunds.retrieve(id),
     retrieveCharge: id => stripe.charges.retrieve(id),
+    listInvoicePayments: payment_intent => stripe.invoicePayments.list({ payment: { type: "payment_intent", payment_intent }, limit: 2 }),
     listRefunds: (charge, after) => stripe.refunds.list({ charge, limit: 100, ...(after ? { starting_after: after } : {}) }),
   };
 }
@@ -60,6 +64,35 @@ async function applyLegacy(input: Input) {
 
 /** Flag-off delegates with the original input; no new reader, store, or claim is touched. */
 export async function handlePaymentLifecycleEvent(input: Input): Promise<PaymentLifecycleResult> {
+  if (invoiceDueDateHoldsEnabled() && ["charge.dispute.created", "charge.dispute.closed"].includes(input.event.type)) {
+    try {
+      if (input.store && !input.invoiceDisputeStore) throw new Error("Dispute store required");
+      const store = input.invoiceDisputeStore ?? createInvoiceDisputeStore(prisma);
+      const id = stripeDisputeId(input.event.data.object);
+      if (!id) throw new Error("Dispute identity invalid");
+      const reader = input.stripe ?? { ...defaultReader(), retrieveDispute: (id: string) => stripe.disputes.retrieve(id) };
+      if (!reader.retrieveDispute) throw new Error("Dispute reader required");
+      const dispute = disputeSchema.parse(await reader.retrieveDispute(id));
+      const chargeId = stripeObjectId(dispute.charge, "ch");
+      if (dispute.id !== id || !chargeId) throw new Error("Dispute identity invalid");
+      const charge = await reader.retrieveCharge(chargeId);
+      const paymentId = stripeObjectId((charge as { payment_intent?: unknown } | null)?.payment_intent, "pi");
+      if (!paymentId || stripeObjectId(charge, "ch") !== chargeId ||
+        (dispute.payment_intent != null && stripeObjectId(dispute.payment_intent, "pi") !== paymentId)) throw new Error("Dispute payment invalid");
+      const ownership = await store.classify(paymentId);
+      // Reuse canonical objects: legacy must not repeat provider reads or need invoice-only APIs.
+      const legacyInput = { ...input, stripe: { ...reader, retrieveDispute: async () => ({ ...dispute, charge: chargeId, payment_intent: paymentId }), retrieveCharge: async () => charge } };
+      if (ownership === "legacy") return await applyLegacy(legacyInput);
+      const payments = ownership === "capture" && reader.listInvoicePayments ? await reader.listInvoicePayments(paymentId) : null;
+      const result = await store.apply(dispute, charge, input.event.id, input.event.type, payments);
+      if (!result) return await applyLegacy(legacyInput);
+      await publish(input, result.transitions);
+      return result;
+    } catch {
+      log.error("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED" });
+      throw new Error("Invoice dispute processing failed");
+    }
+  }
   if (!invoiceDueDateHoldsEnabled() || !["charge.refunded", "refund.created", "refund.updated", "refund.failed"].includes(input.event.type)) {
     return applyLegacy(input);
   }

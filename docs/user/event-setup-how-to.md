@@ -344,3 +344,11 @@ the quote and its session are published. Password-protected cards require an
 unlocked browser; an unlocked request forwards only that event's access cookie.
 
 The Orbital Summit sample uses the fictional Lanternwake Orbital Habitat and original room and deck names. Demo and Orbital Summit refreshes reuse a venue only when no other event references it directly or through room sessions or tracks, and it has no booth layouts; otherwise they attach a separate fictional fixture.
+
+When organization identity, campaign phases, or event details cannot be saved after concurrent edits exhaust the automatic retries, the form shows “Request conflicts with current resource state”. Reload the current settings and retry your edit. Validation and campaign stale-snapshot messages still identify those separate outcomes.
+
+Sponsorship management and sponsor portal mutations preserve specific service rejections for assigned tiers or booths, an existing booth assignment, booth size allowances, booths reserved for another level, a booth just taken, unavailable or sold-out add-ons, purchased add-ons, sold-out tiers, an existing event sponsor, and the per-booth offer limit. These messages identify the relevant public booth number, level, company, count or allowance where applicable. A retired booth returns “Booth is retired and read-only”. Explicitly public typed validation and authorization errors retain their public copy.
+
+Sponsorship transaction conflicts (including exhausted retries) and conflicting add-on purchases or sponsor primary-contact writes return “Request conflicts with current resource state” (`ERR_API_006`, status 409). Refresh and retry. Other recognized database failures return fixed registry messages (“Database connection failed”, “Record not found”, or “Database query failed”). Unexpected or private errors and untyped service rejections return “Something went wrong”; raw exception text is never shown.
+
+Deleting an add-on that sponsors have purchased remains blocked. The organizer sees the purchase count, for example: “Cannot delete: 2 sponsor(s) have purchased this add-on.”

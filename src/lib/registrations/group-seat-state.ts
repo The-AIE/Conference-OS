@@ -99,3 +99,34 @@ export async function recordGroupRestorationReview(tx: Prisma.TransactionClient,
       outcomeId: id, inventory: "unproven", disposition: "manual_review", reason: "group_ownership" } as Prisma.InputJsonObject,
   } });
 }
+
+/** Bounded dispute-only synchronization after set-based registration writes.
+ * The last changed seat in each group owns cancellation, as in the sequential path.
+ */
+export async function syncDisputedGroupSeats(tx: Prisma.TransactionClient,
+  orderedIds: string[], changedIds: string[], status: "DISPUTED" | "CANCELLED") {
+  const evidence = new Map<string, Prisma.InputJsonObject>();
+  if (!orderedIds.length) return evidence;
+  const seats = await tx.groupSeat.findMany({ where: { registrationId: { in: orderedIds } },
+    include: { groupOrder: { select: { id: true, status: true } } }, take: 501 });
+  if (seats.length > 500) throw new Error("Dispute group inventory invalid");
+  const revokedAt = new Date();
+  const revocable = seats.filter(seat => seat.claimedAt === null && seat.revokedAt === null);
+  if (revocable.length) await tx.groupSeat.updateMany({ where: { id: { in: revocable.map(seat => seat.id) }, claimedAt: null, revokedAt: null }, data: { revokedAt } });
+  const groupIds = [...new Set(seats.filter(seat => seat.groupOrder.status === "ACTIVE").map(seat => seat.groupOrderId))];
+  const empty = status === "CANCELLED" && groupIds.length ? await tx.groupOrder.findMany({ where: { id: { in: groupIds },
+    seats: { none: { registration: { status: { not: "CANCELLED" } } } } }, select: { id: true } }) : [];
+  if (empty.length) await tx.groupOrder.updateMany({ where: { id: { in: empty.map(group => group.id) }, status: "ACTIVE" }, data: { status: "CANCELLED" } });
+  const byRegistration = new Map(seats.map(seat => [seat.registrationId, seat]));
+  const lastByGroup = new Map<string, string>();
+  for (const id of changedIds) { const seat = byRegistration.get(id); if (seat) lastByGroup.set(seat.groupOrderId, id); }
+  for (const seat of seats) {
+    if (!seat.registrationId) throw new Error("Dispute group inventory invalid");
+    const last = lastByGroup.get(seat.groupOrderId);
+    evidence.set(seat.registrationId, { groupOrderWasActive: seat.groupOrder.status === "ACTIVE",
+      ...(revocable.includes(seat) ? { groupSeatRevokedAt: revokedAt.toISOString() } : {}),
+      ...(empty.some(group => group.id === seat.groupOrderId) && seat.registrationId === last ? { groupOrderCancelled: true } : {}),
+    });
+  }
+  return evidence;
+}

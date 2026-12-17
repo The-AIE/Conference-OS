@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { createHash } from "node:crypto";
+import { paymentAuditData as auditData } from "./payment-audit";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
-import { captureId, captureSchema, type InvoiceCapture } from "./invoice-capture-evidence";
+import { captureId, captureSchema, readCapture, loadInvoiceCaptures, lockInvoiceFunding, type InvoiceCapture } from "./invoice-capture-evidence";
 import { refundSchema, refundStateId, refundStateSchema, refundTransition, sameCapture, validateRefund, type RefundObservation } from "./invoice-refund-outcome";
 import type { PendingRefundRecord, PaymentLifecycleResult } from "@/lib/registration-payment-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
@@ -20,17 +21,6 @@ export type InvoiceRefundStore = {
   review(key: string, reason: RefundReason, capture?: InvoiceCapture, candidates?: string[]): Promise<void>;
 };
 const invalid = () => new Error("Invoice refund ownership invalid");
-function readCapture(row: { id: string; action: string; entityType: string; entityId: string; diff: unknown } | null) {
-  if (!row) return null;
-  const parsed = captureSchema.safeParse(row.diff);
-  if (!parsed.success || row.id !== captureId(parsed.data.paymentId) || row.action !== "invoice.capture" ||
-    row.entityType !== "StripeCapture" || row.entityId !== parsed.data.paymentId) throw invalid();
-  return parsed.data;
-}
-function auditData(id: string, action: string, entityId: string, diff: Prisma.InputJsonObject) {
-  return { id, actorType: "SYSTEM" as const, actorId: "stripe", action, entityType: "TicketInvoice", entityId, diff };
-}
-
 /** Refund observations commit before any restoration-only reads or diagnostics. */
 export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
   const observer = createInvoiceRefundObservationStore(db);
@@ -106,12 +96,12 @@ export async function observeInvoiceRefund(tx: Prisma.TransactionClient, evidenc
   eventId: string, currentEvidence?: { disputed?: true }): Promise<Awaited<ReturnType<InvoiceRefundStore["apply"]>> & { outcomeId: string | null }> {
       const capture = captureSchema.parse(evidence), refund = refundSchema.parse(input);
       if (!validateRefund(refund, capture) || !stripeObjectId(eventId, "evt")) throw invalid();
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${capture.paymentId}, 665))`;
+        await lockInvoiceFunding(tx, capture.invoiceId);
         const currentCapture = readCapture(await tx.auditLog.findUnique({ where: { id: captureId(capture.paymentId) } }));
         const invoice = await tx.ticketInvoice.findUnique({ where: { id: capture.ticketInvoiceId }, include: { ticketOrder: true } });
         if (!currentCapture || !sameCapture(currentCapture, capture) || !invoice || invoice.ticketOrderId !== capture.orderId ||
           invoice.ticketOrder.eventId !== capture.eventId || invoice.ticketOrder.stripeInvoiceId !== capture.invoiceId ||
-          invoice.amountCents !== capture.amountCents || invoice.currency !== capture.currency) throw invalid();
+          invoice.currency !== capture.currency) throw invalid();
         // A validated canonical charge can veto restoration, but cannot clear dispute history.
         if (invoiceDueDateHoldsEnabled() && currentEvidence?.disputed) {
           const id = `invoice-refund-dispute-veto:${capture.paymentId}`;
@@ -136,13 +126,14 @@ export async function observeInvoiceRefund(tx: Prisma.TransactionClient, evidenc
           const outcomeId = typeof diff?.outcomeId === "string" ? diff.outcomeId : null;
           return { applied: false, transitions: [], outcomeId };
         }
-        const rows = await tx.auditLog.findMany({ where: { action: "invoice.refund_state", entityId: capture.ticketInvoiceId } });
+        if (exact && !sameCapture(refundStateSchema.parse(exact.diff), capture)) throw invalid();
+        const { captures, refundStates: rows } = await loadInvoiceCaptures(tx, capture, invoice, true);
         const states = rows.map(row => {
           const state = refundStateSchema.parse(row.diff);
-          if (row.entityType !== "TicketInvoice" || row.id !== refundStateId(state.refundId) || !sameCapture(state, capture) ||
-            state.refundAmountCents > capture.amountCents) throw invalid();
+          if (row.entityType !== "TicketInvoice" || row.id !== refundStateId(state.refundId) || !captures.some(owner => sameCapture(state, owner)) ||
+            state.refundAmountCents > state.amountCents) throw invalid();
           return state;
-        });
+        }).filter(state => sameCapture(state, capture));
         const previous = states.find(state => state.refundId === refund.id);
         if (previous && previous.refundAmountCents !== refund.amount) throw invalid();
         const recordDelivery = (outcomeId: string | null) => tx.auditLog.create({

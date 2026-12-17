@@ -75,7 +75,7 @@ async function driverConfig(maintenancePath, url) {
     constructor(options) { config = options; }
     async connect() {}
     async query() { return { rows: maintenancePath === "dsar"
-      ? [{ name: "dsar_test", valid: true, definition: 'CREATE INDEX "dsar_test" ON "probe" ("id");' }]
+      ? [{ name: "dsar_test", valid: true, ready: true, definition: 'CREATE INDEX "dsar_test" ON "probe" ("id");' }]
       : [{ rel: null }] }; }
     async end() {}
   }

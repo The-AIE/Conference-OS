@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { crmCollisionReviewRow, type CrmCollisionReviewRow } from "@/lib/crm/collision-review-row";
 import { CRM_COLLISION_UNUSABLE } from "@/lib/crm/collision-snapshot";
 import { readCrmCollisionQueue, CRM_COLLISION_QUEUE_CEILING } from "@/lib/crm/collision-storage";
@@ -1123,13 +1124,9 @@ export async function applySpeakerPackTemplateAction(
         message: 'Speaker pack already applied (skipped duplicate)',
       };
     }
-    return {
-      success: true,
-      message: `Applied speaker pack (${result.created} items)`,
-    };
+    return { success: true, message: `Applied speaker pack (${result.created} items)` };
   } catch (error) {
-    // eslint-disable-next-line no-console -- the failure log is asserted by tests.
-    console.error('applySpeakerPackTemplateAction failed:', error);
+    log.error('applySpeakerPackTemplateAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to apply template' };
   }
 }
@@ -1165,8 +1162,7 @@ export async function generateSponsorDeliverablesAction(
       message: `Generated ${result.created} deliverable(s) from ${result.templates} template(s)`,
     };
   } catch (error) {
-    // eslint-disable-next-line no-console -- the failure log is asserted by tests.
-    console.error('generateSponsorDeliverablesAction failed:', error);
+    log.error('generateSponsorDeliverablesAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to generate deliverables' };
   }
 }
