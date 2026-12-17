@@ -57,6 +57,17 @@ test("scanner malformed candidates cannot consume later paragraph or block opene
   }
 });
 
+test("scanner candidates cannot bridge a raw block start or a container exit", () => {
+  for (const surface of [
+    'See <broken title="\n<div><pre title=">">dropdb conference_os_local</pre></div>',
+    '> <div title="\n<div><pre title=">">dropdb conference_os_local</pre></div>',
+    '- <div title="\n<div><pre title=">">dropdb conference_os_local</pre></div>',
+  ]) {
+    assert.deepEqual(parseMarkdown(surface).blocks.map(({ start, kind }) => [start, kind]), [[2, 'html']], surface);
+    checkSurface(surface, true);
+  }
+});
+
 test("scanner attribute backticks precede inline masking and genuine code spans remain inert", () => {
   for (const surface of [
     'See <pre title="`">dropdb conference_os_local</pre> `',

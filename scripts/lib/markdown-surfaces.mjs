@@ -64,8 +64,8 @@ function renderedHtmlTags(text, states, blocks, records, diagnostics) {
   for (let index = states.length - 1; index >= 0; index -= 1) {
     limits[index] = boundary;
     rawLimits[index] = rawBoundary;
-    if (!states[index].htmlAttributes) rawBoundary = records[index]?.start ?? rawBoundary;
-    if (states[index].code || states[index].fenced || states[index].metadata || states[index].html && !states[index].htmlAttributes) boundary = records[index]?.start ?? boundary;
+    if (!states[index].htmlAttributes || states[index].htmlBlockStart) rawBoundary = records[index]?.start ?? rawBoundary;
+    if (states[index].code || states[index].fenced || states[index].metadata || states[index].html) boundary = records[index]?.start ?? boundary;
   }
   const topLevel = new Set(blocks.filter(({ kind }) => kind === 'html').map(({ start }) => start));
   let line = 0;
@@ -181,7 +181,7 @@ export function parseMarkdown(text, diagnostics) {
     if (blockEnd && !item && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; surfaceLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(surfaceLine, paragraphOpen); }
     if (blockEnd) {
       if (blockEnd.code) { blockEnd.block = { start: lineIndex + 1, kind: "html", lines: [{ line: lineIndex + 1, value: surfaceLine }] }; blocks.push(blockEnd.block); }
-      states.push({ code: false, fenced: false, html: !blockEnd.comment, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + (item?.index ?? 0), listContent: base });
+      states.push({ code: false, fenced: false, html: !blockEnd.comment, htmlBlockStart: true, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + (item?.index ?? 0), listContent: base });
       if (!blockEnd.end.test(surfaceLine.slice(surfaceLine.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
       paragraphOpen = false;
       headingParagraph = [];
