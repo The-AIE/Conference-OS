@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import pg from "pg";
@@ -10,6 +13,7 @@ import { beforeAll, expect, it } from "vitest";
 import { loadInvoiceCaptures, recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
 import { isDriverSerializationConflict } from "@/lib/serializable-retry-policy";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
+import { verifyDsarIndexes } from "../../scripts/dsar-index-validity.mjs";
 
 const indexName = "AuditLog_invoice_capture_orderId_idx";
 const orderId = (n: number) => `index-order-${String(n).padStart(6, "0")}`;
@@ -47,6 +51,52 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
         'Synthetic', 'index-noise', jsonb_build_object('orderId', 'index-order-' || lpad(n::text, 6, '0'))
       FROM generate_series(1, 60000) AS n`;
     await getDb().client.$executeRaw`ANALYZE "AuditLog"`;
+  }, 60_000);
+
+  it("fails closed on skipped concurrent builds and verifies the recovered index", async () => {
+    const migrations = resolve("prisma/migrations");
+    const migration = readFileSync(resolve(migrations, "20261216221500_invoice_capture_order_index/migration.sql"), "utf8");
+    const { databaseUrl } = getDb();
+    const sql = new pg.Client({ connectionString: databaseUrl });
+    await sql.connect();
+    const check = () => verifyDsarIndexes(databaseUrl, migrations);
+    const cliFails = (message: string) => {
+      const result = spawnSync(process.execPath, ["scripts/dsar-index-validity.mjs"], {
+        env: { ...process.env, DATABASE_URL: databaseUrl }, encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr.trim()).toBe(`DSAR index verification failed: ${message}: ${indexName}`);
+    };
+    try {
+      await sql.query(`DROP INDEX CONCURRENTLY "${indexName}"`);
+      await expect(check()).rejects.toThrow(`Missing DSAR indexes: ${indexName}`);
+      // PostgreSQL itself leaves invalid/not-ready state after duplicate-key failure.
+      await expect(sql.query(`CREATE UNIQUE INDEX CONCURRENTLY "${indexName}" ON "AuditLog" ("actorId")`))
+        .rejects.toMatchObject({ code: "23505" });
+      const state = await sql.query("SELECT indisvalid, indisready FROM pg_index WHERE indexrelid = $1::regclass", [`"${indexName}"`]);
+      expect(state.rows).toEqual([{ indisvalid: false, indisready: false }]);
+      await sql.query(migration); // IF NOT EXISTS succeeds but does not repair the object.
+      await expect(check()).rejects.toThrow(`Invalid DSAR indexes: ${indexName}`);
+      cliFails("Invalid DSAR indexes");
+      await sql.query(`DROP INDEX CONCURRENTLY "${indexName}"`);
+      await sql.query(migration.replace("{orderId}", "{otherOrderId}"));
+      await sql.query(migration);
+      await expect(check()).rejects.toThrow(`DSAR index definition mismatch: ${indexName}`);
+      cliFails("DSAR index definition mismatch");
+      await sql.query(`DROP INDEX CONCURRENTLY "${indexName}"`);
+      await sql.query(`CREATE TABLE "${indexName}" (id integer)`);
+      try {
+        await sql.query(migration);
+        await expect(check()).rejects.toThrow(`Missing DSAR indexes: ${indexName}`);
+        cliFails("Missing DSAR indexes");
+      } finally { await sql.query(`DROP TABLE "${indexName}"`); }
+    } finally {
+      try {
+        await sql.query(`DROP INDEX CONCURRENTLY IF EXISTS "${indexName}"`);
+        await sql.query(migration);
+      } finally { await sql.end(); }
+    }
+    await check();
   }, 60_000);
 
   it("uses the index in the actual prepared Prisma membership plan under automatic planning", async () => {
