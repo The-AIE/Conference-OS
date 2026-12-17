@@ -6,7 +6,7 @@
  * protects CI; wiring a trusted gate requires separate owner approval.
  * Source is inert: no evaluation, module loading, subprocesses or filesystem I/O.
  * This is a deliberately small syntax recognizer, NOT a JavaScript interpreter.
- * Unsupported ordinary JavaScript is refused as SYNTAX, not guessed safe.
+ * Unsupported ordinary JavaScript is refused, not guessed safe.
  *
  * CLOSED COMMAND TABLE (no options/callbacks; exactly two call arguments):
  * APIs: spawn, spawnSync, execFile, execFileSync, imported by their own names
@@ -32,7 +32,7 @@
  *
  * One forward lexical pass, then one forward classification pass; no recursive
  * parser, speculative parse, dataflow, memoization or mutable module state.
- * Token storage is bounded. Node budget counts statements and literal values
+ * Token storage is bounded. Node budget counts statements and data-literal values
  * (the recognizer's syntax nodes); nesting uses an explicit bounded stack.
  * Work charges source units, token allocation, token consumption and nodes.
  * All limits are fixed, per invocation, and failures return one constant code.
