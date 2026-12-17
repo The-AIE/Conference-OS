@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -103,12 +104,7 @@ export async function addTaskNoteAction(
       actorId,
       idempotencyKey: `project-task-note-added-${note.id}`,
     }).catch((error) => {
-      // eslint-disable-next-line no-console -- the failure log is asserted by tests.
-      console.error(
-        'Task note activity record lost (note already saved, no retry queue exists):',
-        note.id,
-        error instanceof Error ? error.message : 'unknown error'
-      );
+      log.error('Task note activity record lost (note already saved, no retry queue exists):', undefined, boundedErrorFields(error));
     });
 
     if (mentionedClerkIds.length > 0) {
@@ -125,11 +121,7 @@ export async function addTaskNoteAction(
         excerpt: parsed.value,
         noteId: note.id,
       }).catch((error) => {
-        log.error(
-          'Task note mention fan-out failed (note already saved):',
-          note.id,
-          { arg0: error instanceof Error ? error.message : 'unknown error' }
-        );
+        log.error('Task note mention fan-out failed (note already saved):', undefined, boundedErrorFields(error));
       });
     }
 
@@ -137,19 +129,14 @@ export async function addTaskNoteAction(
       // Do not report an already-persisted note as failed merely because path revalidation throws.
       refreshBoard(slug, task.projectId);
     } catch (error) {
-      // eslint-disable-next-line no-console -- the failure log is asserted by tests.
-      console.error(
-        'refreshBoard (revalidatePath) failed after note persisted:',
-        note.id,
-        error instanceof Error ? error.message : 'unknown error'
-      );
+      log.error('refreshBoard (revalidatePath) failed after note persisted:', undefined, boundedErrorFields(error));
     }
     return { success: true, data: { id: note.id } };
   } catch (error) {
-    log.error('addTaskNoteAction failed:', error);
+    log.error('addTaskNoteAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to add note',
+      error: 'Failed to add note',
     };
   }
 }
@@ -207,21 +194,16 @@ export async function deleteTaskAttachmentAction(
       actorId,
       idempotencyKey: `project-task-attachment-removed-${attachment.id}`,
     }).catch((error) => {
-      // eslint-disable-next-line no-console -- the failure log is asserted by tests.
-      console.error(
-        'Task attachment-removed activity record lost (attachment already deleted, no retry queue exists):',
-        attachment.id,
-        error instanceof Error ? error.message : 'unknown error'
-      );
+      log.error('Task attachment-removed activity record lost (attachment already deleted, no retry queue exists):', undefined, boundedErrorFields(error));
     });
 
     refreshBoard(slug, attachment.task.projectId);
     return { success: true };
   } catch (error) {
-    log.error('deleteTaskAttachmentAction failed:', error);
+    log.error('deleteTaskAttachmentAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to remove attachment',
+      error: 'Failed to remove attachment',
     };
   }
 }
@@ -352,10 +334,10 @@ export async function listTaskCollabAction(
       },
     };
   } catch (error) {
-    log.error('listTaskCollabAction failed:', error);
+    log.error('listTaskCollabAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to load task activity',
+      error: 'Failed to load task activity',
     };
   }
 }

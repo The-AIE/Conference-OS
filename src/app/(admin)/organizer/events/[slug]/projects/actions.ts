@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
+import { AppError } from '@/lib/errors';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { Prisma } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { withSerializableRetry } from '@/lib/prisma-retry';
@@ -114,10 +115,10 @@ export async function createProjectAction(
     refreshProjectsRoot(slug);
     return { success: true, data: { id: project.id } };
   } catch (error) {
-    log.error('createProjectAction failed:', error);
+    log.error('createProjectAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to create project',
+      error: 'Failed to create project',
     };
   }
 }
@@ -160,10 +161,10 @@ export async function updateProjectAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('updateProjectAction failed:', error);
+    log.error('updateProjectAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to update project',
+      error: 'Failed to update project',
     };
   }
 }
@@ -198,10 +199,10 @@ export async function setProjectStatusAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('setProjectStatusAction failed:', error);
+    log.error('setProjectStatusAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to update project status',
+      error: 'Failed to update project status',
     };
   }
 }
@@ -306,10 +307,10 @@ export async function createTaskAction(
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: task.id } };
   } catch (error) {
-    log.error('createTaskAction failed:', error);
+    log.error('createTaskAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to create task',
+      error: 'Failed to create task',
     };
   }
 }
@@ -457,10 +458,10 @@ export async function updateTaskAction(
     refreshProjectBoard(slug, existing.projectId);
     return { success: true };
   } catch (error) {
-    log.error('updateTaskAction failed:', error);
+    log.error('updateTaskAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to update task',
+      error: 'Failed to update task',
     };
   }
 }
@@ -501,7 +502,7 @@ export async function deleteTaskAction(
         projectId: existing.projectId,
         fileKeys: existing.attachments.map((a) => a.fileKey),
       };
-    });
+    }, { exhaustion: "typed" });
 
     if (!outcome.ok) {
       return { success: false, error: outcome.error };
@@ -514,16 +515,13 @@ export async function deleteTaskAction(
     refreshProjectBoard(slug, outcome.projectId);
     return { success: true };
   } catch (error) {
-    log.error('deleteTaskAction failed:', error);
-    const isSerializationConflict =
-      error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
+    log.error('deleteTaskAction failed:', undefined, boundedErrorFields(error));
+    const isSerializationConflict = (error instanceof AppError && error.code === 'ERR_API_006');
     return {
       success: false,
       error: isSerializationConflict
         ? 'Someone else changed this task at the same moment — refresh and try again'
-        : error instanceof Error
-          ? error.message
-          : 'Failed to delete task',
+        : 'Failed to delete task',
     };
   }
 }
@@ -646,7 +644,7 @@ export async function moveTaskAction(
         // fire in practice.
         updatedAt: movedUpdatedAt ?? new Date(),
       };
-    });
+    }, { exhaustion: "typed" });
 
     if (!outcome.ok) {
       return { success: false, error: outcome.error };
@@ -694,16 +692,13 @@ export async function moveTaskAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('moveTaskAction failed:', error);
-    const isSerializationConflict =
-      error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
+    log.error('moveTaskAction failed:', undefined, boundedErrorFields(error));
+    const isSerializationConflict = (error instanceof AppError && error.code === 'ERR_API_006');
     return {
       success: false,
       error: isSerializationConflict
         ? 'Someone else moved a task in this column at the same moment — refresh and try again'
-        : error instanceof Error
-          ? error.message
-          : 'Failed to move task',
+        : 'Failed to move task',
     };
   }
 }
@@ -741,10 +736,10 @@ export async function addTeamMemberAction(
     revalidatePath('/organizer/admin/users');
     return { success: true, data: { id: result.id } };
   } catch (error) {
-    log.error('addTeamMemberAction failed:', error);
+    log.error('addTeamMemberAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to add team member',
+      error: 'Failed to add team member',
     };
   }
 }
@@ -773,10 +768,10 @@ export async function removeTeamMemberAction(
     revalidatePath('/organizer/admin/users');
     return { success: true };
   } catch (error) {
-    log.error('removeTeamMemberAction failed:', error);
+    log.error('removeTeamMemberAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to remove team member',
+      error: 'Failed to remove team member',
     };
   }
 }

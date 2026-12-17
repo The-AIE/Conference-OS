@@ -50,6 +50,10 @@ class VolunteerRecordsPreventDeletion extends Error {
   }
 }
 
+class UnrelatedForeignKeyPreventsDeletion extends Error {
+  constructor() { super('Failed to delete event.'); }
+}
+
 function foreignKeyText(error: unknown): string | null {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
   if (error.code !== 'P2003') return null;
@@ -134,12 +138,7 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
             throw new VolunteerRecordsPreventDeletion();
           }
           if (foreignKeyText(error) !== null) {
-            log.error(
-              'deleteEvent rolled back on an unrelated foreign key',
-              error,
-              { eventId },
-            );
-            throw new Error('Failed to delete event.');
+            throw new UnrelatedForeignKeyPreventsDeletion();
           }
           throw error;
         }
@@ -148,6 +147,9 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
       { timeout: 30_000 },
     );
   } catch (error) {
+    if (error instanceof UnrelatedForeignKeyPreventsDeletion) {
+      log.error('deleteEvent rolled back on an unrelated foreign key', undefined, { name: 'UnrelatedForeignKeyPreventsDeletion', code: 'ERR_DB_002' });
+    }
     if (error instanceof VolunteerRecordsPreventDeletion) {
       return {
         ok: false,
