@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { AppError } from '@/lib/errors';
 import { revalidatePath, updateTag } from 'next/cache';
 import { requireSiteAdmin } from '@/lib/event-permission';
 import { ORG_ROOT_BRANDING_CACHE_TAG } from '@/lib/organization-root-branding';
@@ -13,11 +14,13 @@ import {
   normalizeOrganizationInput,
   validateOrganizationInput,
 } from '@/lib/organization';
-import { withSerializableRetry } from '@/lib/prisma-retry';
+import { withSerializableRetry, SERIALIZABLE_CONFLICT } from '@/lib/prisma-retry';
 import { ensureSponsorDealPipeline } from '@/lib/crm/ensure-sponsor-pipeline';
 
 export interface SaveOrganizationResult {
   ok: boolean;
+  code?: "ERR_API_006";
+  status?: 409;
   /** Field-level errors so the form can mark the offending input. */
   errors?: OrganizationFieldErrors;
   /** Set only when something failed that is not attributable to one field. */
@@ -75,8 +78,9 @@ export async function saveOrganization(
         });
         await ensureSponsorDealPipeline(tx, created.id);
       }
-    });
+    }, { exhaustion: "typed" });
   } catch (error) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') return { ok: false, code: SERIALIZABLE_CONFLICT.code, status: SERIALIZABLE_CONFLICT.status, message: SERIALIZABLE_CONFLICT.error };
     const code = (error as { code?: string })?.code;
     if (code === 'P2021') {
       return {

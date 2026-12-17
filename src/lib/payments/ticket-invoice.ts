@@ -204,13 +204,13 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   const result = await runInventoryTransaction(async tx => {
     const current = await tx.ticketInvoice.findUnique({ where: { id: local.id }, include: { ticketOrder: { include: { registrations: true } } } });
     if (!current || current.ticketOrder.stripeInvoiceId !== invoice.id || current.amountCents !== invoice.amount_paid ||
-      current.currency !== invoice.currency) { rejectEvidence('local_evidence_changed'); return null; }
+      current.currency !== invoice.currency) return { evidenceRejection: 'local_evidence_changed' as const };
     if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
-      rejectEvidence('payment_identity'); return null;
+      return { evidenceRejection: 'payment_identity' as const };
     }
     return markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
   });
-  if (!result) return;
+  if ('evidenceRejection' in result) return rejectEvidence(result.evidenceRejection);
   if ('rejected' in result && result.rejected) {
     const order = result.rejected.ticketOrder;
     const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };
