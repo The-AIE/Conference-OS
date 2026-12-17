@@ -120,7 +120,7 @@ function main() {
       'routes receipt-less legacy group GROUP_RESERVED through the service with exact effects'],
     ["legacy-store", path, 'legacy.length > 0 && legacy.length <= 500', 'legacy.length > 0 && legacy.length <= 500 && legacy.every(row => !row.ticketOrderId)', test,
       'routes receipt-less legacy group GROUP_RESERVED through the service with exact effects'],
-    ["unknown-review", path, 'const id = `invoice-dispute-unmapped:${eventId}`;', 'throw invalid(); const id = `invoice-dispute-unmapped:${eventId}`;', test,
+    ["unknown-review", path, 'const id = `invoice-dispute-unmapped:${identity.id}`;', 'throw invalid(); const id = `invoice-dispute-unmapped:${identity.id}`;', test,
       'acknowledges unknown ownership with bounded durable review and exact replay'],
     ["raw-query", path, 'const clear = current.every(value => won(value.status));', 'const clear = current.every(value => won(value.status)); await tx.$queryRaw`SELECT 1`;', test,
       'bounds history reads and provider calls for 50 seats and replay'],
@@ -129,6 +129,28 @@ function main() {
       'bounds history reads and provider calls for 50 seats and replay'],
     ["shared-lock", refundPath, 'await lockInvoiceFunding(tx, capture.invoiceId);', 'await lockInvoiceFunding(tx, capture.paymentId);', test,
       'serializes settlement refund and dispute on the same invoice lock'],
+  );
+  for (const caller of ["classify", "apply"]) for (const [mode, before, after] of [
+    ["row id", 'row.id !== captureId(value.paymentId) || ', ''],
+    ["entity type", 'row.entityType !== "StripeCapture" || ', ''],
+    ["entity id", 'row.entityId !== value.paymentId', 'false'],
+    ["action", 'row.action !== "invoice.capture" ||', ''],
+    ["schema", 'amountCents: z.number().int().nonnegative().safe()', 'amountCents: z.number().int().safe()'],
+  ]) mutations.push([`${caller}-receipt-${mode.replaceAll(" ", "-")}`, capturePath, before, after, parityTest,
+    `rejects ${mode} at the ${caller} receipt boundary`]);
+  mutations.push(
+    ["group-only-audit", path, 'const audited = [...transitions, ...groupOnly];', 'const audited = [...transitions];', test,
+      'audits every actual group cancellation with 0 changed seats'],
+    ["aggregate-group", path, 'const cancelled = current.some(value => value.status === "lost") ?', 'const cancelled = next.status === "lost" ?', test,
+      'repairs cancelled groups from aggregate loss regardless of delivered dispute reverse=false'],
+    ["audit-count", path, 'transitions, audits };', 'transitions, audits: 1 };', test,
+      'audits every actual group cancellation with 2 changed seats'],
+    ["unknown-dedup", path, 'const id = `invoice-dispute-unmapped:${identity.id}`;', 'const id = `invoice-dispute-unmapped:${eventId}`;', test,
+      'deduplicates unknown created closed and replay observations against the real dispute'],
+    ["locked-membership", capturePath, ' && value.capturedAt === capture.capturedAt', '', parityTest,
+      'revalidates exact local receipt membership after the shared funding lock'],
+    ["committed-replay", path, 'const delivery = await client.auditLog.findUnique({ where: { id: historyId } });', 'const delivery = null;', test,
+      'acknowledges committed delivery before mutable inventory funding checks'],
   );
   function run(name, file, title) {
     const jsonPath = `${receipt}/${name}.json`;

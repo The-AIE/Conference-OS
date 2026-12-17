@@ -24,19 +24,20 @@ it("pins the shared payment audit row and canonical dispute review ID without al
 it.each(["refund", "dispute"])("constructs %s review rows through the shared factory with unchanged identity and scope", async consumer => {
   vi.mocked(Audit.paymentAuditData).mockClear();
   const rows: unknown[] = [];
-  const tx = { auditLog: { findUnique: vi.fn(async () => null), upsert: vi.fn(async ({ create }) => { rows.push(create); }) },
+  const tx = { auditLog: { createMany: vi.fn(async ({ data }) => { rows.push(...data); return { count: data.length }; }), findUnique: vi.fn(async () => null), upsert: vi.fn(async ({ create }) => { rows.push(create); }) },
     registration: { findMany: vi.fn(async () => []) } };
   const db = { ...tx, $transaction: (work: (client: typeof tx) => unknown) => work(tx) } as unknown as PrismaClient;
   if (consumer === "refund") await createInvoiceRefundStore(db).review("contract", "refund_capture_missing");
   else await createInvoiceDisputeStore(db).apply({ id: "dp_contract", status: "won", amount: 100, currency: "usd", charge: "ch_contract" },
     { id: "ch_contract", payment_intent: "pi_contract" }, "evt_contract", "charge.dispute.closed", null);
-  const expected = { id: consumer === "refund" ? `invoice-refund-review:${createHash("sha256").update("contract").digest("hex")}` : "invoice-dispute-unmapped:evt_contract",
-    actorType: "SYSTEM", actorId: "stripe", action: `invoice.${consumer}_review`, entityType: "TicketInvoice", entityId: "unmapped",
+  const expected = { id: consumer === "refund" ? `invoice-refund-review:${createHash("sha256").update("contract").digest("hex")}` : "invoice-dispute-unmapped:dp_contract",
+    actorType: "SYSTEM", actorId: "stripe", action: `invoice.${consumer}_review`, entityType: consumer === "refund" ? "TicketInvoice" : "StripeDispute", entityId: consumer === "refund" ? "unmapped" : "dp_contract",
     diff: consumer === "refund" ? { reason: "refund_capture_missing", disposition: "manual_review", candidateRegistrationIds: [] } : {
       reason: "dispute_ownership_unknown", disposition: "manual_review", disputeId: "dp_contract", chargeId: "ch_contract", paymentId: "pi_contract" } };
   expect(rows).toEqual([expected]);
-  expect(Audit.paymentAuditData).toHaveBeenCalledExactlyOnceWith(expected.id, expected.action, "unmapped", expected.diff);
-  expect(tx.auditLog.upsert).toHaveBeenCalledExactlyOnceWith({ where: { id: expected.id }, update: {}, create: expected });
+  expect(Audit.paymentAuditData).toHaveBeenCalledExactlyOnceWith(expected.id, expected.action, expected.entityId, expected.diff);
+  if (consumer === "refund") expect(tx.auditLog.upsert).toHaveBeenCalledExactlyOnceWith({ where: { id: expected.id }, update: {}, create: expected });
+  else expect(tx.auditLog.createMany).toHaveBeenCalledExactlyOnceWith({ data: [expected], skipDuplicates: true });
 });
 it.each(["dispute_terminal_reopen", "dispute_seat_effects_blocked", "dispute_restoration_blocked"])("uses the canonical review ID and invoice scope for %s", async reason => {
   vi.mocked(Audit.paymentAuditData).mockClear(); vi.mocked(Audit.disputeReviewId).mockClear();

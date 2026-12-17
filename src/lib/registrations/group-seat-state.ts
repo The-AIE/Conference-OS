@@ -101,7 +101,7 @@ export async function recordGroupRestorationReview(tx: Prisma.TransactionClient,
 }
 
 /** Bounded dispute-only synchronization after set-based registration writes.
- * The last changed seat in each group owns cancellation, as in the sequential path.
+ * Prefer a changed seat for cancellation evidence; otherwise attribute it to an existing seat.
  */
 export async function syncDisputedGroupSeats(tx: Prisma.TransactionClient,
   orderedIds: string[], changedIds: string[], status: "DISPUTED" | "CANCELLED") {
@@ -120,10 +120,12 @@ export async function syncDisputedGroupSeats(tx: Prisma.TransactionClient,
   const byRegistration = new Map(seats.map(seat => [seat.registrationId, seat]));
   const lastByGroup = new Map<string, string>();
   for (const id of changedIds) { const seat = byRegistration.get(id); if (seat) lastByGroup.set(seat.groupOrderId, id); }
+  for (const id of orderedIds) { const seat = byRegistration.get(id); if (seat && !lastByGroup.has(seat.groupOrderId)) lastByGroup.set(seat.groupOrderId, id); }
   for (const seat of seats) {
-    if (!seat.registrationId) throw new Error("Dispute group inventory invalid");
+    // The IN predicate excludes null registration IDs at the database boundary.
+    const registrationId = seat.registrationId!;
     const last = lastByGroup.get(seat.groupOrderId);
-    evidence.set(seat.registrationId, { groupOrderWasActive: seat.groupOrder.status === "ACTIVE",
+    evidence.set(registrationId, { groupOrderWasActive: seat.groupOrder.status === "ACTIVE",
       ...(revocable.includes(seat) ? { groupSeatRevokedAt: revokedAt.toISOString() } : {}),
       ...(empty.some(group => group.id === seat.groupOrderId) && seat.registrationId === last ? { groupOrderCancelled: true } : {}),
     });

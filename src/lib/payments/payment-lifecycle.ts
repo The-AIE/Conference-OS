@@ -13,6 +13,7 @@ import { refundSchema } from "./invoice-refund-outcome";
 import { createInvoiceRefundStore, type InvoiceRefundStore, type RefundReason } from "./invoice-refund-store";
 import type { InvoiceCapture } from "./invoice-capture-evidence";
 import { createInvoiceDisputeStore, disputeSchema, type InvoiceDisputeStore } from "./dispute-state";
+import { DisputeProblem, disputeFailureCategory } from "./dispute-failure";
 export { isKnownStripeWebhookEventType, isPaymentLifecycleEventType } from "@/lib/registration-payment-state";
 
 type Reader = {
@@ -66,31 +67,29 @@ async function applyLegacy(input: Input) {
 export async function handlePaymentLifecycleEvent(input: Input): Promise<PaymentLifecycleResult> {
   if (invoiceDueDateHoldsEnabled() && ["charge.dispute.created", "charge.dispute.closed"].includes(input.event.type)) {
     try {
-      if (input.store && !input.invoiceDisputeStore) throw new Error("Dispute store required");
+      if (input.store && !input.invoiceDisputeStore) throw new DisputeProblem("ownership_evidence");
       const store = input.invoiceDisputeStore ?? createInvoiceDisputeStore(prisma);
       const id = stripeDisputeId(input.event.data.object);
-      if (!id) throw new Error("Dispute identity invalid");
+      if (!id) throw new DisputeProblem("provider_shape");
       const reader = input.stripe ?? { ...defaultReader(), retrieveDispute: (id: string) => stripe.disputes.retrieve(id) };
-      if (!reader.retrieveDispute) throw new Error("Dispute reader required");
+      if (!reader.retrieveDispute) throw new DisputeProblem("ownership_evidence");
       const dispute = disputeSchema.parse(await reader.retrieveDispute(id));
       const chargeId = stripeObjectId(dispute.charge, "ch");
-      if (dispute.id !== id || !chargeId) throw new Error("Dispute identity invalid");
-      const charge = await reader.retrieveCharge(chargeId);
-      const paymentId = stripeObjectId((charge as { payment_intent?: unknown } | null)?.payment_intent, "pi");
-      if (!paymentId || stripeObjectId(charge, "ch") !== chargeId ||
-        (dispute.payment_intent != null && stripeObjectId(dispute.payment_intent, "pi") !== paymentId)) throw new Error("Dispute payment invalid");
-      const ownership = await store.classify(paymentId);
-      // Reuse canonical objects: legacy must not repeat provider reads or need invoice-only APIs.
-      const legacyInput = { ...input, stripe: { ...reader, retrieveDispute: async () => ({ ...dispute, charge: chargeId, payment_intent: paymentId }), retrieveCharge: async () => charge } };
-      if (ownership === "legacy") return await applyLegacy(legacyInput);
-      const payments = ownership === "capture" && reader.listInvoicePayments ? await reader.listInvoicePayments(paymentId) : null;
-      const result = await store.apply(dispute, charge, input.event.id, input.event.type, payments);
+      if (dispute.id !== id || (dispute.charge != null && !chargeId)) throw new DisputeProblem("provider_shape");
+      const charge = chargeId ? await reader.retrieveCharge(chargeId) : null;
+      // Legacy uses the same canonical snapshots without invoice-only provider APIs.
+      const legacyInput = { ...input, stripe: { ...reader, retrieveDispute: async () => ({ ...dispute, charge: chargeId, payment_intent: stripeObjectId(dispute.payment_intent, "pi") }), retrieveCharge: async () => charge } };
+      const result = await store.apply(dispute, charge, input.event.id, input.event.type, async (paymentId: string) => {
+        if (!reader.listInvoicePayments) throw new DisputeProblem("ownership_evidence");
+        return reader.listInvoicePayments(paymentId);
+      });
       if (!result) return await applyLegacy(legacyInput);
       await publish(input, result.transitions);
       return result;
-    } catch {
-      log.error("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED" });
-      throw new Error("Invoice dispute processing failed");
+    } catch (error) {
+      const category = disputeFailureCategory(error);
+      log.error("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED", category });
+      throw new DisputeProblem(category);
     }
   }
   if (!invoiceDueDateHoldsEnabled() || !["charge.refunded", "refund.created", "refund.updated", "refund.failed"].includes(input.event.type)) {

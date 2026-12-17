@@ -34,7 +34,8 @@ it("acknowledges an opted-in dispute only after its durable store completes", as
   await expect(handlePaymentLifecycleEvent(f)).rejects.toThrow("Invoice dispute processing failed");
   expect(seam.legacy).not.toHaveBeenCalled();
   expect(await handlePaymentLifecycleEvent(f)).toEqual(f.result);
-  expect(f.invoiceDisputeStore.apply).toHaveBeenLastCalledWith(f.dispute, { id: "ch_exact", payment_intent: "pi_exact" }, "evt_exact", "charge.dispute.closed", null);
+  expect(f.invoiceDisputeStore.classify).not.toHaveBeenCalled();
+  expect(f.invoiceDisputeStore.apply).toHaveBeenLastCalledWith(f.dispute, { id: "ch_exact", payment_intent: "pi_exact" }, "evt_exact", "charge.dispute.closed", expect.any(Function));
 });
 it.each(["dispute", "charge", "status", "reader"])("rejects %s evidence before writing history", async mode => {
   vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
@@ -55,7 +56,7 @@ it("wraps asynchronous legacy failure without exposing diagnostics", async () =>
   f.invoiceDisputeStore.apply.mockResolvedValue(null as never);
   seam.legacy.mockRejectedValue(new Error("private database diagnostics"));
   await expect(handlePaymentLifecycleEvent(f)).rejects.toThrow(/^Invoice dispute processing failed$/);
-  expect(seam.log).toHaveBeenCalledWith("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED" });
+  expect(seam.log).toHaveBeenCalledWith("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED", category: "unexpected" });
   expect(JSON.stringify(seam.log.mock.calls)).not.toContain("private database diagnostics");
 });
 
@@ -64,5 +65,9 @@ it("pins the uniform-worker rollout and shared funding-lock contract", () => {
 });
 
 it("pins capture-owned ineligible history and unknown correlation policy", () => {
-  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Capture-owned dispute observations also retain history and a linked `dispute_seat_effects_blocked` manual-review item when registrations are missing, exceed the 500-seat bound, have mismatched payment identities, or the invoice or order is no longer paid. Those deliveries acknowledge replay without changing seats or order state. Ownership still requires valid durable capture and invoice funding evidence. Unknown ownership records a bounded manual-review item with the exact canonical dispute, charge, and PaymentIntent identifiers; it does not assign invoice ownership.");
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Capture-owned dispute observations also retain history and a linked `dispute_seat_effects_blocked` manual-review item when registrations are missing, exceed the 500-seat bound, have mismatched payment identities, or the invoice or order is no longer paid. Those deliveries acknowledge replay without changing seats or order state. Ownership still requires valid durable capture and invoice funding evidence. Unknown ownership records one immutable manual-review item per dispute, attributed to `StripeDispute` with validated canonical dispute and available charge and PaymentIntent identifiers. Missing identifiers remain null; it does not assign invoice ownership. Later deliveries re-evaluate current exact capture evidence while preserving the original review. Capture settlement does not replay unknown disputes; automatic reconsideration requires an owner-approved retry or reconciliation boundary.");
+});
+
+it("pins exact audit counts and privacy-safe diagnostic policy", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain('Dispute results count newly created durable audit rows: delivery history, a new canonical state, registration or group evidence, and reviews. Updating an existing canonical state adds no row; exact committed replay returns zero before mutable funding checks. An actual group cancellation has exactly one attributable audit even when all its seats were already cancelled. Failure diagnostics use only the bounded categories `provider_shape`, `ownership_evidence`, `transaction_conflict`, and `unexpected`, without raw errors or provider identifiers.');
 });

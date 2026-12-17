@@ -4,11 +4,12 @@
  */
 import type { Prisma, PrismaClient, RegistrationStatus } from "@prisma/client";
 import { z } from "zod";
+import { DisputeProblem } from "./dispute-failure";
 import { paymentAuditData as auditLogCreateData, disputeReviewId } from "./payment-audit";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { syncDisputedGroupSeats } from "@/lib/registrations/group-seat-state";
 import type { PaymentLifecycleResult } from "@/lib/registration-payment-state";
-import { captureId, captureSchema, readCapture, loadInvoiceCaptures, lockInvoiceFunding } from "./invoice-capture-evidence";
+import { captureId, captureSchema, type InvoiceCapture, readCapture, loadInvoiceCaptures, lockInvoiceFunding } from "./invoice-capture-evidence";
 import { sameCapture } from "./invoice-refund-outcome";
 import { stripeDisputeId, stripeObjectId } from "./stripe-object-id";
 
@@ -16,7 +17,7 @@ export const disputeSchema = z.object({
   id: z.string().refine(id => stripeDisputeId(id) === id),
   amount: z.number().int().positive().safe(), currency: captureSchema.shape.currency,
   status: z.enum(["warning_needs_response", "warning_under_review", "needs_response", "under_review", "won", "warning_closed", "lost", "appeal_needs_response", "appeal_under_review", "prevented"]),
-  charge: z.unknown(), payment_intent: z.unknown().optional(),
+  charge: z.unknown().optional(), payment_intent: z.unknown().optional(),
 });
 type Dispute = z.infer<typeof disputeSchema>;
 const stateSchema = captureSchema.extend({ disputeId: disputeSchema.shape.id, status: disputeSchema.shape.status,
@@ -27,7 +28,7 @@ const effects = {
   won: "won", warning_closed: "won", lost: "lost",
 } as const satisfies Record<Dispute["status"], "freeze" | "review" | "won" | "lost">;
 const won = (status: Dispute["status"]) => effects[status] === "won";
-const invalid = () => new Error("Invoice dispute evidence invalid");
+const invalid = () => new DisputeProblem("ownership_evidence");
 const chargeSchema = z.object({ id: z.string(), payment_intent: z.unknown(), invoice: z.unknown().optional(),
   amount: z.number().int().positive().safe(), amount_captured: z.number().int().positive().safe(),
   currency: z.string(), paid: z.literal(true), captured: z.literal(true),
@@ -40,63 +41,100 @@ const invoicePaymentsSchema = z.object({ has_more: z.literal(false), data: z.arr
 })).length(1) });
 export type InvoiceDisputeStore = ReturnType<typeof createInvoiceDisputeStore>;
 
-/** No provider access in the transaction; every delivery records history before acknowledgement. */
+/** Provider snapshots stay outside transactions; capture-owned deliveries commit history before acknowledgement. */
 export function createInvoiceDisputeStore(db: PrismaClient) {
-  async function classify(client: Pick<Prisma.TransactionClient, "auditLog" | "registration">, paymentId: string) {
+  async function captureFor(client: Pick<Prisma.TransactionClient, "auditLog">, paymentId: string) {
+    const row = await client.auditLog.findUnique({ where: { id: captureId(paymentId) } });
+    try {
+      const capture = readCapture(row);
+      if (capture && capture.paymentId !== paymentId) throw invalid();
+      return capture;
+    } catch { throw invalid(); } // Refuse local evidence without exposing its contents.
+  }
+  async function ownership(client: Pick<Prisma.TransactionClient, "auditLog" | "registration">, paymentId: string) {
     if (!stripeObjectId(paymentId, "pi")) throw invalid();
-    if (readCapture(await client.auditLog.findUnique({ where: { id: captureId(paymentId) } }))) return "capture" as const;
-    const rows = await client.registration.findMany({ where: { stripePaymentId: paymentId }, select: { id: true }, take: 501 });
-    return rows.length > 0 && rows.length <= 500 ? "legacy" as const : "unknown" as const;
+    const capture = await captureFor(client, paymentId);
+    if (capture) return { kind: "capture" as const, capture };
+    const legacy = await client.registration.findMany({ where: { stripePaymentId: paymentId }, select: { ticketOrderId: true }, take: 501 });
+    return { kind: legacy.length > 0 && legacy.length <= 500 ? "legacy" as const : "unknown" as const, capture: null };
   }
   return {
-    classify: (paymentId: string) => classify(db, paymentId),
-    async apply(input: unknown, chargeInput: unknown, eventId: string, eventType: string, invoicePaymentsInput: unknown): Promise<PaymentLifecycleResult | null> {
-      const dispute = disputeSchema.parse(input);
-      if (!["charge.dispute.created", "charge.dispute.closed"].includes(eventType)) throw invalid();
+    classify: async (paymentId: string) => (await ownership(db, paymentId)).kind,
+    async apply(input: unknown, chargeInput: unknown, eventId: string, eventType: string,
+      invoicePaymentsInput: unknown | ((paymentId: string) => Promise<unknown>)): Promise<PaymentLifecycleResult | null> {
+      const identity = z.object({ id: disputeSchema.shape.id, charge: z.unknown().optional(), payment_intent: z.unknown().optional() }).parse(input);
+      if (!["charge.dispute.created", "charge.dispute.closed"].includes(eventType) || !stripeObjectId(eventId, "evt")) throw invalid();
       const historyAction = eventType === "charge.dispute.created" ? "invoice.dispute_opened" : "invoice.dispute_closed";
-      const chargeId = stripeObjectId(dispute.charge, "ch");
-      const paymentId = stripeObjectId((chargeInput as { payment_intent?: unknown } | null)?.payment_intent, "pi");
-      if (!stripeObjectId(eventId, "evt") || !chargeId || !paymentId || stripeObjectId(chargeInput, "ch") !== chargeId ||
-        (dispute.payment_intent != null && stripeObjectId(dispute.payment_intent, "pi") !== paymentId)) throw invalid();
-      return runInventoryTransactionWithClient(db, async tx => {
-        const receipt = await tx.auditLog.findUnique({ where: { id: captureId(paymentId) } });
-        if (!receipt) {
-          const legacy = await tx.registration.findMany({ where: { stripePaymentId: paymentId }, select: { ticketOrderId: true }, take: 501 });
-          if (legacy.length > 0 && legacy.length <= 500) return null;
-          const id = `invoice-dispute-unmapped:${eventId}`;
-          const prior = await tx.auditLog.findUnique({ where: { id } });
-          await tx.auditLog.upsert({ where: { id }, update: {}, create: auditLogCreateData(id, "invoice.dispute_review", "unmapped", {
-            reason: "dispute_ownership_unknown", disposition: "manual_review", disputeId: dispute.id, chargeId, paymentId,
-          }) });
-          return { handled: true, replayed: !!prior, transitions: [], audits: prior ? 0 : 1 };
+      const historyId = `invoice-dispute-delivery:${eventId}`;
+      const chargeId = stripeObjectId(identity.charge, "ch");
+      const chargeIdentity = z.object({ id: z.string(), payment_intent: z.unknown().optional(), invoice: z.unknown().optional() }).nullable().parse(chargeInput);
+      const paymentId = stripeObjectId(chargeIdentity?.payment_intent, "pi")
+        ?? (chargeIdentity === null ? stripeObjectId(identity.payment_intent, "pi") : null);
+      if ((identity.charge != null && !chargeId) || (chargeId && chargeIdentity?.id !== chargeId) ||
+        (identity.payment_intent != null && stripeObjectId(identity.payment_intent, "pi") !== paymentId)) throw invalid();
+      async function replay(client: Pick<Prisma.TransactionClient, "auditLog">) {
+        const delivery = await client.auditLog.findUnique({ where: { id: historyId } });
+        if (delivery) {
+          const parsed = stateSchema.safeParse(delivery.diff);
+          if (!parsed.success) throw invalid();
+          const prior = parsed.data;
+          if (delivery.id !== historyId || delivery.entityType !== "TicketInvoice" || delivery.entityId !== prior.ticketInvoiceId ||
+            delivery.action !== historyAction || prior.disputeId !== identity.id || prior.chargeId !== chargeId || prior.paymentId !== paymentId) throw invalid();
+          return { handled: true, replayed: true, transitions: [], audits: 0 } satisfies PaymentLifecycleResult;
         }
-        const capture = captureSchema.parse(receipt.diff), charge = chargeSchema.parse(chargeInput);
-        // InvoicePayment is supported by the pinned API; Charge.invoice is no longer returned.
-        const [payment] = invoicePaymentsSchema.parse(invoicePaymentsInput).data;
-        if (receipt.action !== "invoice.capture" || receipt.entityType !== "StripeCapture" || receipt.entityId !== paymentId ||
-          capture.paymentId !== paymentId || capture.chargeId !== chargeId || (charge.invoice != null && stripeObjectId(charge.invoice, "in") !== capture.invoiceId) ||
-          stripeObjectId(payment.invoice, "in") !== capture.invoiceId || stripeObjectId(payment.payment.payment_intent, "pi") !== paymentId ||
-          payment.amount_paid !== capture.amountCents || payment.currency !== capture.currency ||
-          charge.amount !== capture.amountCents || charge.amount_captured !== capture.amountCents || charge.currency !== capture.currency) throw invalid();
+        return null;
+      }
+      // Optional invoice-only capability is invoked outside transactions, and only for
+      // a receipt. The final transaction revalidates local ownership after the funding lock.
+      let preparedCapture: InvoiceCapture | null = null;
+      if (typeof invoicePaymentsInput === "function") {
+        const committed = await replay(db);
+        if (committed) return committed;
+        const capture = paymentId && chargeId ? await captureFor(db, paymentId) : null;
+        preparedCapture = capture;
+        invoicePaymentsInput = capture ? await invoicePaymentsInput(paymentId) : null;
+      }
+      return runInventoryTransactionWithClient(db, async tx => {
+        const committed = await replay(tx);
+        if (committed) return committed;
+        // Charges-API payments with an explicit null PI and no invoice claim are legacy.
+        if (chargeId && chargeIdentity?.payment_intent === null && chargeIdentity.invoice == null && identity.payment_intent == null) return null;
+        const owned = preparedCapture ? { kind: "capture", capture: preparedCapture }
+          : paymentId ? await ownership(tx, paymentId) : { kind: "unknown", capture: null };
+        if (owned.kind === "legacy") return null;
+        if (!owned.capture || !chargeId) {
+          const id = `invoice-dispute-unmapped:${identity.id}`;
+          const data = { ...auditLogCreateData(id, "invoice.dispute_review", identity.id, {
+            reason: "dispute_ownership_unknown", disposition: "manual_review", disputeId: identity.id, chargeId, paymentId,
+          }), entityType: "StripeDispute" };
+          const created = await tx.auditLog.createMany({ data: [{ ...data, actorType: data.actorType }], skipDuplicates: true });
+          if (!created.count) {
+            const prior = await tx.auditLog.findUnique({ where: { id } });
+            if (!prior || prior.entityType !== data.entityType || prior.entityId !== identity.id || prior.action !== data.action) throw invalid();
+          }
+          return { handled: true, replayed: created.count === 0, transitions: [], audits: created.count };
+        }
+        const capture = owned.capture;
         // All funding captures serialize on the same order, including concurrent A/B closes.
         await lockInvoiceFunding(tx, capture.invoiceId);
         const invoice = await tx.ticketInvoice.findUnique({ where: { id: capture.ticketInvoiceId }, include: { ticketOrder: true } });
         if (!invoice) throw invalid();
+        // This membership read revalidates the exact local receipt under the shared lock.
         const { captures } = await loadInvoiceCaptures(tx, capture, invoice);
-        const historyId = `invoice-dispute-delivery:${eventId}`;
-        const delivery = await tx.auditLog.findUnique({ where: { id: historyId } });
-        if (delivery) {
-          const prior = stateSchema.parse(delivery.diff);
-          if (delivery.entityType !== "TicketInvoice" || delivery.entityId !== capture.ticketInvoiceId ||
-            delivery.action !== historyAction ||
-            prior.disputeId !== dispute.id || !sameCapture(prior, capture)) throw invalid();
-          return { handled: true, replayed: true, transitions: [], audits: 0 };
-        }
+        const dispute = disputeSchema.parse(input), charge = chargeSchema.parse(chargeInput);
+        if (invoicePaymentsInput == null) throw invalid();
+        const [payment] = invoicePaymentsSchema.parse(invoicePaymentsInput).data;
+        if (capture.chargeId !== chargeId || (charge.invoice != null && stripeObjectId(charge.invoice, "in") !== capture.invoiceId) ||
+          stripeObjectId(payment.invoice, "in") !== capture.invoiceId || stripeObjectId(payment.payment.payment_intent, "pi") !== paymentId ||
+          payment.amount_paid !== capture.amountCents || payment.currency !== capture.currency ||
+          charge.amount !== capture.amountCents || charge.amount_captured !== capture.amountCents || charge.currency !== capture.currency) throw invalid();
         const stateId = `invoice-dispute-state:${dispute.id}`;
         const rows = await tx.auditLog.findMany({ where: { action: "invoice.dispute_state", entityId: capture.ticketInvoiceId }, take: 101 });
         if (rows.length > 100) throw invalid();
         const states = rows.map(row => {
-          const state = stateSchema.parse(row.diff);
+          const parsed = stateSchema.safeParse(row.diff);
+          if (!parsed.success) throw invalid();
+          const state = parsed.data;
           if (row.id !== `invoice-dispute-state:${state.disputeId}` || row.entityType !== "TicketInvoice" ||
             !captures.some(value => sameCapture(value, state))) throw invalid();
           return state;
@@ -113,6 +151,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         const drift = previous && (previous.disputeAmountCents !== dispute.amount || (previous.disputeCurrency ?? previous.currency) !== dispute.currency);
         const next = previous && (previous.status === "lost" || won(previous.status) || drift) ? previous : observed;
         await tx.auditLog.create({ data: auditLogCreateData(historyId, historyAction, capture, observed) });
+        let audits = 1; // Newly created durable AuditLog rows attributable to this delivery; updates do not add rows.
         // A drifted lost observation is not a trusted lost close. Stop before canonical
         // writes or access effects; the linked history preserves the observed values.
         if (drift) {
@@ -120,14 +159,15 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
             disposition: "manual_review", reason: (previous.disputeCurrency ?? previous.currency) !== dispute.currency
               ? "dispute_currency_drift" : "dispute_amount_drift", historyId,
           }) });
-          return { handled: true, replayed: false, transitions: [], audits: 1 };
+          return { handled: true, replayed: false, transitions: [], audits: audits + 1 };
         }
         await tx.auditLog.upsert({ where: { id: stateId }, update: { diff: next }, create: auditLogCreateData(stateId, "invoice.dispute_state", capture, next) });
+        if (!previous) audits++;
         if (reopen) {
           await tx.auditLog.create({ data: auditLogCreateData(disputeReviewId(historyId), "invoice.dispute_review", capture, {
             disposition: "manual_review", reason: "dispute_terminal_reopen", historyId,
           }) });
-          return { handled: true, replayed: false, transitions: [], audits: 1 };
+          return { handled: true, replayed: false, transitions: [], audits: audits + 1 };
         }
         // Only exact-evidence observations reach bounded seat/group cancellation below.
         const current = [...states.filter(value => value.disputeId !== dispute.id), next];
@@ -140,7 +180,7 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           await tx.auditLog.create({ data: auditLogCreateData(disputeReviewId(historyId), "invoice.dispute_review", capture, {
             disposition: "manual_review", reason: "dispute_seat_effects_blocked", historyId,
           }) });
-          return { handled: true, replayed: false, transitions: [], audits: 1 };
+          return { handled: true, replayed: false, transitions: [], audits: audits + 1 };
         }
         const transitions: PaymentLifecycleResult["transitions"] = [];
         const clear = current.every(value => won(value.status));
@@ -157,19 +197,23 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           transitions.push({ registrationId: seat.id, from: seat.status, to: target });
         }
         const target = transitions[0]?.to;
-        if (target === "DISPUTED" || target === "CANCELLED") {
+        if (transitions.length) {
           // Serializable retries protect the predecessor snapshot; one write covers the batch.
           await tx.registration.updateMany({ where: { id: { in: transitions.map(row => row.registrationId) } }, data: { status: target } });
         }
-        const cancelled = next.status === "lost" ? seats.filter(seat => seat.status === "CANCELLED").map(seat => seat.id) : [];
+        const cancelled = current.some(value => value.status === "lost") ? seats.filter(seat => seat.status === "CANCELLED").map(seat => seat.id) : [];
         const groupEvidence = await syncDisputedGroupSeats(tx, [...transitions.map(row => row.registrationId), ...cancelled],
           transitions.map(row => row.registrationId), target === "DISPUTED" ? "DISPUTED" : "CANCELLED");
-        if (transitions.length) await tx.auditLog.createMany({ data: transitions.map(row => ({
+        const groupOnly = seats.filter(seat => !transitions.some(row => row.registrationId === seat.id) && groupEvidence.get(seat.id)?.groupOrderCancelled)
+          .map(seat => ({ registrationId: seat.id, from: seat.status, to: seat.status }));
+        const audited = [...transitions, ...groupOnly];
+        if (audited.length) await tx.auditLog.createMany({ data: audited.map(row => ({
           actorType: "SYSTEM", actorId: "stripe", entityType: "Registration", entityId: row.registrationId,
           action: row.to === "DISPUTED" ? "registration.dispute_opened" : "registration.dispute_closed",
-          diff: { ...capture, captureId: capture.paymentId, stripePaymentId: capture.paymentId, stripeChargeId: capture.chargeId, stripeDisputeId: dispute.id,
+          diff: { ...capture, historyId, captureId: capture.paymentId, stripePaymentId: capture.paymentId, stripeChargeId: capture.chargeId, stripeDisputeId: dispute.id,
             previousStatus: row.from, status: row.to, ...groupEvidence.get(row.registrationId) },
         })) });
+        audits += audited.length;
         const blocked = seats.filter(seat => ["CANCELLED", "DISPUTED"].includes(
           transitions.find(row => row.registrationId === seat.id)?.to ?? seat.status));
         if ((clear || effects[next.status] === "review") && blocked.length) {
@@ -177,8 +221,9 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           await tx.auditLog.create({ data: auditLogCreateData(id, "invoice.dispute_review", capture, { ticketInvoiceId: capture.ticketInvoiceId,
             orderId: capture.orderId, eventId: capture.eventId, disposition: "manual_review",
             reason: "dispute_restoration_blocked", registrationIds: blocked.map(row => row.id), historyId }) });
+          audits++;
         }
-        return { handled: true, replayed: false, transitions, audits: 1 };
+        return { handled: true, replayed: false, transitions, audits };
       });
     },
   };

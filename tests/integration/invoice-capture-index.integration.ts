@@ -10,7 +10,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import pg from "pg";
 import { beforeAll, expect, it } from "vitest";
-import { loadInvoiceCaptures, recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
+import { loadInvoiceCaptures, lockInvoiceFunding, recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
 import { isDriverSerializationConflict } from "@/lib/serializable-retry-policy";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 import { verifyDsarIndexes } from "../../scripts/dsar-index-validity.mjs";
@@ -116,7 +116,10 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     try {
       const value = capture(1000);
       for (let i = 0; i < 8; i++) {
-        expect(await client.$transaction(tx => loadInvoiceCaptures(tx, value, invoice(value))))
+        expect(await client.$transaction(async tx => {
+          await lockInvoiceFunding(tx, value.invoiceId);
+          return loadInvoiceCaptures(tx, value, invoice(value));
+        }))
           .toEqual({ captures: [value], refundStates: [] });
       }
       expect(membership).toBeDefined();
@@ -177,7 +180,7 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     } finally { await sql.end(); await client.$disconnect(); }
   });
 
-  async function overlap(numbers: [number, number]) {
+  async function overlap(numbers: [number, number], withFundingLock = false) {
     const clients = numbers.map(() => getDb().newClient());
     let release!: () => void;
     const barrier = new Promise<void>(resolve => { release = resolve; });
@@ -186,6 +189,7 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     try {
       return await Promise.allSettled(clients.map((client, i) => client.$transaction(async tx => {
         const value = capture(numbers[i]);
+        if (withFundingLock) await lockInvoiceFunding(tx, value.invoiceId);
         expect(await loadInvoiceCaptures(tx, value, invoice(value))).toEqual({ captures: [value], refundStates: [] });
         const locks = await tx.$queryRaw<{ locktype: string }[]>`
           SELECT locktype FROM pg_locks WHERE pid = pg_backend_pid() AND mode = 'SIReadLock'
@@ -214,6 +218,11 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
       expect(rows.captures).toHaveLength(2);
       expect(rows.captures.every(row => row.orderId === value.orderId)).toBe(true);
     }
+  });
+
+  it("avoids relation-wide predicates while holding independent production funding locks", async () => {
+    const results = await overlap([4000, 28000], true);
+    expect(results.map(result => result.status)).toEqual(["fulfilled", "fulfilled"]);
   });
 
   it("retains exact same-order ownership and rejects one conflicting serializable writer", async () => {
