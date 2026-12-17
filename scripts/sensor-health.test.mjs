@@ -780,3 +780,138 @@ test("do not group sparse, recovered, unrelated, stale or incomplete runs", asyn
     assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
   }
 });
+
+test("unplaceable target timestamps disqualify shared grouping without relabeling", async () => {
+  const invalidTimestamps = [
+    "",
+    null,
+    "   ",
+    new Date().toUTCString(),
+  ];
+
+  for (const created_at of invalidTimestamps) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      runs.unshift({
+        ...runs[0],
+        id: Number(key) * 100,
+        conclusion: "cancelled",
+        created_at,
+      });
+    }
+
+    const { rows } = await audit(mock);
+    assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+    for (const name of ["Review", "Triage"]) {
+      assert.equal(rows.find((row) => row.name === name).state, "BLIND");
+    }
+  }
+
+  const oldControl = targetFixture();
+  for (const key of ["1", "2"]) {
+    const runs = oldControl.runsByWorkflow.get(key);
+    runs.unshift({
+      ...runs[0],
+      id: Number(key) * 100,
+      conclusion: "cancelled",
+      created_at: "2000-01-01T00:00:00Z",
+    });
+  }
+  await audit(oldControl);
+  assert.match(reportIssue(oldControl).body, /Shared startup failures/);
+});
+
+test("two unique target runs plus a repeated attempt do not form a shared incident", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const base = mock.runsByWorkflow.get(key);
+    mock.runsByWorkflow.set(key, [
+      { ...base[0], run_attempt: 2 },
+      { ...base[0], created_at: base[1].created_at, run_attempt: 1 },
+      { ...base[1], run_attempt: 1 },
+    ]);
+  }
+
+  await audit(mock);
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  assert.equal(
+    mock.calls.filter((call) => call.method === "GET" && call.pathname.endsWith("/runs")).length,
+    3
+  );
+});
+
+test("a repeated workflow row does not satisfy the two-workflow minimum", async () => {
+  const workflow = {
+    name: "Review",
+    id: 1,
+    path: ".github/workflows/Review.yml",
+    state: "active",
+  };
+  const mock = createGitHubMock({ workflows: [workflow, { ...workflow }] });
+  mock.runsByWorkflow.set("1", failedRuns(3).map((entry, index) => ({
+    ...entry,
+    id: 10 + index,
+    event: "pull_request_target",
+    conclusion: "startup_failure",
+  })));
+
+  await audit(mock);
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  assert.equal(
+    mock.calls.filter((call) => call.method === "GET" && call.pathname.endsWith("/runs")).length,
+    2
+  );
+});
+
+test("an in-window cancelled target run prevents shared grouping", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const runs = mock.runsByWorkflow.get(key);
+    runs.unshift({
+      ...runs[0],
+      id: Number(key) * 100,
+      conclusion: "cancelled",
+    });
+  }
+
+  await audit(mock);
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+});
+
+test("one qualifying workflow adds no shared detail to digest or BLIND text", async () => {
+  const mock = targetFixture();
+  for (const key of ["2", "3"]) {
+    mock.runsByWorkflow.get(key)[0].conclusion = "failure";
+  }
+
+  await audit(mock, { dates: THREE_DAYS });
+
+  const sharedDetail = /shared.*pull_request_target/i;
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  assert.doesNotMatch(reportIssue(mock).body, sharedDetail);
+  for (const name of ["Review", "Triage", "Checks"]) {
+    const [issue] = createdIssues(mock, blindIssueTitle(name));
+    assert.ok(issue);
+    assert.doesNotMatch(issue.body.body, sharedDetail);
+  }
+});
+
+test("only safe positive run IDs enter shared-diagnosis links", async () => {
+  const unsafeIds = ["malformed", 1.5, Number.MAX_SAFE_INTEGER + 1, 0, -1];
+
+  for (const unsafeId of unsafeIds) {
+    const mock = targetFixture();
+    mock.runsByWorkflow.get("1")[0].id = unsafeId;
+
+    await audit(mock);
+
+    const body = reportIssue(mock).body;
+    assert.match(body, /Shared startup failures/);
+    const links = [...body.matchAll(/actions\/runs\/([^\s)]+)/g)].map((match) => match[1]);
+    assert.deepEqual(links.sort(), ["20", "30"]);
+  }
+});
