@@ -199,7 +199,7 @@ async function loadEventForPolicies(eventId: string) {
       },
     },
   });
-  if (!event) throw new Error("Event not found");
+  if (!event) throw appError("ERR_API_002", { message: "Event not found" });
   return event;
 }
 

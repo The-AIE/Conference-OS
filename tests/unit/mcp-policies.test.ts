@@ -119,6 +119,11 @@ import { handleMcpRequest, MCP_TOOLS, toolsForRole } from "../../src/lib/mcp-ser
 
 const EVENT_A = "evt_a";
 const EVENT_B = "evt_b";
+const MISSING_EVENT = {
+  code: -32000,
+  message: "Event not found",
+  data: { code: "ERR_API_002", status: 404 },
+};
 const ORG_ID = "org_1";
 const POLICY_TOOLS = [
   "list_event_policies",
@@ -464,8 +469,8 @@ describe("router noEventTarget via handleMcpRequest", () => {
       { eventId: "evt_missing" },
       systemKey()
     );
-    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
-    expect(res.error?.message).not.toMatch(/Event not found/);
+    expect(res.error).toEqual(MISSING_EVENT);
+    expect(res.error?.message).not.toBe("Internal server error");
     expect(res.result).toBeUndefined();
     expect(mockEventFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "evt_missing" } })
@@ -599,8 +604,8 @@ describe("update_event_policies", () => {
       { eventId: "example-conf-2027", refundPolicy: "x", dryRun: false },
       systemKey()
     );
-    expect(slug.error).toEqual({ code: -32000, message: "Internal server error" });
-    expect(slug.error?.message).not.toMatch(/Event not found/);
+    expect(slug.error).toEqual(MISSING_EVENT);
+    expect(slug.error?.message).not.toBe("Internal server error");
     expect(mockEventFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "example-conf-2027" } })
     );
@@ -682,6 +687,18 @@ describe("update_event_policies", () => {
 });
 
 describe("upsert_event_custom_policy", () => {
+  it("reports a missing event with the typed public message and writes nothing", async () => {
+    const res = await callTool(
+      "upsert_event_custom_policy",
+      { eventId: "evt_missing", title: "Photo Release", body: "x", isPublished: true, dryRun: false },
+      systemKey()
+    );
+    expect(res.error).toEqual(MISSING_EVENT);
+    expect(res.error?.message).not.toBe("Internal server error");
+    expect(res.result).toBeUndefined();
+    expectNoPolicyWrite();
+  });
+
   it("creates when no exact title matches, and stores boolean false", async () => {
     const res = await callTool(
       "upsert_event_custom_policy",
