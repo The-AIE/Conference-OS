@@ -3,10 +3,30 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as NextHeadersModule from "next/headers";
 
 const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
+  requestHeaders: vi.fn(),
+  requestCookies: vi.fn(),
 }));
+
+// Keep the real module; count request reads so a test can show that metadata
+// is not derived from the request host (#87).
+vi.mock("next/headers", async (importOriginal) => {
+  const actual = await importOriginal<typeof NextHeadersModule>();
+  return {
+    ...actual,
+    headers: () => {
+      mocks.requestHeaders();
+      return actual.headers();
+    },
+    cookies: () => {
+      mocks.requestCookies();
+      return actual.cookies();
+    },
+  };
+});
 
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -16,6 +36,7 @@ vi.mock("@/lib/db", () => ({
 
 import { buildEventMetadata, eventSubpageMetadata } from "@/lib/event-metadata";
 import { generateMetadata } from "@/app/(public)/events/[eventSlug]/page";
+import { buildEventJsonLd } from "@/lib/json-ld";
 
 const PLATFORM_ORIGIN = "https://app.example.org";
 const CUSTOM_DOMAIN = "events.example.com";
@@ -287,5 +308,208 @@ describe("eventSubpageMetadata (#2186, #2187)", () => {
     expect(m.alternates?.canonical).toBe(`https://${CUSTOM_DOMAIN}/speakers`);
     expect(m.description).toBe("Meet the speakers");
     expect(m.openGraph?.description).toBe("Meet the speakers");
+  });
+});
+
+/**
+ * Issue #87 diagnosis. Every case sets or deletes all five inputs that the
+ * platform-origin fallback reads, so no ambient process state reaches a result.
+ */
+describe("event home canonical, og:url and JSON-LD url (#87)", () => {
+  const PUBLIC_HOST = "events.example.org";
+  const ALIAS_HOST = "project-abc123.platform-alias.example";
+  const DEPLOYMENT_HOST = "project-abc123-9f8e7d.platform-alias.example";
+
+  type FiveInputs = {
+    NEXT_PUBLIC_APP_URL: string | undefined;
+    VERCEL_PROJECT_PRODUCTION_URL: string | undefined;
+    VERCEL_URL: string | undefined;
+    VERCEL_ENV: string | undefined;
+    NODE_ENV: string | undefined;
+  };
+
+  /** Set each input, or delete it when its value is undefined. */
+  function stubFiveInputs(inputs: FiveInputs) {
+    for (const [key, value] of Object.entries(inputs)) {
+      vi.stubEnv(key, value);
+    }
+  }
+
+  /** The three URLs the event home emits, built the way the page builds them. */
+  async function emittedUrls(row: MetadataEventRow) {
+    mockFindUniqueRow(row);
+    const metadata = await generateMetadata({
+      params: Promise.resolve({ eventSlug: row.slug }),
+    });
+    const canonical = metadata.alternates?.canonical;
+    const jsonLd = buildEventJsonLd(
+      {
+        name: row.name,
+        startDate: row.startDate ?? "",
+        endDate: row.endDate,
+        status: "PUBLISHED",
+        venue: row.venue,
+        organizer: null,
+      },
+      typeof canonical === "string" ? canonical : ""
+    );
+    return {
+      canonical,
+      ogUrl: metadata.openGraph?.url,
+      jsonLdUrl: jsonLd?.url,
+    };
+  }
+
+  beforeEach(() => {
+    mocks.eventFindUnique.mockReset();
+    mocks.requestHeaders.mockReset();
+    mocks.requestCookies.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  // Reproduction of #87, marked it.fails: the assertion states the correct
+  // behavior and fails today. When the fix lands this test starts failing as
+  // "expected to fail"; change it.fails back to it. The row has no customDomain;
+  // the operator configured the public host with a path after it. Host routing
+  // serves the site on that host, and metadata emits the alias.
+  it.fails("reproduction: emits the configured public host, not the alias", async () => {
+    stubFiveInputs({
+      NEXT_PUBLIC_APP_URL: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+      VERCEL_PROJECT_PRODUCTION_URL: ALIAS_HOST,
+      VERCEL_URL: DEPLOYMENT_HOST,
+      VERCEL_ENV: "production",
+      NODE_ENV: "production",
+    });
+
+    const urls = await emittedUrls(metadataEventRow({ customDomain: null }));
+
+    expect(urls).toEqual({
+      canonical: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+      ogUrl: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+      jsonLdUrl: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+    });
+  });
+
+  // Control: the same row and the same four other inputs. Only the shape of
+  // NEXT_PUBLIC_APP_URL differs from the reproduction, and the output is right.
+  it("control: a bare configured origin is emitted for the same row", async () => {
+    stubFiveInputs({
+      NEXT_PUBLIC_APP_URL: `https://${PUBLIC_HOST}`,
+      VERCEL_PROJECT_PRODUCTION_URL: ALIAS_HOST,
+      VERCEL_URL: DEPLOYMENT_HOST,
+      VERCEL_ENV: "production",
+      NODE_ENV: "production",
+    });
+
+    const urls = await emittedUrls(metadataEventRow({ customDomain: null }));
+
+    expect(urls).toEqual({
+      canonical: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+      ogUrl: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+      jsonLdUrl: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+    });
+  });
+
+  // Control: a row with customDomain never emits a platform host, whatever
+  // the five inputs say. A missing per-event lookup is not the mechanism.
+  it.each<[string, FiveInputs]>([
+    [
+      "production with only platform hosts",
+      {
+        NEXT_PUBLIC_APP_URL: undefined,
+        VERCEL_PROJECT_PRODUCTION_URL: ALIAS_HOST,
+        VERCEL_URL: DEPLOYMENT_HOST,
+        VERCEL_ENV: "production",
+        NODE_ENV: "production",
+      },
+    ],
+    [
+      "preview with only platform hosts",
+      {
+        NEXT_PUBLIC_APP_URL: undefined,
+        VERCEL_PROJECT_PRODUCTION_URL: ALIAS_HOST,
+        VERCEL_URL: DEPLOYMENT_HOST,
+        VERCEL_ENV: "preview",
+        NODE_ENV: "production",
+      },
+    ],
+    [
+      "the alias configured as the public origin",
+      {
+        NEXT_PUBLIC_APP_URL: `https://${ALIAS_HOST}`,
+        VERCEL_PROJECT_PRODUCTION_URL: ALIAS_HOST,
+        VERCEL_URL: DEPLOYMENT_HOST,
+        VERCEL_ENV: "production",
+        NODE_ENV: "production",
+      },
+    ],
+    [
+      "the malformed configured origin of the reproduction",
+      {
+        NEXT_PUBLIC_APP_URL: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+        VERCEL_PROJECT_PRODUCTION_URL: ALIAS_HOST,
+        VERCEL_URL: DEPLOYMENT_HOST,
+        VERCEL_ENV: "production",
+        NODE_ENV: "production",
+      },
+    ],
+  ])("control: customDomain wins in %s", async (_label, inputs) => {
+    stubFiveInputs(inputs);
+
+    const urls = await emittedUrls(
+      metadataEventRow({ customDomain: PUBLIC_HOST })
+    );
+
+    expect(urls).toEqual({
+      canonical: `https://${PUBLIC_HOST}`,
+      ogUrl: `https://${PUBLIC_HOST}`,
+      jsonLdUrl: `https://${PUBLIC_HOST}`,
+    });
+    expect(mocks.eventFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ customDomain: true }),
+      })
+    );
+  });
+
+  // Control: the alias is the documented result when nothing public is
+  // configured. This is the configuration branch, not a code defect.
+  it("control: with no configured origin and no customDomain the fallback is the production host", async () => {
+    stubFiveInputs({
+      NEXT_PUBLIC_APP_URL: undefined,
+      VERCEL_PROJECT_PRODUCTION_URL: ALIAS_HOST,
+      VERCEL_URL: DEPLOYMENT_HOST,
+      VERCEL_ENV: "production",
+      NODE_ENV: "production",
+    });
+
+    const urls = await emittedUrls(metadataEventRow({ customDomain: null }));
+
+    expect(urls).toEqual({
+      canonical: `https://${ALIAS_HOST}/events/ai-space-jam`,
+      ogUrl: `https://${ALIAS_HOST}/events/ai-space-jam`,
+      jsonLdUrl: `https://${ALIAS_HOST}/events/ai-space-jam`,
+    });
+  });
+
+  // Control: metadata generation reads no request header or cookie, so the
+  // request host cannot be where the alias comes from.
+  it("control: generateMetadata does not read the request", async () => {
+    stubFiveInputs({
+      NEXT_PUBLIC_APP_URL: `https://${PUBLIC_HOST}/events/ai-space-jam`,
+      VERCEL_PROJECT_PRODUCTION_URL: ALIAS_HOST,
+      VERCEL_URL: DEPLOYMENT_HOST,
+      VERCEL_ENV: "production",
+      NODE_ENV: "production",
+    });
+
+    const urls = await emittedUrls(metadataEventRow({ customDomain: null }));
+
+    expect(urls.canonical).toEqual(expect.any(String));
+    expect(mocks.requestHeaders).not.toHaveBeenCalled();
+    expect(mocks.requestCookies).not.toHaveBeenCalled();
   });
 });
