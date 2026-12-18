@@ -6,8 +6,7 @@ import { authorizeToolCall, canUseSiteContentTool, describeMcpAcl, isContentOnly
 import { str, audit, type McpInputSchema, type McpToolDefinition } from "./mcp-tools/_shared";
 import { BY_NAME, MCP_TOOLS, toolsForPrincipal } from "./mcp-tools/registry";
 import { serializeWriteResult } from "./mcp-tools/receipt";
-import { mcpToolError } from "./mcp-tools/errors";
-import { SessionSpeakerServiceError } from "./session-speaker-service";
+import { mcpTransportError } from "./mcp-tools/errors";
 
 export type { McpInputSchema } from "./mcp-tools/_shared";
 export type { McpToolDefinition } from "./mcp-tools/_shared";
@@ -291,7 +290,7 @@ export async function handleMcpRequest(
       return {
         jsonrpc: "2.0",
         id,
-        error: tool.auditedErrors || err instanceof SessionSpeakerServiceError ? mcpToolError(err, toolName) : { code: -32000, message: err instanceof Error ? err.message : "Internal error" },
+        error: mcpTransportError(err, toolName, tool.auditedErrors === true),
       };
     }
   }

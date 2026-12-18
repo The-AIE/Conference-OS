@@ -944,8 +944,8 @@ describe("cents validation via tools/call", () => {
       },
       key()
     );
-    expect(res.error).toBeDefined();
-    expect(res.error!.message).toMatch(pattern);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error!.message).not.toMatch(pattern);
     expect(mockExpenseItemCreate).not.toHaveBeenCalled();
   });
 });

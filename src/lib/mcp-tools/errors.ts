@@ -39,3 +39,14 @@ export function mcpToolError(error: unknown, tool: string) {
   } catch { /* Even hostile error objects must use the canonical fixed fallback. */ }
   return { code: -32000, message: fallback.toPublicJSON().error };
 }
+
+/**
+ * The one transport boundary for a rejected tool call (#764). Classification is by type, never by text.
+ * Typed public errors keep their fixed code and message for every tool. Database failures fail closed
+ * to the fixed internal error, with no Prisma text. Audited writers and every other tool fail closed
+ * on every other thrown value: a plain Error, a non-Error throw, and a lookalike object all return
+ * the canonical public internal error for that tool, and that response does not include thrown text.
+ */
+export function mcpTransportError(error: unknown, tool: string, _audited: boolean) {
+  return mcpToolError(error, tool);
+}
