@@ -73,7 +73,7 @@ export interface ToolDescriptor {
   tier: McpToolTier;
   /** Whether the tool mutates state (affects audit-log action naming). */
   write: boolean;
-  /** Opt-in for the seven audited writers; unrelated tools retain their transport contract. */
+  /** Present on the seven audited writers. The transport boundary does not use this flag to return thrown text. */
   auditedErrors?: true;
   /**
    * Extra ApiKey scopes required beyond role tier (e.g. expenses:write).

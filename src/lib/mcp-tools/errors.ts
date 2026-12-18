@@ -6,7 +6,6 @@ import { appError, isAppError, toAppError, type ErrorCode } from "../errors";
 import { SessionSpeakerServiceError, sessionSpeakerActionError, type SessionSpeakerErrorCode } from "../session-speaker-service";
 import { VenueValidationError } from "../services/venue-validation";
 import { AuditWriteError } from "../services/audited-write";
-import { Prisma } from "@prisma/client";
 
 const speakerErrors = {
   not_found: ["ERR_API_002", "not_found: Session speaker resource not found."],
@@ -41,17 +40,13 @@ export function mcpToolError(error: unknown, tool: string) {
   return { code: -32000, message: fallback.toPublicJSON().error };
 }
 
-const databaseErrors = [Prisma.PrismaClientKnownRequestError, Prisma.PrismaClientUnknownRequestError,
-  Prisma.PrismaClientInitializationError, Prisma.PrismaClientRustPanicError, Prisma.PrismaClientValidationError];
-
 /**
- * The one transport boundary for a rejected tool call (#764). Classification is by type, never by text:
- * typed public errors keep their fixed code and message for every tool, and database failures fail closed.
- * Audited writers fail closed on everything else. Other tools keep their own thrown diagnostics until
- * their throw sites are typed.
+ * The one transport boundary for a rejected tool call (#764). Classification is by type, never by text.
+ * Typed public errors keep their fixed code and message for every tool. Database failures fail closed
+ * to the fixed internal error, with no Prisma text. Audited writers and every other tool fail closed
+ * on every other thrown value: a plain Error, a non-Error throw, and a lookalike object all return
+ * the canonical public internal error for that tool, and that response does not include thrown text.
  */
-export function mcpTransportError(error: unknown, tool: string, audited: boolean) {
-  const typed = isAppError(error) || error instanceof SessionSpeakerServiceError || error instanceof AuditWriteError
-    || databaseErrors.some(type => error instanceof type);
-  return audited || typed ? mcpToolError(error, tool) : { code: -32000, message: error instanceof Error ? error.message : "Internal error" };
+export function mcpTransportError(error: unknown, tool: string, _audited: boolean) {
+  return mcpToolError(error, tool);
 }

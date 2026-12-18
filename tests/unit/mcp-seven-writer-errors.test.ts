@@ -17,17 +17,20 @@ it.each([
   ["create_session", { eventId: "event", title: "Session", startTime: "bad-date" }, "Invalid date value"],
   ["update_session", { eventId: "event", sessionId: "missing" }, "Session not found"],
   ["update_event_travel_content", { eventId: "event", transitInfo: "Bus", expectedUpdatedAt: 42 }, "expectedUpdatedAt must be an ISO timestamp or null."],
-])("preserves the pre-PR %s diagnostic (%j)", async (tool, args, message) => {
-  expect(await call(tool as string, args as object)).toEqual({ jsonrpc: "2.0", id: 8, error: { code: -32000, message } });
+])("hides the untyped %s diagnostic behind the canonical public internal error (%j)", async (tool, args, diagnostic) => {
+  const response = await call(tool as string, args as object);
+  expect(response).toEqual({ jsonrpc: "2.0", id: 8, error: { code: -32000, message: "Internal server error" } });
+  expect(JSON.stringify(response)).not.toContain(diagnostic);
 });
-it("only the seven audited registry descriptors opt into the private error boundary", async () => {
+it("records auditedErrors only on the seven writers and hides untyped text on every other tool", async () => {
   const opted = [...BY_NAME.values()].filter(tool => "auditedErrors" in tool && tool.auditedErrors).map(tool => tool.def.name);
   expect(opted.sort()).toEqual([...SEVEN_WRITERS].sort());
   for (const tool of BY_NAME.values()) {
     if ((SEVEN_WRITERS as readonly string[]).includes(tool.def.name)) continue;
     vi.spyOn(tool, "handler").mockRejectedValueOnce(new Error("VALIDATION: startDate must precede endDate"));
     const response = await handleMcpRequest({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: tool.def.name, arguments: tool.noEventTarget ? {} : { eventId: "event" } } }, { keyId: "actor", role: "cos_admin", eventId: null, scopes: ["mcp", ...(tool.requiredScopes ?? [])], principalType: "API_KEY" });
-    expect(response.error).toEqual({ code: -32000, message: "VALIDATION: startDate must precede endDate" });
+    expect(response.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(JSON.stringify(response)).not.toContain("VALIDATION: startDate must precede endDate");
   }
 });
 it.each(SEVEN_WRITERS)("%s honors canonical exposure and keeps internal context private", async name => {

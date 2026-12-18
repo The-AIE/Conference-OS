@@ -95,3 +95,35 @@ describe.each(TOOLS)("%s public-error contract", name => {
     }
   });
 });
+
+const NON_AUDITED = "create_session";
+const RAW_SENTINEL = "mcp-raw-leak-sentinel-806f1-9c4e";
+
+describe("non-audited untyped throws stay on the canonical public boundary", () => {
+  it("uses a registered tool that does not opt into the audited writer path", () => {
+    expect(TOOLS).toContain(NON_AUDITED);
+    expect(SEVEN_WRITERS).not.toContain(NON_AUDITED);
+    expect(BY_NAME.get(NON_AUDITED)?.auditedErrors).not.toBe(true);
+  });
+
+  it("returns the canonical public internal message and omits a plain Error sentinel", async () => {
+    const error = await rejected(NON_AUDITED, new Error(`database detail ${RAW_SENTINEL}`));
+    expect(error).toEqual({ code: -32000, message: fixed(NON_AUDITED) });
+    expect(JSON.stringify(error)).not.toContain(RAW_SENTINEL);
+  });
+
+  it("returns only the canonical public text for a non-Error throw and a lookalike message object", async () => {
+    for (const thrown of [RAW_SENTINEL, { message: RAW_SENTINEL }]) {
+      const error = await rejected(NON_AUDITED, thrown);
+      expect(error).toEqual({ code: -32000, message: fixed(NON_AUDITED) });
+      expect(JSON.stringify(error)).not.toContain(RAW_SENTINEL);
+    }
+  });
+
+  it("keeps a typed public error on a non-audited tool instead of the generic internal text", async () => {
+    const error = await rejected(NON_AUDITED, appError("ERR_API_002", { message: "Event not found" }));
+    expect(error).toEqual({ code: -32000, message: "Event not found", data: { code: "ERR_API_002", status: 404 } });
+    expect(error.message).not.toBe(fixed(NON_AUDITED));
+    expect(JSON.stringify(error)).not.toContain(RAW_SENTINEL);
+  });
+});

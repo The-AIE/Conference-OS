@@ -60,8 +60,10 @@ async function success(name: string, args: Record<string, unknown> = {}, auth = 
   expect(mocks.upsert).not.toHaveBeenCalled();
   return JSON.parse(result.content[0].text);
 }
-async function failure(name: string, args: Record<string, unknown>, code: number, message: string, auth = ctx) {
-  expect(await call(name, args, auth)).toStrictEqual({ jsonrpc: '2.0', id: 1, error: { code, message } });
+async function failure(name: string, args: Record<string, unknown>, code: number, message: string, auth = ctx, hidden?: string) {
+  const response = await call(name, args, auth);
+  expect(response).toStrictEqual({ jsonrpc: '2.0', id: 1, error: { code, message } });
+  if (hidden) expect(JSON.stringify(response)).not.toContain(hidden);
   expect(mocks.audit).not.toHaveBeenCalled();
   expect(mocks.upsert).not.toHaveBeenCalled();
 }
@@ -214,7 +216,7 @@ describe.each(names)('%s authorization, validation and audit', (name) => {
     await failure(name, { eventId, projectId: 'project-a' }, -32602, 'eventId is required for this tool when using a system-wide key.', system); noReads();
   });
   it.each([null, '', 7, [], {}])('rejects a malformed explicit scoped event: %j', async (eventId) => {
-    await failure(name, { eventId, projectId: 'project-a' }, -32000, 'Missing required parameter: eventId'); noReads();
+    await failure(name, { eventId, projectId: 'project-a' }, -32000, 'Internal server error', ctx, 'Missing required parameter: eventId'); noReads();
   });
   it('refuses speaker administrators before any query', async () => {
     await failure(name, { projectId: 'project-a' }, -32003, 'This tool requires the Event Administrator role or higher.', { ...ctx, role: 'speaker_admin' }); noReads();
@@ -226,14 +228,14 @@ describe.each(names)('%s authorization, validation and audit', (name) => {
   it('sanitizes loader failures and logs only bounded original error metadata', async () => {
     const target = name === 'list_projects' ? mocks.projects : name === 'list_project_templates' ? mocks.templates : mocks.project;
     target.mockRejectedValueOnce(new TypeError('Prisma ProjectTask SELECT failed: private details'));
-    await failure(name, { projectId: 'project-a' }, -32000, 'Project data unavailable');
+    await failure(name, { projectId: 'project-a' }, -32000, 'Internal server error', ctx, 'Project data unavailable');
     expect(mocks.error.mock.calls).toStrictEqual([['mcp-projects', 'Project data unavailable', undefined, { operation: name, errorType: 'TypeError' }]]);
   });
 });
 
 describe.each(['get_project', 'get_event_plan'])('%s project existence boundary', (name) => {
   it.each([undefined, null, '', 42, [], {}])('requires a project id before queries: %j', async (projectId) => {
-    await failure(name, { projectId }, -32000, 'Missing required parameter: projectId'); noReads();
+    await failure(name, { projectId }, -32000, 'Internal server error', ctx, 'Missing required parameter: projectId'); noReads();
   });
   it.each(['unknown', 'project-b'])('does not distinguish unknown and cross-event projects: %s', async (projectId) => {
     // The fixture contains a foreign project, but only an event-scoped predicate may return it.
@@ -241,7 +243,7 @@ describe.each(['get_project', 'get_event_plan'])('%s project existence boundary'
       if (where.id === 'project-b' && (!where.eventId || where.eventId === 'event-b')) return { ...projectRow, id: 'project-b', eventId: 'event-b' };
       return null;
     });
-    await failure(name, { projectId }, -32000, 'Project not found');
+    await failure(name, { projectId }, -32000, 'Internal server error', ctx, 'Project not found');
     expect(mocks.project.mock.calls[0][0].where).toStrictEqual({ id: projectId, eventId: 'event-a' });
     for (const mock of [mocks.tasks, mocks.milestones, mocks.plan, mocks.event, mocks.tickets]) expect(mock).not.toHaveBeenCalled();
     expect(mocks.error).not.toHaveBeenCalled();
@@ -250,7 +252,7 @@ describe.each(['get_project', 'get_event_plan'])('%s project existence boundary'
 
 describe('empty, malformed and limited project reads', () => {
   it.each(['50', 1.5, 0, -1, 201, null, '', false])('rejects invalid JSON limits before reading: %j', async (limit) => {
-    await failure('list_projects', { limit }, -32000, 'Invalid limit: expected an integer from 1 to 200'); noReads();
+    await failure('list_projects', { limit }, -32000, 'Internal server error', ctx, 'Invalid limit: expected an integer from 1 to 200'); noReads();
   });
   it('rejects JavaScript NaN at the handler boundary', async () => {
     await expect(listProjects({ limit: NaN }, ctx, 'event-a')).rejects.toThrow('Invalid limit: expected an integer from 1 to 200'); noReads(); expect(mocks.audit).not.toHaveBeenCalled();
@@ -298,7 +300,7 @@ describe('empty, malformed and limited project reads', () => {
     mocks.plan.mockResolvedValue(planRow);
     mocks.event.mockResolvedValue({ id: 'event-a', totalCapacity: 100, venueId: 'venue-a' });
     mocks[key].mockRejectedValueOnce(new Error('Prisma EventPlan internal table failure'));
-    await failure('get_event_plan', { projectId: 'project-a' }, -32000, 'Project data unavailable');
+    await failure('get_event_plan', { projectId: 'project-a' }, -32000, 'Internal server error', ctx, 'Project data unavailable');
     expect(mocks.error.mock.calls).toStrictEqual([['mcp-projects', 'Project data unavailable', undefined, { operation: 'get_event_plan', errorType: 'Error' }]]);
   });
   it('keeps the handler behind the read-only loader boundary', () => {
