@@ -44,6 +44,13 @@ describe("verifiedEmailMatchIdsSql (#2001)", () => {
     expect(query.values).toEqual([EMAIL_TRIM_CHARACTERS, ["ada@example.com"]]);
   });
 
+  it("targets the event team table from the fixed whitelist (Users & roles delete)", () => {
+    const query = verifiedEmailMatchIdsSql("eventMember", ["ada@example.com"]);
+    expect(query.sql).toContain('FROM "EventMember"');
+    expect(query.sql).not.toMatch(/ILIKE/i);
+    expect(query.values).toContainEqual(["ada@example.com"]);
+  });
+
   it("targets the speaker applicant emailNorm column from the fixed whitelist (#2001 PR 2)", () => {
     const query = verifiedEmailMatchIdsSql("speakerApplicant", ["ada_smith@example.com"]);
     expect(query.sql).toBe(

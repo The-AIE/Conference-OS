@@ -27,6 +27,8 @@ const EMAIL_MATCH_TABLES = {
   cfpSubmission: { table: Prisma.sql`"CfpSubmission"`, column: "email" },
   // Match speaker applicants through their normalized emailNorm column.
   speakerApplicant: { table: Prisma.sql`"SpeakerApplicant"`, column: "emailNorm" },
+  // Users & roles: event team rows for one person (delete).
+  eventMember: { table: Prisma.sql`"EventMember"`, column: "email" },
 } as const satisfies Record<
   string,
   { table: Prisma.Sql; column: NormalizedEmailColumn }

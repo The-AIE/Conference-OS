@@ -10,6 +10,7 @@
  * survive.
  */
 
+import { logError } from "@/lib/logger";
 import { createClerkClient } from "@clerk/backend";
 import { asPublicMetadata, isMcpAdminEnabled } from "./mcp-admin-metadata";
 import { isClerkConfigured } from "./auth";
@@ -39,8 +40,61 @@ type ClerkUserShape = {
 };
 
 export type AccessAccountWriteResult =
-  | { ok: true; account: AccessAccount; previousRole: string | null }
-  | { ok: false; error: string };
+  | {
+      ok: true;
+      account: AccessAccount;
+      previousRole: string | null;
+      /** setUserMcpAdmin only: whether MCP access was on just before this call. */
+      previousMcpAdmin?: boolean;
+    }
+  | {
+      ok: false;
+      error: string;
+      /**
+       * Why it failed, for callers to branch on (never the message):
+       * "write-failed" is the only one where the write may have landed;
+       * "rejected" means Clerk refused the request outright, so it can't have;
+       * "deadline" means the caller's `writeBy` passed before anything was sent.
+       */
+      reason: "not-configured" | "invalid" | "read-failed" | "write-failed" | "rejected" | "deadline";
+    };
+
+/**
+ * Shown when Clerk rejects a metadata write. Local errors ("Clerk is not
+ * configured.") are returned as they are, since retrying can't fix them.
+ */
+export const ACCOUNT_WRITE_FAILED = "The account service didn't accept the change.";
+/** Clerk rate-limited the write (HTTP 429), so it was not applied. */
+export const ACCOUNT_WRITE_RATE_LIMITED =
+  "The account service is busy and refused the change, so nothing was changed. Try again in a minute.";
+
+/**
+ * A failed metadata write. Clerk's 429 rejects the request before it is
+ * applied, so that one is definitive; any other failure, including a lost
+ * response, may still have landed.
+ */
+function writeFailure(err: unknown): Extract<AccessAccountWriteResult, { ok: false }> {
+  const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
+  return status === 429
+    ? { ok: false, error: ACCOUNT_WRITE_RATE_LIMITED, reason: "rejected" }
+    : { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
+}
+/** The account couldn't be read before writing, so no write was sent. */
+export const ACCOUNT_READ_FAILED = "Couldn't read that account, so nothing was changed.";
+
+/** Read the account a write starts from; null when the read failed (nothing sent). */
+async function readBeforeWrite(
+  clerk: ReturnType<typeof clerkClient>,
+  userId: string,
+  scope: string
+): Promise<AccessAccount | null> {
+  try {
+    return toAccessAccount(await clerk.users.getUser(userId));
+  } catch (err) {
+    logError(`${scope} read failed`, err, { scope: "mcp-admin-users" });
+    return null;
+  }
+}
 
 /** Clerk accepts up to 100 ids or emails per list filter. */
 const LOOKUP_BATCH_SIZE = 100;
@@ -243,23 +297,33 @@ export async function getAccessAccount(userId: string): Promise<AccessAccount | 
 /**
  * Grant (`role: "admin"`) or revoke site admin. Revoking only ever clears the
  * admin role; a different role this page did not set is left alone.
+ *
+ * `writeBy` (epoch ms) is checked after the account read, immediately before
+ * the write: once it has passed, nothing is sent (reason "deadline"). The
+ * serialized revocation uses it so a request that stalled on that read can't
+ * write after its lease could have been taken over.
  */
 export async function setUserSiteAdmin(
   userId: string,
-  enabled: boolean
+  enabled: boolean,
+  options: { writeBy?: number } = {}
 ): Promise<AccessAccountWriteResult> {
   if (!isClerkConfigured) {
-    return { ok: false, error: "Clerk is not configured." };
+    return { ok: false, error: "Clerk is not configured.", reason: "not-configured" };
   }
   if (!userId || typeof userId !== "string") {
-    return { ok: false, error: "userId is required." };
+    return { ok: false, error: "userId is required.", reason: "invalid" };
   }
 
+  const clerk = clerkClient();
+  const before = await readBeforeWrite(clerk, userId, "Clerk site admin update");
+  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" };
   try {
-    const clerk = clerkClient();
-    const before = toAccessAccount(await clerk.users.getUser(userId));
     if (!enabled && before.role !== SITE_ADMIN_ROLE) {
       return { ok: true, account: before, previousRole: before.role };
+    }
+    if (options.writeBy !== undefined && Date.now() > options.writeBy) {
+      return { ok: false, error: "The change took too long to start, so nothing was sent.", reason: "deadline" };
     }
     // Merge-only update: send just `role` (null deletes it). mcpAdmin and every
     // other publicMetadata key are preserved by Clerk's deep merge.
@@ -272,9 +336,9 @@ export async function setUserSiteAdmin(
       previousRole: before.role,
     };
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to update site admin role";
-    return { ok: false, error: message };
+    // The provider's message goes to the log, never to the page (AGENTS.md).
+    logError("Clerk site admin update failed", err, { scope: "mcp-admin-users" });
+    return writeFailure(err);
   }
 }
 
@@ -283,24 +347,35 @@ export async function setUserMcpAdmin(
   enabled: boolean
 ): Promise<AccessAccountWriteResult> {
   if (!isClerkConfigured) {
-    return { ok: false, error: "Clerk is not configured." };
+    return { ok: false, error: "Clerk is not configured.", reason: "not-configured" };
   }
   if (!userId || typeof userId !== "string") {
-    return { ok: false, error: "userId is required." };
+    return { ok: false, error: "userId is required.", reason: "invalid" };
   }
 
+  const clerk = clerkClient();
+  // Read first, as setUserSiteAdmin does, so callers audit and report only
+  // a real change (previousMcpAdmin).
+  const before = await readBeforeWrite(clerk, userId, "Clerk MCP access update");
+  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" };
   try {
-    const clerk = clerkClient();
+    const previousMcpAdmin = before.mcpAdmin === true;
+    // Always write, even when the read showed the flag already off: a grant
+    // that lands after that read must not survive a reported turn-off.
     // Merge-only update: set true, or null to remove (Clerk treats null as delete).
     // Other publicMetadata keys (role, etc.) are preserved.
     const updated = await clerk.users.updateUserMetadata(userId, {
       publicMetadata: enabled ? { mcpAdmin: true } : { mcpAdmin: null },
     });
     const account = toAccessAccount(updated);
-    return { ok: true, account, previousRole: account.role };
+    // The write's own result is the state now; a turn-off that doesn't show
+    // as off is not reported as done.
+    if (!enabled && account.mcpAdmin === true) {
+      return { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
+    }
+    return { ok: true, account, previousRole: account.role, previousMcpAdmin };
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to update mcpAdmin flag";
-    return { ok: false, error: message };
+    logError("Clerk MCP access update failed", err, { scope: "mcp-admin-users" });
+    return writeFailure(err);
   }
 }
