@@ -34,7 +34,8 @@ it("acknowledges an opted-in dispute only after its durable store completes", as
   await expect(handlePaymentLifecycleEvent(f)).rejects.toThrow("Invoice dispute processing failed");
   expect(seam.legacy).not.toHaveBeenCalled();
   expect(await handlePaymentLifecycleEvent(f)).toEqual(f.result);
-  expect(f.invoiceDisputeStore.apply).toHaveBeenLastCalledWith(f.dispute, { id: "ch_exact", payment_intent: "pi_exact" }, "evt_exact", "charge.dispute.closed", null);
+  expect(f.invoiceDisputeStore.classify).not.toHaveBeenCalled();
+  expect(f.invoiceDisputeStore.apply).toHaveBeenLastCalledWith(f.dispute, { id: "ch_exact", payment_intent: "pi_exact" }, "evt_exact", "charge.dispute.closed", expect.any(Function));
 });
 it.each(["dispute", "charge", "status", "reader"])("rejects %s evidence before writing history", async mode => {
   vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
@@ -53,9 +54,11 @@ it("wraps asynchronous legacy failure without exposing diagnostics", async () =>
   vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
   f.invoiceDisputeStore.classify.mockResolvedValue("legacy");
   f.invoiceDisputeStore.apply.mockResolvedValue(null as never);
+  f.stripe.retrieveCharge.mockResolvedValue({ id: "ch_exact", payment_intent: "pi_exact", amount: 1000, amount_captured: 1000,
+    paid: true, captured: true, currency: "usd", amount_refunded: 0, refunded: false } as never);
   seam.legacy.mockRejectedValue(new Error("private database diagnostics"));
   await expect(handlePaymentLifecycleEvent(f)).rejects.toThrow(/^Invoice dispute processing failed$/);
-  expect(seam.log).toHaveBeenCalledWith("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED" });
+  expect(seam.log).toHaveBeenCalledWith("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED", category: "unexpected" });
   expect(JSON.stringify(seam.log.mock.calls)).not.toContain("private database diagnostics");
 });
 
@@ -64,5 +67,26 @@ it("pins the uniform-worker rollout and shared funding-lock contract", () => {
 });
 
 it("pins capture-owned ineligible history and unknown correlation policy", () => {
-  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Capture-owned dispute observations also retain history and a linked `dispute_seat_effects_blocked` manual-review item when registrations are missing, exceed the 500-seat bound, have mismatched payment identities, or the invoice or order is no longer paid. Those deliveries acknowledge replay without changing seats or order state. Ownership still requires valid durable capture and invoice funding evidence. Unknown ownership records a bounded manual-review item with the exact canonical dispute, charge, and PaymentIntent identifiers; it does not assign invoice ownership.");
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Capture-owned dispute observations also retain history and a linked `dispute_seat_effects_blocked` manual-review item when registrations are missing, exceed the 500-seat bound, have mismatched payment identities, or the invoice or order is no longer paid. Those deliveries acknowledge replay without changing seats or order state. Ownership still requires valid durable capture and invoice funding evidence. Unknown ownership records one immutable manual-review item per dispute, attributed to `StripeDispute` with validated canonical dispute and available charge and PaymentIntent identifiers. Missing identifiers remain null; it does not assign invoice ownership. Later deliveries re-evaluate current exact capture evidence while preserving the original review. Capture settlement does not replay unknown disputes; automatic reconsideration requires an owner-approved retry or reconciliation boundary.");
+});
+
+it("pins exact audit counts and privacy-safe diagnostic policy", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain('Dispute results count newly created durable audit rows: delivery history, a new canonical state, registration or group evidence, and reviews. Updating an existing canonical state adds no row; exact committed replay returns zero before mutable funding checks. An actual group cancellation has exactly one attributable audit even when all its seats were already cancelled. Only the delivered dispute’s new validated loss can cancel seats or groups; another dispute’s historical loss cannot authorize those effects. Failure diagnostics use only the bounded categories `provider_shape`, `ownership_evidence`, `transaction_conflict`, and `unexpected`, without raw errors or provider identifiers.');
+});
+
+it("pins the legacy funding refusal contract", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("When the flag is enabled, receipt-less legacy registrations still use the legacy dispute handler. A won or warning-closed dispute can restore those registrations only with a validated, paid, fully captured Charge in the dispute currency, with zero refunded amount and a false refunded flag. Missing, malformed, unpaid, or incompletely captured funding produces a retryable failure without changing registration or group state or writing a success audit. Valid refunded funding or a currency mismatch records one immutable `restoration_evidence` manual-review item per dispute and acknowledges without restoring seats. A later explicit delivery re-evaluates funding while preserving that first observation. Existing transition-history and group restoration checks still apply. Every supplied non-null Charge invoice must be valid and agree with known legacy orders before routing or acknowledgement; an unknown-ownership invoice claim must resolve locally and must not conflict with a known group payment order. Null or missing invoices retain the legacy path. Exact committed replay also checks any supplied invoice against the original delivery invoice. A missing or null PaymentIntent on either object uses the other validated identity; supplied non-null identities must agree.");
+});
+
+it.each(["missing", "null", "expanded"])("passes validated legacy PaymentIntent snapshot for %s dispute identity", async mode => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
+  if (mode === "missing") Reflect.deleteProperty(f.dispute, "payment_intent");
+  if (mode === "null") Reflect.set(f.dispute, "payment_intent", null);
+  if (mode === "expanded") Reflect.set(f.dispute, "payment_intent", { id: "pi_exact" });
+  f.dispute.status = "needs_response"; f.invoiceDisputeStore.apply.mockResolvedValue(null as never);
+  seam.legacy.mockImplementation(async input => {
+    expect(await input.stripe.retrieveDispute()).toMatchObject({ payment_intent: "pi_exact" });
+    return f.result;
+  });
+  expect(await handlePaymentLifecycleEvent(f)).toEqual(f.result);
 });

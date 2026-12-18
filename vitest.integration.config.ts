@@ -16,6 +16,9 @@ import { configDefaults, defineConfig } from "vitest/config";
 import baseConfig from "./vitest.config";
 import { integrationStrictReporterPlugin } from "./tests/helpers/integration-strict-reporter";
 
+export const exactDisputeProofs = ["tests/integration/invoice-dispute-history.integration.ts", "tests/integration/invoice-capture-index.integration.ts"];
+export const disputeProofExclusions = (args: string[]) => exactDisputeProofs.filter(file => !args.includes(file));
+
 export default defineConfig({
   plugins: [integrationStrictReporterPlugin()],
   resolve: baseConfig.resolve,
@@ -29,6 +32,9 @@ export default defineConfig({
     include: ["tests/integration/**/*.{test,integration}.ts"],
     exclude: [
       ...configDefaults.exclude,
+      // CI invokes each exact proof separately with a hard deadline. Exclude it
+      // from broad collection; an explicit filename selects its required proof run.
+      ...disputeProofExclusions(process.argv),
       // Standalone proof scripts, not Vitest suites. The coverage proof requires
       // a loopback database named dsar_coverage_proof and is run with tsx.
       "tests/integration/data-subject-coverage.integration.ts",

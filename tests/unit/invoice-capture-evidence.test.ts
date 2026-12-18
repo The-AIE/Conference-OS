@@ -25,3 +25,12 @@ it("cold-loads capture schemas with the dependency-free Stripe parser", () => {
     encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   })).toBe("cold capture passed\n");
 });
+
+// Refund receipt callers must retain the direct schema error contract.
+it("preserves direct readCapture shape failures for refund callers", async () => {
+  const { readCapture } = await import("@/lib/payments/invoice-capture-evidence");
+  const { ZodError } = await import("zod");
+  expect(() => readCapture({ id: "stripe-invoice-capture:pi_fixture", action: "invoice.capture",
+    entityType: "StripeCapture", entityId: "pi_fixture", diff: { invoiceId: "in_fixture", paymentId: "pi_fixture", chargeId: "ch_fixture",
+      ticketInvoiceId: "invoice", orderId: "order", eventId: "event", amountCents: 1000, currency: "usd", capturedAt: "malformed" } })).toThrow(ZodError);
+});
