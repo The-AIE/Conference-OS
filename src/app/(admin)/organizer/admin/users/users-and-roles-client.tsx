@@ -5,17 +5,20 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { Fragment, useState, useTransition } from "react";
+import { Fragment, useRef, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ACCESS_EVENT_ROLE_LABELS,
+  accessEmailKey,
+  hasAnyAccess,
   type AccessMembership,
   type AccessPersonRow,
 } from "@/lib/access-directory";
 import {
   addOrganizerAction,
   changeEventRoleAction,
+  deletePersonAccessAction,
   refreshAccessDirectoryAction,
   removeEventMembershipAction,
   searchAccessAction,
@@ -26,6 +29,7 @@ import {
 import {
   BUTTON_BASE,
   ConfirmPanel,
+  DANGER_BUTTON,
   FIELD,
   MembershipEditor,
   PRIMARY_BUTTON,
@@ -41,6 +45,7 @@ type TableScope = "directory" | "search";
 type PendingConfirm =
   | { scope: TableScope; kind: "grant-site-admin"; row: AccessPersonRow }
   | { scope: TableScope; kind: "revoke-site-admin"; row: AccessPersonRow }
+  | { scope: TableScope; kind: "delete-person"; row: AccessPersonRow }
   | {
       scope: TableScope;
       kind: "remove-membership";
@@ -83,26 +88,47 @@ export function UsersAndRolesClient({
 
   const busy = busyKey !== null;
 
-  async function runSearch(value: string): Promise<void> {
+  // The search on screen; the latest asked for (still loading, or null once
+  // cleared); and a counter so a slow search can't undo a newer one.
+  const shownSearch = useRef<string | null>(null);
+  const latestSearch = useRef<string | null>(null);
+  const searchGeneration = useRef(0);
+
+  /** "ok" when the results now reflect the server; "stale" if superseded. */
+  async function runSearch(value: string): Promise<"ok" | "failed" | "stale"> {
+    const generation = ++searchGeneration.current;
+    if (value.trim()) latestSearch.current = value.trim(); // an empty Find is always rejected
     setSearching(true);
+    // A failed search leaves the rows on screen, so a later refresh re-runs theirs.
+    const failed = (error: string) => ((latestSearch.current = shownSearch.current), setError(error), "failed" as const);
     try {
       const result = await searchAccessAction(value);
-      if (!result.success) {
-        setError(result.error);
-        return;
-      }
+      if (generation !== searchGeneration.current) return "stale";
+      if (!result.success) return failed(result.error);
       setResults(result.rows);
       setSearchedFor(value.trim());
+      shownSearch.current = value.trim();
+      return "ok";
     } catch {
-      setError("Search failed. Try again.");
+      return generation !== searchGeneration.current ? "stale" : failed("Search failed. Try again.");
     } finally {
-      setSearching(false);
+      if (generation === searchGeneration.current) setSearching(false);
+    }
+  }
+
+  /** Re-run the latest search, not an older one on screen; on failure drop stale results. */
+  async function refreshSearch(): Promise<void> {
+    const current = latestSearch.current;
+    if (current && (await runSearch(current)) === "failed") {
+      setResults(null);
+      shownSearch.current = latestSearch.current = null;
     }
   }
 
   async function runWrite(
     key: string,
-    action: () => Promise<UsersAndRolesResult>
+    action: () => Promise<UsersAndRolesResult>,
+    options: { refreshOnFailure?: boolean } = {}
   ): Promise<boolean> {
     setBusyKey(key);
     setError(null);
@@ -111,16 +137,31 @@ export function UsersAndRolesClient({
       const result = await action();
       if (!result.success) {
         setError(result.error);
+        // A delete can stop part way; show what is left. Its message is the
+        // only record of what was removed, so it stays if the refresh fails.
+        if (options.refreshOnFailure) {
+          setPending(null);
+          await refreshSearch();
+          setError(result.error);
+          startRefresh(() => router.refresh());
+        }
         return false;
       }
       setMessage(result.message);
       setPending(null);
       setEditingKey(null);
-      if (searchedFor) await runSearch(searchedFor);
+      await refreshSearch();
       startRefresh(() => router.refresh());
       return true;
     } catch {
       setError("Something went wrong, so nothing may have changed. Reload and try again.");
+      // A delete can commit and still lose its response; show what's there now.
+      if (options.refreshOnFailure) {
+        setPending(null);
+        await refreshSearch();
+        setError("Something went wrong, so some access may have been removed. Check the row and try again.");
+        startRefresh(() => router.refresh());
+      }
       return false;
     } finally {
       setBusyKey(null);
@@ -135,6 +176,9 @@ export function UsersAndRolesClient({
   };
 
   const clearSearch = () => {
+    searchGeneration.current += 1;
+    shownSearch.current = latestSearch.current = null;
+    setSearching(false);
     setResults(null);
     setSearchedFor(null);
     setQuery("");
@@ -174,6 +218,49 @@ export function UsersAndRolesClient({
         </ConfirmPanel>
       );
     }
+    if (confirm.kind === "delete-person") {
+      const { row } = confirm;
+      const key = `delete:${row.key}`;
+      const losing: string[] = [];
+      if (row.siteAdmin) losing.push("site admin");
+      if (row.mcpAdmin) losing.push("MCP access");
+      if (row.memberships.length > 0) {
+        losing.push(
+          `${row.memberships.length} event ${row.memberships.length === 1 ? "role" : "roles"} (${row.memberships
+            .map((membership) => membership.eventName)
+            .join(", ")})`
+        );
+      }
+      return (
+        <ConfirmPanel
+          title={`Delete ${who} from Users & roles?`}
+          confirmLabel="Delete access"
+          tone="danger"
+          busy={busyKey === key}
+          onCancel={cancel}
+          onConfirm={() =>
+            void runWrite(
+              key,
+              () =>
+                deletePersonAccessAction({
+                  userId: row.userId,
+                  // Only an invitation-only row is identified by its emails (its
+                  // grouping keys, so case variants are sent once).
+                  emails: row.userId
+                    ? undefined
+                    : [...new Set(row.memberships.map((membership) => accessEmailKey(membership.email)))],
+                  confirmed: true,
+                }),
+              { refreshOnFailure: true }
+            )
+          }
+        >
+          They lose {losing.length > 0 ? losing.join(", ") : "all management access"}.
+          Their sign-in account, registrations, and history stay, and you can add
+          access back later.
+        </ConfirmPanel>
+      );
+    }
     const { membership } = confirm;
     return (
       <ConfirmPanel
@@ -187,6 +274,7 @@ export function UsersAndRolesClient({
             removeEventMembershipAction({
               eventId: membership.eventId,
               email: membership.email,
+              memberId: membership.memberId,
               confirmed: true,
             })
           )
@@ -217,6 +305,7 @@ export function UsersAndRolesClient({
                 changeEventRoleAction({
                   eventId: membership.eventId,
                   email: membership.email,
+                  memberId: membership.memberId,
                   role,
                 })
               )
@@ -249,6 +338,7 @@ export function UsersAndRolesClient({
     const confirm =
       pending && pending.scope === scope && pending.row.key === row.key ? pending : null;
     const canEditAccount = row.hasAccount && Boolean(row.userId);
+    const canDelete = !isSelf && hasAnyAccess(row);
     const openSiteConfirm = (kind: "grant-site-admin" | "revoke-site-admin") => {
       setEditingKey(null);
       setPending({ scope, kind, row });
@@ -272,6 +362,20 @@ export function UsersAndRolesClient({
             ) : null}
             {row.accountMissing ? (
               <div className="mt-1 text-xs text-amber-300">Account not found</div>
+            ) : null}
+            {canDelete ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEditingKey(null);
+                  setPending({ scope, kind: "delete-person", row });
+                }}
+                aria-label={`Delete ${who} from Users & roles`}
+                className={`mt-2 ${DANGER_BUTTON}`}
+              >
+                Delete
+              </button>
             ) : null}
           </th>
           <td className="px-4 py-3">

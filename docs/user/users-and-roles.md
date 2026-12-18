@@ -78,9 +78,52 @@ email, search for the person and use **Make admin** on the right row.
   so its history is kept and you can add the person again later.
 - **Revoke site admin.** Choose **Revoke** in the Site column and confirm. You
   cannot revoke your own site admin access, and you cannot revoke the last
-  remaining site admin; make someone else a site admin first.
+  remaining site admin; make someone else a site admin first. Revokes made
+  from this page run one at a time, and each checks that you are still a site
+  admin before it changes anything. If two site admins revoke each other at
+  the same moment, the first goes through and the second changes nothing and
+  says so, so the site keeps a site admin. If the identity provider doesn't
+  confirm a revoke, the page checks the account again. If it still can't
+  tell, the message asks you to check the person's site admin status, and
+  other site admin removals are paused for up to 15 minutes to give a late
+  change time to land. The pause doesn't rule out a change that lands even
+  later; see the known limits below.
 - **Turn MCP access on or off.** Use the **On/Off** switch in the MCP column.
   The change takes effect immediately and does not affect normal sign-in.
+- **Delete someone from Users & roles.** Choose **Delete** under their name and
+  confirm. This removes their site admin, MCP access, and every event role that
+  gives them access, including an invitation addressed to their verified
+  email when theirs is the only account that has verified it. Event roles are checked again when you confirm, so a role someone
+  added after the page loaded is removed too. A role addressed to their email
+  but linked to a different account is left in place, and so is an
+  invitation to an address more than one account has verified, or one Delete
+  couldn't confirm still belongs to them (it checks again before removing
+  invitations, and again after each removal). An invitation they linked to their own account by signing in
+  while Delete ran is theirs, so it is removed either way. When it has gone
+  through every role, Delete reads once more and removes any role still
+  linked to them, and any invitation at the verified address they have by
+  then (if theirs is the only account that has verified it), even if that
+  address changed while Delete ran; an invitation that read finds is checked
+  again just before it goes. A role it already removed that another
+  admin added back meanwhile is not removed again; the message names it as
+  added back, or as left in place if it now belongs to another account or
+  sits at an address another account has verified. If that last read fails,
+  Delete stops there and says so, listing what it already removed; check their
+  access on the event Team pages. The message names
+  each role left in place beside its address; remove it from
+  the event's Team page if it should go. Delete is also the
+  quickest way to clear an invitation sent to a mistyped email. If an invitee
+  signed in after the page loaded, that role is now linked to their account, so
+  it is left in place and named in the message. Their sign-in account,
+  registrations, and history are not deleted, and you can add access back
+  later. The same rules as **Revoke** apply: you cannot delete yourself or the
+  last remaining site admin. That includes an invitation-only row at an address
+  you have verified on your own account: Delete refuses it, and refuses
+  when it can't check whose address it is. If one part fails, nothing after it is changed,
+  the message says what was already removed (or that a removal couldn't be
+  confirmed, so check their access or the event's Team page) and lists any
+  roles it had already left in place, and the table updates to show what is
+  left.
 
 ## If the page shows a warning
 
@@ -135,8 +178,26 @@ date instead of current.
   is at most five minutes old. The age is checked when the page is shown, not
   only when the list is read, so an older list is always marked as possibly
   out of date.
-- If two site admins revoke each other at the same moment, both revocations
-  can succeed.
+- Only revokes made from this page (**Revoke** and **Delete**) run one at a
+  time. Site admin removed directly in the identity provider's dashboard is
+  not checked, so don't remove the last site admin there.
+- A revoke that can't be confirmed keeps its turn for up to 15 minutes. A
+  confirmed or refused revoke normally gives its turn back at once; if giving
+  it back fails, the turn stays taken for the same 15 minutes. A revoke
+  started while the turn is taken waits about five seconds. If the turn frees
+  up or its 15 minutes run out in that time, the revoke can take it and go
+  ahead, unless another waiting revoke takes it first. If it doesn't get the
+  turn, it stops with "Try again in a few minutes" and changes nothing, and
+  nothing retries it for you. In that case, wait out the 15 minutes, check the
+  person's site admin status, then submit the revoke again. This assumes the
+  identity provider has applied or dropped the unconfirmed change by then; it
+  doesn't promise that, which is why you check first.
+- A revoke that is still short of writing a minute after it takes its turn
+  (the revocation lease, which it takes once the last-admin check has passed,
+  not when you confirm) gives up and changes nothing, so a stalled request
+  can't write after another revoke has taken its turn. A write already sent can't be called back: the identity
+  provider has no conditional write, so a send that stalls in transit past the
+  15-minute pause could still land late.
 
 ## Related guides
 

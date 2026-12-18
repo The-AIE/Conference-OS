@@ -11,6 +11,7 @@
 
 import { prisma } from "@/lib/db";
 import { recordActivity } from "@/lib/activity-write-server";
+import { logError } from "@/lib/logger";
 import { ACTIVITY_EVENT_NAMES } from "@/lib/activity-write";
 import { EVENT_MEMBER_ROLES, isEventMemberRole } from "@/lib/authz";
 import {
@@ -22,7 +23,19 @@ import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
 
 const TEAM_EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export type EventTeamFailure = { ok: false; error: string };
+/** Returned when the event no longer exists (deleting an event removes its team rows). */
+export const EVENT_NOT_FOUND = "Event not found";
+/** A guarded removal changed nothing, yet the row still looks removable. */
+/** How often a guarded team write re-reads and retries when the row changed under it. */
+const WRITE_RACE_ATTEMPTS = 3;
+export const REMOVAL_UNCONFIRMED = "Couldn't confirm the removal. Check the event's Team page.";
+
+export type EventTeamFailure = {
+  ok: false;
+  error: string;
+  /** Set when the event no longer exists, so callers branch on this, not the message. */
+  code?: "event-not-found";
+};
 
 export type AddEventTeamMemberResult =
   | {
@@ -65,7 +78,7 @@ export async function addEventTeamMember(params: {
   const role = params.role as EventMemberRole;
 
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: "Event not found" };
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND, code: "event-not-found" };
 
   const { id, changed } = await upsertEventMember({
     eventId: event.id,
@@ -87,51 +100,143 @@ export async function addEventTeamMember(params: {
   return { ok: true, id, changed, event, role };
 }
 
-/** Soft-remove (status REMOVED) an ACTIVE member of any role. */
+/**
+ * Soft-remove (status REMOVED) an ACTIVE member of any role.
+ *
+ * With `memberId`, exactly that row is removed. Without it, the row is found
+ * by its normalized email. Pass the id whenever the caller already chose a
+ * row: (eventId, email) is unique only case-sensitively, so an event can hold
+ * `Bob@example.com` and `bob@example.com` as two people's rows, and removing
+ * by normalized email would take the wrong one.
+ */
 export async function removeEventTeamMember(params: {
   eventId: string;
   email: string;
   actorId: string;
+  memberId?: string;
+  /**
+   * With memberId: the account the row must still be linked to (null for an
+   * unlinked invitation). A row linked to someone else since the caller read
+   * it is left in place and reported as `ownerChanged`.
+   */
+  expectedUserId?: string | null;
+  /**
+   * With expectedUserId: also remove the row if it is now linked to this
+   * account. Delete passes the person being removed, so an invitation that
+   * linked to them on sign-in since the read is still removed.
+   */
+  orUserId?: string;
 }): Promise<
   | {
       ok: true;
       removed: boolean;
+      /** The row is now linked to a different account; nothing was removed. */
+      ownerChanged?: true;
       memberId: string | null;
+      /** The removed row's stored email when found, else the email given. */
+      email: string;
       previousRole: EventMemberRole | null;
       event: { id: string; name: string; slug: string };
     }
   | EventTeamFailure
 > {
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: "Event not found" };
-  const email = typeof params.email === "string" ? params.email : "";
-  const normalized = normalizeEmailAddress(email);
-  // Literal equality on the normalized address, never Prisma's ILIKE-backed
-  // case-insensitive filter.
-  const existing = normalized
-    ? await prisma.eventMember.findFirst({
-        where: { eventId: event.id, email: normalized, status: "ACTIVE" },
-        select: { id: true, role: true },
-      })
-    : null;
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND, code: "event-not-found" };
+  let email = typeof params.email === "string" ? params.email : "";
 
-  const { removed } = await softRemoveEventMember({ eventId: event.id, email });
+  let existing: { id: string; role: EventMemberRole } | null;
+  let removed: boolean;
+  if (params.memberId) {
+    const ownerCheck = params.expectedUserId !== undefined;
+    const owners = [...new Set([params.expectedUserId ?? null, ...(params.orUserId ? [params.orUserId] : [])])];
+    const ownerMatches = (userId: string | null | undefined) => owners.includes(userId ?? null);
+    const ownerChanged = (row: { id: string; role: EventMemberRole }) => ({
+      ok: true as const,
+      removed: false,
+      ownerChanged: true as const,
+      memberId: row.id,
+      email: email.trim(),
+      previousRole: row.role,
+      event,
+    });
+    existing = null;
+    removed = false;
+    // The write repeats the owner check and the role it read, so a link or a
+    // role change that lands between the read and the write leaves the row
+    // alone; a role change is re-read and retried, so the audit's
+    // previousRole is always the role this write removed.
+    for (let attempt = 0; attempt < WRITE_RACE_ATTEMPTS && !removed; attempt++) {
+      const row = await prisma.eventMember.findFirst({
+        where: { id: params.memberId, eventId: event.id, status: "ACTIVE" },
+        select: { id: true, role: true, email: true, userId: true },
+      });
+      // The row is chosen by id, so record and report its own address, never
+      // whatever email the caller sent with the id.
+      if (row?.email) email = row.email;
+      if (!row) break; // gone (or never active): nothing to remove
+      if (ownerCheck && !ownerMatches(row.userId)) return ownerChanged(row);
+      existing = { id: row.id, role: row.role };
+      const result = await prisma.eventMember.updateMany({
+        where: {
+          id: row.id,
+          status: "ACTIVE",
+          role: row.role,
+          ...(!ownerCheck ? {} : owners.length === 1 ? { userId: owners[0] } : { OR: owners.map((userId) => ({ userId })) }),
+        },
+        data: { status: "REMOVED" },
+      });
+      removed = result.count > 0;
+    }
+    if (existing && !removed) {
+      // The guarded write changed nothing. Re-read to say why: linked to
+      // someone else since the read (left in place), or already gone. Still
+      // active under the expected owner (the role kept changing under every
+      // attempt) can't be explained, so report it as unconfirmed rather than
+      // as gone.
+      const after = await prisma.eventMember.findFirst({
+        where: { id: existing.id, eventId: event.id },
+        select: { status: true, userId: true },
+      });
+      if (after?.status === "ACTIVE") {
+        if (ownerCheck && !ownerMatches(after.userId)) return ownerChanged(existing);
+        return { ok: false, error: REMOVAL_UNCONFIRMED };
+      }
+    }
+  } else {
+    const normalized = normalizeEmailAddress(email);
+    // Literal equality on the normalized address, never Prisma's ILIKE-backed
+    // case-insensitive filter.
+    existing = normalized
+      ? await prisma.eventMember.findFirst({
+          where: { eventId: event.id, email: normalized, status: "ACTIVE" },
+          select: { id: true, role: true },
+        })
+      : null;
+    ({ removed } = await softRemoveEventMember({ eventId: event.id, email }));
+  }
 
   if (removed) {
-    await recordActivity({
-      eventId: event.id,
-      name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
-      summary: `${email.trim()} removed from the team`,
-      fields: { email: email.trim() },
-      actorType: "HUMAN",
-      actorId: params.actorId,
-    });
+    // The removal has committed. An activity-log failure must not hide that
+    // from the caller, which audits and counts only removals it committed.
+    try {
+      await recordActivity({
+        eventId: event.id,
+        name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
+        summary: `${email.trim()} removed from the team`,
+        fields: { email: email.trim() },
+        actorType: "HUMAN",
+        actorId: params.actorId,
+      });
+    } catch (error) {
+      logError("Team member removal activity write failed", error, { scope: "event-team" });
+    }
   }
 
   return {
     ok: true,
     removed,
     memberId: existing?.id ?? null,
+    email: email.trim(),
     previousRole: existing?.role ?? null,
     event,
   };
@@ -145,10 +250,14 @@ export async function changeEventTeamMemberRole(params: {
   eventId: string;
   email: string;
   role: string;
+  /** The row the caller chose; when given, exactly that row changes. */
+  memberId?: string;
 }): Promise<
   | {
       ok: true;
       id: string;
+      /** The changed row's stored email. */
+      email: string;
       previousRole: EventMemberRole;
       role: EventMemberRole;
       event: { id: string; name: string; slug: string };
@@ -162,26 +271,44 @@ export async function changeEventTeamMemberRole(params: {
     };
   }
   const email = normalizeEmailAddress(params.email);
-  if (!email) return { ok: false, error: "Enter a valid email address" };
+  if (!params.memberId && !email) return { ok: false, error: "Enter a valid email address" };
 
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: "Event not found" };
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND, code: "event-not-found" };
 
   const notOnTeam: EventTeamFailure = {
     ok: false,
     error: "That person is no longer on this event's team.",
   };
+  // By id when the caller chose a row: (eventId, email) is unique only
+  // case-sensitively, so a normalized-email lookup can find another person's.
   const existing = await prisma.eventMember.findFirst({
-    where: { eventId: event.id, email, status: "ACTIVE" },
-    select: { id: true, role: true },
+    where: params.memberId
+      ? { id: params.memberId, eventId: event.id, status: "ACTIVE" }
+      : { eventId: event.id, email: email as string, status: "ACTIVE" },
+    select: { id: true, role: true, email: true },
   });
   if (!existing) return notOnTeam;
 
   const role = params.role as EventMemberRole;
-  const result = await prisma.eventMember.updateMany({
-    where: { id: existing.id, status: "ACTIVE" },
-    data: { role },
-  });
-  if (result.count === 0) return notOnTeam;
-  return { ok: true, id: existing.id, previousRole: existing.role, role, event };
+  // The write repeats the role it read, so the audit's previousRole is the
+  // role this write replaced. A role changed by someone else in between is
+  // re-read and the change retried (the operator's choice still wins, as it
+  // would have without the check).
+  let current: { id: string; role: EventMemberRole; email: string } | null = existing;
+  for (let attempt = 0; attempt < WRITE_RACE_ATTEMPTS && current; attempt++) {
+    const result = await prisma.eventMember.updateMany({
+      where: { id: current.id, status: "ACTIVE", role: current.role },
+      data: { role },
+    });
+    if (result.count > 0) {
+      return { ok: true, id: current.id, email: current.email, previousRole: current.role, role, event };
+    }
+    current = await prisma.eventMember.findFirst({
+      where: { id: current.id, eventId: event.id, status: "ACTIVE" },
+      select: { id: true, role: true, email: true },
+    });
+  }
+  if (!current) return notOnTeam;
+  return { ok: false, error: "Their role kept changing while this ran, so nothing was changed. Refresh and try again." };
 }
