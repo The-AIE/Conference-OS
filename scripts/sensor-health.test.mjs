@@ -1509,3 +1509,35 @@ test("review: a shared-only diagnosis never posts 'healthy again', and membershi
   assert.match(second.fingerprint, /SHARED_STARTUP:1,2$/);
   assert.equal(reportComments(mock).length, 1);
 });
+
+test("review: clearing the shared diagnosis while a finding persists does not claim the finding set changed", async () => {
+  const mock = targetFixture();
+  // Review keeps failing ordinary push runs, so it is BLIND throughout.
+  mock.runsByWorkflow.set("1", failedRuns(3).map((entry, i) => ({ ...entry, event: "push", run_attempt: 1, id: 500 + i })));
+  // Triage and Checks pass on push but fail at pull_request_target startup: shared diagnosis only.
+  for (const key of ["2", "3"]) {
+    mock.runsByWorkflow.get(key).unshift({
+      ...failedRuns(1)[0], id: Number(key) * 100, event: "push", conclusion: "success",
+    });
+  }
+  const first = await audit(mock, { utcDate: TODAY });
+  assert.match(first.fingerprint, /SHARED_STARTUP:2,3/);
+  assert.deepEqual(first.rows.filter((row) => row.state !== "OK").map((row) => `${row.state} ${row.name}`), ["BLIND Review"]);
+  assert.equal(reportComments(mock).length, 1);
+
+  // The shared diagnosis resolves; the Review finding is unchanged.
+  for (const key of ["2", "3"]) {
+    for (const target of mock.runsByWorkflow.get(key)) {
+      if (target.event === "pull_request_target") target.conclusion = "cancelled";
+    }
+  }
+  const second = await audit(mock, { utcDate: TODAY });
+  assert.doesNotMatch(second.fingerprint, /SHARED_STARTUP/);
+  assert.deepEqual(second.rows.filter((row) => row.state !== "OK").map((row) => `${row.state} ${row.name}`), ["BLIND Review"]);
+  const comments = reportComments(mock);
+  assert.equal(comments.length, 2);
+  assert.doesNotMatch(comments[1], /Finding set changed/);
+  assert.doesNotMatch(comments[1], /healthy again/);
+  assert.match(comments[1], /shared `pull_request_target` startup failures cleared/i);
+  assert.match(comments[1], /BLIND Review/);
+});

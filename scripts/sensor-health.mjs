@@ -699,6 +699,9 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue, 
     if (sharedPresenceChanged && after.shared) {
       delta = `Shared \`pull_request_target\` startup failures detected in ${sharedCount} workflows.` +
         (findings.length ? ` Current findings: ${current}.` : "");
+    } else if (sharedPresenceChanged && !after.shared && !findingsChanged && findings.length > 0) {
+      // Only the shared diagnosis cleared; the ordinary findings are unchanged.
+      delta = `Shared \`pull_request_target\` startup failures cleared. Current findings: ${current}.`;
     } else if (findings.length === 0) {
       delta = after.shared
         ? `No blind or failing sensors, but shared \`pull_request_target\` startup failures continue in ${sharedCount} workflows.`
