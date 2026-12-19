@@ -4,11 +4,23 @@
  */
 
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { WORKFLOW_INVOKED_SCRIPTS } from "./pr-risk-workflow-scripts.mjs";
+// Static data, never executed: the inventory is parsed as JSON so a later edit to
+// it cannot run code inside the review-evidence or merge-on-green jobs.
+const WORKFLOW_INVOKED_SCRIPTS = readWorkflowInvokedScripts();
+function readWorkflowInvokedScripts() {
+  const parsed = JSON.parse(
+    readFileSync(new URL("./pr-risk-workflow-scripts.json", import.meta.url), "utf8")
+  );
+  if (!Array.isArray(parsed) || !parsed.every((file) => typeof file === "string")) {
+    throw new Error("scripts/pr-risk-workflow-scripts.json must be an array of paths");
+  }
+  return Object.freeze(parsed);
+}
 
 const execFileAsync = promisify(execFile);
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/i;
@@ -45,6 +57,7 @@ const TIER_C_DELEGATED_CONTROL_FILES = new Set([
   ".github/workflows/dependabot-risk-triage.yml",
   ".github/workflows/pr-risk-triage.yml",
   "scripts/pr-review-carryover.mjs",
+  "scripts/pr-risk-workflow-scripts.json",
   "scripts/pr-risk-workflow-scripts.test.mjs",
 ]);
 // Every workflow, every local action a workflow can call, and every script a
