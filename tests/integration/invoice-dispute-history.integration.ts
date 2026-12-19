@@ -9,11 +9,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type * as Logger from "@/lib/logger";
+import type * as TicketCache from "@/lib/public-ticket-remaining-cache";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres, withPostgresClient, waitForPostgresCondition } from "../helpers/postgres-harness";
-const seam = vi.hoisted(() => ({ db: null as unknown, provider: null as unknown, log: vi.fn() }));
+const seam = vi.hoisted(() => ({ db: null as unknown, provider: null as unknown, log: vi.fn(), invalidate: vi.fn() }));
 vi.mock("@/lib/db", () => ({ get prisma() { return seam.db; } }));
 vi.mock("@/lib/stripe", () => ({ get stripe() { if (!seam.provider) throw new Error("Provider forbidden"); return seam.provider; } }));
+vi.mock("@/lib/public-ticket-remaining-cache", async original => ({ ...await original<typeof TicketCache>(),
+  invalidatePublicTicketRemainingCounts: () => { seam.invalidate(); } }));
 vi.mock("@/lib/logger", async original => ({ ...await original<typeof Logger>(),
   createLogger: () => ({ info: seam.log, warn: seam.log, error: seam.log }) }));
 import { handlePaymentLifecycleEvent } from "@/lib/payments/payment-lifecycle";
@@ -128,8 +131,11 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     else await expect(pending).rejects.toMatchObject({ category: "ownership_evidence" });
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
     seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge }, invoicePayments: { list: () => f.reader.listInvoicePayments(f.capture.paymentId) } };
+    seam.invalidate.mockClear();
     const response = await POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", body: "{}", headers: { "stripe-signature": "synthetic" } }));
     expect(response.status).toBe(valid ? 200 : 500);
+    // Replay commits no transition, so the route must not expire public ticket counts.
+    expect(seam.invalidate).not.toHaveBeenCalled();
     if (!valid) expect(seam.log).toHaveBeenCalledWith("Failed to apply Stripe payment lifecycle event", undefined,
       { code: "PAY_INVOICE_DISPUTE_FAILED", category: "ownership_evidence", eventType: event.type });
     expect(JSON.stringify([seam.log.mock.calls, await response.json()])).not.toMatch(/private-canary|pi_|dp_|ch_|evt_|in_/);
@@ -244,8 +250,10 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     await expect(handlePaymentLifecycleEvent({ event, stripe: f.reader, onTransitionsCommitted: publish })).rejects.toMatchObject({ category: "ownership_evidence" });
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
     seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge } };
+    seam.invalidate.mockClear();
     const response = await POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", body: "{}", headers: { "stripe-signature": "synthetic" } }));
     expect(response.status).toBe(500);
+    expect(seam.invalidate).not.toHaveBeenCalled();
     expect(seam.log).toHaveBeenCalledWith("Failed to apply Stripe payment lifecycle event", undefined,
       { code: "PAY_INVOICE_DISPUTE_FAILED", category: "ownership_evidence", eventType: event.type });
     expect(JSON.stringify([seam.log.mock.calls, await response.json()])).not.toMatch(/private-canary|pi_|dp_|ch_|evt_/);
@@ -317,8 +325,10 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
       expect(seam.log.mock.calls).toEqual([["Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED", category: "ownership_evidence" }]]);
       vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
       seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge } };
+      seam.invalidate.mockClear();
       const response = await POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", body: "{}", headers: { "stripe-signature": "synthetic" } }));
       expect(response.status).toBe(500);
+      expect(seam.invalidate).not.toHaveBeenCalled();
       expect(JSON.stringify([seam.log.mock.calls, await response.json()])).not.toMatch(/private-canary|pi_|dp_|ch_|evt_/);
       expect({ seats: await f.seats(), groups: await f.groups(), audits: await f.db.auditLog.findMany() }).toEqual(before);
       expect(publish).not.toHaveBeenCalled();
@@ -1042,7 +1052,9 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect(audits).toHaveLength(quantity);
     expect(audits.every(row => (row.diff as Prisma.JsonObject).previousStatus === "CONFIRMED" && (row.diff as Prisma.JsonObject).groupOrderWasActive === true)).toBe(true);
     f.calls.length = 0; f.rootCalls.length = 0; await f.deliver();
-    expect(f.rootCalls).toEqual(["auditLog.findUnique", "auditLog.findUnique", "ticketOrder.findFirst", "registration.findFirst", "groupOrder.findFirst"]);
+    // Committed replay reads delivery and ownership evidence inside one serializable snapshot, never on the root client.
+    expect(f.rootCalls).toEqual(["auditLog.findUnique"]);
+    expect(f.calls).toEqual(expect.arrayContaining(["auditLog.findUnique", "auditLog.findUnique", "ticketOrder.findFirst", "registration.findFirst", "groupOrder.findFirst"]));
     expect(f.calls).not.toContain("registration.findMany"); expect(f.calls).not.toContain("$queryRaw");
     expect(f.calls.filter(call => call === "$executeRaw")).toHaveLength(0);
     expect(f.calls.filter(call => call === "auditLog.findMany")).toHaveLength(0);
@@ -1053,5 +1065,74 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect(closed).toHaveLength(quantity);
     expect(closed.filter(row => (row.diff as Prisma.JsonObject).groupOrderCancelled === true)).toHaveLength(1);
     expect((await f.groups()).status).toBe("CANCELLED");
+  });
+  it.each(["lost", "open"])("completes %s seat effects on a later distinct delivery after an earlier delivery was blocked and repaired", async mode => {
+    const f = await fixture();
+    const seat = f.order.registrations[0].id;
+    await f.db.registration.update({ where: { id: seat }, data: { stripePaymentId: "pi_later" } });
+    if (mode === "lost") f.a.status = "lost";
+    expect(await f.deliver(f.a, "blocked")).toMatchObject({ handled: true, replayed: false, transitions: [] });
+    expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+    expect(await f.db.auditLog.count({ where: { entityId: f.capture.ticketInvoiceId, action: "invoice.dispute_review",
+      diff: { path: ["reason"], equals: "dispute_seat_effects_blocked" } } })).toBe(1);
+    await f.db.registration.update({ where: { id: seat }, data: { stripePaymentId: f.capture.paymentId } });
+    if (mode === "open") f.a.status = "under_review";
+    const later = await f.deliver(f.a, "afterrepair");
+    const expected = mode === "lost" ? "CANCELLED" : "DISPUTED";
+    expect(later.transitions).toHaveLength(2);
+    expect(later.transitions.every(row => row.from === "CONFIRMED" && row.to === expected)).toBe(true);
+    expect((await f.seats()).map(row => row.status)).toEqual([expected, expected]);
+    if (mode === "lost") expect((await f.groups()).status).toBe("CANCELLED");
+    expect(await f.deliver(f.a, "afterrepair")).toMatchObject({ replayed: true, transitions: [], audits: 0 });
+  });
+  it("keeps an earlier external-refund group cancellation refund-owned after a group-only dispute audit", async () => {
+    const f = await fixture("CANCELLED");
+    const ids = f.order.registrations.map(row => row.id);
+    await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "stripe", entityType: "Registration", entityId: ids[1],
+      action: "registration.external_refund", diff: { status: "CANCELLED", previousStatus: "CONFIRMED", groupOrderWasActive: true,
+        stripePaymentId: f.capture.paymentId, eventId: f.capture.eventId } } });
+    const { refundOwnedGroupCancellations } = await import("@/lib/registrations/group-seat-state");
+    const gid = (await f.groups()).id;
+    const owned = async () => (await f.db.$transaction(tx => refundOwnedGroupCancellations(tx, [gid]))).has(gid);
+    expect(await owned()).toBe(true);
+    f.a.status = "lost";
+    expect(await f.deliver()).toMatchObject({ handled: true, transitions: [] });
+    expect((await f.groups()).status).toBe("CANCELLED");
+    const groupOnly = await f.db.auditLog.findMany({ where: { action: "registration.dispute_closed", entityId: { in: ids } } });
+    expect(groupOnly).toHaveLength(1);
+    expect((groupOnly[0].diff as Prisma.JsonObject).groupOrderCancelled).toBe(true);
+    expect(groupOnly[0].diff).not.toHaveProperty("status");
+    expect(await owned()).toBe(true);
+  });
+  it("acknowledges a redelivery already reviewed under the pre-deploy event-keyed unknown review", async () => {
+    const f = await fixture();
+    f.a.payment_intent = f.charge.payment_intent = "pi_unmapped";
+    const eventId = "evt_" + f.a.id + "needs_response";
+    await f.db.auditLog.create({ data: { id: "invoice-dispute-unmapped:" + eventId, actorType: "SYSTEM", actorId: "stripe",
+      action: "invoice.dispute_review", entityType: "TicketInvoice", entityId: "unmapped",
+      diff: { reason: "dispute_ownership_unknown", disposition: "manual_review", disputeId: f.a.id, chargeId: f.charge.id, paymentId: "pi_unmapped" } } });
+    const before = await f.db.auditLog.findMany({ orderBy: { id: "asc" } });
+    expect(await f.deliver()).toEqual({ handled: true, replayed: true, transitions: [], audits: 0 });
+    expect(await f.db.auditLog.findMany({ orderBy: { id: "asc" } })).toEqual(before);
+    expect(await f.db.auditLog.count({ where: { id: "invoice-dispute-unmapped:" + f.a.id } })).toBe(0);
+  });
+  it("expires public ticket counts through the webhook only for a committed seat transition", async () => {
+    const f = await fixture(); vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
+    const event = { id: "evt_invalidate" + f.order.id, type: "charge.dispute.created", data: { object: { id: f.a.id } } };
+    seam.provider = { webhooks: { constructEvent: () => event }, disputes: { retrieve: f.reader.retrieveDispute }, charges: { retrieve: f.reader.retrieveCharge },
+      invoicePayments: { list: () => f.reader.listInvoicePayments(f.capture.paymentId) } };
+    const post = () => POST(new NextRequest("http://localhost/api/webhooks/stripe", { method: "POST", body: "{}", headers: { "stripe-signature": "synthetic" } }));
+    seam.invalidate.mockClear();
+    expect((await post()).status).toBe(200);
+    expect((await f.seats()).map(row => row.status)).toEqual(["DISPUTED", "DISPUTED"]);
+    expect(seam.invalidate).toHaveBeenCalledTimes(1); // positive control: the observer sees the route's invalidation
+    seam.invalidate.mockClear();
+    expect((await post()).status).toBe(200); // exact replay commits no transition
+    expect(seam.invalidate).not.toHaveBeenCalled();
+    await f.db.registration.update({ where: { id: f.order.registrations[0].id }, data: { stripePaymentId: "pi_foreign" } });
+    f.charge.invoice = "in_other";
+    seam.invalidate.mockClear();
+    expect((await post()).status).toBe(500);
+    expect(seam.invalidate).not.toHaveBeenCalled();
   });
 }, { runChild: createSetsidPostgresRunner() });

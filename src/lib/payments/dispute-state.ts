@@ -117,7 +117,10 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
       // a receipt. The final transaction revalidates local ownership after the funding lock.
       let preparedCapture: InvoiceCapture | null = null;
       if (typeof invoicePaymentsInput === "function") {
-        const committed = await replay(db);
+        // Replay reads the delivery and its ownership evidence in one serializable snapshot,
+        // so a registration moving between the mismatch and orphan checks cannot be acknowledged.
+        const committed = await db.auditLog.findUnique({ where: { id: historyId } })
+          ? await runInventoryTransactionWithClient(db, tx => replay(tx)) : null;
         if (committed) return committed;
         const capture = paymentId && chargeId ? await captureFor(db, paymentId) : null;
         preparedCapture = capture;
@@ -125,8 +128,11 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
       }
       return runInventoryTransactionWithClient(db, async tx => {
         // Read delivery and immutable review claims together; Serializable retry protects counts.
+        // Reviews written before the review key moved from the event id to the dispute id stay authoritative
+        // for a redelivery of that same event, so the deploy does not create a duplicate manual review.
+        const legacyUnknownId = `invoice-dispute-unmapped:${eventId}`;
         const claims = preparedCapture ? null : await tx.auditLog.findMany({ where: { id: { in: [historyId,
-          `invoice-dispute-unmapped:${identity.id}`, `invoice-dispute-restoration:${identity.id}`] } }, take: 3 });
+          `invoice-dispute-unmapped:${identity.id}`, legacyUnknownId, `invoice-dispute-restoration:${identity.id}`] } }, take: 4 });
         const committed = await replay(tx, claims ? claims.find(row => row.id === historyId) ?? null : undefined);
         if (committed) return committed;
         if (preparedCapture) await assertInvoiceOwnership(tx, preparedCapture.paymentId, invoiceId, preparedCapture);
@@ -142,6 +148,13 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         if (!paymentId && invoiceId) throw invalid();
         if (!owned.capture || !chargeId) {
           const id = `invoice-dispute-unmapped:${identity.id}`;
+          const legacy = claims?.find(row => row.id === legacyUnknownId);
+          if (legacy && !claims?.some(row => row.id === id)) {
+            const diff = legacy.diff as Prisma.JsonObject | null;
+            if (legacy.action !== "invoice.dispute_review" || legacy.entityType !== "TicketInvoice" || legacy.entityId !== "unmapped" ||
+              !diff || typeof diff !== "object" || Array.isArray(diff) || diff.disputeId !== identity.id || diff.reason !== "dispute_ownership_unknown") throw invalid();
+            return { handled: true, replayed: true, transitions: [], audits: 0 };
+          }
           return review(tx, id, identity.id, chargeId, paymentId, "dispute_ownership_unknown", !!claims?.some(row => row.id === id));
         }
         const capture = owned.capture;
@@ -214,12 +227,17 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         }
         const transitions: PaymentLifecycleResult["transitions"] = [];
         const clear = current.every(value => won(value.status));
-        const lostTransition = dispute.status === "lost" && next.status === "lost" && previous?.status !== "lost";
+        // Cancellation authority belongs to the delivered dispute's own canonical loss, not to a
+        // sibling's historical loss. It stays available while that loss is the canonical state, so a
+        // later distinct delivery of the same dispute still cancels seats whose earlier loss was
+        // blocked (seat_effects_blocked) and repaired afterwards. Seats already CANCELLED are no-ops.
+        const lostTransition = next.status === "lost" && next.disputeId === dispute.id;
         for (const seat of seats) {
           let target: RegistrationStatus = seat.status;
           if (lostTransition) {
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN", "DISPUTED"].includes(seat.status)) target = "CANCELLED";
-          } else if (!clear && !previous && !won(next.status) && next.status !== "lost") {
+          } else if (!clear && !won(next.status) && next.status !== "lost") {
+            // Freeze on any open observation, including one after an earlier blocked first delivery.
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN"].includes(seat.status)) target = "DISPUTED";
           }
           // No approved authority proves every funding capture refund-safe through commit.
@@ -242,7 +260,12 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           actorType: "SYSTEM", actorId: "stripe", entityType: "Registration", entityId: row.registrationId,
           action: row.to === "DISPUTED" ? "registration.dispute_opened" : "registration.dispute_closed",
           diff: { ...capture, historyId, captureId: capture.paymentId, stripePaymentId: capture.paymentId, stripeChargeId: capture.chargeId, stripeDisputeId: dispute.id,
-            previousStatus: row.from, status: row.to, ...groupEvidence.get(row.registrationId) },
+            previousStatus: row.from,
+            // A group-only row records the group cancellation for a seat that was already CANCELLED.
+            // It is not a seat transition, so it carries no status: refundOwnedGroupCancellations
+            // selects the latest audit with status CANCELLED, and a synthetic row would otherwise
+            // mask an earlier registration.external_refund and block a legitimate group restoration.
+            ...(row.from === row.to ? {} : { status: row.to }), ...groupEvidence.get(row.registrationId) },
         })) });
         audits += audited.length;
         const blocked = seats.filter(seat => ["CANCELLED", "DISPUTED"].includes(
