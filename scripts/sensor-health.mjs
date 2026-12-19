@@ -198,13 +198,18 @@ export function isNonTargetSkip(run, workflow) {
 
 function classifyCanonicalRuns(
   runs,
-  windowDays = WINDOW_DAYS_DEFAULT,
-  workflow = null,
-  cutoff = Date.now() - windowDays * 86400_000
+  windowDays,
+  workflow,
+  cutoff
 ) {
-  const completed = runs.filter((r) => r.status === "completed");
+  const sampled = runs.filter((r) => r.status === "completed");
+  // Runs without a trustworthy id/attempt cannot establish BLIND, but a
+  // success among them still proves the sensor was green.
+  const completed = sampled.filter((r) => !r.sensorUntrustedIdentity);
   const evidence = completed.filter((r) => !isNonTargetSkip(r, workflow));
-  const successes = completed.filter((r) => r.conclusion === "success");
+  const successes = sampled.filter(
+    (r) => r.conclusion === "success" || r.sensorObservedSuccess
+  );
   const inWindow = completed.filter((r) => r.sensorTimestamp >= cutoff);
   const successInWindow = successes.some((r) => r.sensorTimestamp >= cutoff);
   const latest = completed[0] ?? null;
@@ -345,7 +350,8 @@ function githubUtcTimestamp(value) {
   const match = value.match(UTC_TIMESTAMP_RE);
   if (!match) return null;
   const parts = match.slice(1, 7).map(Number);
-  const milliseconds = Number((match[7] || "").padEnd(3, "0").slice(0, 3));
+  const fraction = match[7] || "";
+  const milliseconds = Number(fraction.padEnd(3, "0").slice(0, 3));
   const instant = new Date(0);
   instant.setUTCFullYear(parts[0], parts[1] - 1, parts[2]);
   instant.setUTCHours(parts[3], parts[4], parts[5], milliseconds);
@@ -360,7 +366,9 @@ function githubUtcTimestamp(value) {
   ) {
     return null;
   }
-  return instant.getTime();
+  // Keep sub-millisecond digits so ordering does not collapse distinct runs.
+  const subMillisecond = Number(fraction.padEnd(6, "0").slice(3, 6)) / 1000;
+  return instant.getTime() + subMillisecond;
 }
 
 function canonicalGitHubId(value) {
@@ -378,6 +386,12 @@ function canonicalWorkflowText(workflow) {
   const path = typeof workflow.path === "string" ? workflow.path : "";
   const name = typeof workflow.name === "string" ? workflow.name : "";
   return `${path}\u0000${name}`;
+}
+
+function compareWorkflowPaths(a, b) {
+  const left = typeof a.path === "string" ? a.path : "";
+  const right = typeof b.path === "string" ? b.path : "";
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function canonicalActiveWorkflows(workflows) {
@@ -408,18 +422,30 @@ function deterministicObservation(current, candidate) {
 
 function canonicalRunObservations(runs, cutoff) {
   const identified = new Map();
+  const unidentified = [];
   let inferenceEligible = true;
   for (const run of Array.isArray(runs) ? runs : []) {
     if (run?.status !== "completed") continue;
-    const sensorTimestamp = githubUtcTimestamp(run.created_at);
-    if (sensorTimestamp === null) {
-      inferenceEligible = false;
-      continue;
-    }
+    const target = run.event === "pull_request_target";
+    const parsedTimestamp = githubUtcTimestamp(run.created_at);
+    // An unplaceable run still counts for BLIND/FAILING classification: a
+    // dropped green run must not turn a healthy sensor BLIND. It only vetoes
+    // shared-startup inference when it is itself a pull_request_target run.
+    if (parsedTimestamp === null && target) inferenceEligible = false;
+    const sensorTimestamp = parsedTimestamp ?? Number.NEGATIVE_INFINITY;
+    const inWindow = parsedTimestamp === null || parsedTimestamp >= cutoff;
     const id = canonicalGitHubId(run.id);
     const attempt = canonicalRunAttempt(run.run_attempt);
     if (id === null || attempt === null) {
-      if (sensorTimestamp >= cutoff) inferenceEligible = false;
+      if (inWindow) {
+        if (target) inferenceEligible = false;
+      }
+      unidentified.push({
+        ...run,
+        sensorTimestamp,
+        sensorConclusionConflict: false,
+        sensorUntrustedIdentity: true,
+      });
       continue;
     }
     const candidate = { ...run, id, run_attempt: attempt, sensorTimestamp };
@@ -428,21 +454,35 @@ function canonicalRunObservations(runs, cutoff) {
       identified.set(id, {
         attempt,
         run: candidate,
-        conclusions: new Set([candidate.conclusion]),
+        observations: [candidate],
       });
     } else if (attempt === current.attempt) {
-      current.conclusions.add(candidate.conclusion);
+      current.observations.push(candidate);
       current.run = deterministicObservation(current.run, candidate);
     }
   }
 
   const canonical = [...identified.values()].map((entry) => {
-    const conflict = entry.conclusions.size > 1;
-    if (conflict && entry.run.sensorTimestamp >= cutoff) inferenceEligible = false;
-    return { ...entry.run, sensorConclusionConflict: conflict };
+    const conclusions = new Set(entry.observations.map((run) => run.conclusion));
+    const conflict = conclusions.size > 1;
+    if (conflict && entry.run.event === "pull_request_target") {
+      const inWindow = entry.observations.some(
+        (run) => run.sensorTimestamp === Number.NEGATIVE_INFINITY || run.sensorTimestamp >= cutoff
+      );
+      if (inWindow) inferenceEligible = false;
+    }
+    return {
+      ...entry.run,
+      sensorConclusionConflict: conflict,
+      // A disputed attempt that any observation reports green is not "never green".
+      sensorObservedSuccess: conclusions.has("success"),
+    };
   });
+  canonical.push(...unidentified);
   canonical.sort(
-    (a, b) => b.sensorTimestamp - a.sensorTimestamp || b.id - a.id
+    (a, b) =>
+      b.sensorTimestamp - a.sensorTimestamp ||
+      (canonicalGitHubId(b.id) ?? 0) - (canonicalGitHubId(a.id) ?? 0)
   );
   return { runs: canonical, inferenceEligible };
 }
@@ -612,7 +652,15 @@ async function escalateBlindSensor(gh, repo, row, streak, reportNumber) {
   return { action: "create", number: issue.number };
 }
 
-async function postReport(gh, repo, body, fingerprint, findings, existingIssue) {
+function splitFingerprint(fingerprint) {
+  const parts = String(fingerprint ?? "").split("|").filter((part) => part && part !== "clean");
+  return {
+    findings: parts.filter((part) => !part.startsWith("SHARED_STARTUP:")).sort().join("|"),
+    shared: parts.some((part) => part.startsWith("SHARED_STARTUP:")),
+  };
+}
+
+async function postReport(gh, repo, body, fingerprint, findings, existingIssue, sharedCount = 0) {
   let issue = existingIssue ?? null;
 
   if (issue && issue.state === "closed") {
@@ -635,15 +683,30 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue) 
 
   const prev = (issue.body || "").match(/<!-- sensor-health-fingerprint: (.*) -->/);
   const changed = !prev || prev[1] !== fingerprint;
+  const before = splitFingerprint(prev ? prev[1] : "");
+  const after = splitFingerprint(fingerprint);
+  // Membership churn inside an ongoing shared diagnosis (a workflow entering
+  // or leaving the sampled set) updates the body but is not a new incident.
+  const sharedPresenceChanged = Boolean(prev) && before.shared !== after.shared;
+  const findingsChanged = !prev || before.findings !== after.findings;
   await gh(`/repos/${repo}/issues/${issue.number}`, {
     method: "PATCH",
     body: JSON.stringify({ body }),
   });
-  if (changed) {
-    const delta =
-      findings.length === 0
-        ? "All previously reported sensors are healthy again. ✅"
-        : `Finding set changed. Current: ${findings.map((f) => `${f.state} ${f.name}`).join("; ")}.`;
+  if (changed && (findingsChanged || sharedPresenceChanged)) {
+    const current = findings.map((f) => `${f.state} ${f.name}`).join("; ");
+    let delta;
+    if (sharedPresenceChanged && after.shared) {
+      delta = `Shared \`pull_request_target\` startup failures detected in ${sharedCount} workflows.` +
+        (findings.length ? ` Current findings: ${current}.` : "");
+    } else if (findings.length === 0) {
+      delta = after.shared
+        ? `No blind or failing sensors, but shared \`pull_request_target\` startup failures continue in ${sharedCount} workflows.`
+        : "All previously reported sensors are healthy again. ✅";
+    } else {
+      delta = `Finding set changed. Current: ${current}.` +
+        (after.shared ? ` Shared \`pull_request_target\` startup failures continue in ${sharedCount} workflows.` : "");
+    }
     await gh(`/repos/${repo}/issues/${issue.number}/comments`, {
       method: "POST",
       body: JSON.stringify({ body: delta }),
@@ -669,6 +732,11 @@ export async function run({
 
   const gh = createGh({ token, fetchImpl });
   const { workflows } = await gh(`/repos/${repo}/actions/workflows?per_page=100`);
+  if (!Array.isArray(workflows)) {
+    throw new Error(
+      "sensor-health: workflow listing returned a non-array; refusing to classify or write state"
+    );
+  }
   const active = canonicalActiveWorkflows(workflows);
   const rows = [];
   const cutoff = Date.now() - windowDays * 86400_000;
@@ -676,6 +744,11 @@ export async function run({
     const { workflow_runs } = await gh(
       `/repos/${repo}/actions/workflows/${wf.id}/runs?per_page=${RUN_SAMPLE}`
     );
+    if (!Array.isArray(workflow_runs)) {
+      throw new Error(
+        `sensor-health: workflow runs listing for workflow ${wf.id} returned a non-array; refusing to classify or write state`
+      );
+    }
     const observations = canonicalRunObservations(workflow_runs, cutoff);
     rows.push({
       name: wf.name,
@@ -712,7 +785,7 @@ export async function run({
     (a, b) =>
       order[a.state] - order[b.state] ||
       a.name.localeCompare(b.name) ||
-      a.path.localeCompare(b.path) ||
+      compareWorkflowPaths(a, b) ||
       a.id - b.id
   );
 
@@ -778,7 +851,8 @@ export async function run({
     body,
     fingerprint,
     findings,
-    existingReport
+    existingReport,
+    shared.rows.length
   );
 
   const errors = [...labelErrors];
