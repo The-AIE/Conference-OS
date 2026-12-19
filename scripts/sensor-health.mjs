@@ -101,6 +101,8 @@ export const TARGET_ACTORS_BY_WORKFLOW = Object.freeze({
 });
 
 const UTC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UTC_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(?:Z|\+00:00)$/;
 const STREAK_COMMENT_RE = /<!-- sensor-health-blind-streak: (.*) -->/;
 
 export function blindIssueTitle(sensorName) {
@@ -194,15 +196,22 @@ export function isNonTargetSkip(run, workflow) {
   return !targets.includes(actor);
 }
 
-export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null) {
-  const completed = runs.filter((r) => r.status === "completed");
+function classifyCanonicalRuns(
+  runs,
+  windowDays,
+  workflow,
+  cutoff
+) {
+  const sampled = runs.filter((r) => r.status === "completed");
+  // Runs without a trustworthy id/attempt cannot establish BLIND, but a
+  // success among them still proves the sensor was green.
+  const completed = sampled.filter((r) => !r.sensorUntrustedIdentity);
   const evidence = completed.filter((r) => !isNonTargetSkip(r, workflow));
-  const successes = completed.filter((r) => r.conclusion === "success");
-  const cutoff = Date.now() - windowDays * 86400_000;
-  const inWindow = completed.filter((r) => new Date(r.created_at).getTime() >= cutoff);
-  const successInWindow = successes.some(
-    (r) => new Date(r.created_at).getTime() >= cutoff
+  const successes = sampled.filter(
+    (r) => r.conclusion === "success" || r.sensorObservedSuccess
   );
+  const inWindow = completed.filter((r) => r.sensorTimestamp >= cutoff);
+  const successInWindow = successes.some((r) => r.sensorTimestamp >= cutoff);
   const latest = completed[0] ?? null;
 
   // Declared workflow, every completed run is a non-target skip: IDLE,
@@ -214,7 +223,10 @@ export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null
     };
   }
 
-  if (completed.length >= MIN_RUNS_FOR_BLIND && successes.length === 0) {
+  if (
+    completed.length >= MIN_RUNS_FOR_BLIND &&
+    successes.length === 0
+  ) {
     return { state: "BLIND", detail: `${completed.length} completed runs sampled, never green` };
   }
   if (
@@ -236,6 +248,17 @@ export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null
   }
   const lastGreen = successes[0]?.created_at?.slice(0, 10) ?? "n/a";
   return { state: "OK", detail: `last green ${lastGreen}` };
+}
+
+export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null) {
+  const cutoff = Date.now() - windowDays * 86400_000;
+  const normalized = canonicalRunObservations(runs, cutoff);
+  return classifyCanonicalRuns(
+    normalized.runs,
+    windowDays,
+    workflow,
+    cutoff
+  );
 }
 
 export function parseBlindStreaks(body) {
@@ -322,16 +345,170 @@ export function nextBlindStreaks(previous, blindRows, { previousDate = null, utc
   return next;
 }
 
+function githubUtcTimestamp(value) {
+  if (typeof value !== "string") return null;
+  const match = value.match(UTC_TIMESTAMP_RE);
+  if (!match) return null;
+  const parts = match.slice(1, 7).map(Number);
+  const fraction = match[7] || "";
+  const milliseconds = Number(fraction.padEnd(3, "0").slice(0, 3));
+  const instant = new Date(0);
+  instant.setUTCFullYear(parts[0], parts[1] - 1, parts[2]);
+  instant.setUTCHours(parts[3], parts[4], parts[5], milliseconds);
+  if (
+    instant.getUTCFullYear() !== parts[0] ||
+    instant.getUTCMonth() !== parts[1] - 1 ||
+    instant.getUTCDate() !== parts[2] ||
+    instant.getUTCHours() !== parts[3] ||
+    instant.getUTCMinutes() !== parts[4] ||
+    instant.getUTCSeconds() !== parts[5] ||
+    instant.getUTCMilliseconds() !== milliseconds
+  ) {
+    return null;
+  }
+  // Keep sub-millisecond digits so ordering does not collapse distinct runs.
+  const subMillisecond = Number(fraction.padEnd(6, "0").slice(3, 6)) / 1000;
+  return instant.getTime() + subMillisecond;
+}
+
+function canonicalGitHubId(value) {
+  if (Number.isSafeInteger(value) && value > 0) return value;
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && String(parsed) === value ? parsed : null;
+}
+
+function canonicalRunAttempt(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+function canonicalWorkflowText(workflow) {
+  const path = typeof workflow.path === "string" ? workflow.path : "";
+  const name = typeof workflow.name === "string" ? workflow.name : "";
+  return `${path}\u0000${name}`;
+}
+
+function compareWorkflowPaths(a, b) {
+  const left = typeof a.path === "string" ? a.path : "";
+  const right = typeof b.path === "string" ? b.path : "";
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function canonicalActiveWorkflows(workflows) {
+  const identified = new Map();
+  for (const workflow of Array.isArray(workflows) ? workflows : []) {
+    if (workflow?.state !== "active") continue;
+    const id = canonicalGitHubId(workflow.id);
+    if (id === null) continue;
+    const candidate = { ...workflow, id };
+    const current = identified.get(id);
+    if (!current || canonicalWorkflowText(candidate) < canonicalWorkflowText(current)) {
+      identified.set(id, candidate);
+    }
+  }
+  return [...identified.values()].sort((a, b) => a.id - b.id);
+}
+
+function deterministicObservation(current, candidate) {
+  if (candidate.sensorTimestamp !== current.sensorTimestamp) {
+    return candidate.sensorTimestamp > current.sensorTimestamp ? candidate : current;
+  }
+  const observationText = (run) =>
+    [run.conclusion, run.event, run.created_at, runActorLogin(run)].join("\u0000");
+  const currentText = observationText(current);
+  const candidateText = observationText(candidate);
+  return candidateText < currentText ? candidate : current;
+}
+
+function canonicalRunObservations(runs, cutoff) {
+  const identified = new Map();
+  const unidentified = [];
+  let inferenceEligible = true;
+  for (const run of Array.isArray(runs) ? runs : []) {
+    if (run?.status !== "completed") continue;
+    const target = run.event === "pull_request_target";
+    const parsedTimestamp = githubUtcTimestamp(run.created_at);
+    // An unplaceable run still counts for BLIND/FAILING classification: a
+    // dropped green run must not turn a healthy sensor BLIND. It only vetoes
+    // shared-startup inference when it is itself a pull_request_target run.
+    if (parsedTimestamp === null && target) inferenceEligible = false;
+    const sensorTimestamp = parsedTimestamp ?? Number.NEGATIVE_INFINITY;
+    const inWindow = parsedTimestamp === null || parsedTimestamp >= cutoff;
+    const id = canonicalGitHubId(run.id);
+    const attempt = canonicalRunAttempt(run.run_attempt);
+    if (id === null || attempt === null) {
+      if (inWindow) {
+        if (target) inferenceEligible = false;
+      }
+      unidentified.push({
+        ...run,
+        sensorTimestamp,
+        sensorConclusionConflict: false,
+        sensorUntrustedIdentity: true,
+      });
+      continue;
+    }
+    const candidate = { ...run, id, run_attempt: attempt, sensorTimestamp };
+    const current = identified.get(id);
+    if (!current || attempt > current.attempt) {
+      identified.set(id, {
+        attempt,
+        run: candidate,
+        observations: [candidate],
+      });
+    } else if (attempt === current.attempt) {
+      current.observations.push(candidate);
+      current.run = deterministicObservation(current.run, candidate);
+    }
+  }
+
+  const canonical = [...identified.values()].map((entry) => {
+    const conclusions = new Set(entry.observations.map((run) => run.conclusion));
+    const conflict = conclusions.size > 1;
+    if (conflict && entry.run.event === "pull_request_target") {
+      const inWindow = entry.observations.some(
+        (run) => run.sensorTimestamp === Number.NEGATIVE_INFINITY || run.sensorTimestamp >= cutoff
+      );
+      if (inWindow) inferenceEligible = false;
+    }
+    return {
+      ...entry.run,
+      sensorConclusionConflict: conflict,
+      // A disputed attempt that any observation reports green is not "never green".
+      sensorObservedSuccess: conclusions.has("success"),
+    };
+  });
+  canonical.push(...unidentified);
+  canonical.sort(
+    (a, b) =>
+      b.sensorTimestamp - a.sensorTimestamp ||
+      (canonicalGitHubId(b.id) ?? 0) - (canonicalGitHubId(a.id) ?? 0)
+  );
+  return { runs: canonical, inferenceEligible };
+}
+
 // Compare the same event across workflows, even when a different trigger
 // succeeded. API conclusions identify the symptom, not the policy decision.
-function targetStartupSample(runs, cutoff) {
-  const targets = runs.filter((r) =>
-    r.event === "pull_request_target" && r.status === "completed" &&
-    Date.parse(r.created_at) >= cutoff
-  );
+function targetStartupSample(runs, cutoff, inferenceEligible) {
+  if (!inferenceEligible) return null;
+  const targets = [];
+  for (const run of runs) {
+    if (run.event !== "pull_request_target" || run.status !== "completed") continue;
+    if (run.sensorTimestamp < cutoff) continue;
+    if (run.sensorConclusionConflict) return null;
+    targets.push(run);
+  }
   if (targets.length < MIN_RUNS_FOR_BLIND ||
       !targets.every((r) => r.conclusion === "startup_failure")) return null;
   return { count: targets.length, runId: targets[0].id };
+}
+
+function sharedStartupDiagnosis(rows) {
+  const sharedRows = Object.freeze(rows.filter((row) => row.targetStartup));
+  const signature = sharedRows.length >= 2
+    ? `SHARED_STARTUP:${sharedRows.map((row) => row.id).sort((a, b) => a - b).join(",")}`
+    : null;
+  return Object.freeze({ rows: sharedRows, signature });
 }
 
 function renderReport({
@@ -339,11 +516,12 @@ function renderReport({
   windowDays,
   rows,
   fingerprint,
+  sharedDiagnosis,
   streakState = null,
   preservedStreakComment = null,
 }) {
   const findings = rows.filter((r) => r.state === "BLIND" || r.state === "FAILING");
-  const shared = rows.filter((r) => r.targetStartup);
+  const shared = sharedDiagnosis.rows;
   const icon = { BLIND: "🔴", FAILING: "🟠", IDLE: "⚪", OK: "🟢" };
   const lines = [
     `Daily sensor-health audit for \`${repo}\` — window ${windowDays}d, sample ${RUN_SAMPLE} runs/workflow.`,
@@ -474,7 +652,15 @@ async function escalateBlindSensor(gh, repo, row, streak, reportNumber) {
   return { action: "create", number: issue.number };
 }
 
-async function postReport(gh, repo, body, fingerprint, findings, existingIssue) {
+function splitFingerprint(fingerprint) {
+  const parts = String(fingerprint ?? "").split("|").filter((part) => part && part !== "clean");
+  return {
+    findings: parts.filter((part) => !part.startsWith("SHARED_STARTUP:")).sort().join("|"),
+    shared: parts.some((part) => part.startsWith("SHARED_STARTUP:")),
+  };
+}
+
+async function postReport(gh, repo, body, fingerprint, findings, existingIssue, sharedCount = 0) {
   let issue = existingIssue ?? null;
 
   if (issue && issue.state === "closed") {
@@ -497,15 +683,30 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue) 
 
   const prev = (issue.body || "").match(/<!-- sensor-health-fingerprint: (.*) -->/);
   const changed = !prev || prev[1] !== fingerprint;
+  const before = splitFingerprint(prev ? prev[1] : "");
+  const after = splitFingerprint(fingerprint);
+  // Membership churn inside an ongoing shared diagnosis (a workflow entering
+  // or leaving the sampled set) updates the body but is not a new incident.
+  const sharedPresenceChanged = Boolean(prev) && before.shared !== after.shared;
+  const findingsChanged = !prev || before.findings !== after.findings;
   await gh(`/repos/${repo}/issues/${issue.number}`, {
     method: "PATCH",
     body: JSON.stringify({ body }),
   });
-  if (changed) {
-    const delta =
-      findings.length === 0
-        ? "All previously reported sensors are healthy again. ✅"
-        : `Finding set changed. Current: ${findings.map((f) => `${f.state} ${f.name}`).join("; ")}.`;
+  if (changed && (findingsChanged || sharedPresenceChanged)) {
+    const current = findings.map((f) => `${f.state} ${f.name}`).join("; ");
+    let delta;
+    if (sharedPresenceChanged && after.shared) {
+      delta = `Shared \`pull_request_target\` startup failures detected in ${sharedCount} workflows.` +
+        (findings.length ? ` Current findings: ${current}.` : "");
+    } else if (findings.length === 0) {
+      delta = after.shared
+        ? `No blind or failing sensors, but shared \`pull_request_target\` startup failures continue in ${sharedCount} workflows.`
+        : "All previously reported sensors are healthy again. ✅";
+    } else {
+      delta = `Finding set changed. Current: ${current}.` +
+        (after.shared ? ` Shared \`pull_request_target\` startup failures continue in ${sharedCount} workflows.` : "");
+    }
     await gh(`/repos/${repo}/issues/${issue.number}/comments`, {
       method: "POST",
       body: JSON.stringify({ body: delta }),
@@ -531,44 +732,80 @@ export async function run({
 
   const gh = createGh({ token, fetchImpl });
   const { workflows } = await gh(`/repos/${repo}/actions/workflows?per_page=100`);
-  const active = workflows.filter((w) => w.state === "active");
+  if (!Array.isArray(workflows)) {
+    throw new Error(
+      "sensor-health: workflow listing returned a non-array; refusing to classify or write state"
+    );
+  }
+  const active = canonicalActiveWorkflows(workflows);
   const rows = [];
   const cutoff = Date.now() - windowDays * 86400_000;
   for (const wf of active) {
     const { workflow_runs } = await gh(
       `/repos/${repo}/actions/workflows/${wf.id}/runs?per_page=${RUN_SAMPLE}`
     );
+    if (!Array.isArray(workflow_runs)) {
+      throw new Error(
+        `sensor-health: workflow runs listing for workflow ${wf.id} returned a non-array; refusing to classify or write state`
+      );
+    }
+    const observations = canonicalRunObservations(workflow_runs, cutoff);
     rows.push({
       name: wf.name,
       path: wf.path,
       id: wf.id,
-      ...classify(workflow_runs, windowDays, wf),
-      targetStartup: targetStartupSample(workflow_runs, cutoff),
+      ...classifyCanonicalRuns(
+        observations.runs,
+        windowDays,
+        wf,
+        cutoff
+      ),
+      targetStartup: targetStartupSample(
+        observations.runs,
+        cutoff,
+        observations.inferenceEligible
+      ),
     });
   }
 
-  const shared = rows.filter((row) => row.targetStartup);
-  if (shared.length >= 2) {
+  const shared = sharedStartupDiagnosis(rows);
+  if (shared.rows.length >= 2) {
     // The same detail reaches existing escalation threads and the digest.
-    for (const row of shared) {
+    for (const row of shared.rows) {
       const { count, runId } = row.targetStartup;
       row.detail += `; shared \`pull_request_target\` startup failures (${count} in window)`;
-      if (Number.isSafeInteger(runId) && runId > 0) {
-        row.detail += ` [run](https://github.com/${repo}/actions/runs/${runId})`;
+      const linkId = canonicalGitHubId(runId);
+      if (linkId !== null) {
+        row.detail += ` [run](https://github.com/${repo}/actions/runs/${linkId})`;
       }
     }
   }
   const order = { BLIND: 0, FAILING: 1, IDLE: 2, OK: 3 };
-  rows.sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
+  rows.sort(
+    (a, b) =>
+      order[a.state] - order[b.state] ||
+      a.name.localeCompare(b.name) ||
+      compareWorkflowPaths(a, b) ||
+      a.id - b.id
+  );
 
-  const fingerprint = rows
+  const findingFingerprint = rows
     .filter((r) => r.state === "BLIND" || r.state === "FAILING")
     .map((f) => `${f.state}:${f.path}`)
     .sort()
+    .join("|");
+  const fingerprint = [findingFingerprint, shared.signature]
+    .filter(Boolean)
     .join("|") || "clean";
 
   if (!post) {
-    const { body } = renderReport({ repo, windowDays, rows, fingerprint });
+    const { body } = renderReport({
+      repo,
+      windowDays,
+      rows,
+      fingerprint,
+      sharedDiagnosis: shared,
+    });
     console.log(body);
     return { rows, fingerprint, posted: false };
   }
@@ -601,6 +838,7 @@ export async function run({
     windowDays,
     rows,
     fingerprint,
+    sharedDiagnosis: shared,
     streakState: corrupt ? null : { date: today, streaks },
     preservedStreakComment: corrupt
       ? extractStreakComment(existingReport?.body || "")
@@ -613,7 +851,8 @@ export async function run({
     body,
     fingerprint,
     findings,
-    existingReport
+    existingReport,
+    shared.rows.length
   );
 
   const errors = [...labelErrors];

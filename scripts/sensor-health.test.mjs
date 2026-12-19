@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -36,6 +37,7 @@ const STREAK_KEY = sensorKey(SENSOR);
 const THREE_DAYS = ["2026-08-27", "2026-08-28", "2026-08-29"];
 const TWO_DAYS = ["2026-08-28", "2026-08-29"];
 const TODAY = "2026-08-29";
+const SENSOR_SOURCE = await readFile(new URL("./sensor-health.mjs", import.meta.url), "utf8");
 
 function jsonResponse(status, body) {
   const text = typeof body === "string" ? body : JSON.stringify(body);
@@ -53,6 +55,8 @@ function jsonResponse(status, body) {
 
 function failedRuns(count = 5) {
   return Array.from({ length: count }, (_, i) => ({
+    id: 10_000 + i,
+    run_attempt: 1,
     status: "completed",
     conclusion: "failure",
     created_at: new Date(Date.now() - i * 86400_000).toISOString(),
@@ -110,7 +114,7 @@ function createGitHubMock({
     const path = parsed.pathname + parsed.search;
     calls.push({ method, path, pathname: parsed.pathname, body: payload });
 
-    const runsMatch = parsed.pathname.match(/\/actions\/workflows\/(\d+)\/runs$/);
+    const runsMatch = parsed.pathname.match(/\/actions\/workflows\/([^/]*)\/runs$/);
     const issueMatch = parsed.pathname.match(/\/issues\/(\d+)$/);
     const commentMatch = parsed.pathname.match(/\/issues\/(\d+)\/comments$/);
 
@@ -629,8 +633,10 @@ const UNDECLARED_WORKFLOW = {
   name: "Never declared always skip",
 };
 
-function actorRuns({ count, conclusion, login, status = "completed" }) {
+function actorRuns({ count, conclusion, login, status = "completed", idOffset = 0 }) {
   return Array.from({ length: count }, (_, i) => ({
+    id: 20_000 + idOffset + i,
+    run_attempt: 1,
     status,
     conclusion,
     actor: { login },
@@ -691,6 +697,7 @@ test("target failure still fires", () => {
       count: 99,
       conclusion: "skipped",
       login: "mrhinkle",
+      idOffset: 100,
     }),
   ];
   const result = classify(runs, 14, DEPENDABOT_WORKFLOW);
@@ -740,7 +747,11 @@ function targetFixture() {
   const mock = createGitHubMock({ workflows });
   for (const { id } of workflows) {
     mock.runsByWorkflow.set(String(id), failedRuns(3).map((entry, i) => ({
-      ...entry, id: id * 10 + i, event: "pull_request_target", conclusion: "startup_failure",
+      ...entry,
+      id: id * 10 + i,
+      event: "pull_request_target",
+      conclusion: "startup_failure",
+      run_attempt: 1,
     })));
   }
   return mock;
@@ -779,4 +790,722 @@ test("do not group sparse, recovered, unrelated, stale or incomplete runs", asyn
     await audit(mock);
     assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
   }
+});
+
+test("unplaceable target timestamps disqualify shared grouping without relabeling", async () => {
+  const invalidTimestamps = [
+    "",
+    null,
+    undefined,
+    "   ",
+    "2026-13-40T99:99:99Z",
+    new Date().toUTCString(),
+  ];
+
+  for (const created_at of invalidTimestamps) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      runs.unshift({
+        ...runs[0],
+        id: Number(key) * 100,
+        conclusion: "cancelled",
+        created_at,
+      });
+    }
+
+    const { rows } = await audit(mock);
+    assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+    for (const name of ["Review", "Triage"]) {
+      assert.equal(rows.find((row) => row.name === name).state, "BLIND");
+    }
+  }
+
+  const oldControl = targetFixture();
+  for (const key of ["1", "2"]) {
+    const runs = oldControl.runsByWorkflow.get(key);
+    runs.unshift({
+      ...runs[0],
+      id: Number(key) * 100,
+      conclusion: "cancelled",
+      created_at: "2000-01-01T00:00:00Z",
+    });
+  }
+  await audit(oldControl);
+  assert.match(reportIssue(oldControl).body, /Shared startup failures/);
+});
+
+test("two unique target runs plus a repeated attempt do not form a shared incident", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const base = mock.runsByWorkflow.get(key);
+    mock.runsByWorkflow.set(key, [
+      { ...base[0], run_attempt: 2 },
+      { ...base[0], created_at: base[1].created_at, run_attempt: 1 },
+      { ...base[1], run_attempt: 1 },
+    ]);
+  }
+
+  const { rows, fingerprint } = await audit(mock, { dates: THREE_DAYS });
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  for (const name of ["Review", "Triage"]) {
+    assert.notEqual(rows.find((row) => row.name === name).state, "BLIND");
+    assert.equal(createdIssues(mock, blindIssueTitle(name)).length, 0);
+  }
+  assert.doesNotMatch(fingerprint, /Review|Triage/);
+  assert.equal(
+    mock.calls.filter((call) => call.method === "GET" && call.pathname.endsWith("/runs")).length,
+    9
+  );
+});
+
+test("run dedup retains the latest attempt and deterministic link", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const base = mock.runsByWorkflow.get(key);
+    mock.runsByWorkflow.set(key, [
+      {
+        ...base[0],
+        created_at: base[1].created_at,
+        conclusion: "cancelled",
+        run_attempt: 1,
+      },
+      { ...base[1], run_attempt: 1 },
+      { ...base[0], run_attempt: 2 },
+      { ...base[2], run_attempt: 1 },
+    ]);
+  }
+
+  await audit(mock);
+
+  const body = reportIssue(mock).body;
+  assert.match(body, /Shared startup failures/);
+  assert.equal(body.match(/3 in window/g)?.length, 3);
+  for (const id of [10, 20, 30]) {
+    assert.ok(body.includes(`https://github.com/${REPO}/actions/runs/${id}`));
+  }
+});
+
+test("mutation proof: duplicate observations retain the newest timestamp", async () => {
+  for (const reverse of [false, true]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      const staleTwin = { ...runs[0], created_at: "2000-01-01T00:00:00Z" };
+      const pair = reverse ? [staleTwin, runs[0]] : [runs[0], staleTwin];
+      mock.runsByWorkflow.set(key, [...pair, runs[1], runs[2]]);
+    }
+
+    await audit(mock);
+
+    assert.match(reportIssue(mock).body, /Shared startup failures/);
+  }
+});
+
+test("a repeated workflow row does not satisfy the two-workflow minimum", async () => {
+  const workflow = {
+    name: "Review",
+    id: 1,
+    path: ".github/workflows/Review.yml",
+    state: "active",
+  };
+  const mock = createGitHubMock({ workflows: [workflow, { ...workflow }] });
+  mock.runsByWorkflow.set("1", failedRuns(3).map((entry, index) => ({
+    ...entry,
+    id: 10 + index,
+    event: "pull_request_target",
+    conclusion: "startup_failure",
+  })));
+
+  const { rows } = await audit(mock);
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  assert.equal(rows.length, 1);
+  assert.equal(reportIssue(mock).body.match(/Review \(`/g)?.length, 1);
+  assert.equal(
+    mock.calls.filter((call) => call.method === "GET" && call.pathname.endsWith("/runs")).length,
+    1
+  );
+});
+
+test("an in-window cancelled target run prevents shared grouping", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const runs = mock.runsByWorkflow.get(key);
+    runs.unshift({
+      ...runs[0],
+      id: Number(key) * 100,
+      conclusion: "cancelled",
+    });
+  }
+
+  await audit(mock);
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+});
+
+test("one qualifying workflow adds no shared detail to digest or BLIND text", async () => {
+  const mock = targetFixture();
+  for (const key of ["2", "3"]) {
+    mock.runsByWorkflow.get(key)[0].conclusion = "failure";
+  }
+
+  await audit(mock, { dates: THREE_DAYS });
+
+  const sharedDetail = /shared.*pull_request_target/i;
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  assert.doesNotMatch(reportIssue(mock).body, sharedDetail);
+  for (const name of ["Review", "Triage", "Checks"]) {
+    const [issue] = createdIssues(mock, blindIssueTitle(name));
+    assert.ok(issue);
+    assert.doesNotMatch(issue.body.body, sharedDetail);
+  }
+});
+
+test("an invalid in-window run identity refuses BLIND and shared inference", async () => {
+  const unsafeIds = [
+    undefined,
+    null,
+    "",
+    "malformed",
+    "01",
+    "1.0",
+    " 1",
+    1.5,
+    Number.MAX_SAFE_INTEGER + 1,
+    String(Number.MAX_SAFE_INTEGER + 1),
+    0,
+    -1,
+  ];
+
+  for (const unsafeId of unsafeIds) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const valid = mock.runsByWorkflow.get(key)[1];
+      const invalid = { ...mock.runsByWorkflow.get(key)[0], id: unsafeId };
+      mock.runsByWorkflow.set(key, [invalid, { ...invalid }, { ...invalid }, valid]);
+    }
+
+    const { rows, fingerprint } = await audit(mock, { dates: THREE_DAYS });
+
+    const body = reportIssue(mock).body;
+    assert.doesNotMatch(body, /Shared startup failures/);
+    assert.notEqual(rows.find((row) => row.name === "Review").state, "BLIND");
+    assert.notEqual(rows.find((row) => row.name === "Triage").state, "BLIND");
+    assert.doesNotMatch(fingerprint, /Review/);
+    assert.equal(createdIssues(mock, blindIssueTitle("Review")).length, 0);
+  }
+});
+
+test("an invalid participant vetoes shared inference even beside three valid runs", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const runs = mock.runsByWorkflow.get(key);
+    runs.unshift({ ...runs[0], id: null });
+  }
+
+  const { rows } = await audit(mock);
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  assert.equal(rows.find((row) => row.name === "Review").state, "BLIND");
+  assert.equal(rows.find((row) => row.name === "Triage").state, "BLIND");
+});
+
+test("canonical run identities collapse numeric/string twins before the three-run minimum", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2"]) {
+    const base = mock.runsByWorkflow.get(key);
+    mock.runsByWorkflow.set(key, [
+      { ...base[0], id: Number(key) * 10 },
+      { ...base[1], id: String(Number(key) * 10) },
+      { ...base[2], id: Number(key) * 10 + 1 },
+    ]);
+  }
+
+  await audit(mock);
+
+  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+});
+
+test("untrustworthy run identities conservatively refuse a target sample", async () => {
+  const invalidIds = [
+    undefined,
+    null,
+    "",
+    "01",
+    "1.0",
+    " 1",
+    String(Number.MAX_SAFE_INTEGER + 1),
+    1.5,
+    0,
+    -1,
+    Number.MAX_SAFE_INTEGER + 1,
+  ];
+
+  for (const id of invalidIds) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      mock.runsByWorkflow.get(key)[2].id = id;
+    }
+
+    await audit(mock);
+
+    assert.doesNotMatch(
+      reportIssue(mock).body,
+      /Shared startup failures/,
+      `invalid run id ${String(id)} must not count`
+    );
+  }
+
+  const control = targetFixture();
+  await audit(control);
+  assert.match(reportIssue(control).body, /Shared startup failures/);
+  assert.match(reportIssue(control).body, /in 3 workflows/);
+
+  const stringControl = targetFixture();
+  for (const key of ["1", "2", "3"]) {
+    for (const run of stringControl.runsByWorkflow.get(key)) run.id = String(run.id);
+  }
+  await audit(stringControl);
+  assert.match(reportIssue(stringControl).body, /Shared startup failures/);
+  for (const id of [10, 20, 30]) {
+    assert.ok(reportIssue(stringControl).body.includes(`/actions/runs/${id}`));
+  }
+});
+
+test("canonical workflow identities collapse numeric and string aliases", async () => {
+  const workflow = {
+    name: "Review",
+    id: 1,
+    path: ".github/workflows/Review.yml",
+    state: "active",
+  };
+
+  for (const ids of [[1, "1"], ["1", "1"]]) {
+    const mock = createGitHubMock({
+      workflows: [
+        { ...workflow, id: ids[0] },
+        { ...workflow, name: "Review alias", id: ids[1] },
+      ],
+    });
+    mock.runsByWorkflow.set("1", targetFixture().runsByWorkflow.get("1"));
+
+    await audit(mock);
+
+    assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  }
+});
+
+test("untrustworthy workflow identities never satisfy the workflow minimum", async () => {
+  const invalidIds = [undefined, null, "", "malformed", 1.5, 0, -1, Number.MAX_SAFE_INTEGER + 1];
+
+  for (const id of invalidIds) {
+    const workflows = [
+      { name: "Review", id: 1, path: ".github/workflows/Review.yml", state: "active" },
+      { name: "Unknown", id, path: ".github/workflows/Unknown.yml", state: "active" },
+    ];
+    const mock = createGitHubMock({ workflows });
+    mock.runsByWorkflow.set("1", targetFixture().runsByWorkflow.get("1"));
+    mock.runsByWorkflow.set(String(id), targetFixture().runsByWorkflow.get("1"));
+
+    await audit(mock);
+
+    assert.doesNotMatch(
+      reportIssue(mock).body,
+      /Shared startup failures/,
+      `invalid workflow id ${String(id)} must not count`
+    );
+  }
+});
+
+test("same-attempt mixed conclusions veto grouping independent of input order", async () => {
+  for (const conclusion of ["cancelled", "success", "failure", "skipped"]) {
+    for (const reversed of [false, true]) {
+      const mock = targetFixture();
+      for (const key of ["1", "2"]) {
+        const runs = mock.runsByWorkflow.get(key);
+        const conflict = { ...runs[0], conclusion, run_attempt: 1 };
+        const pair = reversed ? [conflict, runs[0]] : [runs[0], conflict];
+        mock.runsByWorkflow.set(key, [...pair, runs[1], runs[2]]);
+      }
+
+      await audit(mock);
+
+      assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+    }
+  }
+});
+
+test("malformed attempts cannot act as harmless attempt zero", async () => {
+  const invalidAttempts = [undefined, null, "2", 1.5, 0, -1, Number.MAX_SAFE_INTEGER + 1];
+
+  for (const run_attempt of invalidAttempts) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      runs[0].run_attempt = run_attempt;
+    }
+
+    await audit(mock);
+
+    assert.doesNotMatch(
+      reportIssue(mock).body,
+      /Shared startup failures/,
+      `invalid attempt ${String(run_attempt)} must veto grouping`
+    );
+  }
+});
+
+test("only a provably older conflict is superseded by a later startup retry", async () => {
+  for (const olderConclusion of ["failure", "cancelled", "success"]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      runs.unshift({
+        ...runs[0],
+        conclusion: olderConclusion,
+        run_attempt: 1,
+      });
+      runs[1].run_attempt = 2;
+      runs[1].created_at = runs[2].created_at;
+    }
+
+    await audit(mock);
+
+    const body = reportIssue(mock).body;
+    assert.match(body, /Shared startup failures/);
+    assert.match(body, /3 in window/);
+  }
+});
+
+test("a higher trustworthy cancelled or successful attempt vetoes grouping", async () => {
+  for (const conclusion of ["cancelled", "success"]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      runs.unshift({
+        ...runs[0],
+        conclusion,
+        run_attempt: 2,
+      });
+    }
+
+    await audit(mock);
+
+    assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
+  }
+});
+
+test("mutation proof: workflows are canonicalized before run fetches and reporting", async () => {
+  const workflows = [
+    { id: "1", name: "Zulu alias", path: ".github/workflows/zulu.yml", state: "active" },
+    { id: 1, name: "Alpha canonical", path: ".github/workflows/alpha.yml", state: "active" },
+    { id: "bad", name: "Invalid", path: ".github/workflows/invalid.yml", state: "active" },
+    { id: 2, name: "Distinct", path: ".github/workflows/distinct.yml", state: "active" },
+    { id: 3, name: "Inactive", path: ".github/workflows/inactive.yml", state: "disabled_manually" },
+  ];
+  const mock = createGitHubMock({ workflows });
+  mock.runsByWorkflow.set("1", targetFixture().runsByWorkflow.get("1"));
+  mock.runsByWorkflow.set("2", targetFixture().runsByWorkflow.get("2"));
+
+  const { rows } = await audit(mock);
+
+  assert.deepEqual(rows.map(({ id, name }) => ({ id, name })), [
+    { id: 1, name: "Alpha canonical" },
+    { id: 2, name: "Distinct" },
+  ]);
+  assert.deepEqual(
+    mock.calls
+      .filter((call) => call.method === "GET" && call.pathname.endsWith("/runs"))
+      .map((call) => call.pathname),
+    [
+      `/repos/${REPO}/actions/workflows/1/runs`,
+      `/repos/${REPO}/actions/workflows/2/runs`,
+    ]
+  );
+  assert.equal(reportIssue(mock).body.match(/Alpha canonical \(`/g)?.length, 1);
+  assert.doesNotMatch(reportIssue(mock).body, /Zulu alias|Invalid|Inactive/);
+});
+
+test("mutation proof: run attempts are canonicalized before BLIND and shared consumers", async () => {
+  const workflow = {
+    id: 1,
+    name: "Review",
+    path: ".github/workflows/review.yml",
+    state: "active",
+  };
+  const mock = createGitHubMock({ workflows: [workflow] });
+  const [first, second] = targetFixture().runsByWorkflow.get("1");
+  mock.runsByWorkflow.set("1", [
+    { ...first, run_attempt: 2 },
+    { ...first, created_at: second.created_at, run_attempt: 1 },
+    second,
+  ]);
+
+  const { rows, fingerprint } = await audit(mock, { dates: THREE_DAYS });
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].state, "OK");
+  assert.match(rows[0].detail, /last green n\/a/);
+  assert.equal(fingerprint, "clean");
+  assert.equal(createdIssues(mock, blindIssueTitle("Review")).length, 0);
+});
+
+test("mutation proof: one strict UTC parser accepts equivalent forms and rejects normalization", async () => {
+  const originalNow = Date.now;
+  Date.now = () => Date.parse("2026-12-17T12:00:00.000Z");
+  try {
+    for (const oldTimestamp of [
+      "2026-09-01T10:00:00.123456Z",
+      "2026-09-01T10:00:00+00:00",
+    ]) {
+      const mock = targetFixture();
+      for (const key of ["1", "2"]) {
+        mock.runsByWorkflow.get(key).unshift({
+          ...mock.runsByWorkflow.get(key)[0],
+          id: Number(key) * 100,
+          conclusion: "cancelled",
+          created_at: oldTimestamp,
+        });
+      }
+      await audit(mock);
+      assert.match(reportIssue(mock).body, /Shared startup failures/);
+    }
+
+    const boundary = targetFixture();
+    for (const key of ["1", "2"]) {
+      boundary.runsByWorkflow.get(key)[2].created_at = "2026-12-03T12:00:00+00:00";
+      boundary.runsByWorkflow.get(key)[1].created_at = "2026-12-16T12:00:00.123456Z";
+    }
+    await audit(boundary);
+    assert.match(reportIssue(boundary).body, /Shared startup failures/);
+
+    for (const invalidTimestamp of [
+      "2000-01-01T24:00:00Z",
+      "2026-02-29T12:00:00Z",
+      "2026-12-17T12:00:00+01:00",
+      "2026-12-17T12:00:00-00:00",
+      "2026-12-17T12:00:00Z trailing",
+      "2026-12-17T12:00:00.1234567Z",
+    ]) {
+      const mock = targetFixture();
+      for (const key of ["1", "2"]) {
+        mock.runsByWorkflow.get(key).unshift({
+          ...mock.runsByWorkflow.get(key)[0],
+          id: Number(key) * 100,
+          conclusion: "cancelled",
+          created_at: invalidTimestamp,
+        });
+      }
+      await audit(mock);
+      assert.doesNotMatch(
+        reportIssue(mock).body,
+        /Shared startup failures/,
+        `${invalidTimestamp} must fail closed`
+      );
+    }
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("mutation proof: newest canonical run link is stable across input order", async () => {
+  const reports = [];
+  for (const reverse of [false, true]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2", "3"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      runs[0].id = String(Number(key) * 10);
+      runs[1].id = Number(key) * 10 + 1;
+      mock.runsByWorkflow.set(key, reverse ? [...runs].reverse() : runs);
+    }
+    await audit(mock);
+    reports.push(reportIssue(mock).body);
+  }
+
+  for (const id of [10, 20, 30]) {
+    assert.ok(reports[0].includes(`/actions/runs/${id}`));
+  }
+  assert.deepEqual(
+    reports.map((body) => [...body.matchAll(/actions\/runs\/(\d+)/g)].map((match) => match[1])),
+    [["30", "10", "20"], ["30", "10", "20"]]
+  );
+});
+
+test("mutation proof: normalized shared diagnosis renders one byte-stable result", async () => {
+  const bodies = [];
+  const fingerprints = [];
+  for (const reverse of [false, true]) {
+    const base = targetFixture();
+    const workflows = [
+      { id: "1", name: "Zulu alias", path: ".github/workflows/zulu.yml", state: "active" },
+      { id: 1, name: "Alpha canonical", path: ".github/workflows/alpha.yml", state: "active" },
+      { id: 2, name: "Triage", path: ".github/workflows/Triage.yml", state: "active" },
+    ];
+    const mock = createGitHubMock({ workflows: reverse ? [...workflows].reverse() : workflows });
+    mock.runsByWorkflow.set("1", reverse
+      ? [...base.runsByWorkflow.get("1")].reverse()
+      : base.runsByWorkflow.get("1"));
+    mock.runsByWorkflow.set("2", reverse
+      ? [...base.runsByWorkflow.get("2")].reverse()
+      : base.runsByWorkflow.get("2"));
+
+    const result = await audit(mock, { utcDate: TODAY });
+    bodies.push(reportIssue(mock).body);
+    fingerprints.push(result.fingerprint);
+  }
+
+  assert.equal(bodies[0], bodies[1]);
+  assert.equal(fingerprints[0], fingerprints[1]);
+  assert.match(fingerprints[0], /SHARED_STARTUP:1,2/);
+  assert.match(bodies[0], /Shared startup failures\*\* in 2 workflows/);
+  assert.equal(bodies[0].match(/Alpha canonical \(`/g)?.length, 1);
+});
+
+test("mutation proof: identity and shared-diagnosis consumers keep one canonical path", () => {
+  assert.equal(
+    [...SENSOR_SOURCE.matchAll(/\bsharedStartupDiagnosis\(/g)].length,
+    2,
+    "one declaration and one production computation are allowed"
+  );
+  assert.match(SENSOR_SOURCE, /const linkId = canonicalGitHubId\(runId\)/);
+  assert.doesNotMatch(SENSOR_SOURCE, /Number\.isSafeInteger\(runId\)/);
+  assert.match(SENSOR_SOURCE, /const active = canonicalActiveWorkflows\(workflows\)/);
+  assert.match(
+    SENSOR_SOURCE,
+    /const observations = canonicalRunObservations\(workflow_runs, cutoff\)/
+  );
+});
+
+// Review follow-ups for #804.
+
+function reportComments(mock) {
+  const issue = reportIssue(mock);
+  return mock.calls
+    .filter((call) => call.method === "POST" && call.pathname === `/repos/${REPO}/issues/${issue.number}/comments`)
+    .map((call) => call.body.body);
+}
+
+test("review: a green run with an unplaceable timestamp still counts as green", () => {
+  const runs = [
+    ...failedRuns(3),
+    { id: 20_000, run_attempt: 1, status: "completed", conclusion: "success", created_at: null },
+  ];
+  assert.notEqual(classify(runs).state, "BLIND");
+  const offset = [
+    ...failedRuns(3),
+    { id: 20_001, run_attempt: 1, status: "completed", conclusion: "success", created_at: "2026-12-17T12:00:00+01:00" },
+  ];
+  assert.notEqual(classify(offset).state, "BLIND");
+});
+
+test("review: a green run with an invalid identity still counts as green", () => {
+  const runs = [
+    ...failedRuns(3),
+    { id: null, run_attempt: 1, status: "completed", conclusion: "success", created_at: new Date().toISOString() },
+  ];
+  assert.notEqual(classify(runs).state, "BLIND");
+});
+
+test("review: a disputed attempt observed green does not classify as BLIND", () => {
+  const base = failedRuns(3);
+  const runs = [
+    { ...base[0], conclusion: "failure" },
+    { ...base[0], conclusion: "success" },
+    base[1],
+    base[2],
+  ];
+  assert.notEqual(classify(runs).state, "BLIND");
+});
+
+test("review: an unplaceable or conflicting non-target run does not hide a shared startup incident", async () => {
+  for (const extra of [
+    { event: "push", conclusion: "success", created_at: null },
+    { event: "push", conclusion: "cancelled", created_at: "2000-01-01T00:00:00Z", duplicate: true },
+  ]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      const push = { ...runs[0], ...extra, id: Number(key) * 100, run_attempt: 1 };
+      delete push.duplicate;
+      runs.push(push);
+      if (extra.duplicate) runs.push({ ...push, conclusion: "success" });
+    }
+    await audit(mock);
+    assert.match(reportIssue(mock).body, /Shared startup failures/);
+  }
+});
+
+test("review: workflows with a missing path and the same name sort without throwing", async () => {
+  const workflows = [
+    { id: 1, name: "Same", state: "active" },
+    { id: 2, name: "Same", path: null, state: "active" },
+  ];
+  const mock = createGitHubMock({ workflows });
+  mock.runsByWorkflow.set("1", failedRuns(1));
+  mock.runsByWorkflow.set("2", failedRuns(1));
+  const { rows } = await audit(mock);
+  assert.equal(rows.length, 2);
+});
+
+test("review: sub-millisecond precision decides the newest run link", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2", "3"]) {
+    const runs = mock.runsByWorkflow.get(key);
+    const at = runs[0].created_at.slice(0, 19);
+    // The older run gets the higher id, so an id tie-break cannot pick the newest.
+    runs[0].created_at = `${at}.123999Z`;
+    runs[1].created_at = `${at}.123001Z`;
+    runs[2].created_at = `${at.slice(0, 11)}00:00:00Z`;
+  }
+  await audit(mock);
+  const links = [...reportIssue(mock).body.matchAll(/shared[^\n]*?actions\/runs\/(\d+)/g)].map((m) => m[1]);
+  assert.deepEqual(links.sort(), ["10", "20", "30"]);
+  for (const id of ["11", "21", "31"]) assert.ok(!links.includes(id), `older run ${id} linked`);
+});
+
+test("review: a non-array workflow or runs listing fails before any write", async () => {
+  for (const broken of ["workflows", "runs"]) {
+    const mock = targetFixture();
+    const fetchImpl = async (url, init = {}) => {
+      const path = new URL(url).pathname;
+      if (broken === "workflows" && path.endsWith("/actions/workflows")) {
+        return jsonResponse(200, { workflows: {} });
+      }
+      if (broken === "runs" && path.endsWith("/runs")) {
+        return jsonResponse(200, { workflow_runs: {} });
+      }
+      return mock.fetchImpl(url, init);
+    };
+    await assert.rejects(
+      run({ token: TOKEN, repo: REPO, post: true, fetchImpl, utcDate: TODAY }),
+      /non-array/
+    );
+    assert.equal(mock.calls.filter((call) => call.method !== "GET").length, 0);
+  }
+});
+
+test("review: a shared-only diagnosis never posts 'healthy again', and membership churn posts nothing", async () => {
+  const mock = targetFixture();
+  for (const key of ["1", "2", "3"]) {
+    mock.runsByWorkflow.get(key).unshift({
+      ...failedRuns(1)[0], id: Number(key) * 100, event: "push", conclusion: "success",
+    });
+  }
+  const first = await audit(mock, { utcDate: TODAY });
+  assert.match(first.fingerprint, /SHARED_STARTUP:1,2,3/);
+  assert.ok(first.rows.every((row) => row.state === "OK"));
+  const comments = reportComments(mock);
+  assert.equal(comments.length, 1);
+  assert.doesNotMatch(comments[0], /healthy again/);
+  assert.match(comments[0], /Shared `pull_request_target` startup failures detected in 3 workflows/);
+
+  // Checks leaves the target startup_failure set: membership changes, presence does not.
+  for (const target of mock.runsByWorkflow.get("3")) {
+    if (target.event === "pull_request_target") target.conclusion = "cancelled";
+  }
+  const second = await audit(mock, { utcDate: TODAY });
+  assert.match(second.fingerprint, /SHARED_STARTUP:1,2$/);
+  assert.equal(reportComments(mock).length, 1);
 });
