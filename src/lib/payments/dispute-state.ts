@@ -234,13 +234,13 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         // later distinct delivery of the same dispute still cancels seats whose earlier loss was
         // blocked (seat_effects_blocked) and repaired afterwards. Seats already CANCELLED are no-ops.
         const lostTransition = next.status === "lost" && next.disputeId === dispute.id;
+        const siblingOpen = current.some(value => value.disputeId !== dispute.id && effects[value.status] === "freeze");
         for (const seat of seats) {
           let target: RegistrationStatus = seat.status;
           if (lostTransition) {
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN", "DISPUTED"].includes(seat.status)) target = "CANCELLED";
-          } else if (!clear && next.status !== "lost") {
-            // Freeze while any dispute on the invoice is still open, including on a
-            // won close of a sibling and after an earlier blocked delivery was repaired.
+          } else if ((!clear && !won(next.status) && next.status !== "lost") || (won(next.status) && siblingOpen)) {
+            // Freeze while any dispute on this order is open, including a won close after a blocked open delivery.
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN"].includes(seat.status)) target = "DISPUTED";
           }
           // No approved authority proves every funding capture refund-safe through commit.

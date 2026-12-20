@@ -193,6 +193,8 @@ function main() {
     ["replay-invoice", path, 'async function replay(client: OwnershipClient, known?: AuditLog | null) {',
       'async function replay(client: OwnershipClient, known?: AuditLog | null) { const invoiceId = null;', test,
       'validates exact replay invoice foreign in service and webhook'],
+    ["won-sibling-freeze", path, 'won(next.status) && siblingOpen', 'false', test,
+      'freezes repaired seats on a sibling won close while another dispute stays open'],
   );
   function run(name, file, title) {
     const jsonPath = `${receipt}/${name}.json`;

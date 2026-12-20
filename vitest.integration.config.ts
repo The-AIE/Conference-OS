@@ -12,7 +12,7 @@
  *
  *   COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose
  */
-import { isAbsolute, relative, resolve } from "node:path";
+import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import baseConfig from "./vitest.config";
@@ -27,27 +27,30 @@ const stripLineSuffix = (arg: string) => {
   return /^\d+$/.test(arg.slice(colon + 1)) ? arg.slice(0, colon) : arg;
 };
 
+const pathFor = (platform: NodeJS.Platform) => platform === "win32" ? win32 : posix;
+const normalizeSeparators = (value: string) => value.replaceAll("\\", "/");
+
 /**
  * True when a CLI argument selects `file` the way Vitest's filterTestFiles does:
  * relative, `./`-prefixed, absolute, backslash-separated, or partial substring
  * selectors, compared case-insensitively against the path relative to `root`.
+ * `platform` selects the path implementation. Passing `"win32"` must use
+ * `path.win32`, which returns backslashes, including before a trailing-directory slash.
  */
-export const cliSelectorMatches = (arg: string, file: string, root: string) => {
+export const cliSelectorMatches = (arg: string, file: string, root: string, platform: NodeJS.Platform = process.platform) => {
   if (!arg || arg.startsWith("-")) return false;
-  // Vitest normalizes separators before comparing, so compare POSIX-style paths
-  // on every platform (node:path returns native separators on Windows).
-  const posix = (value: string) => value.replaceAll("\\", "/");
-  const filter = posix(stripLineSuffix(arg));
-  const absoluteFile = resolve(root, file);
-  const relativeFile = posix(relative(root, absoluteFile)).toLocaleLowerCase();
+  const pathApi = pathFor(platform);
+  const filter = normalizeSeparators(stripLineSuffix(arg));
+  const absoluteFile = pathApi.resolve(root, file);
+  const relativeFile = normalizeSeparators(pathApi.relative(root, absoluteFile)).toLocaleLowerCase();
   // Resolve against the config root, not process.cwd(), so the comparison does
   // not depend on the directory Vitest was launched from.
-  const resolvedFilter = resolve(root, filter);
-  const relativeFilter = posix(filter.endsWith("/")
-    ? `${relative(root, resolvedFilter)}/`
-    : relative(root, resolvedFilter));
-  if (isAbsolute(filter) && posix(absoluteFile).startsWith(filter)) return true;
-  return relativeFile.includes(filter.toLocaleLowerCase()) || relativeFile.includes(relativeFilter.toLocaleLowerCase());
+  const resolvedFilter = pathApi.resolve(root, filter);
+  const relativeFilter = normalizeSeparators(filter.endsWith("/")
+    ? `${pathApi.relative(root, resolvedFilter)}/`
+    : pathApi.relative(root, resolvedFilter)).toLocaleLowerCase();
+  if (pathApi.isAbsolute(filter) && normalizeSeparators(absoluteFile).toLocaleLowerCase().startsWith(filter.toLocaleLowerCase())) return true;
+  return relativeFile.includes(filter.toLocaleLowerCase()) || relativeFile.includes(relativeFilter);
 };
 
 // Vitest 5.1.2 CLI options that always take a separate value (from its
@@ -97,9 +100,9 @@ const CONFIG_ROOT = fileURLToPath(new URL(".", import.meta.url));
 
 // CI invokes each exact proof separately with a hard deadline. Exclude a proof
 // from broad collection unless some CLI selector would collect that proof.
-export const disputeProofExclusions = (args: string[], root: string = CONFIG_ROOT) => {
+export const disputeProofExclusions = (args: string[], root: string = CONFIG_ROOT, platform: NodeJS.Platform = process.platform) => {
   const filters = positionalFilters(args);
-  return exactDisputeProofs.filter(file => !filters.some(arg => cliSelectorMatches(arg, file, root)));
+  return exactDisputeProofs.filter(file => !filters.some(arg => cliSelectorMatches(arg, file, root, platform)));
 };
 
 export default defineConfig({

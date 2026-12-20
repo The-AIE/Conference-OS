@@ -124,6 +124,32 @@ describe("dispute proof CLI selectors", () => {
     expect(cliSelectorMatches("tests/integration/", capture, winRoot)).toBe(true);
   });
 
+  it("includes a trailing-directory selector under Windows path separators and excludes an unselected proof", async () => {
+    const { cliSelectorMatches, disputeProofExclusions } = await import("../../vitest.integration.config");
+    const { win32 } = await import("node:path");
+    const winRoot = "C:\\repo";
+    const directory = ".\\tests\\integration\\";
+    const relativeFile = win32.relative(winRoot, win32.resolve(winRoot, history));
+    const relativeFilter = `${win32.relative(winRoot, win32.resolve(winRoot, directory.replaceAll("\\", "/")))}/`;
+    expect(relativeFile).toContain("\\");
+    expect(relativeFilter).toBe("tests\\integration/");
+    // A raw compare misses: Windows relative() keeps a backslash before the appended slash.
+    expect(relativeFile.includes(relativeFilter)).toBe(false);
+    expect(relativeFile.includes(directory.replaceAll("\\", "/"))).toBe(false);
+    expect(cliSelectorMatches(directory, history, winRoot, "win32")).toBe(true);
+    expect(cliSelectorMatches(directory, capture, winRoot, "win32")).toBe(true);
+    expect(cliSelectorMatches(".\\tests\\unit\\", history, winRoot, "win32")).toBe(false);
+    expect(cliSelectorMatches("C:\\repo\\tests\\integration\\", history, winRoot, "win32")).toBe(true);
+    expect(cliSelectorMatches("C:\\repo\\tests\\unit\\", history, winRoot, "win32")).toBe(false);
+    expect(disputeProofExclusions([".\\tests\\unit\\"], winRoot, "win32")).toEqual([history, capture]);
+    const selected = disputeProofExclusions([directory], winRoot, "win32");
+    expect(selected).not.toContain(history);
+    expect(selected).not.toContain(capture);
+    const one = disputeProofExclusions([history.replaceAll("/", "\\")], winRoot, "win32");
+    expect(one).not.toContain(history);
+    expect(one).toContain(capture);
+  });
+
   it("keeps both proofs excluded for option values such as --root .", async () => {
     const { disputeProofExclusions, positionalFilters } = await import("../../vitest.integration.config");
     const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", "--root", ".", "--reporter", "verbose"];
