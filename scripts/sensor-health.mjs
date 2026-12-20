@@ -518,6 +518,16 @@ function canonicalRunObservations(runs, cutoff) {
     }
     const conclusions = new Set(entry.observations.map((run) => run.conclusion));
     const conflict = conclusions.size > 1;
+    // Sampling must use the target observation itself. A newer same-attempt
+    // row with the same conclusion and a different event must not replace it.
+    const samplingTarget = conflict
+      ? null
+      : entry.observations.reduce((best, run) => {
+          if (run.event !== "pull_request_target" || run.status !== "completed") return best;
+          if (run.conclusion !== "startup_failure") return best;
+          if (run.sensorTimestamp === Number.NEGATIVE_INFINITY || run.sensorTimestamp < cutoff) return best;
+          return best === null || run.sensorTimestamp > best.sensorTimestamp ? run : best;
+        }, null);
     // Any observation of the retained attempt can be the pull_request_target one;
     // a conflict is disputed target evidence whichever observation represents it.
     // The target observation and the window check must describe the same
@@ -543,6 +553,8 @@ function canonicalRunObservations(runs, cutoff) {
     );
     return {
       ...entry.run,
+      sensorSamplingEvent: samplingTarget ? samplingTarget.event : entry.run.event,
+      sensorSamplingTimestamp: samplingTarget ? samplingTarget.sensorTimestamp : entry.run.sensorTimestamp,
       sensorConclusionConflict: conflict,
       // A disputed attempt that any observation reports green is not "never green".
       sensorObservedSuccess: latestSuccess !== null,
@@ -566,8 +578,10 @@ function targetStartupSample(runs, cutoff, inferenceEligible) {
   if (!inferenceEligible) return null;
   const targets = [];
   for (const run of runs) {
-    if (run.event !== "pull_request_target" || run.status !== "completed") continue;
-    if (run.sensorTimestamp < cutoff) continue;
+    const event = run.sensorSamplingEvent ?? run.event;
+    const timestamp = run.sensorSamplingTimestamp ?? run.sensorTimestamp;
+    if (event !== "pull_request_target" || run.status !== "completed") continue;
+    if (timestamp < cutoff) continue;
     if (run.sensorConclusionConflict) return null;
     targets.push(run);
   }
@@ -781,6 +795,10 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue, 
     if (sharedPresenceChanged && after.shared) {
       delta = `Shared \`pull_request_target\` startup failures detected in ${sharedCount} workflows.` +
         (findings.length ? ` Current findings: ${current}.` : "");
+    } else if (sharedPresenceChanged && !after.shared && findings.length === 0) {
+      // A shared-only signature can disappear because the diagnosis was
+      // withheld, not because the other workflow recovered. Do not call that health.
+      delta = "Shared `pull_request_target` startup diagnosis was cleared or withheld.";
     } else if (sharedPresenceChanged && !after.shared && !findingsChanged && findings.length > 0) {
       // Only the shared diagnosis cleared; the ordinary findings are unchanged.
       delta = `Shared \`pull_request_target\` startup failures cleared. Current findings: ${current}.`;

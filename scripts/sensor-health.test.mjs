@@ -2034,3 +2034,117 @@ test("review: unidentified failures and undated successes do not fill the window
   assert.notEqual(targetStillFires.state, "OK");
   assert.notEqual(targetStillFires.state, "IDLE");
 });
+
+// Two OK workflows, each with three in-window target startup failures.
+// A recent push success keeps ordinary findings empty so a shared-only
+// signature is the whole fingerprint.
+function sharedOkPair(reportBody) {
+  const workflows = ["Review", "Triage"].map((name, index) => ({
+    name,
+    id: index + 1,
+    path: `.github/workflows/${name}.yml`,
+    state: "active",
+  }));
+  const mock = createGitHubMock({ workflows, reportBody });
+  const recent = new Date().toISOString();
+  for (const { id } of workflows) {
+    mock.runsByWorkflow.set(String(id), [
+      ...failedRuns(3).map((entry, i) => ({
+        ...entry,
+        id: id * 10 + i,
+        event: "pull_request_target",
+        conclusion: "startup_failure",
+        run_attempt: 1,
+      })),
+      {
+        id: id * 100,
+        run_attempt: 1,
+        status: "completed",
+        conclusion: "success",
+        event: "push",
+        created_at: recent,
+      },
+    ]);
+  }
+  return mock;
+}
+
+function pushTwin(run, createdAt, conclusion = run.conclusion) {
+  return { ...run, event: "push", conclusion, created_at: createdAt };
+}
+
+test("review: a newer non-target duplicate keeps the shared startup sample", async () => {
+  for (const twinFirst of [false, true]) {
+    const mock = sharedOkPair("<!-- sensor-health-fingerprint: SHARED_STARTUP:1,2 -->");
+    const runs = mock.runsByWorkflow.get("1");
+    const first = runs.find((run) => run.id === 10);
+    const twin = pushTwin(first, new Date(Date.parse(first.created_at) + 60_000).toISOString());
+    mock.runsByWorkflow.set("1", twinFirst ? [twin, ...runs] : [...runs, twin]);
+
+    const { fingerprint, rows } = await audit(mock, { utcDate: TODAY });
+    const review = rows.find((row) => row.id === 1);
+    const triage = rows.find((row) => row.id === 2);
+    assert.equal(fingerprint, "SHARED_STARTUP:1,2", `twinFirst=${twinFirst}`);
+    assert.equal(review.targetStartup.count, 3, `twinFirst=${twinFirst}`);
+    assert.equal(triage.targetStartup.count, 3, `twinFirst=${twinFirst}`);
+    assert.match(reportIssue(mock).body, /Shared startup failures/);
+    assert.equal(reportComments(mock).length, 0, `twinFirst=${twinFirst}`);
+    assert.doesNotMatch(reportIssue(mock).body, /healthy again/);
+  }
+});
+
+test("review: a conflicting conclusion on the newer duplicate still vetoes that workflow", async () => {
+  for (const conclusion of ["success", "failure"]) {
+    const mock = sharedOkPair();
+    const runs = mock.runsByWorkflow.get("1");
+    const first = runs.find((run) => run.id === 10);
+    runs.push(pushTwin(
+      first,
+      new Date(Date.parse(first.created_at) + 60_000).toISOString(),
+      conclusion,
+    ));
+    const { fingerprint, rows } = await audit(mock, { utcDate: TODAY });
+    assert.equal(rows.find((row) => row.id === 1).targetStartup, null, conclusion);
+    assert.equal(rows.find((row) => row.id === 2).targetStartup.count, 3, conclusion);
+    assert.doesNotMatch(fingerprint, /SHARED_STARTUP/, conclusion);
+  }
+});
+
+test("review: a shared-only veto is not announced as healthy again", async () => {
+  const withheld = "Shared `pull_request_target` startup diagnosis was cleared or withheld.";
+  const mock = sharedOkPair();
+  const first = await audit(mock, { utcDate: TODAY });
+  assert.equal(first.fingerprint, "SHARED_STARTUP:1,2");
+  assert.match(
+    reportComments(mock)[0],
+    /^Shared `pull_request_target` startup failures detected in 2 workflows\.?$/,
+  );
+  assert.equal(first.rows.find((row) => row.id === 2).targetStartup.count, 3);
+
+  const retained = mock.runsByWorkflow.get("1").find((run) => run.id === 10);
+  retained.created_at = null;
+  const second = await audit(mock, { utcDate: TODAY });
+  const comments = reportComments(mock);
+  assert.equal(second.fingerprint, "clean");
+  assert.match(reportIssue(mock).body, /No blind or failing sensors/);
+  assert.equal(second.rows.find((row) => row.id === 1).targetStartup, null);
+  assert.equal(second.rows.find((row) => row.id === 2).targetStartup.count, 3);
+  assert.equal(comments.length, 2);
+  assert.equal(comments[1], withheld);
+  assert.doesNotMatch(comments[1], /healthy again/);
+});
+
+test("review: healthy again is reserved for a transition that dropped no shared signature", async () => {
+  const mock = createGitHubMock({
+    reportBody: `<!-- sensor-health-fingerprint: BLIND:${SENSOR_PATH} -->`,
+  });
+  mock.runsByWorkflow.set(
+    String(WORKFLOW_ID),
+    failedRuns(3).map((entry) => ({ ...entry, conclusion: "success", event: "push" })),
+  );
+  const { fingerprint } = await audit(mock, { utcDate: TODAY });
+  assert.equal(fingerprint, "clean");
+  assert.deepEqual(reportComments(mock), [
+    "All previously reported sensors are healthy again. ✅",
+  ]);
+});
