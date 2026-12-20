@@ -1652,3 +1652,71 @@ test("review: a conflicting attempt uses the success observation's own timestamp
   assert.equal(inWindow.state, "OK");
   assert.ok(inWindow.detail.endsWith("last green " + date(2)), inWindow.detail);
 });
+
+test("review: an undated success on a conflicting attempt does not borrow the failure's date", () => {
+  const day = 86400_000;
+  const iso = (ageDays) => new Date(Date.now() - ageDays * day).toISOString();
+  const mk = (id, conclusion, created_at) => ({
+    id, run_attempt: 1, status: "completed", conclusion, created_at, event: "push",
+  });
+  for (const undated of [null, undefined]) {
+    const result = classify([
+      mk(1, "success", undated), mk(1, "failure", iso(1)),
+      mk(2, "failure", iso(2)), mk(3, "failure", iso(3)),
+    ]);
+    assert.equal(result.state, "FAILING", String(undated));
+    assert.ok(result.detail.endsWith("last green unknown"), result.detail);
+  }
+  // A dated success on a conflicting attempt still reports its own date.
+  const dated = classify([
+    mk(1, "success", iso(20)), mk(1, "failure", iso(1)),
+    mk(2, "failure", iso(2)), mk(3, "failure", iso(3)),
+  ]);
+  assert.equal(dated.state, "FAILING");
+  assert.ok(dated.detail.endsWith("last green " + iso(20).slice(0, 10)), dated.detail);
+});
+
+test("review: a success on a superseded attempt still counts as green", () => {
+  const day = 86400_000;
+  const iso = (ageDays) => new Date(Date.now() - ageDays * day).toISOString();
+  const mk = (id, conclusion, ageDays, run_attempt) => ({
+    id, run_attempt, status: "completed", conclusion, created_at: iso(ageDays), event: "push",
+  });
+  for (const olderFirst of [true, false]) {
+    const retried = [mk(1, "success", 3, 1), mk(1, "failure", 1, 2)];
+    const runs = [...(olderFirst ? retried : [...retried].reverse()), mk(2, "failure", 2, 1), mk(3, "failure", 3, 1)];
+    const result = classify(runs);
+    assert.equal(result.state, "OK", "olderFirst=" + olderFirst);
+    assert.ok(result.detail.endsWith("last green " + iso(3).slice(0, 10)), result.detail);
+  }
+  // A superseded success outside the window still prevents BLIND but not FAILING.
+  const old = classify([
+    mk(1, "success", 30, 1), mk(1, "failure", 1, 2),
+    mk(2, "failure", 2, 1), mk(3, "failure", 3, 1),
+  ]);
+  assert.equal(old.state, "FAILING");
+  assert.ok(old.detail.endsWith("last green " + iso(30).slice(0, 10)), old.detail);
+});
+
+test("review: a conflicting pull_request_target observation vetoes its workflow whichever event represents it", async () => {
+  const fingerprintFor = async (conflict) => {
+    const mock = targetFixture();
+    for (const key of ["1", "2", "3"]) {
+      // Four target startup failures per workflow, so three remain if one is dropped.
+      const runs = mock.runsByWorkflow.get(key);
+      runs.push({ ...runs[0], id: Number(key) * 10 + 3, created_at: failedRuns(4)[3].created_at });
+    }
+    if (conflict) mock.runsByWorkflow.get("1").push({ ...mock.runsByWorkflow.get("1")[0], ...conflict });
+    const { fingerprint } = await audit(mock, { utcDate: TODAY });
+    return fingerprint;
+  };
+  // Control: the same attempt also observed as a target success vetoes Review.
+  const control = await fingerprintFor({ conclusion: "success" });
+  assert.match(control, /SHARED_STARTUP:2,3$/);
+  for (const conflict of [
+    { event: "push", conclusion: "success" },
+    { event: "push", conclusion: "success", created_at: new Date(Date.now() + 3600_000).toISOString() },
+  ]) {
+    assert.equal(await fingerprintFor(conflict), control, JSON.stringify(conflict));
+  }
+});

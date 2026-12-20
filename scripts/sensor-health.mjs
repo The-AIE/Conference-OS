@@ -218,8 +218,10 @@ function classifyCanonicalRuns(
     (best, r) => (best === null || successTimestamp(r) > successTimestamp(best) ? r : best),
     null
   );
+  // Use the success observation's own date even when it is missing, so an
+  // undated success never borrows the date of a newer failure observation.
   const newestSuccessDate =
-    (newestSuccess && newestSuccess.conclusion !== "success" && newestSuccess.sensorSuccessCreatedAt
+    (newestSuccess && newestSuccess.conclusion !== "success" && newestSuccess.sensorSuccessDateKnown
       ? newestSuccess.sensorSuccessCreatedAt
       : newestSuccess?.created_at
     )?.slice(0, 10);
@@ -431,6 +433,10 @@ function deterministicObservation(current, candidate) {
   return candidateText < currentText ? candidate : current;
 }
 
+function successesOf(entry) {
+  return entry.observations.filter((run) => run.conclusion === "success");
+}
+
 function canonicalRunObservations(runs, cutoff) {
   const identified = new Map();
   const unidentified = [];
@@ -465,10 +471,14 @@ function canonicalRunObservations(runs, cutoff) {
         attempt,
         run: candidate,
         observations: [candidate],
+        // Successes from superseded attempts still prove the sensor was green.
+        supersededSuccesses: current ? [...current.supersededSuccesses, ...successesOf(current)] : [],
       });
     } else if (attempt === current.attempt) {
       current.observations.push(candidate);
       current.run = deterministicObservation(current.run, candidate);
+    } else if (candidate.conclusion === "success") {
+      current.supersededSuccesses.push(candidate);
     }
   }
 
@@ -486,7 +496,9 @@ function canonicalRunObservations(runs, cutoff) {
     }
     const conclusions = new Set(entry.observations.map((run) => run.conclusion));
     const conflict = conclusions.size > 1;
-    if (conflict && entry.run.event === "pull_request_target") {
+    // Any observation of the retained attempt can be the pull_request_target one;
+    // a conflict is disputed target evidence whichever observation represents it.
+    if (conflict && entry.observations.some((run) => run.event === "pull_request_target")) {
       const inWindow = entry.observations.some(
         (run) => run.sensorTimestamp === Number.NEGATIVE_INFINITY || run.sensorTimestamp >= cutoff
       );
@@ -495,7 +507,7 @@ function canonicalRunObservations(runs, cutoff) {
     // A disputed attempt can pair an older success with a newer failure. The
     // success keeps its own timestamp and created_at so the window check and
     // the last-green date describe the success, not the failure observation.
-    const successObservations = entry.observations.filter((run) => run.conclusion === "success");
+    const successObservations = [...successesOf(entry), ...entry.supersededSuccesses];
     const latestSuccess = successObservations.reduce(
       (best, run) => (best === null || run.sensorTimestamp > best.sensorTimestamp ? run : best),
       null
@@ -504,9 +516,10 @@ function canonicalRunObservations(runs, cutoff) {
       ...entry.run,
       sensorConclusionConflict: conflict,
       // A disputed attempt that any observation reports green is not "never green".
-      sensorObservedSuccess: conclusions.has("success"),
+      sensorObservedSuccess: latestSuccess !== null,
       sensorSuccessTimestamp: latestSuccess ? latestSuccess.sensorTimestamp : null,
-      sensorSuccessCreatedAt: latestSuccess ? latestSuccess.created_at : null,
+      sensorSuccessCreatedAt: latestSuccess ? latestSuccess.created_at ?? null : null,
+      sensorSuccessDateKnown: latestSuccess !== null,
     };
   });
   canonical.push(...unidentified);
