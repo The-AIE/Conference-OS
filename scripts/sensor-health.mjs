@@ -12,13 +12,20 @@
 // red for its entire life and nobody noticed the sensor had never worked).
 //
 // Classification per active workflow (sampled from its most recent runs):
-//   BLIND   — >=3 completed runs, zero successes ever in the sample.
-//   FAILING — was green once, but latest completed run failed and no
-//             success within the last SENSOR_WINDOW_DAYS days.
-//   IDLE    — no completed runs in the window, OR every completed run
-//             in the sample is a non-target skip on a workflow declared
-//             in TARGET_ACTORS_BY_WORKFLOW (informational only).
-//   OK      — everything else.
+//   BLIND   — >=3 completed runs with a trustworthy id and attempt, and
+//             zero successes ever in the sample. An invalid id or attempt
+//             cannot establish BLIND. A success with an invalid identity
+//             still proves the sensor was green.
+//   FAILING — was green once, but the latest trustworthy completed run
+//             failed and no placeable success falls within the last
+//             SENSOR_WINDOW_DAYS days.
+//   IDLE    — no trustworthy completed run and no dated in-window success
+//             in the window, OR every trustworthy completed run is a
+//             non-target skip on a workflow declared in
+//             TARGET_ACTORS_BY_WORKFLOW and no dated in-window success
+//             (informational only).
+//   OK      — everything else, including a dated in-window success whose
+//             id or attempt is not trustworthy.
 //
 // Actor-filtered workflows: TARGET_ACTORS_BY_WORKFLOW is a static,
 // hand-maintained map from workflow path (or name) to the login(s) that
@@ -102,6 +109,11 @@ export const TARGET_ACTORS_BY_WORKFLOW = Object.freeze({
 
 const UTC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STREAK_COMMENT_RE = /<!-- sensor-health-blind-streak: (.*) -->/;
+const UTC_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(?:Z|\+00:00)$/;
+// A fingerprint whose only extra suffix is this marker is a shared diagnosis,
+// not an ordinary BLIND or FAILING finding. The poster must not call that health.
+const SHARED_SIGNATURE_SUFFIX = /(?:^|\|)SHARED_STARTUP:[1-9]\d*(?:,[1-9]\d*)+$/;
 
 export function blindIssueTitle(sensorName) {
   return `🩺 Sensor BLIND ≥3 days: ${sensorName}`;
@@ -194,20 +206,69 @@ export function isNonTargetSkip(run, workflow) {
   return !targets.includes(actor);
 }
 
+function canonicalGitHubId(value) {
+  if (Number.isSafeInteger(value) && value > 0) return value;
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && String(parsed) === value ? parsed : null;
+}
+
+function canonicalRunAttempt(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+function trustedRunIdentity(run) {
+  return canonicalGitHubId(run?.id) !== null && canonicalRunAttempt(run?.run_attempt) !== null;
+}
+
+// Offset timestamps such as +01:00 are not placeable. A dropped or shifted
+// instant must not fill the window or supply a last-green date.
+function placeableUtcTimestamp(value) {
+  if (typeof value !== "string" || !UTC_TIMESTAMP_RE.test(value)) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function newestSuccessDate(successes) {
+  let best = null;
+  let bestStamp = null;
+  for (const run of successes) {
+    const stamp = placeableUtcTimestamp(run.created_at);
+    if (stamp === null) continue;
+    if (bestStamp === null || stamp > bestStamp) {
+      best = run;
+      bestStamp = stamp;
+    }
+  }
+  if (best) return best.created_at.slice(0, 10);
+  return successes.length > 0 ? "unknown" : null;
+}
+
 export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null) {
-  const completed = runs.filter((r) => r.status === "completed");
+  const sampled = runs.filter((r) => r.status === "completed");
+  // An invalid id or attempt cannot establish BLIND or fill the window.
+  // A success among those runs still proves the sensor was green.
+  const completed = sampled.filter(trustedRunIdentity);
   const evidence = completed.filter((r) => !isNonTargetSkip(r, workflow));
-  const successes = completed.filter((r) => r.conclusion === "success");
+  const successes = sampled.filter((r) => r.conclusion === "success");
   const cutoff = Date.now() - windowDays * 86400_000;
-  const inWindow = completed.filter((r) => new Date(r.created_at).getTime() >= cutoff);
-  const successInWindow = successes.some(
-    (r) => new Date(r.created_at).getTime() >= cutoff
+  const inWindowStamp = (run) => {
+    const stamp = placeableUtcTimestamp(run.created_at);
+    return stamp !== null && stamp >= cutoff;
+  };
+  const inWindow = completed.filter(inWindowStamp);
+  const successInWindow = successes.some(inWindowStamp);
+  // A dated success kept out of `completed` is still in-window activity.
+  // An undated or stale success does not fill the window.
+  const untrustedDatedSuccessInWindow = successes.some(
+    (run) => !trustedRunIdentity(run) && inWindowStamp(run)
   );
   const latest = completed[0] ?? null;
 
-  // Declared workflow, every completed run is a non-target skip: IDLE,
-  // not BLIND. Empty completed still falls through to the existing IDLE.
-  if (completed.length > 0 && evidence.length === 0) {
+  // Declared workflow, every trustworthy completed run is a non-target skip:
+  // IDLE, not BLIND. A dated in-window success is activity, not a skip.
+  // Empty completed still falls through to the existing IDLE.
+  if (completed.length > 0 && evidence.length === 0 && !untrustedDatedSuccessInWindow) {
     return {
       state: "IDLE",
       detail: `${completed.length} completed runs sampled, all non-target skips`,
@@ -224,17 +285,17 @@ export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null
     !successInWindow &&
     inWindow.length > 0
   ) {
-    const lastGreen = successes[0]?.created_at?.slice(0, 10) ?? "unknown";
+    const lastGreen = newestSuccessDate(successes) ?? "unknown";
     return { state: "FAILING", detail: `latest run ${latest.conclusion}; last green ${lastGreen}` };
   }
-  if (inWindow.length === 0) {
+  if (inWindow.length === 0 && !untrustedDatedSuccessInWindow) {
     const last = latest
       ? `; latest ever: ${latest.conclusion} ${latest.created_at?.slice(0, 10)}`
       : "";
     const warn = latest && latest.conclusion !== "success" ? " ⚠️" : "";
     return { state: "IDLE", detail: `no completed runs in ${windowDays}d${last}${warn}` };
   }
-  const lastGreen = successes[0]?.created_at?.slice(0, 10) ?? "n/a";
+  const lastGreen = newestSuccessDate(successes) ?? "n/a";
   return { state: "OK", detail: `last green ${lastGreen}` };
 }
 
@@ -325,13 +386,26 @@ export function nextBlindStreaks(previous, blindRows, { previousDate = null, utc
 // Compare the same event across workflows, even when a different trigger
 // succeeded. API conclusions identify the symptom, not the policy decision.
 function targetStartupSample(runs, cutoff) {
-  const targets = runs.filter((r) =>
-    r.event === "pull_request_target" && r.status === "completed" &&
-    Date.parse(r.created_at) >= cutoff
-  );
+  // An in-window pull_request_target row with an invalid id or attempt
+  // vetoes the sample. Dropping it would let the remaining rows look shared.
+  // An out-of-window or non-target invalid identity does not veto.
+  let invalidTarget = false;
+  const targets = [];
+  for (const run of runs) {
+    if (run?.event !== "pull_request_target" || run?.status !== "completed") continue;
+    const stamp = placeableUtcTimestamp(run.created_at);
+    const inWindow = stamp === null || stamp >= cutoff;
+    if (!trustedRunIdentity(run)) {
+      if (inWindow) invalidTarget = true;
+      continue;
+    }
+    if (stamp === null || stamp < cutoff) continue;
+    targets.push(run);
+  }
+  if (invalidTarget) return null;
   if (targets.length < MIN_RUNS_FOR_BLIND ||
       !targets.every((r) => r.conclusion === "startup_failure")) return null;
-  return { count: targets.length, runId: targets[0].id };
+  return { count: targets.length, runId: canonicalGitHubId(targets[0].id) };
 }
 
 function renderReport({
@@ -502,9 +576,16 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue) 
     body: JSON.stringify({ body }),
   });
   if (changed) {
+    // A SHARED_STARTUP suffix is not an ordinary finding. When the recomputed
+    // run has no BLIND or FAILING row, the diagnosis was cleared or withheld.
+    // Do not announce every sensor healthy again for that transition.
+    const sharedDiagnosisClearedOrWithheld =
+      Boolean(prev) && SHARED_SIGNATURE_SUFFIX.test(prev[1]);
     const delta =
       findings.length === 0
-        ? "All previously reported sensors are healthy again. ✅"
+        ? (sharedDiagnosisClearedOrWithheld
+            ? "Shared `pull_request_target` startup diagnosis was cleared or withheld."
+            : "All previously reported sensors are healthy again. ✅")
         : `Finding set changed. Current: ${findings.map((f) => `${f.state} ${f.name}`).join("; ")}.`;
     await gh(`/repos/${repo}/issues/${issue.number}/comments`, {
       method: "POST",
