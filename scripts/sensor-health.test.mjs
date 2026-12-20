@@ -1541,3 +1541,87 @@ test("review: clearing the shared diagnosis while a finding persists does not cl
   assert.match(comments[1], /shared `pull_request_target` startup failures cleared/i);
   assert.match(comments[1], /BLIND Review/);
 });
+
+test("review: a superseded attempt with a missing created_at does not remove a workflow from shared startup diagnosis", async () => {
+  for (const olderFirst of [true, false]) {
+    const mock = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      // runs[0] is retried: attempt 2 is the retained startup_failure.
+      const retained = { ...runs[0], run_attempt: 2 };
+      const superseded = { ...runs[0], run_attempt: 1, created_at: null };
+      mock.runsByWorkflow.set(key, [
+        ...(olderFirst ? [superseded, retained] : [retained, superseded]),
+        ...runs.slice(1),
+      ]);
+    }
+    const { fingerprint } = await audit(mock, { utcDate: TODAY });
+    assert.match(reportIssue(mock).body, /Shared startup failures/, `order olderFirst=${olderFirst}`);
+    assert.match(fingerprint, /SHARED_STARTUP:1,2,3/, `order olderFirst=${olderFirst}`);
+  }
+});
+
+test("review: a retained attempt with a missing created_at still vetoes shared startup diagnosis", async () => {
+  for (const missing of [null, undefined, "not-a-timestamp"]) {
+    // Latest attempt of a retried run is unplaceable.
+    const retried = targetFixture();
+    for (const key of ["1", "2"]) {
+      const runs = retried.runsByWorkflow.get(key);
+      retried.runsByWorkflow.set(key, [
+        { ...runs[0], run_attempt: 1 },
+        { ...runs[0], run_attempt: 2, created_at: missing },
+        ...runs.slice(1),
+      ]);
+    }
+    await audit(retried, { utcDate: TODAY });
+    assert.doesNotMatch(reportIssue(retried).body, /Shared startup failures/, `retained retry ${String(missing)}`);
+
+    // Single-attempt run with an unplaceable created_at.
+    const single = targetFixture();
+    for (const key of ["1", "2"]) {
+      single.runsByWorkflow.get(key)[0].created_at = missing;
+    }
+    await audit(single, { utcDate: TODAY });
+    assert.doesNotMatch(reportIssue(single).body, /Shared startup failures/, `single attempt ${String(missing)}`);
+  }
+});
+
+test("review: a workflow filename containing |SHARED_STARTUP: does not hide a new shared diagnosis", async () => {
+  // Review is BLIND on ordinary push runs, and its filename contains the marker text.
+  const workflows = ["Review", "Triage", "Checks"].map((name, id) => ({
+    name, id: id + 1, path: `.github/workflows/${name}.yml`, state: "active",
+  }));
+  workflows[0].path = ".github/workflows/ci|SHARED_STARTUP:notes.yml";
+  const mock = createGitHubMock({ workflows });
+  for (const { id } of workflows) {
+    mock.runsByWorkflow.set(String(id), failedRuns(3).map((entry, i) => ({
+      ...entry, id: id * 10 + i, event: "pull_request_target", conclusion: "startup_failure", run_attempt: 1,
+    })));
+  }
+  mock.runsByWorkflow.set("1", failedRuns(3).map((entry, i) => ({ ...entry, event: "push", run_attempt: 1, id: 500 + i })));
+  // Triage and Checks pass on push; their target runs are not startup failures yet.
+  for (const key of ["2", "3"]) {
+    mock.runsByWorkflow.get(key).unshift({
+      ...failedRuns(1)[0], id: Number(key) * 100, event: "push", conclusion: "success",
+    });
+    for (const target of mock.runsByWorkflow.get(key)) {
+      if (target.event === "pull_request_target") target.conclusion = "cancelled";
+    }
+  }
+  const first = await audit(mock, { utcDate: TODAY });
+  assert.equal(first.fingerprint, "BLIND:.github/workflows/ci|SHARED_STARTUP:notes.yml");
+  const before = reportComments(mock).length;
+
+  // A real shared diagnosis starts while the Review finding stays unchanged.
+  for (const key of ["2", "3"]) {
+    for (const target of mock.runsByWorkflow.get(key)) {
+      if (target.event === "pull_request_target") target.conclusion = "startup_failure";
+    }
+  }
+  const second = await audit(mock, { utcDate: TODAY });
+  assert.equal(second.fingerprint, "BLIND:.github/workflows/ci|SHARED_STARTUP:notes.yml|SHARED_STARTUP:2,3");
+  const comments = reportComments(mock);
+  assert.equal(comments.length, before + 1);
+  assert.match(comments.at(-1), /Shared `pull_request_target` startup failures detected in 2 workflows/);
+  assert.match(comments.at(-1), /BLIND Review/);
+});

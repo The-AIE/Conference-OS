@@ -431,7 +431,6 @@ function canonicalRunObservations(runs, cutoff) {
     // An unplaceable run still counts for BLIND/FAILING classification: a
     // dropped green run must not turn a healthy sensor BLIND. It only vetoes
     // shared-startup inference when it is itself a pull_request_target run.
-    if (parsedTimestamp === null && target) inferenceEligible = false;
     const sensorTimestamp = parsedTimestamp ?? Number.NEGATIVE_INFINITY;
     const inWindow = parsedTimestamp === null || parsedTimestamp >= cutoff;
     const id = canonicalGitHubId(run.id);
@@ -463,6 +462,17 @@ function canonicalRunObservations(runs, cutoff) {
   }
 
   const canonical = [...identified.values()].map((entry) => {
+    // Only the retained (latest) attempt speaks for a run id. A superseded
+    // attempt with an unplaceable created_at must not veto shared-startup
+    // inference; an unplaceable pull_request_target observation of the
+    // retained attempt still does.
+    if (
+      entry.observations.some(
+        (run) => run.event === "pull_request_target" && run.sensorTimestamp === Number.NEGATIVE_INFINITY
+      )
+    ) {
+      inferenceEligible = false;
+    }
     const conclusions = new Set(entry.observations.map((run) => run.conclusion));
     const conflict = conclusions.size > 1;
     if (conflict && entry.run.event === "pull_request_target") {
@@ -652,11 +662,20 @@ async function escalateBlindSensor(gh, repo, row, streak, reportNumber) {
   return { action: "create", number: issue.number };
 }
 
+// The shared signature is appended last and is SHARED_STARTUP: followed by at
+// least two canonical workflow ids. A workflow filename may itself contain
+// "|SHARED_STARTUP:" (e.g. .github/workflows/ci|SHARED_STARTUP:notes.yml), so
+// only a complete trailing signature counts as shared diagnosis state.
+const SHARED_SIGNATURE_SUFFIX = /(?:^|\|)SHARED_STARTUP:[1-9]\d*(?:,[1-9]\d*)+$/;
+
 function splitFingerprint(fingerprint) {
-  const parts = String(fingerprint ?? "").split("|").filter((part) => part && part !== "clean");
+  const text = String(fingerprint ?? "");
+  const sharedMatch = text.match(SHARED_SIGNATURE_SUFFIX);
+  const ordinary = sharedMatch ? text.slice(0, sharedMatch.index) : text;
+  const parts = ordinary.split("|").filter((part) => part && part !== "clean");
   return {
-    findings: parts.filter((part) => !part.startsWith("SHARED_STARTUP:")).sort().join("|"),
-    shared: parts.some((part) => part.startsWith("SHARED_STARTUP:")),
+    findings: parts.sort().join("|"),
+    shared: sharedMatch !== null,
   };
 }
 
