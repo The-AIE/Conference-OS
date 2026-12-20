@@ -12,9 +12,48 @@
  *
  *   COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose
  */
+import { isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import baseConfig from "./vitest.config";
 import { integrationStrictReporterPlugin } from "./tests/helpers/integration-strict-reporter";
+
+export const exactDisputeProofs = ["tests/integration/invoice-dispute-history.integration.ts", "tests/integration/invoice-capture-index.integration.ts"];
+// Mirrors Vitest's CLI filter parsing (parseFilter): a trailing `:<line>` selects a
+// location inside the file. Windows drive letters and other suffixes are kept.
+const stripLineSuffix = (arg: string) => {
+  const colon = arg.lastIndexOf(":");
+  if (colon === -1) return arg;
+  return /^\d+$/.test(arg.slice(colon + 1)) ? arg.slice(0, colon) : arg;
+};
+
+/**
+ * True when a CLI argument selects `file` the way Vitest's filterTestFiles does:
+ * relative, `./`-prefixed, absolute, backslash-separated, or partial substring
+ * selectors, compared case-insensitively against the path relative to `root`.
+ */
+export const cliSelectorMatches = (arg: string, file: string, root: string, platform: NodeJS.Platform = process.platform) => {
+  if (!arg || arg.startsWith("-")) return false;
+  let filter = stripLineSuffix(arg);
+  if (platform === "win32") filter = filter.replaceAll("\\", "/");
+  const absoluteFile = resolve(root, file);
+  const relativeFile = relative(root, absoluteFile).toLocaleLowerCase();
+  // Resolve against the config root, not process.cwd(), so the comparison does
+  // not depend on the directory Vitest was launched from.
+  const resolvedFilter = resolve(root, filter);
+  const relativeFilter = filter.endsWith("/")
+    ? `${relative(root, resolvedFilter)}/`
+    : relative(root, resolvedFilter);
+  if (isAbsolute(filter) && absoluteFile.startsWith(filter)) return true;
+  return relativeFile.includes(filter.toLocaleLowerCase()) || relativeFile.includes(relativeFilter.toLocaleLowerCase());
+};
+
+const CONFIG_ROOT = fileURLToPath(new URL(".", import.meta.url));
+
+// CI invokes each exact proof separately with a hard deadline. Exclude a proof
+// from broad collection unless some CLI selector would collect that proof.
+export const disputeProofExclusions = (args: string[], root: string = CONFIG_ROOT) =>
+  exactDisputeProofs.filter(file => !args.some(arg => cliSelectorMatches(arg, file, root)));
 
 export default defineConfig({
   plugins: [integrationStrictReporterPlugin()],
@@ -29,6 +68,9 @@ export default defineConfig({
     include: ["tests/integration/**/*.{test,integration}.ts"],
     exclude: [
       ...configDefaults.exclude,
+      // CI invokes each exact proof separately with a hard deadline. Exclude it
+      // from broad collection; an explicit filename selects its required proof run.
+      ...disputeProofExclusions(process.argv),
       // Standalone proof scripts, not Vitest suites. The coverage proof requires
       // a loopback database named dsar_coverage_proof and is run with tsx.
       "tests/integration/data-subject-coverage.integration.ts",

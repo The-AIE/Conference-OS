@@ -82,3 +82,40 @@ describe("vitest integration config", () => {
     expect(() => injected.onTestRunEnd([])).toThrow(/collected=0/);
   });
 });
+
+describe("dispute proof CLI selectors", () => {
+  const history = "tests/integration/invoice-dispute-history.integration.ts";
+  const capture = "tests/integration/invoice-capture-index.integration.ts";
+  const root = process.cwd();
+  const vitestArgv = ["/usr/local/bin/node", `${root}/node_modules/vitest/vitest.mjs`, "run"];
+
+  it.each([
+    ["exact relative path", history],
+    ["./-prefixed path", `./${history}`],
+    ["absolute path", `${root}/${history}`],
+    ["file:line selector", `${history}:665`],
+    ["./-prefixed file:line selector", `./${history}:665`],
+    ["partial selector", "invoice-dispute-history"],
+    ["partial path selector", "integration/invoice-dispute-history.integration"],
+  ])("keeps the requested proof collected for a %s", async (_label, selector) => {
+    const { disputeProofExclusions } = await import("../../vitest.integration.config");
+    const excluded = disputeProofExclusions([...vitestArgv, "--config", "vitest.integration.config.ts", selector, "--maxWorkers=2"], root);
+    expect(excluded).not.toContain(history);
+    expect(excluded).toContain(capture);
+  });
+
+  it("recognizes backslash-separated selectors on Windows", async () => {
+    const { cliSelectorMatches, disputeProofExclusions } = await import("../../vitest.integration.config");
+    expect(cliSelectorMatches(history.replaceAll("/", "\\"), history, root, "win32")).toBe(true);
+    expect(cliSelectorMatches(`.\\${history.replaceAll("/", "\\")}:12`, history, root, "win32")).toBe(true);
+    // The default exclusion path still honors POSIX selectors on this platform.
+    expect(disputeProofExclusions([`./${capture}`], root)).not.toContain(capture);
+  });
+
+  it("still excludes both proofs from unselected broad collection", async () => {
+    const { disputeProofExclusions } = await import("../../vitest.integration.config");
+    const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", "--reporter=verbose", "--maxWorkers=2"];
+    expect(disputeProofExclusions(broad, root)).toEqual([history, capture]);
+    expect(disputeProofExclusions([...broad, "tests/integration/invoice-refunds.integration.ts"], root)).toEqual([history, capture]);
+  });
+});
