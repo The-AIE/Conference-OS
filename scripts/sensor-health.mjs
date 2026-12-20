@@ -111,9 +111,46 @@ const UTC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STREAK_COMMENT_RE = /<!-- sensor-health-blind-streak: (.*) -->/;
 const UTC_TIMESTAMP_RE =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(?:Z|\+00:00)$/;
-// A fingerprint whose only extra suffix is this marker is a shared diagnosis,
-// not an ordinary BLIND or FAILING finding. The poster must not call that health.
-const SHARED_SIGNATURE_SUFFIX = /(?:^|\|)SHARED_STARTUP:[1-9]\d*(?:,[1-9]\d*)+$/;
+// A shared diagnosis is a final fingerprint component, not text inside a
+// workflow path. Path pipes are escaped on write. A legacy fingerprint left
+// those pipes raw, so a pipe is a delimiter before SHARED_STARTUP only when
+// the text before it ends in a workflow filename. Do not search the raw
+// fingerprint with an end-anchored regex: a path ending in the marker matches.
+const SHARED_COMPONENT_RE = /^SHARED_STARTUP:[1-9]\d*(?:,[1-9]\d*)+$/;
+
+function encodeFindingPath(path) {
+  return String(path).replaceAll("\\", "\\\\").replaceAll("|", "\\|");
+}
+
+function splitOnUnescapedPipe(text) {
+  const parts = [];
+  let current = "";
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\\" && i + 1 < text.length) {
+      current += text[i + 1];
+      i += 1;
+      continue;
+    }
+    if (text[i] === "|") {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += text[i];
+  }
+  parts.push(current);
+  return parts;
+}
+
+function fingerprintHasSharedSignature(fingerprint) {
+  const parts = splitOnUnescapedPipe(String(fingerprint ?? ""));
+  if (parts.length === 0) return false;
+  const last = parts[parts.length - 1];
+  if (!SHARED_COMPONENT_RE.test(last)) return false;
+  if (parts.length === 1) return true;
+  const before = parts.slice(0, -1).join("|");
+  return before.endsWith(".yml") || before.endsWith(".yaml");
+}
 
 export function blindIssueTitle(sensorName) {
   return `🩺 Sensor BLIND ≥3 days: ${sensorName}`;
@@ -585,13 +622,13 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue) 
     body: JSON.stringify({ body }),
   });
   if (changed) {
-    // A SHARED_STARTUP suffix is not an ordinary finding. The neutral
-    // cleared-or-withheld sentence applies only when that suffix is leaving,
-    // findings are empty, and the report being posted does not still show
-    // the shared startup diagnosis. A report that still shows it continues.
-    // Do not announce every sensor healthy again for a shared-only suffix.
+    // A SHARED_STARTUP component is not an ordinary finding. The neutral
+    // cleared-or-withheld sentence applies only when that component is
+    // leaving, findings are empty, and the report being posted does not
+    // still show the shared startup diagnosis. A report that still shows it
+    // continues. A workflow path ending in the marker is not that component.
     const previousHadSharedSuffix =
-      Boolean(prev) && SHARED_SIGNATURE_SUFFIX.test(prev[1]);
+      Boolean(prev) && fingerprintHasSharedSignature(prev[1]);
     const reportStillShowsShared =
       body.includes("**Shared startup failures**") ||
       body.includes("shared `pull_request_target` startup failures");
@@ -660,7 +697,7 @@ export async function run({
 
   const fingerprint = rows
     .filter((r) => r.state === "BLIND" || r.state === "FAILING")
-    .map((f) => `${f.state}:${f.path}`)
+    .map((f) => `${f.state}:${encodeFindingPath(f.path)}`)
     .sort()
     .join("|") || "clean";
 

@@ -1255,3 +1255,78 @@ test("review: a still-present shared startup diagnosis is not announced as clear
   assert.deepEqual(reportComments(dropped), [neutral]);
   assert.doesNotMatch(reportComments(dropped)[0], /healthy again/);
 });
+
+test("review: a workflow path ending in the shared-startup marker is an ordinary finding", async () => {
+  // Mutation-proof (#732): restoring an end-anchored search of the raw
+  // fingerprint, so a path ending in |SHARED_STARTUP:1,2 is a shared
+  // signature, posts the cleared-or-withheld sentence for the first case.
+  // .github/workflows/ci|SHARED_STARTUP:notes.yml is not shared presence.
+  // A real |SHARED_STARTUP:1,2 appended after that path is still detected.
+  const healthy = "All previously reported sensors are healthy again. ✅";
+  const neutral = "Shared `pull_request_target` startup diagnosis was cleared or withheld.";
+  const diagnosis = /detected|cleared|withheld/;
+  const green = failedRuns(3).map((entry) => ({ ...entry, conclusion: "success" }));
+
+  async function recover(previous) {
+    const mock = createGitHubMock({
+      reportBody: `<!-- sensor-health-fingerprint: ${previous} -->`,
+    });
+    mock.runsByWorkflow.set(String(WORKFLOW_ID), green);
+    const result = await audit(mock, { utcDate: TODAY });
+    const body = reportIssue(mock).body;
+    assert.equal(result.fingerprint, "clean");
+    assert.equal(result.rows[0].state, "OK");
+    assert.doesNotMatch(body, /\*\*Shared startup failures\*\*/);
+    assert.doesNotMatch(body, /shared `pull_request_target` startup failures/);
+    assert.equal(reportComments(mock).length, 1);
+    return reportComments(mock)[0];
+  }
+
+  assert.equal(
+    await recover("BLIND:.github/workflows/ci|SHARED_STARTUP:1,2"),
+    healthy,
+  );
+  assert.equal(
+    await recover("BLIND:.github/workflows/ci|SHARED_STARTUP:notes.yml|SHARED_STARTUP:1,2"),
+    neutral,
+  );
+  assert.equal(
+    await recover("BLIND:.github/workflows/ci|SHARED_STARTUP:notes.yml"),
+    healthy,
+  );
+
+  const path12 = ".github/workflows/ci|SHARED_STARTUP:1,2";
+  const path13 = ".github/workflows/ci|SHARED_STARTUP:1,3";
+  const workflows = [{ name: "Review", id: WORKFLOW_ID, path: path12, state: "active" }];
+  const changed = createGitHubMock({ workflows });
+  const blind = failedRuns(3).map((entry, i) => ({
+    ...entry,
+    event: "push",
+    id: 500 + i,
+  }));
+  changed.runsByWorkflow.set(String(WORKFLOW_ID), blind);
+  const first = await audit(changed, { utcDate: TODAY });
+  assert.equal(first.rows[0].state, "BLIND");
+  assert.equal(first.fingerprint, "BLIND:.github/workflows/ci\\|SHARED_STARTUP:1,2");
+  assert.doesNotMatch(reportIssue(changed).body, /\*\*Shared startup failures\*\*/);
+  assert.doesNotMatch(
+    reportIssue(changed).body,
+    /shared `pull_request_target` startup failures/,
+  );
+  assert.equal(reportComments(changed).length, 1);
+  assert.match(reportComments(changed)[0], /^Finding set changed\. Current: BLIND Review\.$/);
+  assert.doesNotMatch(reportComments(changed)[0], diagnosis);
+
+  workflows[0].path = path13;
+  const second = await audit(changed, { utcDate: TODAY });
+  assert.equal(second.rows[0].state, "BLIND");
+  assert.equal(second.fingerprint, "BLIND:.github/workflows/ci\\|SHARED_STARTUP:1,3");
+  assert.doesNotMatch(reportIssue(changed).body, /\*\*Shared startup failures\*\*/);
+  assert.doesNotMatch(
+    reportIssue(changed).body,
+    /shared `pull_request_target` startup failures/,
+  );
+  assert.equal(reportComments(changed).length, 2);
+  assert.match(reportComments(changed)[1], /^Finding set changed\. Current: BLIND Review\.$/);
+  assert.doesNotMatch(reportComments(changed)[1], diagnosis);
+});
