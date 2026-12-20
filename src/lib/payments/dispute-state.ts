@@ -229,11 +229,11 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         }
         const transitions: PaymentLifecycleResult["transitions"] = [];
         const clear = current.every(value => won(value.status));
-        // Cancellation authority belongs to the delivered dispute's own canonical loss, not to a
-        // sibling's historical loss. It stays available while that loss is the canonical state, so a
-        // later distinct delivery of the same dispute still cancels seats whose earlier loss was
-        // blocked (seat_effects_blocked) and repaired afterwards. Seats already CANCELLED are no-ops.
-        const lostTransition = next.status === "lost" && next.disputeId === dispute.id;
+        // Cancellation authority is the delivered dispute's own lost status, not a sibling loss
+        // and not a reused canonical lost row. A later distinct delivery whose own status is lost
+        // still cancels eligible seats, including seats repaired after an earlier blocked loss.
+        // Seats already CANCELLED are no-ops. Won and open deliveries do not cancel seats or groups.
+        const lostTransition = dispute.status === "lost" && next.disputeId === dispute.id;
         const siblingOpen = current.some(value => value.disputeId !== dispute.id && effects[value.status] === "freeze");
         for (const seat of seats) {
           let target: RegistrationStatus = seat.status;

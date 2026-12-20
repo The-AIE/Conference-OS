@@ -195,6 +195,10 @@ function main() {
       'validates exact replay invoice foreign in service and webhook'],
     ["won-sibling-freeze", path, 'won(next.status) && siblingOpen', 'false', test,
       'freezes repaired seats on a sibling won close while another dispute stays open'],
+    ["reused-canonical-lost", path,
+      'const lostTransition = dispute.status === "lost" && next.disputeId === dispute.id;',
+      'const lostTransition = next.status === "lost" && next.disputeId === dispute.id;', test,
+      'does not reuse a canonical lost close to cancel repaired seats on a later won or open delivery'],
   );
   function run(name, file, title) {
     const jsonPath = `${receipt}/${name}.json`;

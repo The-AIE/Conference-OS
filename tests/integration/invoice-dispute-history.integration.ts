@@ -1095,6 +1095,37 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     if (mode === "lost") expect((await f.groups()).status).toBe("CANCELLED");
     expect(await f.deliver(f.a, "afterrepair")).toMatchObject({ replayed: true, transitions: [], audits: 0 });
   });
+  it("does not reuse a canonical lost close to cancel repaired seats on a later won or open delivery", async () => {
+    const f = await fixture();
+    f.a.status = "lost";
+    expect(await f.deliver(f.a, "closefirst")).toMatchObject({ handled: true, replayed: false });
+    expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    expect((await f.groups()).status).toBe("CANCELLED");
+    expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.a.id}` } })).toMatchObject({ diff: { status: "lost" } });
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: "CONFIRMED" } });
+    const groupId = (await f.groups()).id;
+    await f.db.groupOrder.update({ where: { id: groupId }, data: { status: "ACTIVE" } });
+    await f.db.groupSeat.updateMany({ where: { groupOrderId: groupId }, data: { revokedAt: null } });
+    const closedBefore = await f.db.auditLog.count({ where: { action: "registration.dispute_closed", entityId: { in: f.order.registrations.map(row => row.id) } } });
+    // warning_closed is a won close. under_review is an open status. Neither may reuse the lost row.
+    for (const status of ["won", "warning_closed", "under_review"]) {
+      f.a.status = status;
+      const delivery = await f.deliver(f.a, `afterlost${status}`);
+      expect(delivery.transitions).toEqual([]);
+      expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+      expect((await f.groups()).status).toBe("ACTIVE");
+      expect((await f.groups()).seats.every(row => row.revokedAt === null)).toBe(true);
+      expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.a.id}` } })).toMatchObject({ diff: { status: "lost" } });
+      expect(await f.db.auditLog.count({ where: { action: "registration.dispute_closed", entityId: { in: f.order.registrations.map(row => row.id) } } })).toBe(closedBefore);
+    }
+    f.a.status = "lost";
+    const later = await f.deliver(f.a, "lostlater");
+    expect(later.transitions).toHaveLength(2);
+    expect(later.transitions.every(row => row.from === "CONFIRMED" && row.to === "CANCELLED")).toBe(true);
+    expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    expect((await f.groups()).status).toBe("CANCELLED");
+    expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.a.id}` } })).toMatchObject({ diff: { status: "lost" } });
+  });
   it("keeps an earlier external-refund group cancellation refund-owned after a group-only dispute audit", async () => {
     const f = await fixture("CANCELLED");
     const ids = f.order.registrations.map(row => row.id);
