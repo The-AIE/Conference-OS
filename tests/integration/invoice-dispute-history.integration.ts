@@ -506,6 +506,14 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     const reviews = await f.db.auditLog.findMany({ where: { entityId: f.a.id, action: "invoice.dispute_review" } });
     expect(reviews).toHaveLength(legacy ? 0 : 1);
     if (!legacy) expect(reviews[0].diff).toMatchObject({ disputeId: f.a.id, chargeId: null, paymentId: f.capture.paymentId });
+    if (legacy) {
+      const opened = seam.log.mock.calls.filter(call => call[0] === "Stripe dispute opened — registration frozen, not cancelled");
+      expect(opened).toHaveLength(1);
+      expect(opened[0][2]).toMatchObject({ code: "PAY_DISPUTE", registrationCount: 2 });
+      expect(opened[0][2]).not.toHaveProperty("registrationIds");
+      const logged = JSON.stringify(opened);
+      for (const row of f.order.registrations) expect(logged).not.toContain(row.id);
+    }
   });
   it("excludes null registration links at the actual group membership query", async () => {
     const f = await fixture();

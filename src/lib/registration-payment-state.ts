@@ -1011,7 +1011,9 @@ async function applyDisputeState(
       paymentIntentId,
       disputeId: dispute.id,
       disputeStatus: dispute.status,
-      registrationIds: registrations.map((row) => row.id),
+      // Log how many registrations matched, not which attendees, so application
+      // logs do not tie payment and dispute identifiers to registration identifiers.
+      registrationCount: registrations.length,
     });
     for (const row of registrations) {
       if (!LIVE_PAID.has(row.status) || row.status === 'DISPUTED') continue;
