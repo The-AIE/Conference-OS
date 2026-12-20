@@ -12,13 +12,16 @@
 // red for its entire life and nobody noticed the sensor had never worked).
 //
 // Classification per active workflow (sampled from its most recent runs):
-//   BLIND   — >=3 completed runs, zero successes ever in the sample.
+//   BLIND   — >=3 completed runs with a trustworthy id and attempt, and
+//             zero successes ever in the sample. A run whose id or attempt
+//             is invalid cannot establish BLIND.
 //   FAILING — was green once, but latest completed run failed and no
 //             success within the last SENSOR_WINDOW_DAYS days.
-//   IDLE    — no completed runs in the window, OR every completed run
-//             in the sample is a non-target skip on a workflow declared
-//             in TARGET_ACTORS_BY_WORKFLOW (informational only).
-//   OK      — everything else.
+//   IDLE    — no in-window activity, OR every completed run in the sample
+//             is a non-target skip on a declared workflow and no preserved
+//             dated success falls inside the window.
+//   OK      — everything else, including a preserved dated success inside
+//             the window when that row is excluded from completed.
 //
 // Actor-filtered workflows: TARGET_ACTORS_BY_WORKFLOW is a static,
 // hand-maintained map from workflow path (or name) to the login(s) that
@@ -223,6 +226,14 @@ function classifyCanonicalRuns(
         r.sensorSuccessTimestamp >= cutoff)
   );
   const successInWindow = successes.some((r) => successTimestamp(r) >= cutoff);
+  // A dated success preserved outside `completed` is still in-window activity.
+  // An undated success keeps the unknown-date path: no timestamp is invented.
+  // An unidentified failure is not activity and cannot establish BLIND.
+  const preservedDatedSuccessInWindow = successes.some((r) => {
+    if (!r.sensorUntrustedIdentity) return false;
+    const timestamp = successTimestamp(r);
+    return Number.isFinite(timestamp) && timestamp >= cutoff;
+  });
   const newestSuccess = successes.reduce(
     (best, r) => (best === null || successTimestamp(r) > successTimestamp(best) ? r : best),
     null
@@ -238,8 +249,9 @@ function classifyCanonicalRuns(
   const latest = completed[0] ?? null;
 
   // Declared workflow, every completed run is a non-target skip: IDLE,
-  // not BLIND. Empty completed still falls through to the existing IDLE.
-  if (completed.length > 0 && evidence.length === 0) {
+  // not BLIND, unless a preserved dated success is in-window activity.
+  // Empty completed still falls through to the existing IDLE.
+  if (completed.length > 0 && evidence.length === 0 && !preservedDatedSuccessInWindow) {
     return {
       state: "IDLE",
       detail: `${completed.length} completed runs sampled, all non-target skips`,
@@ -262,7 +274,7 @@ function classifyCanonicalRuns(
     const lastGreen = newestSuccessDate ?? "unknown";
     return { state: "FAILING", detail: `latest run ${latest.conclusion}; last green ${lastGreen}` };
   }
-  if (inWindow.length === 0) {
+  if (inWindow.length === 0 && !preservedDatedSuccessInWindow) {
     const last = latest
       ? `; latest ever: ${latest.conclusion} ${latest.created_at?.slice(0, 10)}`
       : "";

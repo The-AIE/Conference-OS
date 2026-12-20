@@ -1885,3 +1885,152 @@ test("review: an out-of-window target observation does not veto because a confli
   });
   assert.match(current, /SHARED_STARTUP:2,3$/);
 });
+
+function unidentifiedSuccess(id, runAttempt, createdAt) {
+  return agedRun(id, "success", 1, runAttempt, createdAt);
+}
+
+test("review: a lone unidentified recent success stays visible through the production entry", async () => {
+  const green = ageDate(1);
+  for (const run of [
+    unidentifiedSuccess(null, 1),
+    unidentifiedSuccess(0, 1),
+    unidentifiedSuccess("not-a-run-id", 1),
+    unidentifiedSuccess(9_001, 0),
+    unidentifiedSuccess(9_002, null),
+  ]) {
+    const mock = createGitHubMock();
+    mock.runsByWorkflow.set(String(WORKFLOW_ID), [run]);
+    const { rows } = await audit(mock, { utcDate: TODAY });
+    const label = `id=${String(run.id)} attempt=${String(run.run_attempt)}`;
+    assert.equal(rows[0].state, "OK", `${label} ${rows[0].detail}`);
+    assert.ok(rows[0].detail.endsWith("last green " + green), `${label} ${rows[0].detail}`);
+    assert.match(reportIssue(mock).body, new RegExp(`🟢 OK \\| last green ${green}`));
+    assert.doesNotMatch(rows[0].detail, /no completed runs/);
+    assert.doesNotMatch(rows[0].detail, /never green/);
+    assert.doesNotMatch(reportIssue(mock).body, /⚪ IDLE/);
+    assert.doesNotMatch(reportIssue(mock).body, /🔴 BLIND/);
+  }
+});
+
+test("mutation proof: dropping a dated success from the activity decision reports no in-window run", async () => {
+  const dated = unidentifiedSuccess(null, 1);
+  const keptMock = createGitHubMock();
+  keptMock.runsByWorkflow.set(String(WORKFLOW_ID), [dated]);
+  const kept = await audit(keptMock, { utcDate: TODAY });
+  assert.equal(kept.rows[0].state, "OK", kept.rows[0].detail);
+  assert.ok(kept.rows[0].detail.endsWith("last green " + ageDate(1)), kept.rows[0].detail);
+
+  const droppedMock = createGitHubMock();
+  droppedMock.runsByWorkflow.set(String(WORKFLOW_ID), []);
+  const dropped = await audit(droppedMock, { utcDate: TODAY });
+  assert.equal(dropped.rows[0].state, "IDLE", dropped.rows[0].detail);
+  assert.match(dropped.rows[0].detail, /no completed runs in 14d/);
+  assert.notEqual(kept.rows[0].state, dropped.rows[0].state);
+
+  // All-non-target-skips branch: the dated success is the only in-window activity.
+  const skipWorkflow = [{
+    id: WORKFLOW_ID,
+    name: DEPENDABOT_WORKFLOW.name,
+    path: DEPENDABOT_WORKFLOW.path,
+    state: "active",
+  }];
+  const skips = actorRuns({ count: 3, conclusion: "skipped", login: "mrhinkle" });
+  const activeMock = createGitHubMock({ workflows: skipWorkflow });
+  activeMock.runsByWorkflow.set(String(WORKFLOW_ID), [...skips, dated]);
+  const active = await audit(activeMock, { utcDate: TODAY });
+  assert.equal(active.rows[0].state, "OK", active.rows[0].detail);
+  assert.ok(active.rows[0].detail.endsWith("last green " + ageDate(1)), active.rows[0].detail);
+  assert.doesNotMatch(active.rows[0].detail, /all non-target skips/);
+  assert.match(reportIssue(activeMock).body, /🟢 OK \| last green /);
+
+  const skipsMock = createGitHubMock({ workflows: skipWorkflow });
+  skipsMock.runsByWorkflow.set(String(WORKFLOW_ID), skips);
+  const skipsOnly = await audit(skipsMock, { utcDate: TODAY });
+  assert.equal(skipsOnly.rows[0].state, "IDLE", skipsOnly.rows[0].detail);
+  assert.match(skipsOnly.rows[0].detail, /all non-target skips/);
+  assert.notEqual(active.rows[0].state, skipsOnly.rows[0].state);
+});
+
+test("review: unidentified failures and undated successes do not fill the window", () => {
+  const identifiedFailures = [1, 2, 3].map((n) => agedRun(n, "failure", n, 1));
+  const unidentifiedFailures = classify([1, 2, 3].map((n) => agedRun(null, "failure", n, 1)));
+  assert.equal(unidentifiedFailures.state, "IDLE");
+  assert.match(unidentifiedFailures.detail, /no completed runs in 14d/);
+  assert.notEqual(unidentifiedFailures.state, "BLIND");
+  assert.notEqual(unidentifiedFailures.state, "OK");
+
+  const undated = classify([unidentifiedSuccess(null, 1, null)]);
+  assert.equal(undated.state, "IDLE");
+  assert.match(undated.detail, /no completed runs in 14d/);
+  assert.doesNotMatch(undated.detail, /last green/);
+
+  const offset = new Date(Date.now() - 86400_000).toISOString().slice(0, 19) + "+01:00";
+  const unplaceable = classify([unidentifiedSuccess(null, 1, offset)]);
+  assert.equal(unplaceable.state, "IDLE");
+  assert.equal(unplaceable.detail.includes(offset.slice(0, 10)), false, unplaceable.detail);
+
+  const staleAlone = classify([agedRun(null, "success", 30, 1)]);
+  assert.equal(staleAlone.state, "IDLE");
+  assert.match(staleAlone.detail, /no completed runs in 14d/);
+  assert.notEqual(staleAlone.state, "OK");
+
+  const besideFailure = classify([
+    ...identifiedFailures,
+    unidentifiedSuccess(null, 1, null),
+  ]);
+  assert.equal(besideFailure.state, "FAILING");
+  assert.ok(besideFailure.detail.endsWith("last green unknown"), besideFailure.detail);
+  assert.doesNotMatch(besideFailure.detail, /\d{4}-\d{2}-\d{2}/);
+
+  const staleBesideFailure = classify([
+    ...identifiedFailures,
+    agedRun(null, "success", 30, 1),
+  ]);
+  assert.equal(staleBesideFailure.state, "FAILING");
+  assert.match(staleBesideFailure.detail, /latest run failure/);
+  assert.notEqual(staleBesideFailure.state, "OK");
+  assert.notEqual(staleBesideFailure.state, "IDLE");
+
+  const stillBlind = classify(identifiedFailures);
+  assert.equal(stillBlind.state, "BLIND");
+  assert.match(stillBlind.detail, /never green/);
+
+  const besideSuccess = classify([
+    ...identifiedFailures,
+    unidentifiedSuccess(null, 1),
+  ]);
+  assert.equal(besideSuccess.state, "OK");
+  assert.ok(besideSuccess.detail.endsWith("last green " + ageDate(1)), besideSuccess.detail);
+
+  const skips = actorRuns({ count: 3, conclusion: "skipped", login: "mrhinkle" });
+  const staleSkip = classify(
+    [...skips, agedRun(null, "success", 30, 1)],
+    14,
+    DEPENDABOT_WORKFLOW
+  );
+  assert.equal(staleSkip.state, "IDLE");
+  assert.match(staleSkip.detail, /all non-target skips/);
+
+  const skipPlusFailure = classify(
+    [...skips, agedRun(null, "failure", 1, 1)],
+    14,
+    DEPENDABOT_WORKFLOW
+  );
+  assert.equal(skipPlusFailure.state, "IDLE");
+  assert.match(skipPlusFailure.detail, /all non-target skips/);
+  assert.notEqual(skipPlusFailure.state, "BLIND");
+  assert.notEqual(skipPlusFailure.state, "OK");
+
+  const targetStillFires = classify([
+    ...actorRuns({ count: MIN_RUNS_FOR_BLIND, conclusion: "failure", login: "dependabot[bot]" }),
+    agedRun(null, "failure", 1, 1),
+    agedRun(null, "success", 30, 1),
+  ], 14, DEPENDABOT_WORKFLOW);
+  assert.ok(
+    targetStillFires.state === "BLIND" || targetStillFires.state === "FAILING",
+    `expected BLIND or FAILING, got ${targetStillFires.state} ${targetStillFires.detail}`
+  );
+  assert.notEqual(targetStillFires.state, "OK");
+  assert.notEqual(targetStillFires.state, "IDLE");
+});
