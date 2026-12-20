@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { invoiceLifecycleFailureContext } from '@/lib/payments/dispute-failure';
 import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
@@ -592,12 +593,11 @@ export async function POST(request: NextRequest) {
         });
       } catch (error) {
         log.error('Failed to apply Stripe payment lifecycle event', process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? undefined : error, {
-          code: process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? 'PAY_INVOICE_REFUND_FAILED' : 'ERR_API_004',
+          ...(process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? invoiceLifecycleFailureContext(event.type, error) : { code: 'ERR_API_004' }),
           eventType: event.type,
           ...(process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? {} : { eventId: event.id }),
         });
-        return errorResponse('ERR_API_004', {
-          message: 'Failed to apply payment lifecycle event',
+        return errorResponse('ERR_API_004', { message: 'Failed to apply payment lifecycle event',
         });
       }
       return NextResponse.json({ received: true });

@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { DisputeProblem } from "@/lib/payments/dispute-failure";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -10,7 +11,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import pg from "pg";
 import { beforeAll, expect, it } from "vitest";
-import { loadInvoiceCaptures, recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
+import { loadInvoiceCaptures, lockInvoiceFunding, recordCapture, type InvoiceCapture } from "@/lib/payments/invoice-capture-evidence";
 import { isDriverSerializationConflict } from "@/lib/serializable-retry-policy";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 import { verifyDsarIndexes } from "../../scripts/dsar-index-validity.mjs";
@@ -116,7 +117,10 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     try {
       const value = capture(1000);
       for (let i = 0; i < 8; i++) {
-        expect(await client.$transaction(tx => loadInvoiceCaptures(tx, value, invoice(value))))
+        expect(await client.$transaction(async tx => {
+          await lockInvoiceFunding(tx, value.invoiceId);
+          return loadInvoiceCaptures(tx, value, invoice(value));
+        }))
           .toEqual({ captures: [value], refundStates: [] });
       }
       expect(membership).toBeDefined();
@@ -177,7 +181,7 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     } finally { await sql.end(); await client.$disconnect(); }
   });
 
-  async function overlap(numbers: [number, number]) {
+  async function overlap(numbers: [number, number], withFundingLock = false) {
     const clients = numbers.map(() => getDb().newClient());
     let release!: () => void;
     const barrier = new Promise<void>(resolve => { release = resolve; });
@@ -186,6 +190,7 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     try {
       return await Promise.allSettled(clients.map((client, i) => client.$transaction(async tx => {
         const value = capture(numbers[i]);
+        if (withFundingLock) await lockInvoiceFunding(tx, value.invoiceId);
         expect(await loadInvoiceCaptures(tx, value, invoice(value))).toEqual({ captures: [value], refundStates: [] });
         const locks = await tx.$queryRaw<{ locktype: string }[]>`
           SELECT locktype FROM pg_locks WHERE pid = pg_backend_pid() AND mode = 'SIReadLock'
@@ -216,6 +221,11 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     }
   });
 
+  it("avoids relation-wide predicates while holding independent production funding locks", async () => {
+    const results = await overlap([4000, 28000], true);
+    expect(results.map(result => result.status)).toEqual(["fulfilled", "fulfilled"]);
+  });
+
   it("retains exact same-order ownership and rejects one conflicting serializable writer", async () => {
     const results = await overlap([15000, 15000]);
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
@@ -227,8 +237,9 @@ describeWithPostgres("invoice capture membership index (#665)", getDb => {
     const rows = await getDb().client.$transaction(tx => loadInvoiceCaptures(tx, value, invoice(value, 1500)));
     expect(rows.captures).toHaveLength(2);
     expect(rows.captures).toEqual(expect.arrayContaining([value, winner.value]));
-    await expect(getDb().client.$transaction(tx => loadInvoiceCaptures(tx,
-      { ...value, paymentId: "pi_foreign", chargeId: "ch_foreign" }, invoice(value, 1500))))
-      .rejects.toThrow("Invoice capture ownership invalid");
+    const rejected = getDb().client.$transaction(tx => loadInvoiceCaptures(tx,
+      { ...value, paymentId: "pi_foreign", chargeId: "ch_foreign" }, invoice(value, 1500)));
+    await expect(rejected).rejects.toBeInstanceOf(DisputeProblem);
+    await expect(rejected).rejects.toMatchObject({ category: "ownership_evidence" });
   });
 }, { runChild: createSetsidPostgresRunner() });

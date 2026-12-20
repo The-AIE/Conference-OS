@@ -25,6 +25,8 @@ export async function writeRestorationReview(tx: Prisma.TransactionClient, exact
     SELECT "id", row_number() OVER (PARTITION BY "entityId" ORDER BY "createdAt" DESC, "id" DESC) AS n
     FROM "AuditLog" WHERE "entityType" = 'Registration' AND "entityId" IN (${Prisma.join(evidence.seats.map(row => row.id))})
       AND "action" IN ('registration.dispute_opened', 'registration.dispute_closed')
+      -- Exclude group-only cancellation audits (which omit status) so they do not mask a seat's prior dispute audit.
+      AND NOT (NOT ("diff" ? 'status') AND "diff"->'groupOrderCancelled' = 'true'::jsonb)
       AND "diff"->>'stripePaymentId' = ${exact.paymentId}
       AND ("diff"->>'stripeChargeId' IS NULL OR "diff"->>'stripeChargeId' = ${exact.chargeId})
       AND ("diff"->>'eventId' IS NULL OR "diff"->>'eventId' = ${exact.eventId})
