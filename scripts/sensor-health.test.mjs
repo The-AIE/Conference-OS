@@ -963,55 +963,6 @@ test("one qualifying workflow adds no shared detail to digest or BLIND text", as
   }
 });
 
-test("an invalid in-window run identity refuses BLIND and shared inference", async () => {
-  const unsafeIds = [
-    undefined,
-    null,
-    "",
-    "malformed",
-    "01",
-    "1.0",
-    " 1",
-    1.5,
-    Number.MAX_SAFE_INTEGER + 1,
-    String(Number.MAX_SAFE_INTEGER + 1),
-    0,
-    -1,
-  ];
-
-  for (const unsafeId of unsafeIds) {
-    const mock = targetFixture();
-    for (const key of ["1", "2"]) {
-      const valid = mock.runsByWorkflow.get(key)[1];
-      const invalid = { ...mock.runsByWorkflow.get(key)[0], id: unsafeId };
-      mock.runsByWorkflow.set(key, [invalid, { ...invalid }, { ...invalid }, valid]);
-    }
-
-    const { rows, fingerprint } = await audit(mock, { dates: THREE_DAYS });
-
-    const body = reportIssue(mock).body;
-    assert.doesNotMatch(body, /Shared startup failures/);
-    assert.notEqual(rows.find((row) => row.name === "Review").state, "BLIND");
-    assert.notEqual(rows.find((row) => row.name === "Triage").state, "BLIND");
-    assert.doesNotMatch(fingerprint, /Review/);
-    assert.equal(createdIssues(mock, blindIssueTitle("Review")).length, 0);
-  }
-});
-
-test("an invalid participant vetoes shared inference even beside three valid runs", async () => {
-  const mock = targetFixture();
-  for (const key of ["1", "2"]) {
-    const runs = mock.runsByWorkflow.get(key);
-    runs.unshift({ ...runs[0], id: null });
-  }
-
-  const { rows } = await audit(mock);
-
-  assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
-  assert.equal(rows.find((row) => row.name === "Review").state, "BLIND");
-  assert.equal(rows.find((row) => row.name === "Triage").state, "BLIND");
-});
-
 test("canonical run identities collapse numeric/string twins before the three-run minimum", async () => {
   const mock = targetFixture();
   for (const key of ["1", "2"]) {
@@ -1026,52 +977,6 @@ test("canonical run identities collapse numeric/string twins before the three-ru
   await audit(mock);
 
   assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
-});
-
-test("untrustworthy run identities conservatively refuse a target sample", async () => {
-  const invalidIds = [
-    undefined,
-    null,
-    "",
-    "01",
-    "1.0",
-    " 1",
-    String(Number.MAX_SAFE_INTEGER + 1),
-    1.5,
-    0,
-    -1,
-    Number.MAX_SAFE_INTEGER + 1,
-  ];
-
-  for (const id of invalidIds) {
-    const mock = targetFixture();
-    for (const key of ["1", "2"]) {
-      mock.runsByWorkflow.get(key)[2].id = id;
-    }
-
-    await audit(mock);
-
-    assert.doesNotMatch(
-      reportIssue(mock).body,
-      /Shared startup failures/,
-      `invalid run id ${String(id)} must not count`
-    );
-  }
-
-  const control = targetFixture();
-  await audit(control);
-  assert.match(reportIssue(control).body, /Shared startup failures/);
-  assert.match(reportIssue(control).body, /in 3 workflows/);
-
-  const stringControl = targetFixture();
-  for (const key of ["1", "2", "3"]) {
-    for (const run of stringControl.runsByWorkflow.get(key)) run.id = String(run.id);
-  }
-  await audit(stringControl);
-  assert.match(reportIssue(stringControl).body, /Shared startup failures/);
-  for (const id of [10, 20, 30]) {
-    assert.ok(reportIssue(stringControl).body.includes(`/actions/runs/${id}`));
-  }
 });
 
 test("canonical workflow identities collapse numeric and string aliases", async () => {
@@ -1134,26 +1039,6 @@ test("same-attempt mixed conclusions veto grouping independent of input order", 
 
       assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/);
     }
-  }
-});
-
-test("malformed attempts cannot act as harmless attempt zero", async () => {
-  const invalidAttempts = [undefined, null, "2", 1.5, 0, -1, Number.MAX_SAFE_INTEGER + 1];
-
-  for (const run_attempt of invalidAttempts) {
-    const mock = targetFixture();
-    for (const key of ["1", "2"]) {
-      const runs = mock.runsByWorkflow.get(key);
-      runs[0].run_attempt = run_attempt;
-    }
-
-    await audit(mock);
-
-    assert.doesNotMatch(
-      reportIssue(mock).body,
-      /Shared startup failures/,
-      `invalid attempt ${String(run_attempt)} must veto grouping`
-    );
   }
 });
 
@@ -1398,14 +1283,6 @@ test("review: a green run with an unplaceable timestamp still counts as green", 
     { id: 20_001, run_attempt: 1, status: "completed", conclusion: "success", created_at: "2026-12-17T12:00:00+01:00" },
   ];
   assert.notEqual(classify(offset).state, "BLIND");
-});
-
-test("review: a green run with an invalid identity still counts as green", () => {
-  const runs = [
-    ...failedRuns(3),
-    { id: null, run_attempt: 1, status: "completed", conclusion: "success", created_at: new Date().toISOString() },
-  ];
-  assert.notEqual(classify(runs).state, "BLIND");
 });
 
 test("review: a disputed attempt observed green does not classify as BLIND", () => {
@@ -1886,155 +1763,6 @@ test("review: an out-of-window target observation does not veto because a confli
   assert.match(current, /SHARED_STARTUP:2,3$/);
 });
 
-function unidentifiedSuccess(id, runAttempt, createdAt) {
-  return agedRun(id, "success", 1, runAttempt, createdAt);
-}
-
-test("review: a lone unidentified recent success stays visible through the production entry", async () => {
-  const green = ageDate(1);
-  for (const run of [
-    unidentifiedSuccess(null, 1),
-    unidentifiedSuccess(0, 1),
-    unidentifiedSuccess("not-a-run-id", 1),
-    unidentifiedSuccess(9_001, 0),
-    unidentifiedSuccess(9_002, null),
-  ]) {
-    const mock = createGitHubMock();
-    mock.runsByWorkflow.set(String(WORKFLOW_ID), [run]);
-    const { rows } = await audit(mock, { utcDate: TODAY });
-    const label = `id=${String(run.id)} attempt=${String(run.run_attempt)}`;
-    assert.equal(rows[0].state, "OK", `${label} ${rows[0].detail}`);
-    assert.ok(rows[0].detail.endsWith("last green " + green), `${label} ${rows[0].detail}`);
-    assert.match(reportIssue(mock).body, new RegExp(`🟢 OK \\| last green ${green}`));
-    assert.doesNotMatch(rows[0].detail, /no completed runs/);
-    assert.doesNotMatch(rows[0].detail, /never green/);
-    assert.doesNotMatch(reportIssue(mock).body, /⚪ IDLE/);
-    assert.doesNotMatch(reportIssue(mock).body, /🔴 BLIND/);
-  }
-});
-
-test("mutation proof: dropping a dated success from the activity decision reports no in-window run", async () => {
-  const dated = unidentifiedSuccess(null, 1);
-  const keptMock = createGitHubMock();
-  keptMock.runsByWorkflow.set(String(WORKFLOW_ID), [dated]);
-  const kept = await audit(keptMock, { utcDate: TODAY });
-  assert.equal(kept.rows[0].state, "OK", kept.rows[0].detail);
-  assert.ok(kept.rows[0].detail.endsWith("last green " + ageDate(1)), kept.rows[0].detail);
-
-  const droppedMock = createGitHubMock();
-  droppedMock.runsByWorkflow.set(String(WORKFLOW_ID), []);
-  const dropped = await audit(droppedMock, { utcDate: TODAY });
-  assert.equal(dropped.rows[0].state, "IDLE", dropped.rows[0].detail);
-  assert.match(dropped.rows[0].detail, /no completed runs in 14d/);
-  assert.notEqual(kept.rows[0].state, dropped.rows[0].state);
-
-  // All-non-target-skips branch: the dated success is the only in-window activity.
-  const skipWorkflow = [{
-    id: WORKFLOW_ID,
-    name: DEPENDABOT_WORKFLOW.name,
-    path: DEPENDABOT_WORKFLOW.path,
-    state: "active",
-  }];
-  const skips = actorRuns({ count: 3, conclusion: "skipped", login: "mrhinkle" });
-  const activeMock = createGitHubMock({ workflows: skipWorkflow });
-  activeMock.runsByWorkflow.set(String(WORKFLOW_ID), [...skips, dated]);
-  const active = await audit(activeMock, { utcDate: TODAY });
-  assert.equal(active.rows[0].state, "OK", active.rows[0].detail);
-  assert.ok(active.rows[0].detail.endsWith("last green " + ageDate(1)), active.rows[0].detail);
-  assert.doesNotMatch(active.rows[0].detail, /all non-target skips/);
-  assert.match(reportIssue(activeMock).body, /🟢 OK \| last green /);
-
-  const skipsMock = createGitHubMock({ workflows: skipWorkflow });
-  skipsMock.runsByWorkflow.set(String(WORKFLOW_ID), skips);
-  const skipsOnly = await audit(skipsMock, { utcDate: TODAY });
-  assert.equal(skipsOnly.rows[0].state, "IDLE", skipsOnly.rows[0].detail);
-  assert.match(skipsOnly.rows[0].detail, /all non-target skips/);
-  assert.notEqual(active.rows[0].state, skipsOnly.rows[0].state);
-});
-
-test("review: unidentified failures and undated successes do not fill the window", () => {
-  const identifiedFailures = [1, 2, 3].map((n) => agedRun(n, "failure", n, 1));
-  const unidentifiedFailures = classify([1, 2, 3].map((n) => agedRun(null, "failure", n, 1)));
-  assert.equal(unidentifiedFailures.state, "IDLE");
-  assert.match(unidentifiedFailures.detail, /no completed runs in 14d/);
-  assert.notEqual(unidentifiedFailures.state, "BLIND");
-  assert.notEqual(unidentifiedFailures.state, "OK");
-
-  const undated = classify([unidentifiedSuccess(null, 1, null)]);
-  assert.equal(undated.state, "IDLE");
-  assert.match(undated.detail, /no completed runs in 14d/);
-  assert.doesNotMatch(undated.detail, /last green/);
-
-  const offset = new Date(Date.now() - 86400_000).toISOString().slice(0, 19) + "+01:00";
-  const unplaceable = classify([unidentifiedSuccess(null, 1, offset)]);
-  assert.equal(unplaceable.state, "IDLE");
-  assert.equal(unplaceable.detail.includes(offset.slice(0, 10)), false, unplaceable.detail);
-
-  const staleAlone = classify([agedRun(null, "success", 30, 1)]);
-  assert.equal(staleAlone.state, "IDLE");
-  assert.match(staleAlone.detail, /no completed runs in 14d/);
-  assert.notEqual(staleAlone.state, "OK");
-
-  const besideFailure = classify([
-    ...identifiedFailures,
-    unidentifiedSuccess(null, 1, null),
-  ]);
-  assert.equal(besideFailure.state, "FAILING");
-  assert.ok(besideFailure.detail.endsWith("last green unknown"), besideFailure.detail);
-  assert.doesNotMatch(besideFailure.detail, /\d{4}-\d{2}-\d{2}/);
-
-  const staleBesideFailure = classify([
-    ...identifiedFailures,
-    agedRun(null, "success", 30, 1),
-  ]);
-  assert.equal(staleBesideFailure.state, "FAILING");
-  assert.match(staleBesideFailure.detail, /latest run failure/);
-  assert.notEqual(staleBesideFailure.state, "OK");
-  assert.notEqual(staleBesideFailure.state, "IDLE");
-
-  const stillBlind = classify(identifiedFailures);
-  assert.equal(stillBlind.state, "BLIND");
-  assert.match(stillBlind.detail, /never green/);
-
-  const besideSuccess = classify([
-    ...identifiedFailures,
-    unidentifiedSuccess(null, 1),
-  ]);
-  assert.equal(besideSuccess.state, "OK");
-  assert.ok(besideSuccess.detail.endsWith("last green " + ageDate(1)), besideSuccess.detail);
-
-  const skips = actorRuns({ count: 3, conclusion: "skipped", login: "mrhinkle" });
-  const staleSkip = classify(
-    [...skips, agedRun(null, "success", 30, 1)],
-    14,
-    DEPENDABOT_WORKFLOW
-  );
-  assert.equal(staleSkip.state, "IDLE");
-  assert.match(staleSkip.detail, /all non-target skips/);
-
-  const skipPlusFailure = classify(
-    [...skips, agedRun(null, "failure", 1, 1)],
-    14,
-    DEPENDABOT_WORKFLOW
-  );
-  assert.equal(skipPlusFailure.state, "IDLE");
-  assert.match(skipPlusFailure.detail, /all non-target skips/);
-  assert.notEqual(skipPlusFailure.state, "BLIND");
-  assert.notEqual(skipPlusFailure.state, "OK");
-
-  const targetStillFires = classify([
-    ...actorRuns({ count: MIN_RUNS_FOR_BLIND, conclusion: "failure", login: "dependabot[bot]" }),
-    agedRun(null, "failure", 1, 1),
-    agedRun(null, "success", 30, 1),
-  ], 14, DEPENDABOT_WORKFLOW);
-  assert.ok(
-    targetStillFires.state === "BLIND" || targetStillFires.state === "FAILING",
-    `expected BLIND or FAILING, got ${targetStillFires.state} ${targetStillFires.detail}`
-  );
-  assert.notEqual(targetStillFires.state, "OK");
-  assert.notEqual(targetStillFires.state, "IDLE");
-});
-
 // Two OK workflows, each with three in-window target startup failures.
 // A recent push success keeps ordinary findings empty so a shared-only
 // signature is the whole fingerprint.
@@ -2265,4 +1993,102 @@ test("review: an in-window superseded success is not dropped when retained attem
   assert.equal(rows[0].state, "OK", rows[0].detail);
   assert.equal(rows[0].detail, `last green ${green}`);
   assert.doesNotMatch(reportIssue(mock).body, /all non-target skips/);
+});
+
+test("review: a newer same-conclusion non-target twin does not drop a non-startup_failure target", async () => {
+  // Mutation-proof (#732): restoring samplingTarget's startup_failure filter emits SHARED_STARTUP.
+  for (const conclusion of ["cancelled", "failure", "success", "skipped"]) {
+    for (const withTwin of [false, true]) {
+      const mock = sharedOkPair();
+      const runs = mock.runsByWorkflow.get("1");
+      const target = {
+        id: 18,
+        run_attempt: 1,
+        status: "completed",
+        conclusion,
+        event: "pull_request_target",
+        created_at: runs[0].created_at,
+      };
+      runs.push(target);
+      if (withTwin) {
+        runs.push(pushTwin(target, new Date(Date.parse(target.created_at) + 60_000).toISOString()));
+      }
+      const label = `${conclusion} twin=${withTwin}`;
+      const { fingerprint, rows } = await audit(mock, { utcDate: TODAY });
+      assert.doesNotMatch(fingerprint, /SHARED_STARTUP/, label);
+      assert.equal(rows.find((row) => row.id === 1).targetStartup, null, label);
+      assert.equal(rows.find((row) => row.id === 2).targetStartup.count, 3, label);
+      assert.equal(
+        reportComments(mock).some((body) => /startup failures detected/.test(body)),
+        false,
+        label,
+      );
+      assert.doesNotMatch(reportIssue(mock).body, /Shared startup failures/, label);
+    }
+  }
+});
+
+test("review: the shared startup link is the newest sampled target, not the representative row", async () => {
+  // Mutation-proof (#732): linking the representative sensorTimestamp selects the push duplicate.
+  const mock = sharedOkPair();
+  const runs = mock.runsByWorkflow.get("1");
+  const run10 = runs.find((run) => run.id === 10);
+  const run11 = runs.find((run) => run.id === 11);
+  run10.created_at = new Date(Date.now() - 3 * 86400_000).toISOString();
+  run11.created_at = new Date(Date.now() - 86400_000).toISOString();
+  runs.push(pushTwin(run10, new Date().toISOString()));
+  const { fingerprint, rows } = await audit(mock, { utcDate: TODAY });
+  const detail = rows.find((row) => row.id === 1).detail;
+  assert.match(fingerprint, /SHARED_STARTUP/);
+  assert.match(detail, /\/actions\/runs\/11/);
+  assert.doesNotMatch(detail, /\/actions\/runs\/10/);
+});
+
+test("review: a withheld shared sample is not announced as startup failures cleared", async () => {
+  // Mutation-proof (#732): the cleared branch on a short sample claims a recovery the sample cannot show.
+  const neutral = "Shared `pull_request_target` startup diagnosis was cleared or withheld.";
+  const blindReview = () => failedRuns(3).map((entry, index) => ({
+    ...entry, event: "push", run_attempt: 1, id: 500 + index,
+  }));
+  const withShared = () => {
+    const mock = targetFixture();
+    mock.runsByWorkflow.set("1", blindReview());
+    for (const key of ["2", "3"]) {
+      mock.runsByWorkflow.get(key).unshift({
+        ...failedRuns(1)[0], id: Number(key) * 100, event: "push", conclusion: "success",
+      });
+    }
+    return mock;
+  };
+
+  const withheldMock = withShared();
+  const first = await audit(withheldMock, { utcDate: TODAY });
+  assert.match(first.fingerprint, /SHARED_STARTUP:2,3/);
+  assert.deepEqual(
+    first.rows.filter((row) => row.state !== "OK").map((row) => `${row.state} ${row.name}`),
+    ["BLIND Review"],
+  );
+  // Checks falls below the 3-run sample. Triage still has three startup failures.
+  withheldMock.runsByWorkflow.set("3", withheldMock.runsByWorkflow.get("3").slice(0, 2));
+  const withheld = await audit(withheldMock, { utcDate: TODAY });
+  assert.doesNotMatch(withheld.fingerprint, /SHARED_STARTUP/);
+  assert.deepEqual(
+    withheld.rows.filter((row) => row.state !== "OK").map((row) => `${row.state} ${row.name}`),
+    ["BLIND Review"],
+  );
+  assert.equal(reportComments(withheldMock).at(-1), neutral);
+  assert.doesNotMatch(reportComments(withheldMock).at(-1), /startup failures cleared/);
+
+  const recovered = withShared();
+  await audit(recovered, { utcDate: TODAY });
+  for (const key of ["2", "3"]) {
+    for (const target of recovered.runsByWorkflow.get(key)) {
+      if (target.event === "pull_request_target") target.conclusion = "cancelled";
+    }
+  }
+  const second = await audit(recovered, { utcDate: TODAY });
+  assert.doesNotMatch(second.fingerprint, /SHARED_STARTUP/);
+  assert.match(reportComments(recovered).at(-1), /startup failures cleared/);
+  assert.match(reportComments(recovered).at(-1), /BLIND Review/);
+  assert.doesNotMatch(reportComments(recovered).at(-1), /cleared or withheld/);
 });

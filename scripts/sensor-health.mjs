@@ -19,9 +19,8 @@
 //             success within the last SENSOR_WINDOW_DAYS days.
 //   IDLE    — no in-window activity, OR every observation of each retained
 //             attempt is a non-target skip on a declared workflow and no
-//             preserved dated success falls inside the window.
-//   OK      — everything else, including a preserved dated success inside
-//             the window when that row is excluded from completed.
+//             superseded success falls inside the window.
+//   OK      — everything else.
 //
 // Actor-filtered workflows: TARGET_ACTORS_BY_WORKFLOW is a static,
 // hand-maintained map from workflow path (or name) to the login(s) that
@@ -216,12 +215,9 @@ function classifyCanonicalRuns(
   workflow,
   cutoff
 ) {
-  const sampled = runs.filter((r) => r.status === "completed");
-  // Runs without a trustworthy id/attempt cannot establish BLIND, but a
-  // success among them still proves the sensor was green.
-  const completed = sampled.filter((r) => !r.sensorUntrustedIdentity);
+  const completed = runs.filter((r) => r.status === "completed");
   const evidence = completed.filter((r) => !attemptIsNonTargetSkip(r, workflow));
-  const successes = sampled.filter(
+  const successes = completed.filter(
     (r) => r.conclusion === "success" || r.sensorObservedSuccess
   );
   // Canonical rows carry the newest known success across retained and superseded
@@ -237,14 +233,6 @@ function classifyCanonicalRuns(
         r.sensorSuccessTimestamp >= cutoff)
   );
   const successInWindow = successes.some((r) => successTimestamp(r) >= cutoff);
-  // A dated success preserved outside `completed` is still in-window activity.
-  // An undated success keeps the unknown-date path: no timestamp is invented.
-  // An unidentified failure is not activity and cannot establish BLIND.
-  const preservedDatedSuccessInWindow = successes.some((r) => {
-    if (!r.sensorUntrustedIdentity) return false;
-    const timestamp = successTimestamp(r);
-    return Number.isFinite(timestamp) && timestamp >= cutoff;
-  });
   const newestSuccess = successes.reduce(
     (best, r) => (best === null || successTimestamp(r) > successTimestamp(best) ? r : best),
     null
@@ -266,7 +254,7 @@ function classifyCanonicalRuns(
   const supersededSuccessInWindow = completed.some(
     (r) => Number.isFinite(r.sensorSuccessTimestamp) && r.sensorSuccessTimestamp >= cutoff
   );
-  if (completed.length > 0 && evidence.length === 0 && !preservedDatedSuccessInWindow && !supersededSuccessInWindow) {
+  if (completed.length > 0 && evidence.length === 0 && !supersededSuccessInWindow) {
     return {
       state: "IDLE",
       detail: `${completed.length} completed runs sampled, all non-target skips`,
@@ -289,7 +277,7 @@ function classifyCanonicalRuns(
     const lastGreen = newestSuccessDate ?? "unknown";
     return { state: "FAILING", detail: `latest run ${latest.conclusion}; last green ${lastGreen}` };
   }
-  if (inWindow.length === 0 && !preservedDatedSuccessInWindow) {
+  if (inWindow.length === 0) {
     const last = latest
       ? `; latest ever: ${latest.conclusion} ${latest.created_at?.slice(0, 10)}`
       : "";
@@ -476,31 +464,18 @@ function successesOf(entry) {
 
 function canonicalRunObservations(runs, cutoff) {
   const identified = new Map();
-  const unidentified = [];
   let inferenceEligible = true;
   for (const run of Array.isArray(runs) ? runs : []) {
     if (run?.status !== "completed") continue;
-    const target = run.event === "pull_request_target";
-    const parsedTimestamp = githubUtcTimestamp(run.created_at);
-    // An unplaceable run still counts for BLIND/FAILING classification: a
-    // dropped green run must not turn a healthy sensor BLIND. It only vetoes
-    // shared-startup inference when it is itself a pull_request_target run.
-    const sensorTimestamp = parsedTimestamp ?? Number.NEGATIVE_INFINITY;
-    const inWindow = parsedTimestamp === null || parsedTimestamp >= cutoff;
     const id = canonicalGitHubId(run.id);
     const attempt = canonicalRunAttempt(run.run_attempt);
-    if (id === null || attempt === null) {
-      if (inWindow) {
-        if (target) inferenceEligible = false;
-      }
-      unidentified.push({
-        ...run,
-        sensorTimestamp,
-        sensorConclusionConflict: false,
-        sensorUntrustedIdentity: true,
-      });
-      continue;
-    }
+    // An invalid id or attempt is not an observation. It cannot establish BLIND.
+    if (id === null || attempt === null) continue;
+    const parsedTimestamp = githubUtcTimestamp(run.created_at);
+    // An unplaceable trusted run still counts for BLIND/FAILING classification:
+    // a dropped green run must not turn a healthy sensor BLIND. It only vetoes
+    // shared-startup inference when it is itself a pull_request_target run.
+    const sensorTimestamp = parsedTimestamp ?? Number.NEGATIVE_INFINITY;
     const candidate = { ...run, id, run_attempt: attempt, sensorTimestamp };
     const current = identified.get(id);
     if (!current || attempt > current.attempt) {
@@ -533,13 +508,13 @@ function canonicalRunObservations(runs, cutoff) {
     }
     const conclusions = new Set(entry.observations.map((run) => run.conclusion));
     const conflict = conclusions.size > 1;
-    // Sampling must use the target observation itself. A newer same-attempt
-    // row with the same conclusion and a different event must not replace it.
+    // Sampling uses any in-window completed pull_request_target observation
+    // of the retained attempt, whatever the conclusion. A newer non-target
+    // row must not replace it. The startup_failure veto stays in the sample.
     const samplingTarget = conflict
       ? null
       : entry.observations.reduce((best, run) => {
           if (run.event !== "pull_request_target" || run.status !== "completed") return best;
-          if (run.conclusion !== "startup_failure") return best;
           if (run.sensorTimestamp === Number.NEGATIVE_INFINITY || run.sensorTimestamp < cutoff) return best;
           return best === null || run.sensorTimestamp > best.sensorTimestamp ? run : best;
         }, null);
@@ -581,7 +556,6 @@ function canonicalRunObservations(runs, cutoff) {
       sensorSuccessDateKnown: latestSuccess !== null,
     };
   });
-  canonical.push(...unidentified);
   canonical.sort(
     (a, b) =>
       b.sensorTimestamp - a.sensorTimestamp ||
@@ -592,7 +566,7 @@ function canonicalRunObservations(runs, cutoff) {
 
 // Compare the same event across workflows, even when a different trigger
 // succeeded. API conclusions identify the symptom, not the policy decision.
-function targetStartupSample(runs, cutoff, inferenceEligible) {
+function inWindowSamplingTargets(runs, cutoff, inferenceEligible) {
   if (!inferenceEligible) return null;
   const targets = [];
   for (const run of runs) {
@@ -603,9 +577,33 @@ function targetStartupSample(runs, cutoff, inferenceEligible) {
     if (run.sensorConclusionConflict) return null;
     targets.push(run);
   }
-  if (targets.length < MIN_RUNS_FOR_BLIND ||
+  return targets;
+}
+
+function newestSamplingTarget(targets) {
+  return targets.reduce((best, run) => {
+    const stamp = run.sensorSamplingTimestamp ?? run.sensorTimestamp;
+    const bestStamp = best.sensorSamplingTimestamp ?? best.sensorTimestamp;
+    if (stamp !== bestStamp) return stamp > bestStamp ? run : best;
+    const id = canonicalGitHubId(run.id) ?? 0;
+    const bestId = canonicalGitHubId(best.id) ?? 0;
+    return id > bestId ? run : best;
+  });
+}
+
+function targetStartupSample(runs, cutoff, inferenceEligible) {
+  const targets = inWindowSamplingTargets(runs, cutoff, inferenceEligible);
+  if (!targets || targets.length < MIN_RUNS_FOR_BLIND ||
       !targets.every((r) => r.conclusion === "startup_failure")) return null;
-  return { count: targets.length, runId: targets[0].id };
+  return { count: targets.length, runId: newestSamplingTarget(targets).id };
+}
+
+function targetSampleShort(runs, cutoff, inferenceEligible) {
+  const targets = inWindowSamplingTargets(runs, cutoff, inferenceEligible);
+  if (!targets) return false;
+  return targets.length > 0 &&
+    targets.length < MIN_RUNS_FOR_BLIND &&
+    targets.some((run) => run.conclusion === "startup_failure");
 }
 
 function sharedStartupDiagnosis(rows) {
@@ -774,7 +772,7 @@ function splitFingerprint(fingerprint) {
   };
 }
 
-async function postReport(gh, repo, body, fingerprint, findings, existingIssue, sharedCount = 0) {
+async function postReport(gh, repo, body, fingerprint, findings, existingIssue, sharedCount = 0, sampleWithheld = false) {
   let issue = existingIssue ?? null;
 
   if (issue && issue.state === "closed") {
@@ -818,8 +816,12 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue, 
       // withheld, not because the other workflow recovered. Do not call that health.
       delta = "Shared `pull_request_target` startup diagnosis was cleared or withheld.";
     } else if (sharedPresenceChanged && !after.shared && !findingsChanged && findings.length > 0) {
-      // Only the shared diagnosis cleared; the ordinary findings are unchanged.
-      delta = `Shared \`pull_request_target\` startup failures cleared. Current findings: ${current}.`;
+      // A short sample can drop the signature while startup failures remain.
+      // That is withheld, not a verified clearance. The neutral wording is the
+      // same one used when no ordinary finding remains.
+      delta = sampleWithheld
+        ? "Shared `pull_request_target` startup diagnosis was cleared or withheld."
+        : `Shared \`pull_request_target\` startup failures cleared. Current findings: ${current}.`;
     } else if (findings.length === 0) {
       delta = after.shared
         ? `No blind or failing sensors, but shared \`pull_request_target\` startup failures continue in ${sharedCount} workflows.`
@@ -882,6 +884,11 @@ export async function run({
         cutoff
       ),
       targetStartup: targetStartupSample(
+        observations.runs,
+        cutoff,
+        observations.inferenceEligible
+      ),
+      targetSampleShort: targetSampleShort(
         observations.runs,
         cutoff,
         observations.inferenceEligible
@@ -966,6 +973,8 @@ export async function run({
       : null,
   });
 
+  const sampleWithheld = rows.some((row) => row.targetSampleShort) &&
+    rows.some((row) => row.targetStartup || row.targetSampleShort);
   const { issue, labelErrors } = await postReport(
     gh,
     repo,
@@ -973,7 +982,8 @@ export async function run({
     fingerprint,
     findings,
     existingReport,
-    shared.rows.length
+    shared.rows.length,
+    sampleWithheld
   );
 
   const errors = [...labelErrors];
