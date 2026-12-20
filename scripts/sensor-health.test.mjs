@@ -2230,3 +2230,39 @@ test("review: every observation of a non-target skip attempt stays exempt", () =
   assert.equal(result.detail, "3 completed runs sampled, all non-target skips");
   assert.notEqual(result.state, "BLIND");
 });
+
+test("review: an in-window superseded success is not dropped when retained attempts are non-target skips", async () => {
+  // Mutation-proof (#732): the all-skips return ignores sensorSuccessTimestamp.
+  const skips = actorRuns({ count: 3, conclusion: "skipped", login: "mrhinkle" }).map((run, index) => ({
+    ...run, id: 80 + index, run_attempt: index === 0 ? 2 : 1,
+  }));
+  const success = { ...agedRun(80, "success", 2, 1), actor: { login: "dependabot[bot]" } };
+  const green = ageDate(2);
+  assert.equal(success.created_at.slice(0, 10), green);
+  for (const successFirst of [true, false]) {
+    const runs = successFirst ? [success, ...skips] : [...skips, success];
+    const result = classify(runs, 14, DEPENDABOT_WORKFLOW);
+    assert.equal(result.state, "OK", `successFirst=${successFirst} ${result.detail}`);
+    assert.equal(result.detail, `last green ${green}`, result.detail);
+    assert.doesNotMatch(result.detail, /all non-target skips/);
+  }
+  const withExtra = (extra) => classify(extra ? [extra, ...skips] : skips, 14, DEPENDABOT_WORKFLOW);
+  const none = withExtra();
+  assert.equal(none.state, "IDLE", none.detail);
+  assert.equal(none.detail, "3 completed runs sampled, all non-target skips");
+  const stale = withExtra({ ...agedRun(80, "success", 30, 1), actor: { login: "dependabot[bot]" } });
+  assert.equal(stale.state, "IDLE", stale.detail);
+  assert.equal(stale.detail, none.detail);
+  assert.notEqual(stale.state, "OK");
+  assert.notEqual(stale.state, "FAILING");
+  assert.equal(stale.detail.includes(green), false, stale.detail);
+  const undated = withExtra({ ...agedRun(80, "success", 2, 1, null), actor: { login: "dependabot[bot]" } });
+  assert.equal(undated.state, "IDLE", undated.detail);
+  assert.equal(undated.detail, none.detail);
+  assert.doesNotMatch(undated.detail, /last green|\d{4}-\d{2}-\d{2}/);
+  const mock = dependabotMock([success, ...skips]);
+  const { rows } = await audit(mock, { utcDate: TODAY });
+  assert.equal(rows[0].state, "OK", rows[0].detail);
+  assert.equal(rows[0].detail, `last green ${green}`);
+  assert.doesNotMatch(reportIssue(mock).body, /all non-target skips/);
+});

@@ -261,8 +261,12 @@ function classifyCanonicalRuns(
 
   // Exempt only when every observation of each retained attempt is a
   // non-target skip. A newer duplicate must not grant that by itself.
+  // An in-window success on a superseded attempt still counts as green.
   // Empty completed still falls through to the existing IDLE.
-  if (completed.length > 0 && evidence.length === 0 && !preservedDatedSuccessInWindow) {
+  const supersededSuccessInWindow = completed.some(
+    (r) => Number.isFinite(r.sensorSuccessTimestamp) && r.sensorSuccessTimestamp >= cutoff
+  );
+  if (completed.length > 0 && evidence.length === 0 && !preservedDatedSuccessInWindow && !supersededSuccessInWindow) {
     return {
       state: "IDLE",
       detail: `${completed.length} completed runs sampled, all non-target skips`,
