@@ -1660,12 +1660,16 @@ test("review: an undated success on a conflicting attempt does not borrow the fa
     id, run_attempt: 1, status: "completed", conclusion, created_at, event: "push",
   });
   for (const undated of [null, undefined]) {
-    const result = classify([
-      mk(1, "success", undated), mk(1, "failure", iso(1)),
-      mk(2, "failure", iso(2)), mk(3, "failure", iso(3)),
-    ]);
-    assert.equal(result.state, "FAILING", String(undated));
-    assert.ok(result.detail.endsWith("last green unknown"), result.detail);
+    for (const failureFirst of [false, true]) {
+      const pair = [mk(1, "success", undated), mk(1, "failure", iso(1))];
+      const result = classify([
+        ...(failureFirst ? pair.reverse() : pair),
+        mk(2, "failure", iso(2)), mk(3, "failure", iso(3)),
+      ]);
+      assert.equal(result.state, "FAILING", `${String(undated)} failureFirst=${failureFirst}`);
+      assert.ok(result.detail.endsWith("last green unknown"), result.detail);
+      assert.equal(result.detail.includes(iso(1).slice(0, 10)), false, result.detail);
+    }
   }
   // A dated success on a conflicting attempt still reports its own date.
   const dated = classify([
@@ -1719,6 +1723,112 @@ test("review: a conflicting pull_request_target observation vetoes its workflow 
   ]) {
     assert.equal(await fingerprintFor(conflict), control, JSON.stringify(conflict));
   }
+  // "failure" and "cancelled" sort before "startup_failure", so tie-break retains the non-target event.
+  const future = new Date(Date.now() + 3600_000).toISOString();
+  for (const conflict of [
+    { event: "push", conclusion: "failure" },
+    { event: "push", conclusion: "cancelled" },
+    { event: "push", conclusion: "failure", created_at: future },
+    { event: "push", conclusion: "cancelled", created_at: future },
+  ]) {
+    const fingerprint = await fingerprintFor(conflict);
+    assert.match(fingerprint, /SHARED_STARTUP:2,3$/, JSON.stringify(conflict));
+    assert.doesNotMatch(fingerprint, /SHARED_STARTUP:1,/, JSON.stringify(conflict));
+  }
+});
+
+test("review: a target failure with no conclusion conflict stays in the shared diagnosis", async () => {
+  const mock = targetFixture();
+  const future = new Date(Date.now() + 3600_000).toISOString();
+  for (const key of ["1", "2", "3"]) {
+    const runs = mock.runsByWorkflow.get(key);
+    runs.push({ ...runs[0], id: Number(key) * 10 + 9, created_at: failedRuns(4)[3].created_at });
+    runs.push({ ...runs[0], event: "push", created_at: future });
+    runs.push({
+      ...failedRuns(1)[0], id: Number(key) * 100, event: "push", conclusion: "success",
+      created_at: future, run_attempt: 1,
+    });
+  }
+  const { fingerprint, rows } = await audit(mock, { utcDate: TODAY });
+  assert.match(fingerprint, /SHARED_STARTUP:1,2,3/);
+  assert.match(reportIssue(mock).body, /Shared startup failures/);
+  for (const row of rows) assert.ok(row.targetStartup, `${row.name} lost its target failure`);
+});
+
+function agedRun(id, conclusion, ageDays, runAttempt, createdAt) {
+  const created_at = createdAt === undefined
+    ? new Date(Date.now() - ageDays * 86400_000).toISOString()
+    : createdAt;
+  return { id, run_attempt: runAttempt, status: "completed", conclusion, created_at, event: "push" };
+}
+
+function ageDate(ageDays) {
+  return new Date(Date.now() - ageDays * 86400_000).toISOString().slice(0, 10);
+}
+
+test("review: a superseded success stays visible through the production entry", async () => {
+  for (const olderFirst of [true, false]) {
+    const mock = createGitHubMock();
+    const retried = [agedRun(1, "success", 3, 1), agedRun(1, "failure", 1, 2)];
+    mock.runsByWorkflow.set(String(WORKFLOW_ID), [
+      ...(olderFirst ? retried : [...retried].reverse()),
+      agedRun(2, "failure", 2, 1), agedRun(3, "failure", 4, 1),
+    ]);
+    const { rows } = await audit(mock, { utcDate: TODAY });
+    assert.equal(rows[0].state, "OK", `olderFirst=${olderFirst} ${rows[0].detail}`);
+    assert.ok(rows[0].detail.endsWith("last green " + ageDate(3)), rows[0].detail);
+    assert.match(reportIssue(mock).body, /🟢 OK \| last green /);
+    assert.doesNotMatch(rows[0].detail, /never green/);
+  }
+  const stale = createGitHubMock();
+  stale.runsByWorkflow.set(String(WORKFLOW_ID), [
+    agedRun(1, "failure", 1, 2), agedRun(1, "success", 30, 1),
+    agedRun(2, "failure", 2, 1), agedRun(3, "failure", 3, 1),
+  ]);
+  const staleResult = await audit(stale, { utcDate: TODAY });
+  assert.equal(staleResult.rows[0].state, "FAILING");
+  assert.ok(staleResult.rows[0].detail.endsWith("last green " + ageDate(30)), staleResult.rows[0].detail);
+  assert.match(reportIssue(stale).body, /🟠 FAILING \|/);
+  assert.doesNotMatch(staleResult.rows[0].detail, /never green/);
+  const failureDate = ageDate(1);
+  const undated = createGitHubMock();
+  undated.runsByWorkflow.set(String(WORKFLOW_ID), [
+    agedRun(1, "failure", 1, 2), agedRun(1, "success", 3, 1, null),
+    agedRun(2, "failure", 2, 1), agedRun(3, "failure", 3, 1),
+  ]);
+  const undatedResult = await audit(undated, { utcDate: TODAY });
+  assert.equal(undatedResult.rows[0].state, "FAILING");
+  assert.ok(undatedResult.rows[0].detail.endsWith("last green unknown"), undatedResult.rows[0].detail);
+  assert.equal(undatedResult.rows[0].detail.includes(failureDate), false, undatedResult.rows[0].detail);
+  const never = createGitHubMock();
+  never.runsByWorkflow.set(String(WORKFLOW_ID), [
+    agedRun(1, "failure", 1, 1), agedRun(1, "failure", 1, 2),
+    agedRun(2, "failure", 2, 1), agedRun(3, "failure", 3, 1),
+  ]);
+  const neverResult = await audit(never, { utcDate: TODAY });
+  assert.equal(neverResult.rows[0].state, "BLIND");
+  assert.match(neverResult.rows[0].detail, /never green/);
+  assert.match(reportIssue(never).body, /🔴 BLIND \|/);
+});
+
+test("mutation proof: dropping an earlier successful attempt reports the sample never green", async () => {
+  const keptMock = createGitHubMock();
+  keptMock.runsByWorkflow.set(String(WORKFLOW_ID), [
+    agedRun(1, "success", 3, 1), agedRun(1, "failure", 1, 2),
+    agedRun(2, "failure", 2, 1), agedRun(3, "failure", 4, 1),
+  ]);
+  const kept = await audit(keptMock, { utcDate: TODAY });
+  assert.notEqual(kept.rows[0].state, "BLIND");
+  assert.notEqual(kept.rows[0].state, "FAILING");
+  assert.ok(kept.rows[0].detail.endsWith("last green " + ageDate(3)), kept.rows[0].detail);
+  const dropped = createGitHubMock();
+  dropped.runsByWorkflow.set(String(WORKFLOW_ID), [
+    agedRun(1, "failure", 1, 2), agedRun(2, "failure", 2, 1), agedRun(3, "failure", 4, 1),
+  ]);
+  const without = await audit(dropped, { utcDate: TODAY });
+  assert.equal(without.rows[0].state, "BLIND");
+  assert.match(without.rows[0].detail, /never green/);
+  assert.notEqual(kept.rows[0].state, without.rows[0].state);
 });
 
 test("review: a retained success keeps the newest known success from a superseded attempt", () => {
