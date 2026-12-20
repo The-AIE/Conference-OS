@@ -70,7 +70,9 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
     if (capture) return { kind: "capture" as const, capture };
     const legacy = await client.registration.findMany({ where: { stripePaymentId: paymentId }, select: { ticketOrderId: true, ticketOrder: { select: { stripeInvoiceId: true } } }, take: 501 });
     if (invoiceId) {
-      if (legacy.length > 500) throw invalid();
+      // An over-bound legacy sample cannot prove ownership, but it is not a
+      // contradiction either: fall through to "unknown" so the delivery records
+      // a durable unknown-ownership review instead of failing and retrying forever.
       if (!legacy.length) {
         const orders = await client.ticketOrder.findMany({ where: { stripeInvoiceId: invoiceId }, select: { id: true }, take: 2 });
         if (orders.length !== 1) throw invalid();
@@ -236,8 +238,9 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
           let target: RegistrationStatus = seat.status;
           if (lostTransition) {
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN", "DISPUTED"].includes(seat.status)) target = "CANCELLED";
-          } else if (!clear && !won(next.status) && next.status !== "lost") {
-            // Freeze on any open observation, including one after an earlier blocked first delivery.
+          } else if (!clear && next.status !== "lost") {
+            // Freeze while any dispute on the invoice is still open, including on a
+            // won close of a sibling and after an earlier blocked delivery was repaired.
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN"].includes(seat.status)) target = "DISPUTED";
           }
           // No approved authority proves every funding capture refund-safe through commit.

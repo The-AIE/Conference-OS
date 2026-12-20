@@ -32,28 +32,75 @@ const stripLineSuffix = (arg: string) => {
  * relative, `./`-prefixed, absolute, backslash-separated, or partial substring
  * selectors, compared case-insensitively against the path relative to `root`.
  */
-export const cliSelectorMatches = (arg: string, file: string, root: string, platform: NodeJS.Platform = process.platform) => {
+export const cliSelectorMatches = (arg: string, file: string, root: string) => {
   if (!arg || arg.startsWith("-")) return false;
-  let filter = stripLineSuffix(arg);
-  if (platform === "win32") filter = filter.replaceAll("\\", "/");
+  // Vitest normalizes separators before comparing, so compare POSIX-style paths
+  // on every platform (node:path returns native separators on Windows).
+  const posix = (value: string) => value.replaceAll("\\", "/");
+  const filter = posix(stripLineSuffix(arg));
   const absoluteFile = resolve(root, file);
-  const relativeFile = relative(root, absoluteFile).toLocaleLowerCase();
+  const relativeFile = posix(relative(root, absoluteFile)).toLocaleLowerCase();
   // Resolve against the config root, not process.cwd(), so the comparison does
   // not depend on the directory Vitest was launched from.
   const resolvedFilter = resolve(root, filter);
-  const relativeFilter = filter.endsWith("/")
+  const relativeFilter = posix(filter.endsWith("/")
     ? `${relative(root, resolvedFilter)}/`
-    : relative(root, resolvedFilter);
-  if (isAbsolute(filter) && absoluteFile.startsWith(filter)) return true;
+    : relative(root, resolvedFilter));
+  if (isAbsolute(filter) && posix(absoluteFile).startsWith(filter)) return true;
   return relativeFile.includes(filter.toLocaleLowerCase()) || relativeFile.includes(relativeFilter.toLocaleLowerCase());
+};
+
+// Vitest 5.1.2 CLI options that always take a separate value (from its
+// cliOptionsConfig: argument "<...>"), in kebab-case plus short aliases.
+const VALUE_OPTIONS = new Set([
+  "-c", "-p", "-r", "-t", "a-annotation", "a-indicator", "attachments-dir", "auto-update", "b-annotation",
+  "b-indicator", "branches", "browser", "checker", "common-indicator", "condition", "config", "config-loader",
+  "connect-timeout", "context-lines", "count", "custom-provider-module", "danger", "delay", "details-panel-position",
+  "diff", "dir", "empty-first-or-last-line-placeholder", "environment", "exclude", "exec-argv", "experimental",
+  "fs-module-cache-path", "functions", "hook-timeout", "hooks", "html-dir", "ignore-class-methods", "include",
+  "interval", "limit", "lines", "locators", "max-concurrency", "max-depth", "max-workers", "mode", "name",
+  "output-file", "per-file", "pool", "print", "processing-concurrency", "project", "provider", "repeats",
+  "reporter", "reporters", "reports-directory", "retry", "root", "seed", "sequence", "setup-files", "shard",
+  "slow-test-threshold", "spawn-timeout", "statements", "tags-filter", "teardown-timeout", "test-name-pattern",
+  "test-timeout", "timeout", "trace", "truncate-annotation", "truncate-threshold", "tsconfig", "vcs-provider",
+  "vm-memory-limit", "warn",
+]);
+/**
+ * Returns only the positional filename filters from a process argv, dropping the
+ * node/vitest executables, the subcommand, flags, and separate option values
+ * such as the "." in `--root .`.
+ */
+export const positionalFilters = (argv: string[]) => {
+  const start = argv.findIndex((arg, index) => index >= 1 && /(^|[\\/])vitest(\.mjs|\.js)?$/.test(arg));
+  // Callers that pass bare filters (no vitest executable) are used as-is.
+  const rest = start === -1 ? (argv.some(arg => /(^|[\\/])(node|vitest)(\.mjs|\.js)?$/.test(arg)) ? argv.slice(2) : argv) : argv.slice(start + 1);
+  const filters: string[] = [];
+  let subcommandSeen = false;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--") { filters.push(...rest.slice(i + 1)); break; }
+    if (arg.startsWith("-") && arg !== "-") {
+      const name = arg.replace(/^--?/, "").replace(/^no-/, "");
+      if (!arg.includes("=") && VALUE_OPTIONS.has(name)) i++;
+      continue;
+    }
+    if (!subcommandSeen && ["run", "watch", "dev", "related", "bench", "list", "init"].includes(arg)) {
+      subcommandSeen = true;
+      continue;
+    }
+    filters.push(arg);
+  }
+  return filters;
 };
 
 const CONFIG_ROOT = fileURLToPath(new URL(".", import.meta.url));
 
 // CI invokes each exact proof separately with a hard deadline. Exclude a proof
 // from broad collection unless some CLI selector would collect that proof.
-export const disputeProofExclusions = (args: string[], root: string = CONFIG_ROOT) =>
-  exactDisputeProofs.filter(file => !args.some(arg => cliSelectorMatches(arg, file, root)));
+export const disputeProofExclusions = (args: string[], root: string = CONFIG_ROOT) => {
+  const filters = positionalFilters(args);
+  return exactDisputeProofs.filter(file => !filters.some(arg => cliSelectorMatches(arg, file, root)));
+};
 
 export default defineConfig({
   plugins: [integrationStrictReporterPlugin()],

@@ -82,7 +82,7 @@ it.each([0, 501])("keeps exact unknown dispute identifiers with %s candidate sea
   expect(f.tx.registration.findMany).toHaveBeenCalledWith({ where: { stripePaymentId: f.capture.paymentId }, select: { ticketOrderId: true, ticketOrder: { select: { stripeInvoiceId: true } } }, take: 501 });
 });
 
-for (const caller of ["classify", "apply"]) it.each(["row id", "action", "entity type", "entity id", "schema", "payment binding"])(`rejects %s at the ${caller} receipt boundary`, async mode => {
+it.each((["classify", "apply"] as const).flatMap(caller => ["row id", "action", "entity type", "entity id", "schema", "payment binding"].map(mode => ({ caller, mode }))))("rejects $mode at the $caller receipt boundary", async ({ caller, mode }) => {
   const f = fixture(), row = f.receipt({ ...f.capture });
   if (mode === "row id") row.id = "foreign";
   if (mode === "action") row.action = "other";

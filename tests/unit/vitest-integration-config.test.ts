@@ -106,10 +106,32 @@ describe("dispute proof CLI selectors", () => {
 
   it("recognizes backslash-separated selectors on Windows", async () => {
     const { cliSelectorMatches, disputeProofExclusions } = await import("../../vitest.integration.config");
-    expect(cliSelectorMatches(history.replaceAll("/", "\\"), history, root, "win32")).toBe(true);
-    expect(cliSelectorMatches(`.\\${history.replaceAll("/", "\\")}:12`, history, root, "win32")).toBe(true);
+    expect(cliSelectorMatches(history.replaceAll("/", "\\"), history, root)).toBe(true);
+    expect(cliSelectorMatches(`.\\${history.replaceAll("/", "\\")}:12`, history, root)).toBe(true);
     // The default exclusion path still honors POSIX selectors on this platform.
     expect(disputeProofExclusions([`./${capture}`], root)).not.toContain(capture);
+  });
+
+  it("matches Windows relative paths that node:path returns with backslashes", async () => {
+    const { cliSelectorMatches } = await import("../../vitest.integration.config");
+    const { win32 } = await import("node:path");
+    const winRoot = "C:\\repo";
+    // Simulate Windows semantics: relative() yields backslash-separated paths.
+    const relativeFile = win32.relative(winRoot, win32.resolve(winRoot, history));
+    expect(relativeFile).toContain("\\");
+    expect(cliSelectorMatches("tests/integration/", history, winRoot)).toBe(true);
+    expect(cliSelectorMatches("tests\\integration\\", history, winRoot)).toBe(true);
+    expect(cliSelectorMatches("tests/integration/", capture, winRoot)).toBe(true);
+  });
+
+  it("keeps both proofs excluded for option values such as --root .", async () => {
+    const { disputeProofExclusions, positionalFilters } = await import("../../vitest.integration.config");
+    const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", "--root", ".", "--reporter", "verbose"];
+    expect(positionalFilters(broad)).toEqual([]);
+    expect(disputeProofExclusions(broad, root)).toEqual([history, capture]);
+    expect(positionalFilters([...broad, history])).toEqual([history]);
+    expect(disputeProofExclusions([...broad, history], root)).toEqual([capture]);
+    expect(disputeProofExclusions([...vitestArgv, "--root=.", `--dir`, "."], root)).toEqual([history, capture]);
   });
 
   it("still excludes both proofs from unselected broad collection", async () => {

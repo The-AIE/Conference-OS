@@ -174,7 +174,9 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
       expect((await f.seats()).every(row => row.status === "DISPUTED")).toBe(true);
     }
   });
-  it.each(["legacy", "capture", "replay", "unknown", "lost", "group-only", "over-bound", "over-bound agreeing", "null linked invoice", "malformed linked invoice", "orphan registration", "orphan group"])("rejects cross-order invoice disagreement for %s without effects", async mode => {
+  // An over-bound receipt-less sample whose invoice agrees is not a disagreement: it records an
+  // unknown-ownership review instead of failing (see the dedicated over-bound review test).
+  it.each(["legacy", "capture", "replay", "unknown", "lost", "group-only", "over-bound", "null linked invoice", "malformed linked invoice", "orphan registration", "orphan group"])("rejects cross-order invoice disagreement for %s without effects", async mode => {
     const f = await fixture("GROUP_RESERVED", mode.startsWith("over-bound") ? 501 : 2);
     if (!["capture", "replay"].includes(mode)) await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
     if (!mode.startsWith("over-bound")) await f.deliver();
@@ -871,7 +873,7 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
     expect((await f.groups()).status).toBe("CANCELLED"); expect(await f.history()).toEqual([]);
   });
-  for (const route of ["capture", "legacy"]) it.each(["matching", "charge only", "dispute only", "null dispute", "missing charge field", "conflicting", "malformed", "both null"])(`normalizes ${route} identity for %s`, async mode => {
+  it.each((["capture", "legacy"] as const).flatMap(route => ["matching", "charge only", "dispute only", "null dispute", "missing charge field", "conflicting", "malformed", "both null"].map(mode => ({ route, mode }))))("normalizes $route identity for $mode", async ({ route, mode }) => {
     const f = await fixture();
     if (route === "legacy") await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
     if (mode === "charge only") Reflect.deleteProperty(f.a, "payment_intent");
@@ -1135,4 +1137,29 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect((await post()).status).toBe(500);
     expect(seam.invalidate).not.toHaveBeenCalled();
   });
+  it("freezes repaired seats on a sibling won close while another dispute stays open", async () => {
+    const f = await fixture();
+    const seat = f.order.registrations[0].id;
+    await f.db.registration.update({ where: { id: seat }, data: { stripePaymentId: "pi_later" } });
+    expect(await f.deliver(f.a, "blocked")).toMatchObject({ handled: true, replayed: false, transitions: [] });
+    expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+    await f.db.registration.update({ where: { id: seat }, data: { stripePaymentId: f.capture.paymentId } });
+    // Dispute B closes as won while dispute A is still open.
+    f.b.status = "won";
+    const won = await f.deliver(f.b, "siblingwon");
+    expect(won.transitions).toHaveLength(2);
+    expect((await f.seats()).map(row => row.status)).toEqual(["DISPUTED", "DISPUTED"]);
+  });
+
+  it("records an unknown-ownership review for an over-bound receipt-less dispute whose invoice agrees", async () => {
+    const f = await fixture("CONFIRMED", 501);
+    await f.db.auditLog.delete({ where: { id: `stripe-invoice-capture:${f.capture.paymentId}` } });
+    expect(await f.db.registration.count({ where: { stripePaymentId: f.capture.paymentId } })).toBe(501);
+    const before = (await f.seats()).map(row => row.status);
+    const result = await f.deliver(f.a, "overboundunknown");
+    expect(result).toMatchObject({ handled: true });
+    expect((await f.seats()).map(row => row.status)).toEqual(before);
+    expect(await f.db.auditLog.count({ where: { id: `invoice-dispute-unmapped:${f.a.id}` } })).toBe(1);
+  });
+
 }, { runChild: createSetsidPostgresRunner() });
