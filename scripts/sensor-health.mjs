@@ -816,9 +816,10 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue, 
       // withheld, not because the other workflow recovered. Do not call that health.
       delta = "Shared `pull_request_target` startup diagnosis was cleared or withheld.";
     } else if (sharedPresenceChanged && !after.shared && !findingsChanged && findings.length > 0) {
-      // A short sample can drop the signature while startup failures remain.
-      // That is withheld, not a verified clearance. The neutral wording is the
-      // same one used when no ordinary finding remains.
+      // A short sample, or a sample withheld because inference is ineligible,
+      // can drop the signature while startup failures remain. That is withheld,
+      // not a verified clearance. The neutral wording is the same one used when
+      // no ordinary finding remains.
       delta = sampleWithheld
         ? "Shared `pull_request_target` startup diagnosis was cleared or withheld."
         : `Shared \`pull_request_target\` startup failures cleared. Current findings: ${current}.`;
@@ -893,6 +894,9 @@ export async function run({
         cutoff,
         observations.inferenceEligible
       ),
+      // Visible to the delta selector the same way targetSampleShort is.
+      // targetSampleShort stays false once canonicalization has already vetoed inference.
+      inferenceIneligible: !observations.inferenceEligible,
     });
   }
 
@@ -973,8 +977,8 @@ export async function run({
       : null,
   });
 
-  const sampleWithheld = rows.some((row) => row.targetSampleShort) &&
-    rows.some((row) => row.targetStartup || row.targetSampleShort);
+  const sampleWithheld = rows.some((row) => row.targetSampleShort || row.inferenceIneligible) &&
+    rows.some((row) => row.targetStartup || row.targetSampleShort || row.inferenceIneligible);
   const { issue, labelErrors } = await postReport(
     gh,
     repo,

@@ -2092,3 +2092,41 @@ test("review: a withheld shared sample is not announced as startup failures clea
   assert.match(reportComments(recovered).at(-1), /BLIND Review/);
   assert.doesNotMatch(reportComments(recovered).at(-1), /cleared or withheld/);
 });
+
+test("review: an inference-ineligible shared sample is not announced as startup failures cleared", async () => {
+  // Mutation-proof (#732): sampleWithheld from targetSampleShort alone ignores inference ineligibility.
+  const neutral = "Shared `pull_request_target` startup diagnosis was cleared or withheld.";
+  const mock = targetFixture();
+  mock.runsByWorkflow.set("1", failedRuns(3).map((entry, index) => ({
+    ...entry, event: "push", run_attempt: 1, id: 500 + index,
+  })));
+  for (const key of ["2", "3"]) {
+    mock.runsByWorkflow.get(key).unshift({
+      ...failedRuns(1)[0], id: Number(key) * 100, event: "push", conclusion: "success",
+    });
+  }
+  const first = await audit(mock, { utcDate: TODAY });
+  assert.match(first.fingerprint, /SHARED_STARTUP:2,3/);
+  assert.deepEqual(
+    first.rows.filter((row) => row.state !== "OK").map((row) => `${row.state} ${row.name}`),
+    ["BLIND Review"],
+  );
+  const retained = mock.runsByWorkflow.get("3").find((run) => run.event === "pull_request_target");
+  retained.created_at = null;
+  const withheld = await audit(mock, { utcDate: TODAY });
+  const checks = withheld.rows.find((row) => row.name === "Checks");
+  const triage = withheld.rows.find((row) => row.name === "Triage");
+  assert.equal(checks.targetStartup, null);
+  assert.equal(checks.targetSampleShort, false);
+  assert.equal(checks.inferenceIneligible, true);
+  assert.equal(triage.inferenceIneligible, false);
+  assert.equal(triage.targetStartup.count, 3);
+  assert.doesNotMatch(withheld.fingerprint, /SHARED_STARTUP/);
+  assert.deepEqual(
+    withheld.rows.filter((row) => row.state !== "OK").map((row) => `${row.state} ${row.name}`),
+    ["BLIND Review"],
+  );
+  assert.equal(reportComments(mock).length, 2);
+  assert.equal(reportComments(mock)[1], neutral);
+  assert.doesNotMatch(reportComments(mock)[1], /startup failures cleared/);
+});
