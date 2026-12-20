@@ -35,6 +35,13 @@ const SCRIPT_GLOB =
 const NPM_RUN = /\bnpm\s+(?:run|run-script)\s+([\w:.-]+)/g;
 const NPM_SHORTHAND = /\bnpm\s+(test|start|restart|stop)(?![\w:.-])/g;
 const NPM_INSTALL = /\bnpm\s+(?:ci|install|i)(?![\w-])([^\n]*)/g;
+// A repository file outside scripts/ that a workflow runs directly or through an
+// npm script, such as prisma/seed.ts. It is walked for imports but never listed.
+const ENTRY_FILE_PATH =
+  /(?<![A-Za-z0-9_.\/-])(?:\.\/)?((?!scripts\/)[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.-]+)+\.(?:mjs|cjs|js|ts|mts|cts|sh|py))/g;
+// The tsconfig.json path alias "@/*" maps to "./src/*".
+const ALIAS_IMPORT =
+  /(?:from\s+|import\s*\(\s*|require\s*\(\s*|^\s*import\s+)["']@\/([^"']+)["']/gm;
 
 function globToRegExp(pattern) {
   let out = "^";
@@ -55,20 +62,30 @@ function globToRegExp(pattern) {
 // file's text, or null when the path is not a file; list returns every
 // repository file under scripts/; packageScripts is package.json "scripts".
 function deriveWorkflowInvokedScripts({ workflows, read, list = () => [], packageScripts = {} }) {
+  // Only scripts/ files are listed. Files outside scripts/ that a workflow runs,
+  // directly or through an npm script, are walked so the scripts/ files they
+  // import are listed too.
   const found = new Set();
+  const walked = new Set();
   const queue = [];
   const add = (file) => {
-    if (!file.startsWith("scripts/") || found.has(file)) return;
+    if (walked.has(file)) return;
     if (read(file) === null) return;
-    found.add(file);
+    walked.add(file);
     queue.push(file);
+    if (file.startsWith("scripts/")) found.add(file);
   };
+  const resolveModule = (base) =>
+    MODULE_SUFFIXES.map((suffix) => base + suffix).find(
+      (candidate) => read(candidate) !== null
+    );
   const addNamed = (text) => {
     for (const match of text.matchAll(SCRIPT_PATH)) add(match[1]);
     for (const match of text.matchAll(SCRIPT_GLOB)) {
       const pattern = globToRegExp(match[1]);
       for (const file of list()) if (pattern.test(file)) add(file);
     }
+    for (const match of text.matchAll(ENTRY_FILE_PATH)) add(match[1]);
   };
   const seenCommands = new Set();
   const runPackageScript = (name) => {
@@ -108,12 +125,13 @@ function deriveWorkflowInvokedScripts({ workflows, read, list = () => [], packag
       continue;
     }
     for (const match of text.matchAll(RELATIVE_IMPORT)) {
-      const base = path.posix.normalize(
-        path.posix.join(path.posix.dirname(file), match[1])
+      const resolved = resolveModule(
+        path.posix.normalize(path.posix.join(path.posix.dirname(file), match[1]))
       );
-      const resolved = MODULE_SUFFIXES.map((suffix) => base + suffix).find(
-        (candidate) => read(candidate) !== null
-      );
+      if (resolved) add(resolved);
+    }
+    for (const match of text.matchAll(ALIAS_IMPORT)) {
+      const resolved = resolveModule(path.posix.normalize(path.posix.join("src", match[1])));
       if (resolved) add(resolved);
     }
   }
@@ -355,6 +373,40 @@ test("npm commands in workflows resolve through package.json, including lifecycl
   ]) {
     assert.ok(derived.includes(file), file);
   }
+});
+
+test("npm run seed reaches scripts imported by prisma/seed.ts", () => {
+  const tree = new Map([
+    ["prisma/seed.ts", 'import { makeSeedBatch } from "../scripts/seed-batch";\nimport { x } from "@/lib/seed-helper";\n'],
+    ["scripts/seed-batch.ts", "export {};\n"],
+    ["src/lib/seed-helper.ts", 'export { y } from "../../scripts/aliased-helper.mjs";\n'],
+    ["scripts/aliased-helper.mjs", "export {};\n"],
+    ["scripts/nobody-runs-this.mjs", "export {};\n"],
+  ]);
+  assert.deepEqual(
+    deriveWorkflowInvokedScripts({
+      workflows: new Map([["ci.yml", "run: npm run seed\n"]]),
+      read: (file) => tree.get(file) ?? null,
+      list: () => [...tree.keys()].filter((file) => file.startsWith("scripts/")),
+      packageScripts: { seed: "tsx prisma/seed.ts" },
+    }),
+    ["scripts/aliased-helper.mjs", "scripts/seed-batch.ts"]
+  );
+});
+
+test("scripts/seed-batch.ts, loaded by npm run seed through prisma/seed.ts, is Tier C delegated", () => {
+  const derived = deriveWorkflowInvokedScripts({
+    workflows: repositoryWorkflows(),
+    read: readRepositoryFile,
+    list: repositoryScriptFiles,
+    packageScripts: repositoryPackageScripts(),
+  });
+  assert.ok(derived.includes("scripts/seed-batch.ts"));
+  assert.ok(WORKFLOW_INVOKED_SCRIPTS.includes("scripts/seed-batch.ts"));
+  const result = classifyPullRequestRisk(["scripts/seed-batch.ts"]);
+  assert.equal(result.risk, "tier-c");
+  assert.equal(result.tierCReason, "delegated");
+  assert.equal(result.delegated, true);
 });
 
 test("the inventory is static JSON data, not an executable module", () => {

@@ -192,6 +192,7 @@
   "scripts/secrets-encryption-key-guard.test.mjs",
   "scripts/security-gate.sh",
   "scripts/security-gate.test.mjs",
+  "scripts/seed-batch.ts",
   "scripts/sensor-health.mjs",
   "scripts/sensor-health.test.mjs",
   "scripts/setup-hooks.sh",
