@@ -1141,3 +1141,117 @@ test("review: a SHARED_STARTUP suffix is not announced as healthy again", async 
   await audit(steady, { utcDate: TODAY });
   assert.deepEqual(reportComments(steady), []);
 });
+
+function twoTargetWorkflows(extra = {}) {
+  const workflows = ["Review", "Triage"].map((name, id) => ({
+    name,
+    id: id + 1,
+    path: `.github/workflows/${name}.yml`,
+    state: "active",
+  }));
+  const mock = createGitHubMock({ workflows, ...extra });
+  for (const { id } of workflows) {
+    mock.runsByWorkflow.set(
+      String(id),
+      failedRuns(3).map((entry, i) => ({
+        ...entry,
+        id: id * 10 + i,
+        event: "pull_request_target",
+        conclusion: "startup_failure",
+      })),
+    );
+  }
+  return mock;
+}
+
+test("review: an unplaceable trusted pull_request_target timestamp vetoes the shared sample", async () => {
+  // Mutation-proof (#732): restoring `if (stamp === null || stamp < cutoff) continue`
+  // drops the unplaceable trusted pull_request_target success. The three remaining
+  // in-window startup_failure runs then look shared beside the second workflow.
+  // A placeable timestamp before the cutoff is still excluded, not a veto.
+  const control = twoTargetWorkflows();
+  await audit(control, { utcDate: TODAY });
+  assert.match(reportIssue(control).body, /Shared startup failures/);
+
+  const offset = new Date().toISOString().slice(0, 19) + "+01:00";
+  const vetoed = twoTargetWorkflows();
+  vetoed.runsByWorkflow.get("1").push({
+    id: 9001,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    event: "pull_request_target",
+    created_at: offset,
+  });
+  await audit(vetoed, { utcDate: TODAY });
+  assert.doesNotMatch(reportIssue(vetoed).body, /Shared startup failures/);
+  assert.doesNotMatch(
+    reportIssue(vetoed).body,
+    /shared `pull_request_target` startup failures/,
+  );
+
+  const stale = twoTargetWorkflows();
+  stale.runsByWorkflow.get("1").push({
+    id: 9002,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    event: "pull_request_target",
+    created_at: "2000-01-01T00:00:00Z",
+  });
+  await audit(stale, { utcDate: TODAY });
+  assert.match(reportIssue(stale).body, /Shared startup failures/);
+});
+
+test("review: a still-present shared startup diagnosis is not announced as cleared", async () => {
+  // Mutation-proof (#732): choosing cleared-or-withheld from the previous
+  // SHARED_STARTUP suffix alone, ignoring the report being posted, announces
+  // a diagnosis the body still shows.
+  const previous = "SHARED_STARTUP:1,2";
+  const neutral = "Shared `pull_request_target` startup diagnosis was cleared or withheld.";
+  const continues = "Shared `pull_request_target` startup diagnosis continues.";
+  const still = twoTargetWorkflows({
+    reportBody: `<!-- sensor-health-fingerprint: ${previous} -->`,
+  });
+  for (const id of ["1", "2"]) {
+    const success = {
+      ...failedRuns(1)[0],
+      id: Number(id) * 100 + 50,
+      event: "issue_comment",
+      conclusion: "success",
+    };
+    still.runsByWorkflow.get(id).unshift(success);
+  }
+  const stillResult = await audit(still, { utcDate: TODAY });
+  assert.equal(stillResult.fingerprint, "clean");
+  assert.equal(
+    stillResult.rows.some((row) => row.state === "BLIND" || row.state === "FAILING"),
+    false,
+  );
+  assert.match(
+    reportIssue(still).body,
+    /shared `pull_request_target` startup failures/,
+  );
+  assert.equal(reportComments(still).length, 1);
+  assert.equal(reportComments(still)[0], continues);
+  assert.doesNotMatch(reportComments(still)[0], /cleared or withheld/);
+  assert.doesNotMatch(reportComments(still)[0], /healthy again/);
+
+  const dropped = createGitHubMock({
+    reportBody: `<!-- sensor-health-fingerprint: ${previous} -->`,
+  });
+  dropped.runsByWorkflow.set(
+    String(WORKFLOW_ID),
+    failedRuns(3).map((entry) => ({ ...entry, conclusion: "success" })),
+  );
+  const droppedResult = await audit(dropped, { utcDate: TODAY });
+  assert.equal(droppedResult.fingerprint, "clean");
+  assert.equal(droppedResult.rows[0].state, "OK");
+  assert.doesNotMatch(reportIssue(dropped).body, /Shared startup failures/);
+  assert.doesNotMatch(
+    reportIssue(dropped).body,
+    /shared `pull_request_target` startup failures/,
+  );
+  assert.deepEqual(reportComments(dropped), [neutral]);
+  assert.doesNotMatch(reportComments(dropped)[0], /healthy again/);
+});

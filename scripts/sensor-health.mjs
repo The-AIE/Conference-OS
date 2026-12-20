@@ -389,7 +389,12 @@ function targetStartupSample(runs, cutoff) {
   // An in-window pull_request_target row with an invalid id or attempt
   // vetoes the sample. Dropping it would let the remaining rows look shared.
   // An out-of-window or non-target invalid identity does not veto.
+  // A trusted completed pull_request_target run with an unplaceable
+  // timestamp also vetoes. Treating that stamp as out of window would drop
+  // a counterexample and leave the remaining startup_failure rows looking shared.
+  // A placeable timestamp before the cutoff is still excluded.
   let invalidTarget = false;
+  let unplaceableTrusted = false;
   const targets = [];
   for (const run of runs) {
     if (run?.event !== "pull_request_target" || run?.status !== "completed") continue;
@@ -399,10 +404,14 @@ function targetStartupSample(runs, cutoff) {
       if (inWindow) invalidTarget = true;
       continue;
     }
-    if (stamp === null || stamp < cutoff) continue;
+    if (stamp === null) {
+      unplaceableTrusted = true;
+      continue;
+    }
+    if (stamp < cutoff) continue;
     targets.push(run);
   }
-  if (invalidTarget) return null;
+  if (invalidTarget || unplaceableTrusted) return null;
   if (targets.length < MIN_RUNS_FOR_BLIND ||
       !targets.every((r) => r.conclusion === "startup_failure")) return null;
   return { count: targets.length, runId: canonicalGitHubId(targets[0].id) };
@@ -576,15 +585,22 @@ async function postReport(gh, repo, body, fingerprint, findings, existingIssue) 
     body: JSON.stringify({ body }),
   });
   if (changed) {
-    // A SHARED_STARTUP suffix is not an ordinary finding. When the recomputed
-    // run has no BLIND or FAILING row, the diagnosis was cleared or withheld.
-    // Do not announce every sensor healthy again for that transition.
-    const sharedDiagnosisClearedOrWithheld =
+    // A SHARED_STARTUP suffix is not an ordinary finding. The neutral
+    // cleared-or-withheld sentence applies only when that suffix is leaving,
+    // findings are empty, and the report being posted does not still show
+    // the shared startup diagnosis. A report that still shows it continues.
+    // Do not announce every sensor healthy again for a shared-only suffix.
+    const previousHadSharedSuffix =
       Boolean(prev) && SHARED_SIGNATURE_SUFFIX.test(prev[1]);
+    const reportStillShowsShared =
+      body.includes("**Shared startup failures**") ||
+      body.includes("shared `pull_request_target` startup failures");
     const delta =
       findings.length === 0
-        ? (sharedDiagnosisClearedOrWithheld
-            ? "Shared `pull_request_target` startup diagnosis was cleared or withheld."
+        ? (previousHadSharedSuffix
+            ? (reportStillShowsShared
+                ? "Shared `pull_request_target` startup diagnosis continues."
+                : "Shared `pull_request_target` startup diagnosis was cleared or withheld.")
             : "All previously reported sensors are healthy again. ✅")
         : `Finding set changed. Current: ${findings.map((f) => `${f.state} ${f.name}`).join("; ")}.`;
     await gh(`/repos/${repo}/issues/${issue.number}/comments`, {
