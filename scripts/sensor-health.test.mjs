@@ -2148,3 +2148,85 @@ test("review: healthy again is reserved for a transition that dropped no shared 
     "All previously reported sensors are healthy again. ✅",
   ]);
 });
+
+const HEALTHY_AGAIN = "All previously reported sensors are healthy again. ✅";
+
+function dependabotPair(conclusion, laterMs) {
+  const base = Date.now() - 3_600_000;
+  const targets = [80, 81, 82].map((id, index) => ({
+    id,
+    run_attempt: 1,
+    status: "completed",
+    conclusion,
+    actor: { login: "dependabot[bot]" },
+    created_at: new Date(base - index * 60_000).toISOString(),
+  }));
+  const twins = targets.map((run) => ({
+    ...run,
+    conclusion: "skipped",
+    actor: { login: "mrhinkle" },
+    created_at: new Date(Date.parse(run.created_at) + laterMs).toISOString(),
+  }));
+  return { targets, twins };
+}
+
+function dependabotMock(runs) {
+  const mock = createGitHubMock({
+    workflows: [{
+      id: 7,
+      name: DEPENDABOT_WORKFLOW.name,
+      path: DEPENDABOT_PATH,
+      state: "active",
+    }],
+  });
+  mock.runsByWorkflow.set("7", runs);
+  return mock;
+}
+
+test("review: a later non-target skip does not hide a target-actor failure or skip", async () => {
+  // Mutation-proof (#732): classifying the exemption from the representative
+  // row alone makes this IDLE and posts healthy again.
+  for (const conclusion of ["failure", "skipped"]) {
+    for (const twinFirst of [false, true]) {
+      const { targets, twins } = dependabotPair(conclusion, 60_000);
+      const label = `${conclusion} twinFirst=${twinFirst}`;
+      const mock = dependabotMock(targets);
+      const first = await audit(mock, { utcDate: TODAY });
+      assert.equal(first.fingerprint, `BLIND:${DEPENDABOT_PATH}`, label);
+      assert.equal(first.rows[0].state, "BLIND", label);
+      mock.runsByWorkflow.set("7", twinFirst ? [...twins, ...targets] : [...targets, ...twins]);
+      const second = await audit(mock, { utcDate: TODAY });
+      assert.equal(second.rows[0].state, "BLIND", `${label} ${second.rows[0].detail}`);
+      assert.equal(second.rows[0].detail, "3 completed runs sampled, never green", label);
+      assert.equal(second.fingerprint, `BLIND:${DEPENDABOT_PATH}`, label);
+      assert.equal(reportComments(mock).includes(HEALTHY_AGAIN), false, label);
+      assert.doesNotMatch(reportIssue(mock).body, /healthy again/, label);
+      assert.doesNotMatch(reportIssue(mock).body, /all non-target skips/, label);
+      assert.doesNotMatch(reportIssue(mock).body, /No blind or failing sensors/, label);
+    }
+  }
+});
+
+test("review: an equal-timestamp non-target skip does not hide a target-actor skip", () => {
+  const { targets, twins } = dependabotPair("skipped", 0);
+  for (const twinFirst of [false, true]) {
+    const runs = twinFirst ? [...twins, ...targets] : [...targets, ...twins];
+    const result = classify(runs, 14, DEPENDABOT_WORKFLOW);
+    assert.equal(result.state, "BLIND", `twinFirst=${twinFirst} ${result.detail}`);
+    assert.equal(result.detail, "3 completed runs sampled, never green");
+    assert.notEqual(result.state, "IDLE");
+  }
+});
+
+test("review: every observation of a non-target skip attempt stays exempt", () => {
+  const { targets, twins } = dependabotPair("skipped", 60_000);
+  const paired = [...targets, ...twins].map((run) => ({
+    ...run,
+    actor: { login: "mrhinkle" },
+    conclusion: "skipped",
+  }));
+  const result = classify(paired, 14, DEPENDABOT_WORKFLOW);
+  assert.equal(result.state, "IDLE", result.detail);
+  assert.equal(result.detail, "3 completed runs sampled, all non-target skips");
+  assert.notEqual(result.state, "BLIND");
+});

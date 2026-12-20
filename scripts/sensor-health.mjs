@@ -17,19 +17,19 @@
 //             is invalid cannot establish BLIND.
 //   FAILING — was green once, but latest completed run failed and no
 //             success within the last SENSOR_WINDOW_DAYS days.
-//   IDLE    — no in-window activity, OR every completed run in the sample
-//             is a non-target skip on a declared workflow and no preserved
-//             dated success falls inside the window.
+//   IDLE    — no in-window activity, OR every observation of each retained
+//             attempt is a non-target skip on a declared workflow and no
+//             preserved dated success falls inside the window.
 //   OK      — everything else, including a preserved dated success inside
 //             the window when that row is excluded from completed.
 //
 // Actor-filtered workflows: TARGET_ACTORS_BY_WORKFLOW is a static,
 // hand-maintained map from workflow path (or name) to the login(s) that
 // workflow's job `if:` actually admits. It is not inferred by parsing
-// the workflow YAML. A completed `skipped` run is a non-target skip
-// (exempt from making the sensor BLIND) only when that map has an entry
-// AND the run's actor is not in the entry's target set. Undeclared
-// workflows keep today's classification — every skip counts.
+// the workflow YAML. A retained attempt is exempt only when every
+// observation is a completed skip on a mapped workflow whose actor is
+// outside that entry's target set. A newer duplicate cannot exempt it.
+// Undeclared workflows keep today's classification — every skip counts.
 //
 // Approximation: GitHub's workflow_run.actor (and triggering_actor) is
 // the account that triggered THAT event (e.g. whoever applied a label).
@@ -199,6 +199,17 @@ export function isNonTargetSkip(run, workflow) {
   return !targets.includes(actor);
 }
 
+// A retained attempt is a non-target skip only when every observation of
+// that attempt is one. The representative row can be a newer duplicate;
+// its actor and conclusion alone must not grant the exemption.
+function attemptIsNonTargetSkip(run, workflow) {
+  const observations = run?.sensorAttemptObservations;
+  if (!Array.isArray(observations) || observations.length === 0) {
+    return isNonTargetSkip(run, workflow);
+  }
+  return observations.every((observation) => isNonTargetSkip(observation, workflow));
+}
+
 function classifyCanonicalRuns(
   runs,
   windowDays,
@@ -209,7 +220,7 @@ function classifyCanonicalRuns(
   // Runs without a trustworthy id/attempt cannot establish BLIND, but a
   // success among them still proves the sensor was green.
   const completed = sampled.filter((r) => !r.sensorUntrustedIdentity);
-  const evidence = completed.filter((r) => !isNonTargetSkip(r, workflow));
+  const evidence = completed.filter((r) => !attemptIsNonTargetSkip(r, workflow));
   const successes = sampled.filter(
     (r) => r.conclusion === "success" || r.sensorObservedSuccess
   );
@@ -248,8 +259,8 @@ function classifyCanonicalRuns(
     )?.slice(0, 10);
   const latest = completed[0] ?? null;
 
-  // Declared workflow, every completed run is a non-target skip: IDLE,
-  // not BLIND, unless a preserved dated success is in-window activity.
+  // Exempt only when every observation of each retained attempt is a
+  // non-target skip. A newer duplicate must not grant that by itself.
   // Empty completed still falls through to the existing IDLE.
   if (completed.length > 0 && evidence.length === 0 && !preservedDatedSuccessInWindow) {
     return {
@@ -553,6 +564,9 @@ function canonicalRunObservations(runs, cutoff) {
     );
     return {
       ...entry.run,
+      // Exemption reads every observation. A newer duplicate must not replace
+      // the actor or conclusion that decision uses.
+      sensorAttemptObservations: entry.observations,
       sensorSamplingEvent: samplingTarget ? samplingTarget.event : entry.run.event,
       sensorSamplingTimestamp: samplingTarget ? samplingTarget.sensorTimestamp : entry.run.sensorTimestamp,
       sensorConclusionConflict: conflict,
