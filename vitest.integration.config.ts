@@ -53,7 +53,7 @@ export const cliSelectorMatches = (arg: string, file: string, root: string) => {
 // Vitest 5.1.2 CLI options that always take a separate value (from its
 // cliOptionsConfig: argument "<...>"), in kebab-case plus short aliases.
 const VALUE_OPTIONS = new Set([
-  "-c", "-p", "-r", "-t", "a-annotation", "a-indicator", "attachments-dir", "auto-update", "b-annotation",
+  "c", "p", "r", "t", "a-annotation", "a-indicator", "attachments-dir", "auto-update", "b-annotation",
   "b-indicator", "branches", "browser", "checker", "common-indicator", "condition", "config", "config-loader",
   "connect-timeout", "context-lines", "count", "custom-provider-module", "danger", "delay", "details-panel-position",
   "diff", "dir", "empty-first-or-last-line-placeholder", "environment", "exclude", "exec-argv", "experimental",

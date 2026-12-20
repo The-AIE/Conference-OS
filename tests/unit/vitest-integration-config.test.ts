@@ -134,6 +134,18 @@ describe("dispute proof CLI selectors", () => {
     expect(disputeProofExclusions([...vitestArgv, "--root=.", `--dir`, "."], root)).toEqual([history, capture]);
   });
 
+  it("keeps both proofs excluded for short option values such as -r .", async () => {
+    const { disputeProofExclusions, positionalFilters } = await import("../../vitest.integration.config");
+    for (const short of ["-r", "-c", "-p", "-t"]) {
+      const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", short, "."];
+      expect(positionalFilters(broad), short).toEqual([]);
+      expect(disputeProofExclusions(broad, root), short).toEqual([history, capture]);
+      // An explicit proof selector after a short option value still selects that proof.
+      expect(positionalFilters([...broad, history]), short).toEqual([history]);
+      expect(disputeProofExclusions([...broad, history], root), short).toEqual([capture]);
+    }
+  });
+
   it("still excludes both proofs from unselected broad collection", async () => {
     const { disputeProofExclusions } = await import("../../vitest.integration.config");
     const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", "--reporter=verbose", "--maxWorkers=2"];
