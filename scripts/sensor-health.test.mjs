@@ -23,6 +23,7 @@ import {
   parseBlindStreaks,
   run,
   sensorKey,
+  splitFingerprint,
 } from "./sensor-health.mjs";
 
 const REPO = "The-AIE/conference-os";
@@ -1501,6 +1502,59 @@ test("review: a workflow filename containing |SHARED_STARTUP: does not hide a ne
   assert.equal(comments.length, before + 1);
   assert.match(comments.at(-1), /Shared `pull_request_target` startup failures detected in 2 workflows/);
   assert.match(comments.at(-1), /BLIND Review/);
+});
+
+test("review: a workflow path ending in |SHARED_STARTUP:<id>,<id> is an ordinary finding", async () => {
+  // Mutation-proof (#732): restoring the suffix regex so a path ending in
+  // |SHARED_STARTUP:1,2 matches as the shared signature fails the first case.
+
+  const path12 = ".github/workflows/ci|SHARED_STARTUP:1,2";
+  const path13 = ".github/workflows/ci|SHARED_STARTUP:1,3";
+  const blindPush = () => failedRuns(3).map((entry, i) => ({
+    ...entry, event: "push", run_attempt: 1, id: 500 + i,
+  }));
+  const workflows = [{ name: "Review", id: 1, path: path12, state: "active" }];
+  const mock = createGitHubMock({ workflows });
+  mock.runsByWorkflow.set("1", blindPush());
+
+  const first = await audit(mock, { utcDate: TODAY });
+  const split = splitFingerprint(first.fingerprint);
+  assert.equal(split.shared, false);
+  assert.equal(split.findings.includes(path12), true, split.findings);
+  assert.equal(reportComments(mock).length, 1);
+  assert.equal(reportComments(mock)[0], "Finding set changed. Current: BLIND Review.");
+  assert.doesNotMatch(reportComments(mock)[0], /startup failures detected/);
+
+  workflows[0].path = path13;
+  const second = await audit(mock, { utcDate: TODAY });
+  const changed = splitFingerprint(second.fingerprint);
+  assert.equal(changed.shared, false);
+  assert.equal(changed.findings.includes(path13), true, changed.findings);
+  assert.equal(reportComments(mock).length, 2);
+  const delta = reportComments(mock)[1];
+  assert.equal(delta, "Finding set changed. Current: BLIND Review.");
+  assert.doesNotMatch(delta, /detected|cleared|withheld/);
+
+  // A sensor-appended signature beside this path is still shared diagnosis state.
+  const signedWorkflows = ["Review", "Triage", "Checks"].map((name, id) => ({
+    name, id: id + 1, path: id === 0 ? path12 : `.github/workflows/${name}.yml`, state: "active",
+  }));
+  const signed = createGitHubMock({ workflows: signedWorkflows });
+  signed.runsByWorkflow.set("1", blindPush());
+  for (const id of [2, 3]) {
+    signed.runsByWorkflow.set(String(id), failedRuns(3).map((entry, i) => ({
+      ...entry, id: id * 10 + i, event: "pull_request_target", conclusion: "startup_failure", run_attempt: 1,
+    })));
+  }
+  const withSignature = await audit(signed, { utcDate: TODAY });
+  const signedSplit = splitFingerprint(withSignature.fingerprint);
+  assert.equal(signedSplit.shared, true);
+  assert.equal(signedSplit.findings.includes(path12), true, signedSplit.findings);
+  assert.match(withSignature.fingerprint, /SHARED_STARTUP:2,3$/);
+
+  const notes = splitFingerprint("BLIND:.github/workflows/ci|SHARED_STARTUP:notes.yml|SHARED_STARTUP:2,3");
+  assert.equal(notes.shared, true);
+  assert.equal(notes.findings.includes(".github/workflows/ci|SHARED_STARTUP:notes.yml"), true);
 });
 
 test("review: a conflicting attempt uses the success observation's own timestamp and date", () => {

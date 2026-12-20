@@ -757,15 +757,35 @@ async function escalateBlindSensor(gh, repo, row, streak, reportNumber) {
 
 // The shared signature is appended last and is SHARED_STARTUP: followed by at
 // least two canonical workflow ids. A workflow filename may itself contain
-// "|SHARED_STARTUP:" (e.g. .github/workflows/ci|SHARED_STARTUP:notes.yml), so
-// only a complete trailing signature counts as shared diagnosis state.
-const SHARED_SIGNATURE_SUFFIX = /(?:^|\|)SHARED_STARTUP:[1-9]\d*(?:,[1-9]\d*)+$/;
+// "|SHARED_STARTUP:" (e.g. .github/workflows/ci|SHARED_STARTUP:notes.yml).
+// A path ending in "|SHARED_STARTUP:<id>,<id>" is ordinary finding text.
+// Mark that pipe with "~" so the suffix matcher cannot read it as a
+// sensor-appended signature. A path ending in "~" would hide a real
+// signature, so that tail is wrapped. Unmarked paths stay raw.
+const SHARED_SIGNATURE_SUFFIX = /(?:^|(?<!~)\|)SHARED_STARTUP:[1-9]\d*(?:,[1-9]\d*)+$/;
+const PATH_SIGNATURE_PIPE = /\|(?=SHARED_STARTUP:[1-9]\d*(?:,[1-9]\d*)+(?:$|\|))/g;
+const MARKED_PATH_SIGNATURE_PIPE = /~\|(?=SHARED_STARTUP:[1-9]\d*(?:,[1-9]\d*)+(?:$|\|))/g;
 
-function splitFingerprint(fingerprint) {
+function encodeFindingPath(path) {
+  const text = String(path);
+  PATH_SIGNATURE_PIPE.lastIndex = 0;
+  const marked = text.replace(PATH_SIGNATURE_PIPE, "~|");
+  const hidesAppended = marked.endsWith("~");
+  const disguised = text.startsWith("!") && text.endsWith("!") && text.slice(1, -1).endsWith("~");
+  if (!hidesAppended && !disguised) return marked;
+  return `!${(hidesAppended ? marked : text).replaceAll("!", "!!")}!`;
+}
+
+function decodeOrdinaryFindings(ordinary) {
+  MARKED_PATH_SIGNATURE_PIPE.lastIndex = 0;
+  return ordinary.replace(MARKED_PATH_SIGNATURE_PIPE, "|");
+}
+
+export function splitFingerprint(fingerprint) {
   const text = String(fingerprint ?? "");
   const sharedMatch = text.match(SHARED_SIGNATURE_SUFFIX);
   const ordinary = sharedMatch ? text.slice(0, sharedMatch.index) : text;
-  const parts = ordinary.split("|").filter((part) => part && part !== "clean");
+  const parts = decodeOrdinaryFindings(ordinary).split("|").filter((part) => part && part !== "clean");
   return {
     findings: parts.sort().join("|"),
     shared: sharedMatch !== null,
@@ -923,7 +943,7 @@ export async function run({
 
   const findingFingerprint = rows
     .filter((r) => r.state === "BLIND" || r.state === "FAILING")
-    .map((f) => `${f.state}:${f.path}`)
+    .map((f) => `${f.state}:${encodeFindingPath(f.path)}`)
     .sort()
     .join("|");
   const fingerprint = [findingFingerprint, shared.signature]
