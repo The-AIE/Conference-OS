@@ -1126,6 +1126,34 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect((await f.groups()).status).toBe("CANCELLED");
     expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.a.id}` } })).toMatchObject({ diff: { status: "lost" } });
   });
+  it("keeps confirmed seats and records dispute_terminal_reopen when a later lost delivery follows canonical won", async () => {
+    for (const status of ["won", "warning_closed"] as const) {
+      const f = await fixture();
+      f.a.status = status;
+      expect(await f.deliver(f.a, "wonfirst")).toMatchObject({ handled: true, transitions: [] });
+      expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+      expect((await f.groups()).status).toBe("ACTIVE");
+      expect((await f.groups()).seats.every(row => row.revokedAt === null)).toBe(true);
+      expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.a.id}` } })).toMatchObject({ diff: { status } });
+      seam.log.mockClear();
+      f.a.status = "lost";
+      const later = await f.deliver(f.a, "lostafterwon");
+      const historyId = `invoice-dispute-delivery:evt_${f.a.id}lostafterwon`;
+      expect(later.transitions).toEqual([]);
+      expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+      expect((await f.seats()).every(row => row.status !== "CANCELLED")).toBe(true);
+      expect((await f.groups()).status).toBe("ACTIVE");
+      expect((await f.groups()).seats.every(row => row.revokedAt === null)).toBe(true);
+      expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.a.id}` } })).toMatchObject({ diff: { status } });
+      const reviews = await f.db.auditLog.findMany({ where: { action: "invoice.dispute_review", entityId: f.capture.ticketInvoiceId } });
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]).toMatchObject({ id: `invoice-dispute-review:${historyId}`, entityType: "TicketInvoice",
+        diff: { disposition: "manual_review", reason: "dispute_terminal_reopen", historyId } });
+      expect(reviews[0].diff).not.toHaveProperty("registrationIds");
+      expect(JSON.stringify(seam.log.mock.calls)).not.toMatch(/pi_|dp_|ch_|evt_|@/);
+      expect(await f.db.auditLog.count({ where: { action: "registration.dispute_closed", entityId: { in: f.order.registrations.map(row => row.id) } } })).toBe(0);
+    }
+  });
   it("keeps an earlier external-refund group cancellation refund-owned after a group-only dispute audit", async () => {
     const f = await fixture("CANCELLED");
     const ids = f.order.registrations.map(row => row.id);
@@ -1201,6 +1229,35 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect(lost.transitions.every(row => row.from === "DISPUTED" && row.to === "CANCELLED")).toBe(true);
     expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
     expect((await f.groups()).status).toBe("CANCELLED");
+  });
+  it("freezes repaired seats when a won or open delivery follows a canonical loss while a sibling stays open", async () => {
+    for (const status of ["won", "under_review"] as const) {
+      const f = await fixture("CONFIRMED", 3);
+      f.a.status = "lost";
+      expect(await f.deliver(f.a, "closefirst")).toMatchObject({ handled: true, replayed: false });
+      expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
+      expect((await f.groups()).status).toBe("CANCELLED");
+      expect(await f.deliver(f.b, "siblingopen")).toMatchObject({ handled: true, transitions: [] });
+      expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.b.id}` } })).toMatchObject({ diff: { status: "needs_response" } });
+      await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: "CONFIRMED" } });
+      const ordered = await f.seats();
+      await f.db.registration.update({ where: { id: ordered[1].id }, data: { status: "GROUP_RESERVED" } });
+      await f.db.registration.update({ where: { id: ordered[2].id }, data: { status: "CHECKED_IN" } });
+      const groupId = (await f.groups()).id;
+      await f.db.groupOrder.update({ where: { id: groupId }, data: { status: "ACTIVE" } });
+      await f.db.groupSeat.updateMany({ where: { groupOrderId: groupId }, data: { revokedAt: null } });
+      const closedBefore = await f.db.auditLog.count({ where: { action: "registration.dispute_closed", entityId: { in: ordered.map(row => row.id) } } });
+      f.a.status = status;
+      const delivery = await f.deliver(f.a, `sibling${status}`);
+      const from = ["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN"] as const;
+      expect(delivery.transitions).toEqual(ordered.map((row, index) => ({ registrationId: row.id, from: from[index], to: "DISPUTED" })));
+      expect((await f.seats()).map(row => row.status)).toEqual(["DISPUTED", "DISPUTED", "DISPUTED"]);
+      expect((await f.seats()).some(row => row.status === "CONFIRMED" || row.status === "CANCELLED")).toBe(false);
+      expect((await f.groups()).status).toBe("ACTIVE");
+      expect((await f.groups()).seats.every(row => row.revokedAt !== null)).toBe(true);
+      expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.a.id}` } })).toMatchObject({ diff: { status: "lost" } });
+      expect(await f.db.auditLog.count({ where: { action: "registration.dispute_closed", entityId: { in: ordered.map(row => row.id) } } })).toBe(closedBefore);
+    }
   });
 
   it("records an unknown-ownership review for an over-bound receipt-less dispute whose invoice agrees", async () => {

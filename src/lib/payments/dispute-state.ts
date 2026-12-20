@@ -195,6 +195,11 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         const reopen = previous && won(previous.status) && !won(dispute.status);
         const drift = previous && (previous.disputeAmountCents !== dispute.amount || (previous.disputeCurrency ?? previous.currency) !== dispute.currency);
         const next = previous && (previous.status === "lost" || won(previous.status) || drift) ? previous : observed;
+        // Cancellation authority is this delivery's own lost status for this dispute, and only when
+        // the canonical row is not terminally won. A sibling loss is not authority. A sticky canonical
+        // lost row is not authority for a later won or open delivery. A later distinct delivery whose
+        // own status is lost still cancels eligible seats, including seats repaired after a blocked loss.
+        const lostTransition = dispute.status === "lost" && next.disputeId === dispute.id && !won(next.status);
         await tx.auditLog.create({ data: auditLogCreateData(historyId, historyAction, capture, observed) });
         let audits = 1; // Newly created durable AuditLog rows attributable to this delivery; updates do not add rows.
         // A drifted lost observation is not a trusted lost close. Stop before canonical
@@ -208,7 +213,10 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         }
         await tx.auditLog.upsert({ where: { id: stateId }, update: { diff: next }, create: auditLogCreateData(stateId, "invoice.dispute_state", capture, next) });
         if (!previous) audits++;
-        if (reopen) {
+        // The reopen return still runs for a non-won delivery after terminal won, including lost.
+        // It yields only to an authorized lost close, and that close excludes a terminally won row,
+        // so a delivered-lost predicate cannot cancel if this return is later removed.
+        if (reopen && !lostTransition) {
           await tx.auditLog.create({ data: auditLogCreateData(disputeReviewId(historyId), "invoice.dispute_review", capture, {
             disposition: "manual_review", reason: "dispute_terminal_reopen", historyId,
           }) });
@@ -229,18 +237,16 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         }
         const transitions: PaymentLifecycleResult["transitions"] = [];
         const clear = current.every(value => won(value.status));
-        // Cancellation authority is the delivered dispute's own lost status, not a sibling loss
-        // and not a reused canonical lost row. A later distinct delivery whose own status is lost
-        // still cancels eligible seats, including seats repaired after an earlier blocked loss.
-        // Seats already CANCELLED are no-ops. Won and open deliveries do not cancel seats or groups.
-        const lostTransition = dispute.status === "lost" && next.disputeId === dispute.id;
+        // Seats already CANCELLED are no-ops. This delivery's lost close takes precedence over freeze.
+        // Won and open deliveries do not cancel seats or groups. A sibling loss alone does not cancel.
         const siblingOpen = current.some(value => value.disputeId !== dispute.id && effects[value.status] === "freeze");
         for (const seat of seats) {
           let target: RegistrationStatus = seat.status;
           if (lostTransition) {
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN", "DISPUTED"].includes(seat.status)) target = "CANCELLED";
-          } else if ((!clear && !won(next.status) && next.status !== "lost") || (won(next.status) && siblingOpen)) {
-            // Freeze while any dispute on this order is open, including a won close after a blocked open delivery.
+          } else if ((!clear && !won(next.status) && (next.status !== "lost" || siblingOpen)) || (won(next.status) && siblingOpen)) {
+            // Freeze while any dispute on this order is open, including a won close after a blocked open
+            // delivery and a later delivery whose own canonical row is already lost.
             if (["CONFIRMED", "GROUP_RESERVED", "CHECKED_IN"].includes(seat.status)) target = "DISPUTED";
           }
           // No approved authority proves every funding capture refund-safe through commit.

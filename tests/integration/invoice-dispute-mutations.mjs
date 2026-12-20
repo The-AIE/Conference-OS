@@ -196,9 +196,17 @@ function main() {
     ["won-sibling-freeze", path, 'won(next.status) && siblingOpen', 'false', test,
       'freezes repaired seats on a sibling won close while another dispute stays open'],
     ["reused-canonical-lost", path,
-      'const lostTransition = dispute.status === "lost" && next.disputeId === dispute.id;',
+      'const lostTransition = dispute.status === "lost" && next.disputeId === dispute.id && !won(next.status);',
       'const lostTransition = next.status === "lost" && next.disputeId === dispute.id;', test,
       'does not reuse a canonical lost close to cancel repaired seats on a later won or open delivery'],
+    ["terminal-won-lost", path,
+      'const lostTransition = dispute.status === "lost" && next.disputeId === dispute.id && !won(next.status);',
+      'const lostTransition = dispute.status === "lost" && next.disputeId === dispute.id;', test,
+      'keeps confirmed seats and records dispute_terminal_reopen when a later lost delivery follows canonical won'],
+    ["sticky-lost-sibling-freeze", path,
+      '(!clear && !won(next.status) && (next.status !== "lost" || siblingOpen)) || (won(next.status) && siblingOpen)',
+      '(!clear && !won(next.status) && next.status !== "lost") || (won(next.status) && siblingOpen)', test,
+      'freezes repaired seats when a won or open delivery follows a canonical loss while a sibling stays open'],
   );
   function run(name, file, title) {
     const jsonPath = `${receipt}/${name}.json`;
