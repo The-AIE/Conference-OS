@@ -210,18 +210,28 @@ function classifyCanonicalRuns(
   const successes = sampled.filter(
     (r) => r.conclusion === "success" || r.sensorObservedSuccess
   );
-  const successTimestamp = (r) =>
-    r.conclusion === "success" ? r.sensorTimestamp : (r.sensorSuccessTimestamp ?? r.sensorTimestamp);
-  const inWindow = completed.filter((r) => r.sensorTimestamp >= cutoff);
+  // Canonical rows carry the newest known success across retained and superseded
+  // attempts, so use it even when the retained attempt itself succeeded.
+  const successTimestamp = (r) => r.sensorSuccessTimestamp ?? r.sensorTimestamp;
+  // A retained attempt outside the window can still carry an in-window success
+  // from a superseded attempt; that success keeps the sensor in the window.
+  const inWindow = completed.filter(
+    (r) =>
+      r.sensorTimestamp >= cutoff ||
+      (r.sensorSuccessTimestamp !== null &&
+        r.sensorSuccessTimestamp !== undefined &&
+        r.sensorSuccessTimestamp >= cutoff)
+  );
   const successInWindow = successes.some((r) => successTimestamp(r) >= cutoff);
   const newestSuccess = successes.reduce(
     (best, r) => (best === null || successTimestamp(r) > successTimestamp(best) ? r : best),
     null
   );
-  // Use the success observation's own date even when it is missing, so an
-  // undated success never borrows the date of a newer failure observation.
+  // Use the preserved success date whenever the row carries success metadata,
+  // even when it is missing, so an undated success never borrows the date of a
+  // newer failure observation. Rows without that metadata keep their own date.
   const newestSuccessDate =
-    (newestSuccess && newestSuccess.conclusion !== "success" && newestSuccess.sensorSuccessDateKnown
+    (newestSuccess && newestSuccess.sensorSuccessDateKnown
       ? newestSuccess.sensorSuccessCreatedAt
       : newestSuccess?.created_at
     )?.slice(0, 10);
@@ -498,11 +508,18 @@ function canonicalRunObservations(runs, cutoff) {
     const conflict = conclusions.size > 1;
     // Any observation of the retained attempt can be the pull_request_target one;
     // a conflict is disputed target evidence whichever observation represents it.
-    if (conflict && entry.observations.some((run) => run.event === "pull_request_target")) {
-      const inWindow = entry.observations.some(
-        (run) => run.sensorTimestamp === Number.NEGATIVE_INFINITY || run.sensorTimestamp >= cutoff
-      );
-      if (inWindow) inferenceEligible = false;
+    // The target observation and the window check must describe the same
+    // observation: an out-of-window target row must not veto because a
+    // conflicting non-target observation is current.
+    if (
+      conflict &&
+      entry.observations.some(
+        (run) =>
+          run.event === "pull_request_target" &&
+          (run.sensorTimestamp === Number.NEGATIVE_INFINITY || run.sensorTimestamp >= cutoff)
+      )
+    ) {
+      inferenceEligible = false;
     }
     // A disputed attempt can pair an older success with a newer failure. The
     // success keeps its own timestamp and created_at so the window check and

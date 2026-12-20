@@ -1720,3 +1720,58 @@ test("review: a conflicting pull_request_target observation vetoes its workflow 
     assert.equal(await fingerprintFor(conflict), control, JSON.stringify(conflict));
   }
 });
+
+test("review: a retained success keeps the newest known success from a superseded attempt", () => {
+  const day = 86400_000;
+  const iso = (ageDays) => new Date(Date.now() - ageDays * day).toISOString();
+  const mk = (id, conclusion, ageDays, run_attempt) => ({
+    id, run_attempt, status: "completed", conclusion, created_at: iso(ageDays), event: "push",
+  });
+  // Retained attempt succeeded but is undated; the superseded attempt succeeded in window.
+  const undated = classify([
+    mk(1, "success", 3, 1), { ...mk(1, "success", 1, 2), created_at: null },
+    mk(2, "failure", 2, 1), mk(3, "failure", 1, 1),
+  ]);
+  assert.equal(undated.state, "OK");
+  assert.ok(undated.detail.endsWith("last green " + iso(3).slice(0, 10)), undated.detail);
+  // Retained attempt succeeded outside the window; the superseded success is in window.
+  const older = classify([
+    mk(1, "success", 3, 1), mk(1, "success", 30, 2),
+    mk(2, "failure", 2, 1), mk(3, "failure", 1, 1),
+  ]);
+  assert.equal(older.state, "OK");
+  assert.ok(older.detail.endsWith("last green " + iso(3).slice(0, 10)), older.detail);
+  // A retained success newer than the superseded one still reports its own date.
+  const newer = classify([
+    mk(1, "success", 3, 1), mk(1, "success", 1, 2),
+    mk(2, "failure", 2, 1), mk(3, "failure", 1, 1),
+  ]);
+  assert.equal(newer.state, "OK");
+  assert.ok(newer.detail.endsWith("last green " + iso(1).slice(0, 10)), newer.detail);
+});
+
+test("review: an out-of-window target observation does not veto because a conflicting non-target observation is current", async () => {
+  const fp = async (mutate) => {
+    const mock = targetFixture();
+    for (const key of ["1", "2", "3"]) {
+      const runs = mock.runsByWorkflow.get(key);
+      runs.push({ ...runs[0], id: Number(key) * 10 + 3, created_at: failedRuns(4)[3].created_at });
+    }
+    mutate(mock.runsByWorkflow.get("1"));
+    const { fingerprint } = await audit(mock, { utcDate: TODAY });
+    return fingerprint;
+  };
+  const old = new Date(Date.now() - 40 * 86400_000).toISOString();
+  const baseline = await fp(() => {});
+  assert.match(baseline, /SHARED_STARTUP:1,2,3$/);
+  const stale = await fp((runs) => {
+    runs[0] = { ...runs[0], created_at: old };
+    runs.push({ ...runs[0], event: "push", conclusion: "success", created_at: new Date(Date.now() - 3600_000).toISOString() });
+  });
+  assert.match(stale, /SHARED_STARTUP:1,2,3$/);
+  // An in-window target conflict still vetoes its workflow.
+  const current = await fp((runs) => {
+    runs.push({ ...runs[0], event: "push", conclusion: "success" });
+  });
+  assert.match(current, /SHARED_STARTUP:2,3$/);
+});
