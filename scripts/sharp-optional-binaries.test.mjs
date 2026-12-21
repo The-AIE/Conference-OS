@@ -41,3 +41,21 @@ test("Sharp platform binaries stay optional for production installs", async () =
 
   assert.deepEqual(offenders, []);
 });
+
+test("Sharp wasm32 keeps @emnapi/runtime optional for production installs", async () => {
+  const packageLock = JSON.parse(
+    await readFile(new URL("../package-lock.json", import.meta.url), "utf8"),
+  );
+  const packages = packageLock.packages ?? {};
+  const runtime = packages["node_modules/@emnapi/runtime"];
+  assert.ok(runtime, "node_modules/@emnapi/runtime is absent");
+  assert.equal(runtime.version, "1.11.3");
+  assert.equal(runtime.optional, true);
+  assert.equal(Object.hasOwn(runtime, "dev"), false);
+
+  const wasm32 = packages["node_modules/@img/sharp-wasm32"];
+  assert.ok(wasm32, "node_modules/@img/sharp-wasm32 is absent");
+  assert.equal(wasm32.optional, true);
+  assert.equal(Object.hasOwn(wasm32, "dev"), false);
+  assert.equal(wasm32.dependencies?.["@emnapi/runtime"], "^1.11.3");
+});
