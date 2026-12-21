@@ -59,13 +59,16 @@ function hasOtherPresenters(
   actorId: string
 ): boolean {
   if (talk.coPresentersJson?.trim()) {
-    let readable = true;
+    // Fail closed: only a readable, schema-valid, empty list is a solo
+    // proposal. A non-empty array counts even when it fails the schema.
+    let stored: unknown;
     try {
-      readable = Array.isArray(JSON.parse(talk.coPresentersJson));
+      stored = JSON.parse(talk.coPresentersJson);
     } catch {
-      readable = false;
+      return true;
     }
-    if (!readable || parseCfpCoPresenters(talk.coPresentersJson).length > 0) return true;
+    if (!Array.isArray(stored) || stored.length > 0) return true;
+    if (parseCfpCoPresenters(talk.coPresentersJson).length !== stored.length) return true;
   }
   if (!session) return false;
   if (session.speakerClerkUserId !== null && session.speakerClerkUserId !== actorId) return true;
@@ -112,8 +115,6 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
   const deadline = invite.window.deadline;
   await prisma.$transaction(async tx => {
     const sessionId = await lockLinkedSession(tx, id, talk.eventId);
-    // Recheck the deadline after waiting for the lock.
-    if (new Date() >= deadline) return;
     // Presenter changes do not touch the submission row, so recheck them here
     // under the Session lock that the presenter link, unlink and lineup
     // writers take. A session scheduled after the load changes the
@@ -122,10 +123,15 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
       where: { id, eventId: talk.eventId },
       select: {
         firstName: true, lastName: true, coPresentersJson: true, sessionId: true,
+        event: { select: { startDate: true } },
         session: { select: presenterSessionSelect },
       },
     });
     if (!current || current.sessionId !== sessionId) return;
+    // Recheck after waiting for the lock: the response deadline must not have
+    // passed, and, as in the loader, the event must not have started.
+    const checkedAt = new Date();
+    if (checkedAt >= deadline || current.event.startDate <= checkedAt) return;
     if (hasOtherPresenters(current, current.session, actor.id)) return;
     const result = await tx.cfpSubmission.updateMany({
       where: {
