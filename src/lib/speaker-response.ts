@@ -49,11 +49,14 @@ function ownUnlinkedRowIds(talk: PresenterTalk, session: PresenterSession): stri
 }
 
 /** Another presenter is: a proposal that names co-presenters (#723), a non-blank
- * co-presenter value that is not a schema-valid list, a session whose displayed
- * primary name is set and is not the proposal name, a session whose primary
- * account link (Session.speakerClerkUserId) belongs to someone else, a speaker
- * row linked to another account, or an unlinked speaker row that is not the
- * presenter's own. */
+ * co-presenter value that is not a schema-valid list, a non-blank displayed
+ * primary name that differs from the proposal when Session.speakerClerkUserId
+ * is null or a different account, a primary account link that belongs to
+ * someone else, a speaker row linked to another account, or an unlinked speaker
+ * row that is not the presenter's own.
+ * When speakerClerkUserId is this actor, a differing display name is the
+ * organizer's rename of the linked speaker and is not, by itself, another
+ * presenter. */
 function hasOtherPresenters(
   talk: PresenterTalk,
   session: PresenterSession | null | undefined,
@@ -73,7 +76,11 @@ function hasOtherPresenters(
   }
   if (!session) return false;
   const primaryKey = strictSpeakerNameKey(session.speakerName);
-  if (primaryKey && primaryKey !== strictSpeakerNameKey(`${talk.firstName} ${talk.lastName}`)) return true;
+  // A differing display name is another presenter only when this actor is not
+  // the linked primary account. The organizer's rename of that linked speaker
+  // is not, by itself, another presenter.
+  if (primaryKey && primaryKey !== strictSpeakerNameKey(`${talk.firstName} ${talk.lastName}`) &&
+      session.speakerClerkUserId !== actorId) return true;
   if (session.speakerClerkUserId !== null && session.speakerClerkUserId !== actorId) return true;
   const own = new Set(ownUnlinkedRowIds(talk, session));
   return session.speakers.some(row =>
@@ -119,21 +126,26 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
   await prisma.$transaction(async tx => {
     const sessionId = await lockLinkedSession(tx, id, talk.eventId);
     // Recheck immediately after the lock wait, before any write. The wait can
-    // cross the loaded event start or the response deadline.
+    // cross the loaded event start or the response deadline. The loaded start
+    // is only a fast path: an organizer can move Event.startDate earlier
+    // without changing the submission.
     const checkedAt = new Date();
     if (checkedAt >= talk.event.startDate || checkedAt >= deadline) return;
     // Presenter changes do not touch the submission row, so recheck them here
     // under the Session lock that the presenter link, unlink and lineup
     // writers take. A session scheduled after the load changes the
     // submission's updatedAt, so the conditional write below rejects it.
+    // The event start is read here, through tx, after the lock returns.
     const current = await tx.cfpSubmission.findFirst({
       where: { id, eventId: talk.eventId },
       select: {
         firstName: true, lastName: true, coPresentersJson: true, sessionId: true,
         session: { select: presenterSessionSelect },
+        event: { select: { startDate: true } },
       },
     });
     if (!current || current.sessionId !== sessionId) return;
+    if (current.event == null || checkedAt >= current.event.startDate) return;
     if (hasOtherPresenters(current, current.session, actor.id)) return;
     const result = await tx.cfpSubmission.updateMany({
       where: {

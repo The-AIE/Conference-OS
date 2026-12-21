@@ -434,4 +434,67 @@ describe('presenter eligibility review fixes (#825)', () => {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    ['accept', 'an earlier start the checked time has already reached', { startDate: new Date('2027-05-01T00:00:00.000Z') } as { startDate: Date } | null],
+    ['decline', 'an earlier start the checked time has already reached', { startDate: new Date('2027-05-01T00:00:00.000Z') } as { startDate: Date } | null],
+    ['accept', 'a missing event', null],
+    ['decline', 'a missing event', null],
+  ])('refuses %s when the post-lock read returns %s', async (answer, _label, freshEvent) => {
+    vi.useFakeTimers();
+    try {
+      const loadedStart = new Date('2027-06-01T00:00:00.000Z');
+      vi.setSystemTime(new Date('2027-05-01T00:00:00.000Z'));
+      db.speakerComm.findUnique.mockResolvedValue({
+        ...record,
+        sentAt: new Date('2027-04-30T00:00:00.000Z'),
+        cfpSubmission: {
+          ...record.cfpSubmission,
+          event: { demoMode: false, startDate: loadedStart },
+          session: sessionState([row(actor.id)], actor.id).session,
+        },
+      });
+      db.cfpSubmission.findFirst.mockImplementation(async (args: { select?: { sessionId?: boolean; firstName?: boolean; event?: unknown } }) => {
+        const select = args?.select;
+        // Lock read may stay sessionId-only. Its date, if selected, stays the
+        // loaded future start, so only the post-lock read can supply the fresh value.
+        if (select?.sessionId === true && select.firstName !== true) {
+          return { sessionId: 'sess', event: { startDate: loadedStart } };
+        }
+        return {
+          ...sessionState([row(actor.id)], actor.id),
+          event: select?.event ? freshEvent : { startDate: loadedStart },
+        };
+      });
+      expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
+      await respondToSpeakerInvitation('talk', actor, answer);
+      expect(db.$queryRaw).toHaveBeenCalledWith(lockSessionForSpeakerLinkSql('sess'));
+      expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
+      expect(db.cfpSubmissionNote.create).not.toHaveBeenCalled();
+      expect(db.session.updateMany).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['no other speaker row', []],
+    ['one speaker row linked to the actor', [row(actor.id)]],
+  ])('lets the linked speaker accept when the display name was renamed and there is %s', async (_label, speakers) => {
+    const renamed = sessionState(speakers, actor.id, 'Replacement Person');
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, renamed.session));
+    db.cfpSubmission.findFirst.mockResolvedValue(renamed);
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
+    await respondToSpeakerInvitation('talk', actor, 'accept');
+    expect(db.cfpSubmission.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.cfpSubmissionNote.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the primary account is a different person', sessionState([row('other-account', 'Replacement Person')], 'other-account', 'Replacement Person')],
+    ['a speaker row is linked to a different account', sessionState([row('other-account', 'Replacement Person')], actor.id, 'Replacement Person')],
+  ])('stays unavailable when the primary name was renamed and %s', async (_label, state) => {
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, state.session));
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
+  });
 });
