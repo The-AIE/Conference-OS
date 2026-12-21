@@ -29,7 +29,30 @@ describe('speaker invitation window', () => {
   it.each(['CONFIRMED','WITHDRAWN','DECLINED','WAITLISTED'])('stops on %s', submissionStatus => {
     expect(speakerInvitationState({...pending, submissionStatus},after(6*day))).toEqual({state:'inactive'});
   });
-  it.each(['FAILED','PENDING','BOUNCED'])('never starts from %s', status => {
+  it.each(['FAILED','PENDING'])('never starts from %s', status => {
     expect(speakerInvitationState({...pending,status},after(3*day))).toEqual({state:'inactive'});
+  });
+  it('keeps a post-send bounce pending at day 3 with no reminder', () => {
+    expect(speakerInvitationState({...pending,status:'BOUNCED'},after(3*day))).toEqual({
+      state:'pending', deadline:after(7*day), reminder:null,
+    });
+  });
+  it('keeps a post-send bounce pending at day 6 with no reminder', () => {
+    expect(speakerInvitationState({...pending,status:'BOUNCED'},after(6*day))).toEqual({
+      state:'pending', deadline:after(7*day), reminder:null,
+    });
+  });
+  it('marks a post-send bounce overdue at day 7', () => {
+    expect(speakerInvitationState({...pending,status:'BOUNCED'},after(7*day))).toEqual({
+      state:'overdue', deadline:after(7*day),
+    });
+  });
+  it('never starts from BOUNCED', () => {
+    for (const start of [null, new Date(NaN), after(1)]) {
+      expect(speakerInvitationState({...pending,status:'BOUNCED',sentAt:start}, sentAt)).toEqual({state:'inactive'});
+    }
+  });
+  it('stays inactive when a bounced acceptance is withdrawn', () => {
+    expect(speakerInvitationState({...pending,status:'BOUNCED',submissionStatus:'WITHDRAWN'},after(6*day))).toEqual({state:'inactive'});
   });
 });
