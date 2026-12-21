@@ -115,6 +115,7 @@ export async function sendEmail({
   cc,
   headers,
   idempotencyKey,
+  tags,
 }: {
   to: string | string[];
   subject: string;
@@ -128,6 +129,8 @@ export async function sendEmail({
   /** Pass custom RFC 5322 threading headers through to Resend unchanged. */
   headers?: Record<string, string>;
   idempotencyKey?: string;
+  /** Provider tags echoed on webhook events. Invalid tags are omitted. */
+  tags?: { name: string; value: string }[];
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const sender = from ?? resolveDefaultFrom();
@@ -159,6 +162,11 @@ export async function sendEmail({
         ([, v]) => typeof v === 'string' && v.trim().length > 0
       )
     );
+  const cleanTags = tags?.filter(
+    (tag) =>
+      /^[A-Za-z0-9_-]{1,256}$/.test(tag.name) &&
+      /^[A-Za-z0-9_-]{1,256}$/.test(tag.value),
+  );
 
   try {
     // Pace configured sends through the shared team-wide limiter after the missing-key no-op.
@@ -183,6 +191,7 @@ export async function sendEmail({
         ...(cleanHeaders && Object.keys(cleanHeaders).length > 0
           ? { headers: cleanHeaders }
           : {}),
+        ...(cleanTags && cleanTags.length > 0 ? { tags: cleanTags } : {}),
       },
       { idempotencyKey }
     );

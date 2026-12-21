@@ -118,6 +118,29 @@ describe('CFP communication rendering and delivery', () => {
     );
   });
 
+  it('matches the response link only as its own path token', () => {
+    const link = 'https://app.example/speaker/respond/sub-1';
+    const longer = 'https://app.example/speaker/respond/sub-10';
+    const prefixed = buildCfpAcceptedEmail(
+      { ...target, submissionId: 'sub-1' },
+      {
+        ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+        acceptedBody: `See ${longer} for a different talk. {{nextSteps}}`,
+      },
+    );
+    expect(prefixed.text).toContain(longer);
+    expect(prefixed.text).toContain(`Respond to this invitation: ${link}`);
+
+    const exact = buildCfpAcceptedEmail(
+      { ...target, submissionId: 'sub-1' },
+      {
+        ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+        acceptedBody: `Respond to this invitation: ${link}\n{{nextSteps}}`,
+      },
+    );
+    expect(exact.text.split(link).length - 1).toBe(1);
+  });
+
   it('appends the talk response link when an acceptance template omits it', async () => {
     const link = 'https://app.example/speaker/respond/sub-1';
     const email = buildCfpAcceptedEmail(target, {

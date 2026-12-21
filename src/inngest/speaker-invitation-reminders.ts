@@ -6,14 +6,17 @@
 /**
  * Hourly scan of acceptance notices. Each run sends only the reminder the
  * invitation clock requests for that instant (day 3 or day 6, never both,
- * and never after the seven-day deadline). A SpeakerComm row keyed by
- * submission and day is claimed before the provider call, so a retry of a
- * successful send does not send again.
+ * and never after the seven-day deadline). A SpeakerComm row is claimed
+ * before the provider call. The worker rechecks the deadline, the event
+ * start, and the current response row immediately before that call. A claim
+ * abandoned before the provider call can be retried inside the window. An
+ * unknown provider outcome is not sent again.
  */
 
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
+import { speakerCommSendTag } from '@/lib/resend-webhooks';
 import { SPEAKER_INVITATION_RESPONSE_WINDOW_MS } from '@/lib/speaker-invitation';
 import {
   buildSpeakerInvitationReminderEmail,
@@ -31,7 +34,9 @@ export const SPEAKER_INVITATION_REMINDER_PAGE_SIZE = 100;
 
 const REMINDER_COMM_TYPE = 'CONFIRM_ATTENDANCE';
 const SENT_NOTICE_STATUSES = ['SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'BOUNCED'] as const;
-const FINISHED_REMINDER_STATUSES = ['SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'PENDING', 'BOUNCED', 'SCHEDULED'] as const;
+/** SCHEDULED is the pre-provider claim and stays retryable. PENDING is not. */
+const CLAIM_STATUS = 'SCHEDULED';
+const FINISHED_REMINDER_STATUSES = ['SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'PENDING', 'BOUNCED'] as const;
 
 export type SpeakerReminderMail = {
   to: string;
@@ -70,9 +75,15 @@ export type SpeakerReminderDb = {
     findUnique(args: {
       where: { id: string };
       select: unknown;
-    }): Promise<ReminderCommClaim | null>;
+    }): Promise<unknown>;
     updateMany(args: {
-      where: { id: string; status?: string | { in: string[] } };
+      where: {
+        id: string;
+        status?: string | { in: string[] };
+        recipientEmail?: string;
+        subject?: string;
+        body?: string;
+      };
       data: Record<string, unknown>;
     }): Promise<{ count: number }>;
   };
@@ -119,7 +130,8 @@ function hasPrismaCode(error: unknown, code: string): boolean {
 
 async function deliverWithResend(message: SpeakerReminderMail): Promise<SpeakerReminderDelivery> {
   try {
-    const delivery = await sendEmail(message);
+    const tag = speakerCommSendTag(message.idempotencyKey);
+    const delivery = await sendEmail({ ...message, ...(tag ? { tags: [tag] } : {}) });
     if (delivery.success) return { success: true };
     if ('skipped' in delivery && delivery.skipped) return { success: false, skipped: true };
     if ('outcome' in delivery && delivery.outcome === 'refused') {
@@ -129,6 +141,55 @@ async function deliverWithResend(message: SpeakerReminderMail): Promise<SpeakerR
   } catch {
     return { success: false, outcome: 'unknown' };
   }
+}
+
+function claimContentMatches(
+  row: { recipientEmail?: unknown; subject?: unknown; body?: unknown },
+  notice: SpeakerAcceptanceNotice,
+  email: { subject: string; text: string },
+): boolean {
+  return row.recipientEmail === notice.recipientEmail
+    && row.subject === email.subject
+    && row.body === email.text;
+}
+
+function isAcceptanceNotice(value: unknown): value is SpeakerAcceptanceNotice {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as SpeakerAcceptanceNotice;
+  return typeof row.id === 'string'
+    && typeof row.eventId === 'string'
+    && typeof row.recipientEmail === 'string'
+    && typeof row.status === 'string'
+    && typeof row.commType === 'string'
+    && (row.sentAt === null || row.sentAt instanceof Date)
+    && (row.cfpSubmission === null || (!!row.cfpSubmission && typeof row.cfpSubmission === 'object'));
+}
+
+async function loadAcceptanceNotice(
+  db: SpeakerReminderDb,
+  id: string,
+): Promise<SpeakerAcceptanceNotice | null> {
+  const row = await db.speakerComm.findUnique({ where: { id }, select: ACCEPTANCE_SELECT });
+  return isAcceptanceNotice(row) ? row : null;
+}
+
+function reminderStillEligible(
+  notice: SpeakerAcceptanceNotice,
+  day: SpeakerInvitationReminderDay,
+  checkedAt: Date,
+): boolean {
+  const choice = selectSpeakerInvitationReminder(notice, checkedAt);
+  const talk = notice.cfpSubmission;
+  if (!choice || choice.day !== day || !talk || talk.status !== 'ACCEPTED') return false;
+  return talk.event.startDate > checkedAt && choice.deadline > checkedAt;
+}
+
+function invitationWindowClosed(notice: SpeakerAcceptanceNotice, checkedAt: Date): boolean {
+  const talk = notice.cfpSubmission;
+  if (!talk || talk.status !== 'ACCEPTED') return true;
+  if (!(talk.event.startDate instanceof Date) || !(talk.event.startDate > checkedAt)) return true;
+  if (!(notice.sentAt instanceof Date)) return true;
+  return notice.sentAt.getTime() + SPEAKER_INVITATION_RESPONSE_WINDOW_MS <= checkedAt.getTime();
 }
 
 async function claimReminder(
@@ -149,7 +210,7 @@ async function claimReminder(
     commType: REMINDER_COMM_TYPE,
     subject: email.subject,
     body: email.text,
-    status: 'PENDING',
+    status: CLAIM_STATUS,
     triggeredBy: `speaker-invitation-reminder-${day}`,
   };
   try {
@@ -161,22 +222,42 @@ async function claimReminder(
 
   const existing = await db.speakerComm.findUnique({
     where: { id },
-    select: { eventId: true, cfpSubmissionId: true, commType: true, status: true },
+    select: {
+      eventId: true,
+      cfpSubmissionId: true,
+      commType: true,
+      status: true,
+      recipientEmail: true,
+      subject: true,
+      body: true,
+    },
   });
+  const row = existing && typeof existing === 'object'
+    ? existing as ReminderCommClaim & { recipientEmail?: unknown; subject?: unknown; body?: unknown }
+    : null;
   if (
-    !existing ||
-    existing.eventId !== notice.eventId ||
-    existing.cfpSubmissionId !== talk.id ||
-    existing.commType !== REMINDER_COMM_TYPE
+    !row ||
+    row.eventId !== notice.eventId ||
+    row.cfpSubmissionId !== talk.id ||
+    row.commType !== REMINDER_COMM_TYPE
   ) {
     log.error('Speaker invitation reminder delivery key collision', undefined, { id });
     return 'skip';
   }
-  if ((FINISHED_REMINDER_STATUSES as readonly string[]).includes(existing.status)) return 'skip';
-  if (existing.status !== 'FAILED') return 'skip';
+  if ((FINISHED_REMINDER_STATUSES as readonly string[]).includes(row.status)) return 'skip';
+  if (row.status !== 'FAILED' && row.status !== CLAIM_STATUS) return 'skip';
+  // A redacted row no longer matches the claim. Do not write the pre-erasure text.
+  if (!claimContentMatches(row, notice, email)) return 'skip';
+  if (row.status === CLAIM_STATUS) return 'send';
   const retry = await db.speakerComm.updateMany({
-    where: { id, status: 'FAILED' },
-    data: { status: 'PENDING', sentAt: null, subject: email.subject, body: email.text },
+    where: {
+      id,
+      status: 'FAILED',
+      recipientEmail: notice.recipientEmail,
+      subject: email.subject,
+      body: email.text,
+    },
+    data: { status: CLAIM_STATUS, sentAt: null },
   });
   return retry.count === 1 ? 'send' : 'skip';
 }
@@ -258,6 +339,21 @@ export async function runSpeakerInvitationReminderScan(
       }
 
       const key = speakerInvitationReminderDeliveryKey(talk.id, choice.day);
+      const current = await loadAcceptanceNotice(db, notice.id);
+      const checkedAt = new Date();
+      if (!current || !reminderStillEligible(current, choice.day, checkedAt)) {
+        // A closed or answered invitation must not send on a later retry.
+        // Leave a still-open claim so a later eligible window is not lost.
+        if (current && invitationWindowClosed(current, checkedAt)) {
+          await db.speakerComm.updateMany({
+            where: { id: key, status: CLAIM_STATUS },
+            data: { status: 'PENDING', sentAt: null },
+          });
+        }
+        skipped += 1;
+        continue;
+      }
+
       let delivery: SpeakerReminderDelivery;
       try {
         delivery = await mail({
@@ -271,31 +367,48 @@ export async function runSpeakerInvitationReminderScan(
         delivery = { success: false, outcome: 'unknown' };
       }
 
+      const claimWhere = {
+        id: key,
+        status: CLAIM_STATUS,
+        recipientEmail: notice.recipientEmail,
+        subject: email.subject,
+        body: email.text,
+      };
       try {
         if (delivery.success) {
-          await db.speakerComm.updateMany({
-            where: { id: key, status: 'PENDING' },
-            data: { status: 'SENT', sentAt: now, subject: email.subject, body: email.text },
+          const updated = await db.speakerComm.updateMany({
+            where: claimWhere,
+            data: { status: 'SENT', sentAt: now },
           });
-          reminders.push({ submissionId: talk.id, day: choice.day });
+          if (updated.count === 1) reminders.push({ submissionId: talk.id, day: choice.day });
+          else skipped += 1;
         } else if (delivery.skipped || delivery.outcome === 'refused') {
           await db.speakerComm.updateMany({
-            where: { id: key, status: 'PENDING' },
-            data: { status: 'FAILED', sentAt: null, subject: email.subject, body: email.text },
+            where: claimWhere,
+            data: { status: 'FAILED', sentAt: null },
           });
           if (delivery.outcome === 'refused') transientFailures += 1;
           else skipped += 1;
         } else {
           await db.speakerComm.updateMany({
-            where: { id: key, status: 'PENDING' },
-            data: { status: 'PENDING', sentAt: null, subject: email.subject, body: email.text },
+            where: { id: key, status: CLAIM_STATUS },
+            data: { status: 'PENDING', sentAt: null },
           });
           skipped += 1;
         }
       } catch {
         log.error('Failed to record speaker invitation reminder outcome');
-        if (delivery.success) reminders.push({ submissionId: talk.id, day: choice.day });
-        else skipped += 1;
+        if (delivery.success) {
+          try {
+            await db.speakerComm.updateMany({
+              where: { id: key, status: CLAIM_STATUS },
+              data: { status: 'PENDING', sentAt: null },
+            });
+          } catch {
+            log.error('Failed to record speaker invitation reminder outcome');
+          }
+        }
+        skipped += 1;
       }
     }
 

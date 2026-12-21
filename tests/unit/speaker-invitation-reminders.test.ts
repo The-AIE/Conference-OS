@@ -117,15 +117,27 @@ const harness = vi.hoisted(() => {
         where,
         data,
       }: {
-        where: { id: string; status?: unknown };
+        where: {
+          id: string;
+          status?: unknown;
+          recipientEmail?: string;
+          subject?: string;
+          body?: string;
+        };
         data: Record<string, unknown>;
       }) {
         const row = rows.get(where.id);
         if (!row || !statusMatches(row.status, where.status)) return { count: 0 };
+        if (typeof where.recipientEmail === 'string' && row.recipientEmail !== where.recipientEmail) {
+          return { count: 0 };
+        }
+        if (typeof where.subject === 'string' && row.subject !== where.subject) return { count: 0 };
+        if (typeof where.body === 'string' && row.body !== where.body) return { count: 0 };
         if (typeof data.status === 'string') row.status = data.status;
         if ('sentAt' in data) row.sentAt = data.sentAt instanceof Date ? data.sentAt : null;
         if (typeof data.subject === 'string') row.subject = data.subject;
         if (typeof data.body === 'string') row.body = data.body;
+        if (typeof data.recipientEmail === 'string') row.recipientEmail = data.recipientEmail;
         return { count: 1 };
       },
     },
@@ -243,6 +255,15 @@ function reminderMessages(): MailMessage[] {
     .filter((message) => message.idempotencyKey?.startsWith('cfp-accepted-reminder-'));
 }
 
+async function scanAt(
+  now: Date,
+  deps?: Parameters<typeof runSpeakerInvitationReminderScan>[1],
+) {
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  return runSpeakerInvitationReminderScan(now, deps);
+}
+
 describe('speaker invitation reminders (#817)', () => {
   beforeEach(() => {
     harness.rows.clear();
@@ -284,12 +305,12 @@ describe('speaker invitation reminders (#817)', () => {
 
     const day3 = new Date(SENT_AT.getTime() + 3 * DAY);
     const day6 = new Date(SENT_AT.getTime() + 6 * DAY);
-    await runSpeakerInvitationReminderScan(day3);
-    await runSpeakerInvitationReminderScan(day3);
-    await runSpeakerInvitationReminderScan(new Date(SENT_AT.getTime() + 4 * DAY));
-    await runSpeakerInvitationReminderScan(day6);
-    await runSpeakerInvitationReminderScan(day6);
-    await runSpeakerInvitationReminderScan(new Date(SENT_AT.getTime() + 7 * DAY));
+    await scanAt(day3);
+    await scanAt(day3);
+    await scanAt(new Date(SENT_AT.getTime() + 4 * DAY));
+    await scanAt(day6);
+    await scanAt(day6);
+    await scanAt(new Date(SENT_AT.getTime() + 7 * DAY));
 
     expect(reminderMessages().map((message) => message.idempotencyKey)).toEqual([
       'cfp-accepted-reminder-3-sub-1',
@@ -377,8 +398,8 @@ describe('speaker invitation reminders (#817)', () => {
     seedNotice('wrong-event', ago(3), {}, { eventId: 'event-b' });
     seedNotice('stale-key', ago(3), {}, { id: 'cfp-accepted-not-the-talk' });
 
-    await runSpeakerInvitationReminderScan(now);
-    await runSpeakerInvitationReminderScan(now);
+    await scanAt(now);
+    await scanAt(now);
 
     expect(reminderMessages().map((message) => message.idempotencyKey).sort()).toEqual([
       'cfp-accepted-reminder-3-clean-day3',
@@ -408,9 +429,9 @@ describe('speaker invitation reminders (#817)', () => {
       return { success: true, data: { id: 'mail-1' } };
     });
 
-    await expect(runSpeakerInvitationReminderScan(now)).rejects.toThrow(/were refused/);
-    await runSpeakerInvitationReminderScan(now);
-    await runSpeakerInvitationReminderScan(now);
+    await expect(scanAt(now)).rejects.toThrow(/were refused/);
+    await scanAt(now);
+    await scanAt(now);
 
     const keys = reminderMessages().map((message) => message.idempotencyKey);
     expect(keys.filter((key) => key === 'cfp-accepted-reminder-3-alpha')).toEqual([
@@ -431,8 +452,8 @@ describe('speaker invitation reminders (#817)', () => {
       code: 'ERR_EMAIL_002',
     });
 
-    await runSpeakerInvitationReminderScan(now);
-    await runSpeakerInvitationReminderScan(now);
+    await scanAt(now);
+    await scanAt(now);
 
     expect(reminderMessages()).toHaveLength(1);
     expect(harness.rows.get('cfp-accepted-reminder-3-unknown-talk')?.status).toBe('PENDING');
@@ -443,14 +464,174 @@ describe('speaker invitation reminders (#817)', () => {
     seedNotice('page-day3', new Date(now.getTime() - 3 * DAY));
     seedNotice('page-day6', new Date(now.getTime() - 6 * DAY));
 
-    await runSpeakerInvitationReminderScan(now, { pageSize: 1 });
-    await runSpeakerInvitationReminderScan(now, { pageSize: 1 });
+    await scanAt(now, { pageSize: 1 });
+    await scanAt(now, { pageSize: 1 });
 
     expect(reminderMessages().map((message) => message.idempotencyKey).sort()).toEqual([
       'cfp-accepted-reminder-3-page-day3',
       'cfp-accepted-reminder-6-page-day6',
     ]);
     expect(harness.queries.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('does not restore a redacted pending reminder on writeback or retry', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    seedNotice('erased-talk', SENT_AT, { talkTitle: 'Private routing notes' });
+    const key = 'cfp-accepted-reminder-3-erased-talk';
+    const erased = {
+      recipientName: 'Redacted',
+      recipientEmail: 'erased+0123456789ab@erased.invalid',
+      subject: '[redacted]',
+      body: '[redacted]',
+    };
+    harness.sendEmail.mockImplementation(async (message: MailMessage) => {
+      const row = harness.rows.get(message.idempotencyKey ?? '');
+      // Erasure redacts recipient, subject, and body and leaves delivery status.
+      if (row) Object.assign(row, erased);
+      return { success: true, data: { id: 'mail-1' } };
+    });
+
+    const first = await runSpeakerInvitationReminderScan(now);
+    expect(harness.rows.get(key)).toMatchObject(erased);
+    expect(harness.rows.get(key)?.body).not.toContain('Private routing notes');
+    expect(first.sent).toBe(0);
+
+    await runSpeakerInvitationReminderScan(now);
+    expect(harness.rows.get(key)).toMatchObject(erased);
+    expect(harness.rows.get(key)?.body).not.toContain('Private routing notes');
+    expect(reminderMessages()).toHaveLength(1);
+  });
+
+  it('does not send when the speaker answers after selection', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    seedNotice('answered-late', SENT_AT);
+    const original = harness.prisma.speakerComm.create;
+    harness.prisma.speakerComm.create = async (args) => {
+      const created = await original(args);
+      const talk = harness.talks.get('answered-late');
+      if (talk) talk.status = 'CONFIRMED';
+      return created;
+    };
+    try {
+      await runSpeakerInvitationReminderScan(now);
+      expect(reminderMessages()).toEqual([]);
+      expect(harness.rows.get('cfp-accepted-reminder-3-answered-late')).toBeTruthy();
+      await runSpeakerInvitationReminderScan(now);
+      expect(reminderMessages()).toEqual([]);
+    } finally {
+      harness.prisma.speakerComm.create = original;
+    }
+  });
+
+  it('does not send when the deadline or the event start passes before the provider call', async () => {
+    const now = new Date(SENT_AT.getTime() + 6 * DAY);
+    const deadline = new Date(SENT_AT.getTime() + 7 * DAY);
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    seedNotice('deadline-race', SENT_AT);
+    seedNotice('started-race', SENT_AT, {
+      event: { ...talkFor('started-race').event, startDate: new Date(now.getTime() + 60_000) },
+    });
+    const original = harness.prisma.speakerComm.create;
+    harness.prisma.speakerComm.create = async (args) => {
+      const created = await original(args);
+      const id = String(args.data.id);
+      if (id.endsWith('deadline-race')) vi.setSystemTime(deadline);
+      if (id.endsWith('started-race')) vi.setSystemTime(new Date(now.getTime() + 60_000));
+      return created;
+    };
+    try {
+      await runSpeakerInvitationReminderScan(now);
+      expect(reminderMessages()).toEqual([]);
+      expect(harness.rows.has('cfp-accepted-reminder-6-deadline-race')).toBe(true);
+      expect(harness.rows.has('cfp-accepted-reminder-6-started-race')).toBe(true);
+      vi.setSystemTime(deadline);
+      await runSpeakerInvitationReminderScan(now);
+      expect(reminderMessages()).toEqual([]);
+    } finally {
+      harness.prisma.speakerComm.create = original;
+    }
+  });
+
+  it('does not lose a later reminder window when an earlier claim is skipped', async () => {
+    const day3 = new Date(SENT_AT.getTime() + 3 * DAY);
+    const day4 = new Date(SENT_AT.getTime() + 4 * DAY);
+    const day6 = new Date(SENT_AT.getTime() + 6 * DAY);
+    vi.useFakeTimers();
+    vi.setSystemTime(day3);
+    seedNotice('later-window', SENT_AT);
+    const original = harness.prisma.speakerComm.create;
+    harness.prisma.speakerComm.create = async (args) => {
+      const created = await original(args);
+      if (String(args.data.id).endsWith('-3-later-window')) vi.setSystemTime(day4);
+      return created;
+    };
+    try {
+      await runSpeakerInvitationReminderScan(day3);
+      expect(reminderMessages()).toEqual([]);
+      vi.setSystemTime(day6);
+      await runSpeakerInvitationReminderScan(day6);
+      expect(reminderMessages().map((message) => message.idempotencyKey)).toEqual([
+        'cfp-accepted-reminder-6-later-window',
+      ]);
+    } finally {
+      harness.prisma.speakerComm.create = original;
+    }
+  });
+
+  it('retries a claim abandoned before the provider call once', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    seedNotice('crash-talk', SENT_AT);
+    let stop = true;
+    const findUnique = harness.prisma.speakerComm.findUnique;
+    harness.prisma.speakerComm.findUnique = async (args) => {
+      if (stop && args.where.id === 'cfp-accepted-crash-talk') {
+        stop = false;
+        throw new Error('stopped before provider');
+      }
+      return findUnique(args);
+    };
+    try {
+      await expect(runSpeakerInvitationReminderScan(now)).rejects.toThrow(/stopped before provider/);
+      expect(harness.rows.get('cfp-accepted-reminder-3-crash-talk')).toMatchObject({
+        status: 'SCHEDULED',
+        sentAt: null,
+      });
+      expect(reminderMessages()).toEqual([]);
+      await runSpeakerInvitationReminderScan(now);
+      expect(reminderMessages().map((message) => message.idempotencyKey)).toEqual([
+        'cfp-accepted-reminder-3-crash-talk',
+      ]);
+      expect(harness.rows.get('cfp-accepted-reminder-3-crash-talk')?.status).toBe('SENT');
+    } finally {
+      harness.prisma.speakerComm.findUnique = findUnique;
+    }
+  });
+
+  it('does not count a reminder as sent when outcome writeback fails', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    seedNotice('writeback-talk', SENT_AT);
+    const updateMany = harness.prisma.speakerComm.updateMany;
+    harness.prisma.speakerComm.updateMany = async (args) => {
+      if (args.data.status === 'SENT') throw new Error('writeback failed');
+      return updateMany(args);
+    };
+    try {
+      const result = await runSpeakerInvitationReminderScan(now);
+      expect(result.sent).toBe(0);
+      expect(result.reminders).toEqual([]);
+      expect(harness.rows.get('cfp-accepted-reminder-3-writeback-talk')?.status).not.toBe('SENT');
+    } finally {
+      harness.prisma.speakerComm.updateMany = updateMany;
+    }
   });
 
   it('registers the hourly reminder cron', () => {

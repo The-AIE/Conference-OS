@@ -5,8 +5,9 @@
 
 /**
  * Verify Svix signatures on operator-configured Resend bounce, complaint, and suppression events
- * before suppressing nontransactional email preferences and marking matching BroadcastRecipient or
- * SpeakerComm rows BOUNCED. Return 503 when RESEND_WEBHOOK_SECRET is absent so misconfiguration is
+ * before suppressing nontransactional email preferences. Mark the SpeakerComm row
+ * the event names, and do not rewrite acceptance rows when it names none.
+ * Return 503 when RESEND_WEBHOOK_SECRET is absent so misconfiguration is
  * visible and forged events are not accepted.
  */
 
@@ -19,6 +20,7 @@ import {
   applyEmailDeliverabilityEvent,
   bounceErrorMessage,
   extractEventRecipients,
+  extractSpeakerCommId,
   isEmailDeliverabilityEvent,
   isResendWebhookConfigured,
   verifyResendWebhookPayload,
@@ -96,11 +98,12 @@ export async function POST(request: NextRequest) {
 
     try {
       for (const email of recipients) {
+        const speakerCommId = extractSpeakerCommId(event);
         const result = await applyEmailDeliverabilityEvent(
           event.type,
           email,
           prisma,
-          { errorDetail }
+          speakerCommId ? { errorDetail, speakerCommId } : { errorDetail }
         );
         results.push(result);
       }
