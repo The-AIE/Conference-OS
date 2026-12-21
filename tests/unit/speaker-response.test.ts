@@ -290,11 +290,13 @@ describe('presenter eligibility review fixes (#825)', () => {
       db.speakerComm.findUnique.mockResolvedValue({
         ...withTalk({}, sessionState([row(actor.id)], actor.id).session), sentAt,
       });
-      db.cfpSubmission.findFirst.mockImplementation(async () => {
+      db.cfpSubmission.findFirst.mockResolvedValue(sessionState([row(actor.id)], actor.id));
+      db.$queryRaw.mockImplementation(async () => {
         vi.setSystemTime(new Date(sentAt.getTime() + 7 * 86_400_000 + 1000));
-        return sessionState([row(actor.id)], actor.id);
+        return [{ id: 'sess' }];
       });
       await respondToSpeakerInvitation('talk', actor, 'accept');
+      expect(db.$queryRaw).toHaveBeenCalledWith(lockSessionForSpeakerLinkSql('sess'));
       expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -319,6 +321,91 @@ describe('presenter eligibility review fixes (#825)', () => {
     expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
     await respondToSpeakerInvitation('talk', actor, 'accept');
     expect(db.cfpSubmission.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['an empty name', '[{"name":""}]'],
+    ['a non-string job title', '[{"name":"Ada Lovelace","jobTitle":1}]'],
+    ['a null entry', '[null]'],
+  ])('refuses a response when stored co-presenters are %s', async (_label, coPresentersJson) => {
+    const linked = sessionState([row(actor.id)], actor.id);
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({ coPresentersJson }, linked.session));
+    db.cfpSubmission.findFirst.mockResolvedValue({ ...linked, coPresentersJson });
+    db.session.findFirst.mockResolvedValue(linked);
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
+    await respondToSpeakerInvitation('talk', actor, 'accept');
+    await respondToSpeakerInvitation('talk', actor, 'decline');
+    expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
+    expect(db.cfpSubmissionNote.create).not.toHaveBeenCalled();
+    expect(db.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each(['accept', 'decline'])('refuses %s when the lock wait reaches the loaded event start', async answer => {
+    vi.useFakeTimers();
+    try {
+      const startDate = new Date('2027-06-01T00:00:00Z');
+      const sentAt = new Date(startDate.getTime() - 86_400_000);
+      vi.setSystemTime(new Date(startDate.getTime() - 1000));
+      db.speakerComm.findUnique.mockResolvedValue({
+        ...record,
+        sentAt,
+        cfpSubmission: {
+          ...record.cfpSubmission,
+          event: { demoMode: false, startDate },
+          session: sessionState([row(actor.id)], actor.id).session,
+        },
+      });
+      db.cfpSubmission.findFirst.mockResolvedValue(sessionState([row(actor.id)], actor.id));
+      db.$queryRaw.mockImplementation(async () => {
+        vi.setSystemTime(startDate);
+        return [{ id: 'sess' }];
+      });
+      expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
+      await respondToSpeakerInvitation('talk', actor, answer);
+      expect(db.$queryRaw).toHaveBeenCalledWith(lockSessionForSpeakerLinkSql('sess'));
+      expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
+      expect(db.cfpSubmissionNote.create).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refuses a decline when the displayed primary name was replaced and no speaker rows exist', async () => {
+    const replaced = sessionState([], null, 'Replacement Person');
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, replaced.session));
+    db.cfpSubmission.findFirst.mockResolvedValue(replaced);
+    db.session.findFirst.mockResolvedValue(replaced);
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
+    await respondToSpeakerInvitation('talk', actor, 'decline');
+    expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
+    expect(db.cfpSubmissionNote.create).not.toHaveBeenCalled();
+    expect(db.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not unpublish when the primary name is replaced after the invitation was loaded', async () => {
+    const original = sessionState([], null, 'A Speaker');
+    const replaced = sessionState([], null, 'Replacement Person');
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, original.session));
+    db.cfpSubmission.findFirst.mockResolvedValue(replaced);
+    db.session.findFirst.mockResolvedValue(replaced);
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
+    await respondToSpeakerInvitation('talk', actor, 'decline');
+    expect(db.$queryRaw).toHaveBeenCalledWith(lockSessionForSpeakerLinkSql('sess'));
+    expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
+    expect(db.cfpSubmissionNote.create).not.toHaveBeenCalled();
+    expect(db.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([null, ''])('keeps a blank primary name (%j) with no speaker rows on the solo path', async speakerName => {
+    const blank = sessionState([], null, speakerName);
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, blank.session));
+    db.cfpSubmission.findFirst.mockResolvedValue(blank);
+    db.session.findFirst.mockResolvedValue(blank);
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
+    await respondToSpeakerInvitation('talk', actor, 'decline');
+    expect(db.cfpSubmission.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.cfpSubmissionNote.create).toHaveBeenCalledTimes(1);
+    expect(db.session.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it.each(['accept', 'decline'])('refuses %s when the event starts while waiting for the session lock', async answer => {

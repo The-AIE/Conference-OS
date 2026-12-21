@@ -48,8 +48,9 @@ function ownUnlinkedRowIds(talk: PresenterTalk, session: PresenterSession): stri
   return rowKey === proposalKey ? [row.id] : [];
 }
 
-/** Another presenter is: a proposal that names co-presenters (#723), a proposal
- * whose stored co-presenter list cannot be read, a session whose primary
+/** Another presenter is: a proposal that names co-presenters (#723), a non-blank
+ * co-presenter value that is not a schema-valid list, a session whose displayed
+ * primary name is set and is not the proposal name, a session whose primary
  * account link (Session.speakerClerkUserId) belongs to someone else, a speaker
  * row linked to another account, or an unlinked speaker row that is not the
  * presenter's own. */
@@ -71,6 +72,8 @@ function hasOtherPresenters(
     if (parseCfpCoPresenters(talk.coPresentersJson).length !== stored.length) return true;
   }
   if (!session) return false;
+  const primaryKey = strictSpeakerNameKey(session.speakerName);
+  if (primaryKey && primaryKey !== strictSpeakerNameKey(`${talk.firstName} ${talk.lastName}`)) return true;
   if (session.speakerClerkUserId !== null && session.speakerClerkUserId !== actorId) return true;
   const own = new Set(ownUnlinkedRowIds(talk, session));
   return session.speakers.some(row =>
@@ -115,6 +118,10 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
   const deadline = invite.window.deadline;
   await prisma.$transaction(async tx => {
     const sessionId = await lockLinkedSession(tx, id, talk.eventId);
+    // Recheck immediately after the lock wait, before any write. The wait can
+    // cross the loaded event start or the response deadline.
+    const checkedAt = new Date();
+    if (checkedAt >= talk.event.startDate || checkedAt >= deadline) return;
     // Presenter changes do not touch the submission row, so recheck them here
     // under the Session lock that the presenter link, unlink and lineup
     // writers take. A session scheduled after the load changes the
@@ -123,15 +130,10 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
       where: { id, eventId: talk.eventId },
       select: {
         firstName: true, lastName: true, coPresentersJson: true, sessionId: true,
-        event: { select: { startDate: true } },
         session: { select: presenterSessionSelect },
       },
     });
     if (!current || current.sessionId !== sessionId) return;
-    // Recheck after waiting for the lock: the response deadline must not have
-    // passed, and, as in the loader, the event must not have started.
-    const checkedAt = new Date();
-    if (checkedAt >= deadline || current.event.startDate <= checkedAt) return;
     if (hasOtherPresenters(current, current.session, actor.id)) return;
     const result = await tx.cfpSubmission.updateMany({
       where: {
