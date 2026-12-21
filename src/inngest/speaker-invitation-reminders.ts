@@ -206,7 +206,12 @@ export async function runSpeakerInvitationReminderScan(
     status: { in: [...SENT_NOTICE_STATUSES] },
     cfpSubmission: {
       status: 'ACCEPTED',
-      event: { startDate: { gt: now }, demoMode: { not: true } },
+      // demoMode is nullable. SQL inequality with true drops null, and null
+      // means demo mode is off, the same as the response page.
+      event: {
+        startDate: { gt: now },
+        OR: [{ demoMode: false }, { demoMode: null }],
+      },
     },
   };
 

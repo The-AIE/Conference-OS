@@ -4,7 +4,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CFP_COMMUNICATION_SETTINGS } from '@/lib/cfp-templates';
+import { MAX_EMAIL_TEXT_LENGTH } from '@/lib/email-content';
+import { DEFAULT_CFP_COMMUNICATION_SETTINGS, renderCfpTemplate } from '@/lib/cfp-templates';
 
 const mocks = vi.hoisted(() => ({
   settingsFindUnique: vi.fn(),
@@ -33,6 +34,7 @@ import {
   buildCfpAcceptedEmail,
   buildCfpDeclinedEmail,
   buildCfpReceivedEmail,
+  formatTalkFormatLabel,
   notifyCfpReceived,
   notifyCfpStatusChange,
 } from '@/lib/cfp-comms';
@@ -136,6 +138,39 @@ describe('CFP communication rendering and delivery', () => {
         idempotencyKey: 'cfp-accepted-sub-1',
       }),
     );
+  });
+
+  it('keeps the response link when the acceptance body already fills the text limit', () => {
+    const link = 'https://app.example/speaker/respond/sub-1';
+    const prefix = '{{firstName}} {{eventName}} {{talkTitle}} {{talkFormat}} {{nextSteps}}\n';
+    const values = {
+      firstName: target.firstName,
+      eventName: target.eventName,
+      talkTitle: target.talkTitle,
+      talkFormat: formatTalkFormatLabel(target.talkFormat),
+      talkLevel: '',
+      reviewWindow: '',
+      decisionDate: '',
+      statusUrl: '',
+      nextSteps: DEFAULT_CFP_COMMUNICATION_SETTINGS.acceptedNextStepsText,
+    };
+    const renderedPrefix = renderCfpTemplate(prefix, values);
+    const filler = 'A'.repeat(MAX_EMAIL_TEXT_LENGTH - renderedPrefix.length - 10);
+    const acceptedBody = `${prefix}${filler}`;
+    const rendered = renderCfpTemplate(acceptedBody, values);
+    const suffix = `\n\nRespond to this invitation: ${link}`;
+
+    expect(rendered.length).toBeLessThanOrEqual(MAX_EMAIL_TEXT_LENGTH);
+    expect(rendered.length + suffix.length).toBeGreaterThan(MAX_EMAIL_TEXT_LENGTH);
+
+    const email = buildCfpAcceptedEmail(target, {
+      ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+      acceptedBody,
+    });
+
+    expect(email.text.length).toBeLessThanOrEqual(MAX_EMAIL_TEXT_LENGTH);
+    expect(email.text).toContain(link);
+    expect(email.html).toContain(link);
   });
 
   it('uses only the target event settings and records a deterministic successful send', async () => {

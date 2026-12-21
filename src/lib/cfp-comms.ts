@@ -6,7 +6,7 @@
 import { prisma } from './db';
 import { sendEmail } from './resend';
 import { createLogger } from '@/lib/logger';
-import { normalizeEmailSubject, prepareEmailContent } from '@/lib/email-content';
+import { MAX_EMAIL_TEXT_LENGTH, normalizeEmailSubject, prepareEmailContent } from '@/lib/email-content';
 import { publicAppUrl } from '@/lib/public-app-url';
 import { speakerResponsePath } from '@/lib/speaker-invitation';
 import {
@@ -133,10 +133,15 @@ function includeSpeakerResponseLink(
 ): RenderedCfpEmail {
   const url = publicAppUrl(speakerResponsePath(submissionId));
   if (email.text.includes(url)) return email;
-  const prepared = prepareEmailContent(
-    `${email.text}\n\nRespond to this invitation: ${url}`,
-    'plain',
-  );
+  const suffix = `\n\nRespond to this invitation: ${url}`;
+  // A template that already filled the text limit must still send. Keep the
+  // response link and shorten the preceding copy so the notice stays valid.
+  const room = MAX_EMAIL_TEXT_LENGTH - suffix.length;
+  const marker = '…';
+  const base = email.text.length <= room
+    ? email.text
+    : `${email.text.slice(0, Math.max(0, room - marker.length)).trimEnd()}${marker}`;
+  const prepared = prepareEmailContent(`${base}${suffix}`, 'plain');
   if (!prepared.ok) {
     throw new Error(prepared.error);
   }

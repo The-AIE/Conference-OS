@@ -62,6 +62,10 @@ const harness = vi.hoisted(() => {
         queries.push(args.where);
         const notices = [...rows.values()]
           .filter((row) => row.commType === 'CFP_ACCEPTED')
+          .filter((row) => {
+            const talk = row.cfpSubmissionId ? talks.get(row.cfpSubmissionId) : undefined;
+            return demoQueryAllows(args.where, talk?.event.demoMode ?? null);
+          })
           .sort((left, right) => left.id.localeCompare(right.id))
           .map((row) => ({
             id: row.id,
@@ -219,6 +223,20 @@ function seedNotice(
   harness.rows.set(id, row);
 }
 
+/** Mirror SQL null handling: `demoMode <> true` drops null, while an explicit
+ * false-or-null match keeps events whose demo flag was never set. */
+function demoQueryAllows(where: unknown, demoMode: boolean | null): boolean {
+  const event = (where as {
+    cfpSubmission?: { event?: { demoMode?: { not?: boolean }; OR?: { demoMode?: boolean | null }[] } };
+  }).cfpSubmission?.event;
+  if (!event) return true;
+  if (event.OR) return event.OR.some((clause) => clause.demoMode === demoMode);
+  if (event.demoMode && 'not' in event.demoMode) {
+    return demoMode !== null && demoMode !== event.demoMode.not;
+  }
+  return true;
+}
+
 function reminderMessages(): MailMessage[] {
   return harness.sendEmail.mock.calls
     .map((call) => call[0] as MailMessage)
@@ -292,7 +310,10 @@ describe('speaker invitation reminders (#817)', () => {
     expect(harness.queries[0]).toMatchObject({
       commType: 'CFP_ACCEPTED',
       status: { in: ['SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'BOUNCED'] },
-      cfpSubmission: { status: 'ACCEPTED', event: { demoMode: { not: true } } },
+      cfpSubmission: {
+        status: 'ACCEPTED',
+        event: { OR: [{ demoMode: false }, { demoMode: null }] },
+      },
     });
     expect(harness.sendEmail).toHaveBeenCalledTimes(3);
   });
@@ -331,6 +352,7 @@ describe('speaker invitation reminders (#817)', () => {
     seedNotice('confirmed', ago(3), { status: 'CONFIRMED' });
     seedNotice('withdrawn', ago(6), { status: 'WITHDRAWN' });
     seedNotice('demo', ago(3), { event: { ...talkFor('demo').event, demoMode: true } });
+    seedNotice('unset-demo', ago(3), { event: { ...talkFor('unset-demo').event, demoMode: null } });
     seedNotice('started', ago(3), { event: { ...talkFor('started').event, startDate: now } });
     seedNotice('other-email', ago(3), {}, { recipientEmail: 'other@example.com' });
     seedNotice('co-presenter', ago(3), { coPresentersJson: '[{"name":"Grace Hopper"}]' });
@@ -364,6 +386,7 @@ describe('speaker invitation reminders (#817)', () => {
       'cfp-accepted-reminder-3-email-case',
       'cfp-accepted-reminder-3-renamed-linked',
       'cfp-accepted-reminder-3-solo-session',
+      'cfp-accepted-reminder-3-unset-demo',
       'cfp-accepted-reminder-6-late-day6',
     ]);
     expect(reminderMessages().some((message) => message.idempotencyKey?.includes('reminder-3-late-day6'))).toBe(false);
