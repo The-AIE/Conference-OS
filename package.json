@@ -81,7 +81,7 @@
     "@sentry/nextjs": "^11.28.0",
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
-    "@tiptap/starter-kit": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.3",
     "@uploadthing/react": "^7.3.3",
     "bcryptjs": "^3.0.3",
     "botid": "^1.5.16",
