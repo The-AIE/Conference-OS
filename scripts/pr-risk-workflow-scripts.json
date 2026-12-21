@@ -203,6 +203,7 @@
   "scripts/source-line-cap.mjs",
   "scripts/source-line-cap.test.mjs",
   "scripts/third-party-action-pins.test.mjs",
+  "scripts/tiptap-version-alignment.test.mjs",
   "scripts/update-real-content-manifest-digests.mjs",
   "scripts/update-real-content-manifest-digests.test.mjs",
   "scripts/user-docs-integrity.test.mjs",
