@@ -240,8 +240,12 @@ export async function applyEmailDeliverabilityEvent(
             ...shared,
             // A mailbox-only event cannot tell which acceptance bounced.
             commType: { not: 'CFP_ACCEPTED' },
-            // Recipient-only events cannot confirm an in-flight or unknown CFP send.
-            NOT: { cfpSubmissionId: { not: null }, status: 'PENDING', sentAt: null },
+            // Recipient-only events cannot confirm an in-flight or unknown send.
+            NOT: [
+              { cfpSubmissionId: { not: null }, status: 'PENDING', sentAt: null },
+              // An unsent reminder claim has not reached the provider yet.
+              { commType: 'CONFIRM_ATTENDANCE', status: 'SCHEDULED', sentAt: null },
+            ],
           },
       data: { status: 'BOUNCED' },
     });

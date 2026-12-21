@@ -143,16 +143,6 @@ async function deliverWithResend(message: SpeakerReminderMail): Promise<SpeakerR
   }
 }
 
-function claimContentMatches(
-  row: { recipientEmail?: unknown; subject?: unknown; body?: unknown },
-  notice: SpeakerAcceptanceNotice,
-  email: { subject: string; text: string },
-): boolean {
-  return row.recipientEmail === notice.recipientEmail
-    && row.subject === email.subject
-    && row.body === email.text;
-}
-
 function isAcceptanceNotice(value: unknown): value is SpeakerAcceptanceNotice {
   if (!value || typeof value !== 'object') return false;
   const row = value as SpeakerAcceptanceNotice;
@@ -246,18 +236,20 @@ async function claimReminder(
   }
   if ((FINISHED_REMINDER_STATUSES as readonly string[]).includes(row.status)) return 'skip';
   if (row.status !== 'FAILED' && row.status !== CLAIM_STATUS) return 'skip';
-  // A redacted row no longer matches the claim. Do not write the pre-erasure text.
-  if (!claimContentMatches(row, notice, email)) return 'skip';
+  // Erasure replaces the recipient. A changed talk title or event name does not,
+  // and an unsent claim should still be retried with the current reminder text.
+  if (row.recipientEmail !== notice.recipientEmail) return 'skip';
+  if (row.subject !== email.subject || row.body !== email.text) {
+    const refreshed = await db.speakerComm.updateMany({
+      where: { id, status: row.status, recipientEmail: notice.recipientEmail },
+      data: { subject: email.subject, body: email.text },
+    });
+    if (refreshed.count !== 1) return 'skip';
+  }
   if (row.status === CLAIM_STATUS) return 'send';
   const retry = await db.speakerComm.updateMany({
-    where: {
-      id,
-      status: 'FAILED',
-      recipientEmail: notice.recipientEmail,
-      subject: email.subject,
-      body: email.text,
-    },
-    data: { status: CLAIM_STATUS, sentAt: null },
+    where: { id, status: 'FAILED', recipientEmail: notice.recipientEmail },
+    data: { status: CLAIM_STATUS, sentAt: null, subject: email.subject, body: email.text },
   });
   return retry.count === 1 ? 'send' : 'skip';
 }
@@ -398,7 +390,10 @@ export async function runSpeakerInvitationReminderScan(
         }
       } catch {
         log.error('Failed to record speaker invitation reminder outcome');
-        if (delivery.success) {
+        // A successful or unknown provider outcome must not stay retryable.
+        // SCHEDULED is the abandoned pre-send claim and would be sent again.
+        const unknown = !delivery.success && !delivery.skipped && delivery.outcome !== 'refused';
+        if (delivery.success || unknown) {
           try {
             await db.speakerComm.updateMany({
               where: { id: key, status: CLAIM_STATUS },

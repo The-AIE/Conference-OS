@@ -634,6 +634,60 @@ describe('speaker invitation reminders (#817)', () => {
     }
   });
 
+  it('retries an unsent reminder after the talk title changes', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    seedNotice('renamed-talk', SENT_AT, { talkTitle: 'Original title' });
+    harness.rows.set('cfp-accepted-reminder-3-renamed-talk', {
+      id: 'cfp-accepted-reminder-3-renamed-talk',
+      eventId: 'event-a',
+      cfpSubmissionId: 'renamed-talk',
+      recipientEmail: 'ada@example.com',
+      recipientName: 'Ada Lovelace',
+      commType: 'CONFIRM_ATTENDANCE',
+      subject: 'Reminder: please respond to your Harbor Forum invitation',
+      body: 'Earlier reminder text',
+      status: 'FAILED',
+      sentAt: null,
+      triggeredBy: 'speaker-invitation-reminder-3',
+    });
+    const talk = harness.talks.get('renamed-talk');
+    if (talk) talk.talkTitle = 'Updated title';
+
+    await scanAt(now);
+
+    expect(reminderMessages()).toHaveLength(1);
+    expect(reminderMessages()[0]?.text).toContain('Updated title');
+    expect(harness.rows.get('cfp-accepted-reminder-3-renamed-talk')?.status).toBe('SENT');
+  });
+
+  it('does not resend after an unknown outcome whose status write fails once', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    seedNotice('unknown-writeback', SENT_AT);
+    harness.sendEmail.mockResolvedValue({
+      success: false,
+      outcome: 'unknown',
+      error: 'Email delivery failed',
+      code: 'ERR_EMAIL_002',
+    });
+    const updateMany = harness.prisma.speakerComm.updateMany;
+    let failPending = true;
+    harness.prisma.speakerComm.updateMany = async (args) => {
+      if (failPending && args.data.status === 'PENDING') {
+        failPending = false;
+        throw new Error('pending write failed');
+      }
+      return updateMany(args);
+    };
+    try {
+      await scanAt(now);
+      expect(harness.rows.get('cfp-accepted-reminder-3-unknown-writeback')?.status).toBe('PENDING');
+      await scanAt(now);
+      expect(reminderMessages()).toHaveLength(1);
+    } finally {
+      harness.prisma.speakerComm.updateMany = updateMany;
+    }
+  });
+
   it('registers the hourly reminder cron', () => {
     expect(speakerInvitationReminderCron.opts).toMatchObject({
       id: 'speaker-invitation-reminders',

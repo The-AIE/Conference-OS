@@ -208,13 +208,18 @@ describe('speaker message bounce identity', () => {
     if (status?.in && !status.in.includes(stored.status)) return false;
     const commType = where.commType as { not?: string } | undefined;
     if (commType?.not && stored.commType === commType.not) return false;
-    const excluded = where.NOT as { status?: string; sentAt?: null; cfpSubmissionId?: { not: null } } | undefined;
-    if (
-      excluded?.cfpSubmissionId
-      && stored.cfpSubmissionId != null
-      && stored.status === excluded.status
-      && stored.sentAt === excluded.sentAt
-    ) return false;
+    const excluded = where.NOT as
+      | { status?: string; sentAt?: null; cfpSubmissionId?: { not: null }; commType?: string }
+      | Array<{ status?: string; sentAt?: null; cfpSubmissionId?: { not: null }; commType?: string }>
+      | undefined;
+    const clauses = Array.isArray(excluded) ? excluded : excluded ? [excluded] : [];
+    if (clauses.some((clause) => {
+      if (clause.cfpSubmissionId && stored.cfpSubmissionId == null) return false;
+      if (clause.commType && stored.commType !== clause.commType) return false;
+      if (clause.status && stored.status !== clause.status) return false;
+      if ('sentAt' in clause && stored.sentAt !== clause.sentAt) return false;
+      return Boolean(clause.status || clause.commType || clause.cfpSubmissionId);
+    })) return false;
     return true;
   }
 
@@ -329,6 +334,28 @@ describe('speaker message bounce identity', () => {
     expect(rows.find((item) => item.id === 'cfp-accepted-sub-a')?.status).toBe('DELIVERED');
     expect(rows.find((item) => item.id === 'cfp-accepted-sub-b')?.status).toBe('SENT');
     expect(rows.find((item) => item.id === 'custom-1')?.status).toBe('BOUNCED');
+  });
+
+  it('does not bounce an unsent reminder claim when the event has no message identity', async () => {
+    const rows = [
+      row({
+        id: 'cfp-accepted-reminder-3-sub-a',
+        cfpSubmissionId: 'sub-a',
+        commType: 'CONFIRM_ATTENDANCE',
+        status: 'SCHEDULED',
+        sentAt: null,
+      }),
+      row({
+        id: 'cfp-accepted-reminder-6-sub-a',
+        cfpSubmissionId: 'sub-a',
+        commType: 'CONFIRM_ATTENDANCE',
+        status: 'SENT',
+      }),
+    ];
+    const applied = await applyEmailDeliverabilityEvent('email.bounced', 'ada@example.com', dbFor(rows));
+    expect(applied.ok).toBe(true);
+    expect(rows.find((item) => item.id === 'cfp-accepted-reminder-3-sub-a')?.status).toBe('SCHEDULED');
+    expect(rows.find((item) => item.id === 'cfp-accepted-reminder-6-sub-a')?.status).toBe('BOUNCED');
   });
 });
 
