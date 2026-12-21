@@ -57,6 +57,15 @@ ConferenceOS reviewers score proposals; only organizers make decisions. Use the
 organizer's contact channel for corrections, changes to the co-presenters you
 listed, availability, accessibility, travel, or AV requirements.
 
+An acceptance email includes a link to `/speaker/respond/<submission-id>` for
+that talk. Sign in with the invited email address and use that link to accept
+or decline. ConferenceOS sends at most one reminder on the third day and one
+on the sixth day after that email is sent. It does not send a reminder when
+the invitation was not delivered, bounced, or already answered, after the
+seven-day deadline, after the event has started, for a demo event, or when
+the invitation does not name a single recipient. A missed third-day reminder
+is not sent later together with the sixth-day reminder.
+
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.
 

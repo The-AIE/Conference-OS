@@ -107,8 +107,34 @@ describe('CFP communication rendering and delivery', () => {
     expect(accepted.text).toContain(
       DEFAULT_CFP_COMMUNICATION_SETTINGS.acceptedNextStepsText
     );
+    expect(accepted.text).toContain('https://app.example/speaker/respond/sub-1');
+    expect(accepted.html).toContain('https://app.example/speaker/respond/sub-1');
+    expect(declined.text).not.toContain('/speaker/respond/');
+    expect(buildCfpReceivedEmail(target).text).not.toContain('/speaker/respond/');
     expect(declined.text.toLowerCase()).not.toMatch(
       /discount|coupon|promo|ticket price|pricing/
+    );
+  });
+
+  it('appends the talk response link when an acceptance template omits it', async () => {
+    const link = 'https://app.example/speaker/respond/sub-1';
+    const email = buildCfpAcceptedEmail(target, {
+      ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+      acceptedBody:
+        'Hi {{firstName}}, “{{talkTitle}}” ({{talkFormat}}) is in {{eventName}}. {{nextSteps}}',
+    });
+
+    expect(email.text).toContain(link);
+    expect(email.text).not.toContain(`${link}\n\nRespond to this invitation: ${link}`);
+
+    await notifyCfpStatusChange(target, 'ACCEPTED');
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'ada@example.com',
+        text: expect.stringContaining(link),
+        html: expect.stringContaining(link),
+        idempotencyKey: 'cfp-accepted-sub-1',
+      }),
     );
   });
 

@@ -8,6 +8,7 @@ import { sendEmail } from './resend';
 import { createLogger } from '@/lib/logger';
 import { normalizeEmailSubject, prepareEmailContent } from '@/lib/email-content';
 import { publicAppUrl } from '@/lib/public-app-url';
+import { speakerResponsePath } from '@/lib/speaker-invitation';
 import {
   DEFAULT_CFP_COMMUNICATION_SETTINGS,
   formatTalkFormatLabel,
@@ -126,16 +127,35 @@ export function buildCfpReceivedEmail(
   );
 }
 
+function includeSpeakerResponseLink(
+  email: RenderedCfpEmail,
+  submissionId: string,
+): RenderedCfpEmail {
+  const url = publicAppUrl(speakerResponsePath(submissionId));
+  if (email.text.includes(url)) return email;
+  const prepared = prepareEmailContent(
+    `${email.text}\n\nRespond to this invitation: ${url}`,
+    'plain',
+  );
+  if (!prepared.ok) {
+    throw new Error(prepared.error);
+  }
+  return { ...email, html: prepared.html, text: prepared.text };
+}
+
 export function buildCfpAcceptedEmail(
   target: CfpNotificationTarget,
   settings: CfpCommunicationSettingsInput = DEFAULT_CFP_COMMUNICATION_SETTINGS
 ): RenderedCfpEmail {
-  return renderEmail(
-    settings.acceptedSubject,
-    settings.acceptedBody,
-    'CFP_ACCEPTED',
-    target,
-    settings
+  return includeSpeakerResponseLink(
+    renderEmail(
+      settings.acceptedSubject,
+      settings.acceptedBody,
+      'CFP_ACCEPTED',
+      target,
+      settings
+    ),
+    target.submissionId,
   );
 }
 
