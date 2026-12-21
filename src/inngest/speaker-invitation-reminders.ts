@@ -143,6 +143,11 @@ async function deliverWithResend(message: SpeakerReminderMail): Promise<SpeakerR
   }
 }
 
+function claimWasErased(row: { recipientEmail?: unknown; subject?: unknown; body?: unknown }): boolean {
+  const email = typeof row.recipientEmail === 'string' ? row.recipientEmail.trim().toLowerCase() : '';
+  return email.endsWith('@erased.invalid') || row.subject === '[redacted]' || row.body === '[redacted]';
+}
+
 function isAcceptanceNotice(value: unknown): value is SpeakerAcceptanceNotice {
   if (!value || typeof value !== 'object') return false;
   const row = value as SpeakerAcceptanceNotice;
@@ -236,9 +241,10 @@ async function claimReminder(
   }
   if ((FINISHED_REMINDER_STATUSES as readonly string[]).includes(row.status)) return 'skip';
   if (row.status !== 'FAILED' && row.status !== CLAIM_STATUS) return 'skip';
-  // Erasure replaces the recipient. A changed talk title or event name does not,
-  // and an unsent claim should still be retried with the current reminder text.
-  if (row.recipientEmail !== notice.recipientEmail) return 'skip';
+  // Erasure can rewrite the notice, the talk, and the reminder to the same
+  // alias. A redacted claim must stay redacted. A changed talk title or event
+  // name does not, and an unsent claim should still be retried.
+  if (claimWasErased(row) || row.recipientEmail !== notice.recipientEmail) return 'skip';
   if (row.subject !== email.subject || row.body !== email.text) {
     const refreshed = await db.speakerComm.updateMany({
       where: { id, status: row.status, recipientEmail: notice.recipientEmail },
@@ -309,7 +315,7 @@ export async function runSpeakerInvitationReminderScan(
     for (const notice of page) {
       const choice = selectSpeakerInvitationReminder(notice, now);
       const talk = notice.cfpSubmission;
-      if (!choice || !talk) {
+      if (!choice || !talk || notice.recipientEmail.trim().toLowerCase().endsWith('@erased.invalid')) {
         skipped += 1;
         continue;
       }

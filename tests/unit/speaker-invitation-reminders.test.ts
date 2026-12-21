@@ -634,6 +634,35 @@ describe('speaker invitation reminders (#817)', () => {
     }
   });
 
+  it('does not restore or send a redacted reminder when the notice uses the same alias', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    const alias = 'erased+0123456789ab@erased.invalid';
+    seedNotice('erased-retry', SENT_AT, { email: alias, talkTitle: 'Private routing notes' }, { recipientEmail: alias });
+    harness.rows.set('cfp-accepted-reminder-3-erased-retry', {
+      id: 'cfp-accepted-reminder-3-erased-retry',
+      eventId: 'event-a',
+      cfpSubmissionId: 'erased-retry',
+      recipientEmail: alias,
+      recipientName: 'Redacted',
+      commType: 'CONFIRM_ATTENDANCE',
+      subject: '[redacted]',
+      body: '[redacted]',
+      status: 'FAILED',
+      sentAt: null,
+      triggeredBy: 'speaker-invitation-reminder-3',
+    });
+
+    await scanAt(now);
+
+    expect(reminderMessages()).toEqual([]);
+    expect(harness.rows.get('cfp-accepted-reminder-3-erased-retry')).toMatchObject({
+      recipientEmail: alias,
+      subject: '[redacted]',
+      body: '[redacted]',
+      status: 'FAILED',
+    });
+  });
+
   it('retries an unsent reminder after the talk title changes', async () => {
     const now = new Date(SENT_AT.getTime() + 3 * DAY);
     seedNotice('renamed-talk', SENT_AT, { talkTitle: 'Original title' });
