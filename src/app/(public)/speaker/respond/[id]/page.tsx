@@ -23,6 +23,20 @@ export default async function Respond({ params }: { params: Promise<{ id: string
     revalidatePath('/profile');
     revalidatePath('/speaker');
     revalidatePath(`/organizer/events/${talk.event.slug}/cfp`);
+    // A decline can unpublish the linked session, so refresh every public
+    // surface that reads Session.isPublished, as the organizer schedule
+    // actions do.
+    const slug = talk.event.slug;
+    revalidatePath(`/organizer/events/${slug}/schedule`);
+    revalidatePath(`/events/${slug}/schedule`);
+    if (talk.session) revalidatePath(`/events/${slug}/schedule/${talk.session.id}`);
+    revalidatePath(`/events/${slug}/sessions`);
+    revalidatePath(`/events/${slug}/recap`);
+    revalidatePath(`/events/${slug}/tracks`);
+    revalidatePath(`/events/${slug}/speakers`, 'layout');
+    revalidatePath(`/api/v1/events/${slug}`);
+    revalidatePath(`/speakers`);
+    revalidatePath(`/`);
   }
 
   return (

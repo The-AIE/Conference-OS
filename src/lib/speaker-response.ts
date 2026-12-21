@@ -6,7 +6,74 @@ import 'server-only';
 import { prisma } from './db';
 import { lockSessionForSpeakerLinkSql } from './speaker-account-link';
 import { speakerInvitationState } from './speaker-invitation';
+import { strictSpeakerNameKey } from './speaker-display';
+import { parseCfpCoPresenters } from './cfp-validation';
 import type { IdentityActor } from './identity/types';
+
+const presenterSessionSelect = {
+  id: true,
+  speakerName: true,
+  speakerClerkUserId: true,
+  speakers: { select: { id: true, name: true, clerkUserId: true } },
+} as const;
+
+type PresenterTalk = {
+  firstName: string;
+  lastName: string;
+  coPresentersJson: string | null;
+};
+
+type PresenterSession = {
+  speakerName: string | null;
+  speakerClerkUserId: string | null;
+  speakers: { id: string; name: string; clerkUserId: string | null }[];
+};
+
+/** Ids of unlinked SessionSpeaker rows that are the invited presenter themself.
+ * A solo talk scheduled before the speaker links an account keeps such a row.
+ * It is the presenter's own row only when it is the single row on the session,
+ * its name matches the proposal, and the session's displayed primary name is
+ * blank or the same person.
+ * Any other unlinked row may be a co-presenter and counts as another presenter. */
+function ownUnlinkedRowIds(talk: PresenterTalk, session: PresenterSession): string[] {
+  if (session.speakers.length !== 1) return [];
+  const [row] = session.speakers;
+  if (row.clerkUserId !== null) return [];
+  const rowKey = strictSpeakerNameKey(row.name);
+  if (!rowKey) return [];
+  const proposalKey = strictSpeakerNameKey(`${talk.firstName} ${talk.lastName}`);
+  // A session displayed under a different primary name belongs to someone else.
+  const primaryKey = strictSpeakerNameKey(session.speakerName);
+  if (!proposalKey || (primaryKey && primaryKey !== proposalKey)) return [];
+  return rowKey === proposalKey ? [row.id] : [];
+}
+
+/** Another presenter is: a proposal that names co-presenters (#723), a proposal
+ * whose stored co-presenter list cannot be read, a session whose primary
+ * account link (Session.speakerClerkUserId) belongs to someone else, a speaker
+ * row linked to another account, or an unlinked speaker row that is not the
+ * presenter's own. */
+function hasOtherPresenters(
+  talk: PresenterTalk,
+  session: PresenterSession | null | undefined,
+  actorId: string
+): boolean {
+  if (talk.coPresentersJson?.trim()) {
+    let readable = true;
+    try {
+      readable = Array.isArray(JSON.parse(talk.coPresentersJson));
+    } catch {
+      readable = false;
+    }
+    if (!readable || parseCfpCoPresenters(talk.coPresentersJson).length > 0) return true;
+  }
+  if (!session) return false;
+  if (session.speakerClerkUserId !== null && session.speakerClerkUserId !== actorId) return true;
+  const own = new Set(ownUnlinkedRowIds(talk, session));
+  return session.speakers.some(row =>
+    row.clerkUserId !== actorId && !(row.clerkUserId === null && own.has(row.id))
+  );
+}
 
 export async function loadSpeakerInvitation(id: string, actor: IdentityActor) {
   const invitation = await prisma.speakerComm.findUnique({
@@ -15,8 +82,9 @@ export async function loadSpeakerInvitation(id: string, actor: IdentityActor) {
       recipientEmail: true, commType: true, sentAt: true, status: true, eventId: true,
       cfpSubmission: { select: {
         id: true, eventId: true, email: true, status: true, clerkUserId: true, talkTitle: true, updatedAt: true,
+        firstName: true, lastName: true, coPresentersJson: true,
         event: { select: { name: true, slug: true, demoMode: true, startDate: true } },
-        session: { select: { id: true, speakers: { select: { clerkUserId: true } } } },
+        session: { select: presenterSessionSelect },
       } },
     },
   });
@@ -31,7 +99,7 @@ export async function loadSpeakerInvitation(id: string, actor: IdentityActor) {
   const window = speakerInvitationState({ ...invitation, submissionStatus: talk.status }, now);
   // The existing CFP record has one accountable presenter. Never confirm on
   // another presenter's behalf until per-presenter responses are available.
-  const otherPresenters = talk.session?.speakers.some(s => s.clerkUserId !== actor.id);
+  const otherPresenters = hasOtherPresenters(talk, talk.session, actor.id);
   return { talk, window, available: !otherPresenters && talk.event.startDate > now };
 }
 
@@ -43,7 +111,22 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
   const stage = response === 'accept' ? 'CONFIRMED' : 'WITHDRAWN';
   const deadline = invite.window.deadline;
   await prisma.$transaction(async tx => {
+    const sessionId = await lockLinkedSession(tx, id, talk.eventId);
+    // Recheck the deadline after waiting for the lock.
     if (new Date() >= deadline) return;
+    // Presenter changes do not touch the submission row, so recheck them here
+    // under the Session lock that the presenter link, unlink and lineup
+    // writers take. A session scheduled after the load changes the
+    // submission's updatedAt, so the conditional write below rejects it.
+    const current = await tx.cfpSubmission.findFirst({
+      where: { id, eventId: talk.eventId },
+      select: {
+        firstName: true, lastName: true, coPresentersJson: true, sessionId: true,
+        session: { select: presenterSessionSelect },
+      },
+    });
+    if (!current || current.sessionId !== sessionId) return;
+    if (hasOtherPresenters(current, current.session, actor.id)) return;
     const result = await tx.cfpSubmission.updateMany({
       where: {
         id, eventId: talk.eventId, status: 'ACCEPTED', email: talk.email,
@@ -52,7 +135,9 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
       data: { status: stage, clerkUserId: actor.id },
     });
     if (result.count !== 1) return;
-    if (response === 'decline') await unpublishDeclinedSession(tx, talk, actor.id);
+    if (response === 'decline' && sessionId) {
+      await unpublishDeclinedSession(tx, talk.eventId, sessionId, current, actor.id);
+    }
     await tx.cfpSubmissionNote.create({ data: {
       submissionId: id, authorClerkId: actor.id, authorName: actor.firstName || 'Speaker', stage,
       body: response === 'accept' ? 'Speaker accepted the invitation.' : 'Speaker declined the invitation.',
@@ -61,6 +146,19 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
 }
 
 type SpeakerResponseTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/** Serializes the response with presenter writers. When a concurrent
+ * scheduling links a new session, this read does not see it yet, but that link
+ * updates the submission, so the conditional write on updatedAt fails. */
+async function lockLinkedSession(tx: SpeakerResponseTx, id: string, eventId: string) {
+  const linked = await tx.cfpSubmission.findFirst({
+    where: { id, eventId },
+    select: { sessionId: true },
+  });
+  if (linked?.sessionId) await tx.$queryRaw(lockSessionForSpeakerLinkSql(linked.sessionId));
+  return linked?.sessionId ?? null;
+}
+
 
 /** A declined invitation must not leave the presenter in the published program:
  * public schedule, session, speaker directory and search readers filter on
@@ -71,27 +169,30 @@ type SpeakerResponseTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0
  * READ COMMITTED can never have its session unpublished by one decline. */
 async function unpublishDeclinedSession(
   tx: SpeakerResponseTx,
-  talk: { eventId: string; session: { id: string } | null },
+  eventId: string,
+  sessionId: string,
+  talk: PresenterTalk,
   actorId: string
 ) {
-  if (!talk.session) return;
-  await tx.$queryRaw(lockSessionForSpeakerLinkSql(talk.session.id));
+  // The caller already holds the Session lock and has confirmed that no other
+  // presenter remains. Repeat the exclusion in the update, allowing only the
+  // presenter's own unlinked row.
   const session = await tx.session.findFirst({
-    where: { id: talk.session.id, eventId: talk.eventId },
-    select: { speakerClerkUserId: true, speakers: { select: { clerkUserId: true } } },
+    where: { id: sessionId, eventId },
+    select: presenterSessionSelect,
   });
-  if (!session) return;
-  const othersRemain =
-    session.speakers.some(s => s.clerkUserId !== actorId) ||
-    (session.speakerClerkUserId !== null && session.speakerClerkUserId !== actorId);
-  if (othersRemain) return;
+  if (!session || hasOtherPresenters(talk, session, actorId)) return;
+  const own = ownUnlinkedRowIds(talk, session);
   await tx.session.updateMany({
     where: {
-      id: talk.session.id,
-      eventId: talk.eventId,
+      id: sessionId,
+      eventId,
       isPublished: true,
       OR: [{ speakerClerkUserId: null }, { speakerClerkUserId: actorId }],
-      speakers: { none: { OR: [{ clerkUserId: null }, { clerkUserId: { not: actorId } }] } },
+      speakers: { none: {
+        id: { notIn: own },
+        OR: [{ clerkUserId: null }, { clerkUserId: { not: actorId } }],
+      } },
     },
     data: { isPublished: false },
   });
