@@ -2,17 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-
-/**
- * Hourly scan of acceptance notices. Each run sends only the reminder the
- * invitation clock requests for that instant (day 3 or day 6, never both,
- * and never after the seven-day deadline). A SpeakerComm row is claimed
- * before the provider call. The worker rechecks the deadline, the event
- * start, the current response row, and erasure immediately before that call.
- * A claim abandoned before the provider attempt can be retried inside the
- * window. An attempted claim is not sent again.
- */
-
+/** Hourly day-3 or day-6 reminder. Claim before send, recheck the live window, and retry only an unattempted claim. */
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
@@ -26,19 +16,15 @@ import {
   type SpeakerInvitationReminderDay,
 } from '@/lib/speaker-invitation-reminders';
 import { inngest } from './client';
-
 const log = createLogger('speaker-invitation-reminders');
-
 export const SPEAKER_INVITATION_REMINDER_CRON_ID = 'speaker-invitation-reminders';
 export const SPEAKER_INVITATION_REMINDER_PAGE_SIZE = 100;
-
 const REMINDER_COMM_TYPE = 'CONFIRM_ATTENDANCE';
 const SENT_NOTICE_STATUSES = ['SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'BOUNCED'] as const;
 /** SCHEDULED is the pre-provider claim and stays retryable. PENDING means the provider was attempted. */
 const CLAIM_STATUS = 'SCHEDULED';
 const ATTEMPTED_STATUS = 'PENDING';
 const FINISHED_REMINDER_STATUSES = ['SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'PENDING', 'BOUNCED'] as const;
-
 export type SpeakerReminderMail = {
   to: string;
   subject: string;
@@ -46,22 +32,18 @@ export type SpeakerReminderMail = {
   text: string;
   idempotencyKey: string;
 };
-
 export type SpeakerReminderDelivery =
   | { success: true }
   | { success: false; outcome?: 'refused' | 'unknown'; skipped?: boolean };
-
 export type SpeakerReminderMailer = (
   message: SpeakerReminderMail,
 ) => Promise<SpeakerReminderDelivery>;
-
 type ReminderCommClaim = {
   eventId: string;
   cfpSubmissionId: string | null;
   commType: string;
   status: string;
 };
-
 export type SpeakerReminderDb = {
   speakerComm: {
     findMany(args: {
@@ -89,7 +71,6 @@ export type SpeakerReminderDb = {
     }): Promise<{ count: number }>;
   };
 };
-
 const ACCEPTANCE_SELECT = {
   id: true,
   eventId: true,
@@ -119,7 +100,6 @@ const ACCEPTANCE_SELECT = {
     },
   },
 } as const;
-
 function hasPrismaCode(error: unknown, code: string): boolean {
   return (
     typeof error === 'object' &&
@@ -128,7 +108,6 @@ function hasPrismaCode(error: unknown, code: string): boolean {
     (error as { code?: unknown }).code === code
   );
 }
-
 async function deliverWithResend(message: SpeakerReminderMail): Promise<SpeakerReminderDelivery> {
   try {
     const tag = speakerCommSendTag(message.idempotencyKey);
@@ -143,16 +122,50 @@ async function deliverWithResend(message: SpeakerReminderMail): Promise<SpeakerR
     return { success: false, outcome: 'unknown' };
   }
 }
-
 function recipientErased(email: string): boolean {
   return email.trim().toLowerCase().endsWith('@erased.invalid');
 }
-
 function claimWasErased(row: { recipientEmail?: unknown; subject?: unknown; body?: unknown }): boolean {
   const email = typeof row.recipientEmail === 'string' ? row.recipientEmail : '';
   return recipientErased(email) || row.subject === '[redacted]' || row.body === '[redacted]';
 }
-
+function erasedMailbox(notice: SpeakerAcceptanceNotice): string | null {
+  if (recipientErased(notice.recipientEmail)) return notice.recipientEmail;
+  const email = notice.cfpSubmission?.email;
+  return typeof email === 'string' && recipientErased(email) ? email : null;
+}
+async function withholdErasedClaim(db: SpeakerReminderDb, id: string, alias: string): Promise<void> {
+  const existing = await db.speakerComm.findUnique({
+    where: { id },
+    select: { status: true, recipientEmail: true, subject: true, body: true },
+  });
+  const row = existing && typeof existing === 'object'
+    ? existing as { status?: unknown; recipientEmail?: unknown; subject?: unknown; body?: unknown }
+    : null;
+  if (!row || row.status !== CLAIM_STATUS) return;
+  const data: Record<string, unknown> = { recipientEmail: alias, recipientName: 'Redacted' };
+  if (row.subject !== '[redacted]') data.subject = '[redacted]';
+  if (row.body !== '[redacted]') data.body = '[redacted]';
+  await db.speakerComm.updateMany({ where: { id, status: CLAIM_STATUS }, data });
+}
+async function parkUnsentClaim(
+  db: SpeakerReminderDb,
+  key: string,
+  notice: SpeakerAcceptanceNotice | null,
+  checkedAt: Date,
+): Promise<void> {
+  const alias = notice ? erasedMailbox(notice) : null;
+  if (alias) {
+    await withholdErasedClaim(db, key, alias);
+    return;
+  }
+  if (notice && invitationWindowClosed(notice, checkedAt)) {
+    await db.speakerComm.updateMany({
+      where: { id: key, status: CLAIM_STATUS },
+      data: { status: ATTEMPTED_STATUS, sentAt: null },
+    });
+  }
+}
 function reminderEmailFor(notice: SpeakerAcceptanceNotice, deadline: Date) {
   const talk = notice.cfpSubmission;
   if (!talk) return null;
@@ -164,7 +177,6 @@ function reminderEmailFor(notice: SpeakerAcceptanceNotice, deadline: Date) {
     deadline,
   });
 }
-
 function isAcceptanceNotice(value: unknown): value is SpeakerAcceptanceNotice {
   if (!value || typeof value !== 'object') return false;
   const row = value as SpeakerAcceptanceNotice;
@@ -176,7 +188,6 @@ function isAcceptanceNotice(value: unknown): value is SpeakerAcceptanceNotice {
     && (row.sentAt === null || row.sentAt instanceof Date)
     && (row.cfpSubmission === null || (!!row.cfpSubmission && typeof row.cfpSubmission === 'object'));
 }
-
 async function loadAcceptanceNotice(
   db: SpeakerReminderDb,
   id: string,
@@ -184,7 +195,6 @@ async function loadAcceptanceNotice(
   const row = await db.speakerComm.findUnique({ where: { id }, select: ACCEPTANCE_SELECT });
   return isAcceptanceNotice(row) ? row : null;
 }
-
 function reminderStillEligible(
   notice: SpeakerAcceptanceNotice,
   day: SpeakerInvitationReminderDay,
@@ -195,7 +205,6 @@ function reminderStillEligible(
   if (!choice || choice.day !== day || !talk || talk.status !== 'ACCEPTED') return false;
   return talk.event.startDate > checkedAt && choice.deadline > checkedAt;
 }
-
 function invitationWindowClosed(notice: SpeakerAcceptanceNotice, checkedAt: Date): boolean {
   const talk = notice.cfpSubmission;
   if (!talk || talk.status !== 'ACCEPTED') return true;
@@ -203,7 +212,6 @@ function invitationWindowClosed(notice: SpeakerAcceptanceNotice, checkedAt: Date
   if (!(notice.sentAt instanceof Date)) return true;
   return notice.sentAt.getTime() + SPEAKER_INVITATION_RESPONSE_WINDOW_MS <= checkedAt.getTime();
 }
-
 async function claimReminder(
   db: SpeakerReminderDb,
   notice: SpeakerAcceptanceNotice,
@@ -231,7 +239,6 @@ async function claimReminder(
   } catch (error) {
     if (!hasPrismaCode(error, 'P2002')) throw error;
   }
-
   const existing = await db.speakerComm.findUnique({
     where: { id },
     select: {
@@ -258,9 +265,7 @@ async function claimReminder(
   }
   if ((FINISHED_REMINDER_STATUSES as readonly string[]).includes(row.status)) return 'skip';
   if (row.status !== 'FAILED' && row.status !== CLAIM_STATUS) return 'skip';
-  // Erasure can rewrite the notice, the talk, and the reminder to the same
-  // alias. A redacted claim must stay redacted. A changed talk title or event
-  // name does not, and an unsent claim should still be retried.
+  // A redacted claim stays redacted. A title change on an unredacted claim can still retry.
   if (claimWasErased(row) || row.recipientEmail !== notice.recipientEmail) return 'skip';
   if (row.subject !== email.subject || row.body !== email.text) {
     const refreshed = await db.speakerComm.updateMany({
@@ -276,7 +281,6 @@ async function claimReminder(
   });
   return retry.count === 1 ? 'send' : 'skip';
 }
-
 export async function runSpeakerInvitationReminderScan(
   now: Date,
   deps: {
@@ -302,21 +306,18 @@ export async function runSpeakerInvitationReminderScan(
     status: { in: [...SENT_NOTICE_STATUSES] },
     cfpSubmission: {
       status: 'ACCEPTED',
-      // demoMode is nullable. SQL inequality with true drops null, and null
-      // means demo mode is off, the same as the response page.
+      // demoMode null means off. SQL `<> true` would drop those rows.
       event: {
         startDate: { gt: now },
         OR: [{ demoMode: false }, { demoMode: null }],
       },
     },
   };
-
   let scanned = 0;
   let skipped = 0;
   let transientFailures = 0;
   const reminders: { submissionId: string; day: SpeakerInvitationReminderDay }[] = [];
   let cursor: string | null = null;
-
   for (;;) {
     const page = await db.speakerComm.findMany({
       where,
@@ -328,7 +329,6 @@ export async function runSpeakerInvitationReminderScan(
     if (page.length === 0) break;
     cursor = page[page.length - 1]?.id ?? cursor;
     scanned += page.length;
-
     for (const notice of page) {
       const choice = selectSpeakerInvitationReminder(notice, now);
       const talk = notice.cfpSubmission;
@@ -341,12 +341,16 @@ export async function runSpeakerInvitationReminderScan(
         skipped += 1;
         continue;
       }
+      const fresh = await loadAcceptanceNotice(db, notice.id);
+      if (fresh && erasedMailbox(fresh)) {
+        skipped += 1;
+        continue;
+      }
       const claimed = await claimReminder(db, notice, choice.day, email);
       if (claimed !== 'send') {
         skipped += 1;
         continue;
       }
-
       const key = speakerInvitationReminderDeliveryKey(talk.id, choice.day);
       const current = await loadAcceptanceNotice(db, notice.id);
       const checkedAt = new Date();
@@ -358,18 +362,10 @@ export async function runSpeakerInvitationReminderScan(
         !liveEmail ||
         !reminderStillEligible(current, choice.day, checkedAt)
       ) {
-        // A closed or answered invitation must not send on a later retry.
-        // Leave a still-open claim so a later eligible window is not lost.
-        if (current && invitationWindowClosed(current, checkedAt)) {
-          await db.speakerComm.updateMany({
-            where: { id: key, status: CLAIM_STATUS },
-            data: { status: ATTEMPTED_STATUS, sentAt: null },
-          });
-        }
+        await parkUnsentClaim(db, key, current, checkedAt);
         skipped += 1;
         continue;
       }
-
       const claim = await db.speakerComm.findUnique({
         where: { id: key },
         select: { status: true, recipientEmail: true, subject: true, body: true },
@@ -396,7 +392,6 @@ export async function runSpeakerInvitationReminderScan(
           continue;
         }
       }
-
       const latest = await loadAcceptanceNotice(db, notice.id);
       const sendAt = new Date();
       const sendEmailContent = latest ? reminderEmailFor(latest, choice.deadline) : null;
@@ -407,14 +402,7 @@ export async function runSpeakerInvitationReminderScan(
         !sendEmailContent ||
         !reminderStillEligible(latest, choice.day, sendAt)
       ) {
-        // Stay SCHEDULED when the window is still open so a later day can send.
-        // A closed window is recorded so a retry does not send this day.
-        if (latest && invitationWindowClosed(latest, sendAt)) {
-          await db.speakerComm.updateMany({
-            where: { id: key, status: CLAIM_STATUS },
-            data: { status: ATTEMPTED_STATUS, sentAt: null },
-          });
-        }
+        await parkUnsentClaim(db, key, latest, sendAt);
         skipped += 1;
         continue;
       }
@@ -428,9 +416,7 @@ export async function runSpeakerInvitationReminderScan(
           continue;
         }
       }
-
-      // Record the attempt only after the pre-send checks. A database error
-      // before this write leaves SCHEDULED, which a later scan can retry.
+      // Mark the attempt only after the pre-send checks so a database error stays retryable.
       const attempted = await db.speakerComm.updateMany({
         where: { id: key, status: CLAIM_STATUS, recipientEmail: latest.recipientEmail },
         data: { status: ATTEMPTED_STATUS, sentAt: null },
@@ -439,7 +425,6 @@ export async function runSpeakerInvitationReminderScan(
         skipped += 1;
         continue;
       }
-
       let delivery: SpeakerReminderDelivery;
       try {
         delivery = await mail({
@@ -452,7 +437,6 @@ export async function runSpeakerInvitationReminderScan(
       } catch {
         delivery = { success: false, outcome: 'unknown' };
       }
-
       const claimWhere = {
         id: key,
         status: ATTEMPTED_STATUS,
@@ -484,9 +468,7 @@ export async function runSpeakerInvitationReminderScan(
         }
       } catch {
         log.error('Failed to record speaker invitation reminder outcome');
-        // A refused or skipped send never reached the provider as accepted, so
-        // a failed FAILED write must stay retryable. Success and unknown stay
-        // PENDING so a later scan does not send them again.
+        // Refused or skipped stays retryable. Success and unknown stay PENDING so they are not sent again.
         const refused = !delivery.success && delivery.outcome === 'refused';
         const retryable = !delivery.success && Boolean(delivery.skipped || refused);
         try {
@@ -501,10 +483,8 @@ export async function runSpeakerInvitationReminderScan(
         else skipped += 1;
       }
     }
-
     if (page.length < pageSize) break;
   }
-
   if (transientFailures > 0) {
     log.error('Speaker invitation reminder sends were refused', undefined, {
       transientFailures,
@@ -515,10 +495,8 @@ export async function runSpeakerInvitationReminderScan(
       `speaker invitation reminders: ${transientFailures} send(s) were refused`,
     );
   }
-
   return { scanned, sent: reminders.length, skipped, reminders };
 }
-
 export const speakerInvitationReminderCron = inngest.createFunction(
   {
     id: SPEAKER_INVITATION_REMINDER_CRON_ID,
