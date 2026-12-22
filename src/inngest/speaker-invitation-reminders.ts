@@ -137,16 +137,43 @@ function erasedMailbox(notice: SpeakerAcceptanceNotice): string | null {
 async function withholdErasedClaim(db: SpeakerReminderDb, id: string, alias: string): Promise<void> {
   const existing = await db.speakerComm.findUnique({
     where: { id },
-    select: { status: true, recipientEmail: true, subject: true, body: true },
+    select: { status: true, recipientEmail: true, recipientName: true, subject: true, body: true },
   });
   const row = existing && typeof existing === 'object'
-    ? existing as { status?: unknown; recipientEmail?: unknown; subject?: unknown; body?: unknown }
+    ? existing as {
+      recipientEmail?: unknown;
+      recipientName?: unknown;
+      subject?: unknown;
+      body?: unknown;
+    }
     : null;
-  if (!row || row.status !== CLAIM_STATUS) return;
-  const data: Record<string, unknown> = { recipientEmail: alias, recipientName: 'Redacted' };
-  if (row.subject !== '[redacted]') data.subject = '[redacted]';
-  if (row.body !== '[redacted]') data.body = '[redacted]';
-  await db.speakerComm.updateMany({ where: { id, status: CLAIM_STATUS }, data });
+  if (!row) return;
+  const alreadyErased = typeof row.recipientEmail === 'string'
+    && recipientErased(row.recipientEmail)
+    && row.recipientName === 'Redacted'
+    && row.subject === '[redacted]'
+    && row.body === '[redacted]';
+  if (alreadyErased) return;
+  // A later scan skips an erased notice, so an interrupted erasure must still
+  // lose the claim's original recipient and talk details here.
+  await db.speakerComm.updateMany({
+    where: { id },
+    data: {
+      recipientEmail: alias,
+      recipientName: 'Redacted',
+      subject: '[redacted]',
+      body: '[redacted]',
+    },
+  });
+}
+async function scrubErasedReminderClaims(
+  db: SpeakerReminderDb,
+  submissionId: string,
+  alias: string,
+): Promise<void> {
+  for (const day of [3, 6] as const) {
+    await withholdErasedClaim(db, speakerInvitationReminderDeliveryKey(submissionId, day), alias);
+  }
 }
 async function parkUnsentClaim(
   db: SpeakerReminderDb,
@@ -332,7 +359,13 @@ export async function runSpeakerInvitationReminderScan(
     for (const notice of page) {
       const choice = selectSpeakerInvitationReminder(notice, now);
       const talk = notice.cfpSubmission;
-      if (!choice || !talk || notice.recipientEmail.trim().toLowerCase().endsWith('@erased.invalid')) {
+      const erasedAlias = erasedMailbox(notice);
+      if (erasedAlias && talk) {
+        await scrubErasedReminderClaims(db, talk.id, erasedAlias);
+        skipped += 1;
+        continue;
+      }
+      if (!choice || !talk) {
         skipped += 1;
         continue;
       }
@@ -342,7 +375,9 @@ export async function runSpeakerInvitationReminderScan(
         continue;
       }
       const fresh = await loadAcceptanceNotice(db, notice.id);
-      if (fresh && erasedMailbox(fresh)) {
+      const freshAlias = fresh ? erasedMailbox(fresh) : null;
+      if (freshAlias) {
+        await scrubErasedReminderClaims(db, talk.id, freshAlias);
         skipped += 1;
         continue;
       }

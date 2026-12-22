@@ -534,6 +534,33 @@ describe('speaker invitation reminders (#817)', () => {
       harness.prisma.speakerComm.updateMany = updateMany;
     }
   });
+  it('redacts a leftover reminder claim after the invitation is erased', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    const alias = 'erased+0123456789ab@erased.invalid';
+    seedNotice('erased-leftover', SENT_AT, { email: alias, talkTitle: 'Private routing notes' }, { recipientEmail: alias });
+    harness.rows.set('cfp-accepted-reminder-3-erased-leftover', {
+      id: 'cfp-accepted-reminder-3-erased-leftover',
+      eventId: 'event-a',
+      cfpSubmissionId: 'erased-leftover',
+      recipientEmail: 'ada@example.com',
+      recipientName: 'Ada Lovelace',
+      commType: 'CONFIRM_ATTENDANCE',
+      subject: 'Reminder: please respond to your Harbor Forum invitation',
+      body: 'Private routing notes',
+      status: 'SCHEDULED',
+      sentAt: null,
+      triggeredBy: 'speaker-invitation-reminder-3',
+    });
+    await scanAt(now);
+    expect(reminderMessages()).toEqual([]);
+    expect(harness.rows.get('cfp-accepted-reminder-3-erased-leftover')).toMatchObject({
+      recipientEmail: alias,
+      recipientName: 'Redacted',
+      subject: '[redacted]',
+      body: '[redacted]',
+      status: 'SCHEDULED',
+    });
+  });
   it('does not restore or send a redacted reminder when the notice uses the same alias', async () => {
     const now = new Date(SENT_AT.getTime() + 3 * DAY);
     const alias = 'erased+0123456789ab@erased.invalid';
