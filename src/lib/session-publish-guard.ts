@@ -40,9 +40,11 @@ export const publishableConfirmationWhere: Prisma.SessionWhereInput = {
   ],
 };
 
-/** WHERE for a write that sets isPublished true. Callers run it only after
- * lockSessionsForPublish in the same transaction, so the submission status it
- * reads cannot change before commit. Already published sessions stay editable. */
+/** WHERE for a write that sets isPublished true. Publishing helpers take
+ * lockSessionsForPublish on the session id in the same transaction, recheck
+ * publishableConfirmationWhere, then apply this WHERE on the UPDATE. A decline
+ * takes the same Session lock before it can mark the submission WITHDRAWN.
+ * Already published sessions stay editable. Unpublishing does not use this WHERE. */
 export function publishingWriteWhere(where: Prisma.SessionWhereInput): Prisma.SessionWhereInput {
   return { AND: [where, { OR: [{ isPublished: true }, publishableConfirmationWhere] }] };
 }
@@ -96,6 +98,10 @@ export async function updateSessionRowForPublishGuard(
   data: Prisma.SessionUncheckedUpdateManyInput,
   publishing: boolean,
 ) {
+  if (publishing) {
+    await lockSessionsForPublish(tx, [where.id]);
+    if (await refusedPublish(tx, where)) throw new PresenterConfirmationRequiredError();
+  }
   const updated = await tx.session.updateMany({
     where: publishing ? publishingWriteWhere(where) : where,
     data,
@@ -105,9 +111,8 @@ export async function updateSessionRowForPublishGuard(
   throw new Error('Session not found for this event.');
 }
 
-/** Programmatic (MCP) session update with the same publish rule. Runs the
- * original update and returns its own result. The caller holds the Session
- * and submission locks (writeSessionPrimaryWithLineupSync). */
+/** Programmatic session update with the same publish rule. A publish locks the
+ * Session row in this transaction and rechecks confirmation before the write. */
 export async function updateSessionRowFromProgrammaticWrite<S extends Prisma.SessionSelect>(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -115,8 +120,9 @@ export async function updateSessionRowFromProgrammaticWrite<S extends Prisma.Ses
   publishing: boolean,
   select: S,
 ) {
-  if (publishing && (await refusedPublish(tx, { id: sessionId }))) {
-    throw new PresenterConfirmationRequiredError();
+  if (publishing) {
+    await lockSessionsForPublish(tx, [sessionId]);
+    if (await refusedPublish(tx, { id: sessionId })) throw new PresenterConfirmationRequiredError();
   }
   return tx.session.update({ where: { id: sessionId }, data, select });
 }
@@ -151,6 +157,10 @@ export async function toggleSessionPublishedWithConfirmation(sessionId: string, 
   }
 }
 
+/** Above Prisma's 5s default so a schedule-sized publish-all batch can finish
+ * the ordered lock. A refusal still publishes none of the batch. */
+const BULK_PUBLISH_TX = { maxWait: 15_000, timeout: 60_000 } as const;
+
 /** Organizer bulk publish. Refuses the whole batch when any unpublished session
  * still awaits presenter confirmation, so it never lands partially. */
 export async function bulkPublishSessionsWithConfirmation(sessionIds: string[]) {
@@ -158,7 +168,7 @@ export async function bulkPublishSessionsWithConfirmation(sessionIds: string[]) 
     await prisma.$transaction(async (tx) => {
       await assertPresenterConfirmationForPublish(tx, sessionIds);
       await tx.session.updateMany({ where: { id: { in: sessionIds } }, data: { isPublished: true } });
-    });
+    }, BULK_PUBLISH_TX);
     return null;
   } catch (error) {
     return publishRefusal(error);

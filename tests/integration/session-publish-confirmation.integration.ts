@@ -10,7 +10,6 @@ import { expect, it, vi } from 'vitest';
 import type { CfpStatus, PrismaClient } from '@prisma/client';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { PRESENTER_CONFIRMATION_REQUIRED, PresenterConfirmationRequiredError } from '@/lib/session-publish-guard';
-import { respondToSpeakerInvitation } from '@/lib/speaker-response';
 
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
@@ -142,60 +141,90 @@ describeWithPostgres('presenter confirmation before publishing (#819)', getDb =>
     expect(await published(s.id)).toBe(true);
   });
 
-  async function waitForLockWaiters(minimum: number) {
-    for (let attempt = 0; attempt < 200; attempt++) {
-      const [{ waiting }] = await db().$queryRaw<{ waiting: number }[]>`
-        SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`;
-      if (waiting >= minimum) return;
-      await sleep(25);
-    }
-    throw new Error(`fewer than ${minimum} backends waited on a lock`);
+  function isSessionLockQuery(query: string) {
+    return /FOR UPDATE/i.test(query) && /speakerClerkUserId/i.test(query) && /"Session"/i.test(query);
   }
 
-  it.each(['toggle', 'edit', 'bulk', 'mcp'] as const)(
-    'refuses a %s publish queued behind a withdrawal that holds the Session lock',
-    async (path) => {
+  function isUnlockedPublishWait(query: string) {
+    return /UPDATE/i.test(query) && /"Session"/i.test(query) && !/FOR UPDATE/i.test(query);
+  }
+
+  async function waitForSessionLockWaiter() {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      const rows = await db().$queryRaw<{ query: string }[]>`
+        SELECT query FROM pg_stat_activity
+        WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND state = 'active'`;
+      const queries = rows.map((row) => row.query);
+      if (queries.some(isUnlockedPublishWait)) {
+        throw new Error('publishing UPDATE waited without the Session lock');
+      }
+      if (queries.some(isSessionLockQuery)) return;
+      await sleep(20);
+    }
+    throw new Error('publish did not wait on the Session row lock');
+  }
+
+  async function raceWithdrawal(sessionId: string, submissionId: string, publish: Promise<unknown>) {
+    const d = db();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+    // Hold the Session lock, let the publish queue on it, then withdraw.
+    // respondToSpeakerInvitation cannot decline a CONFIRMED submission.
+    const withdrawal = d.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id", "speakerName", "speakerClerkUserId" FROM "Session" WHERE "id" = ${sessionId} FOR UPDATE`;
+      locked();
+      await held;
+      await tx.cfpSubmission.update({ where: { id: submissionId }, data: { status: 'WITHDRAWN' } });
+    }, { timeout: 20_000 });
+    await lockTaken;
+    const outcome = publish.then((value) => value, (error: unknown) => error);
+    try {
+      await waitForSessionLockWaiter();
+    } finally {
+      release();
+    }
+    await withdrawal;
+    return outcome;
+  }
+
+  it('refuses a publish-only MCP write when the submission is withdrawn after the Session lock', async () => {
+    const e = await event();
+    const s = await session(e.id);
+    const sub = await submission(e.id, 'CONFIRMED', s.id);
+    const ctx = { keyId: 'fixture-key', eventId: null, scopes: [] } as unknown as Parameters<typeof mcpUpdateSession>[1];
+    const outcome = await raceWithdrawal(
+      s.id,
+      sub.id,
+      mcpUpdateSession({ sessionId: s.id, isPublished: true }, ctx),
+    );
+    expect(outcome).toBeInstanceOf(PresenterConfirmationRequiredError);
+    expect(await statusOf(sub.id)).toBe('WITHDRAWN');
+    expect(await published(s.id)).toBe(false);
+  });
+
+  it('never publishes an unconfirmed talk when a speaker decline and a publish run concurrently', async () => {
+    for (let round = 0; round < 6; round += 1) {
       const e = await event();
       const s = await session(e.id);
       const sub = await submission(e.id, 'CONFIRMED', s.id);
-      const ctx = { keyId: 'fixture-key', eventId: null, scopes: [] } as unknown as Parameters<typeof mcpUpdateSession>[1];
-      const d = db();
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => { release = resolve; });
-      let locked!: () => void;
-      const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
-      // Same lock order as the speaker decline: take the Session row lock, then
-      // withdraw the submission, and hold both until the publish is queued.
-      const withdrawal = d.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT "id" FROM "Session" WHERE "id" = ${s.id} FOR UPDATE`;
-        await tx.cfpSubmission.update({ where: { id: sub.id }, data: { status: 'WITHDRAWN' } });
-        locked();
-        await held;
-      }, { timeout: 30_000 });
-      await lockTaken;
-
-      const publish = (path === 'toggle'
+      const publish = round % 3 === 0
         ? togglePublishSession(s.id)
-        : path === 'edit'
+        : round % 3 === 1
           ? updateSession(e.id, s.id, { isPublished: true })
-          : path === 'bulk'
-            ? bulkPublishSessions([s.id])
-            : mcpUpdateSession({ sessionId: s.id, isPublished: true }, ctx)
-      ).then((value) => value, (error: unknown) => error);
-      await waitForLockWaiters(1);
-      release();
-      await withdrawal;
-      const publishOutcome = await publish;
-
-      expect(await statusOf(sub.id)).toBe('WITHDRAWN');
-      if (path === 'toggle' || path === 'bulk') {
-        expect(publishOutcome).toEqual({ refused: PRESENTER_CONFIRMATION_REQUIRED });
+          : bulkPublishSessions([s.id]);
+      const outcome = await raceWithdrawal(s.id, sub.id, publish);
+      expect(await statusOf(sub.id), 'round ' + round).toBe('WITHDRAWN');
+      expect(await published(s.id), 'round ' + round).toBe(false);
+      if (round % 3 === 1) {
+        expect(outcome, 'round ' + round).toBeInstanceOf(PresenterConfirmationRequiredError);
       } else {
-        expect(publishOutcome).toBeInstanceOf(PresenterConfirmationRequiredError);
+        expect(outcome, 'round ' + round).toEqual({ refused: PRESENTER_CONFIRMATION_REQUIRED });
       }
-      expect(await published(s.id)).toBe(false);
-    },
-  );
+    }
+  });
 
   it('refuses a publish queued behind an organizer CFP decision that declines the submission', async () => {
     const e = await event();
@@ -206,19 +235,34 @@ describeWithPostgres('presenter confirmation before publishing (#819)', getDb =>
     const held = new Promise<void>((resolve) => { release = resolve; });
     let locked!: () => void;
     const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
-    // The CFP decision writer locks the submission row; hold it while it turns DECLINED.
     const decision = d.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "CfpSubmission" WHERE id = ${sub.id} FOR UPDATE`;
-      await tx.cfpSubmission.update({ where: { id: sub.id }, data: { status: 'DECLINED' } });
+      await tx.$queryRaw`SELECT "id" FROM "CfpSubmission" WHERE "id" = ${sub.id} FOR UPDATE`;
       locked();
       await held;
-    }, { timeout: 30_000 });
+      await tx.cfpSubmission.update({ where: { id: sub.id }, data: { status: 'DECLINED' } });
+    }, { timeout: 20_000 });
     await lockTaken;
     const publish = togglePublishSession(s.id).then((value) => value, (error: unknown) => error);
-    await waitForLockWaiters(1);
-    release();
+    const deadline = Date.now() + 8_000;
+    let sawSubmissionLock = false;
+    try {
+      while (Date.now() < deadline) {
+        const rows = await db().$queryRaw<{ query: string }[]>`
+          SELECT query FROM pg_stat_activity
+          WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND state = 'active'`;
+        if (rows.some((row) => /FOR UPDATE/i.test(row.query) && /CfpSubmission/i.test(row.query))) {
+          sawSubmissionLock = true;
+          break;
+        }
+        await sleep(20);
+      }
+      if (!sawSubmissionLock) throw new Error('publish did not wait on the submission row lock');
+    } finally {
+      release();
+    }
     await decision;
     expect(await publish).toEqual({ refused: PRESENTER_CONFIRMATION_REQUIRED });
+    expect(await statusOf(sub.id)).toBe('DECLINED');
     expect(await published(s.id)).toBe(false);
   });
 });
