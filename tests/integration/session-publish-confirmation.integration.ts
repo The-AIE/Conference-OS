@@ -7,9 +7,13 @@
  */
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import type { CfpStatus, PrismaClient } from '@prisma/client';
+import type { CfpStatus, Prisma, PrismaClient } from '@prisma/client';
 import { describeWithPostgres } from '../helpers/postgres-harness';
-import { PRESENTER_CONFIRMATION_REQUIRED, PresenterConfirmationRequiredError } from '@/lib/session-publish-guard';
+import {
+  PRESENTER_CONFIRMATION_REQUIRED,
+  PresenterConfirmationRequiredError,
+  toggleSessionPublishedWithConfirmation,
+} from '@/lib/session-publish-guard';
 
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
@@ -263,6 +267,73 @@ describeWithPostgres('presenter confirmation before publishing (#819)', getDb =>
     await decision;
     expect(await publish).toEqual({ refused: PRESENTER_CONFIRMATION_REQUIRED });
     expect(await statusOf(sub.id)).toBe('DECLINED');
+    expect(await published(s.id)).toBe(false);
+  });
+
+  // The holder keeps SELECT "id" FROM "Session" FOR UPDATE until pg_stat_activity
+  // shows the toggle blocked on that row. A timer is not the proof.
+  async function waitForToggleBlockedOnSession() {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      const rows = await db().$queryRaw<{ query: string }[]>`
+        SELECT query FROM pg_stat_activity
+        WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND state = 'active'`;
+      if (rows.some((row) => /"Session"/i.test(row.query) && /UPDATE/i.test(row.query))) return;
+      await sleep(20);
+    }
+    throw new Error('toggle did not block on the Session row lock');
+  }
+
+  async function raceLiveToggle(
+    sessionId: string,
+    snapshotPublished: boolean,
+    beforeRelease: (tx: Prisma.TransactionClient) => Promise<void> = async () => undefined,
+  ) {
+    const d = db();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+    const holder = d.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Session" WHERE "id" = ${sessionId} FOR UPDATE`;
+      locked();
+      await held;
+      await beforeRelease(tx);
+    }, { timeout: 20_000 });
+    await lockTaken;
+    const toggle = toggleSessionPublishedWithConfirmation(sessionId, snapshotPublished).then(
+      (value) => value,
+      (error: unknown) => error,
+    );
+    let waitError: unknown;
+    try {
+      await waitForToggleBlockedOnSession();
+    } catch (error) {
+      waitError = error;
+    } finally {
+      release();
+    }
+    await holder;
+    const outcome = await toggle;
+    if (waitError) throw waitError;
+    return outcome;
+  }
+
+  it('unpublishes a session another writer published while this toggle waited on the Session lock', async () => {
+    const e = await event();
+    const s = await session(e.id);
+    await raceLiveToggle(s.id, false, async (tx) => {
+      await tx.session.update({ where: { id: s.id }, data: { isPublished: true } });
+    });
+    expect(await published(s.id)).toBe(false);
+  });
+
+  it('refuses a snapshot-published toggle when the live row is unpublished and unconfirmed', async () => {
+    const e = await event();
+    const s = await session(e.id);
+    await submission(e.id, 'ACCEPTED', s.id);
+    const outcome = await raceLiveToggle(s.id, true);
+    expect(outcome).toEqual({ refused: PRESENTER_CONFIRMATION_REQUIRED });
     expect(await published(s.id)).toBe(false);
   });
 });

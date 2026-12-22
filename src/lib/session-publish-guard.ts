@@ -141,15 +141,34 @@ async function assertPresenterConfirmationForPublish(
   }
 }
 
-/** Organizer publish toggle. Publishing locks, rechecks confirmation and writes
- * in one transaction; unpublishing is never gated. Returns the refusal as data. */
+/** Organizer publish toggle. After the Session lock is held, the live
+ * isPublished bit is read in that same transaction and the write is its
+ * opposite. Confirmation runs only when that live row is unpublished.
+ * Unpublishing is never gated. Returns the refusal as data. The wasPublished
+ * argument is the caller's pre-lock snapshot and is not the written bit. */
 export async function toggleSessionPublishedWithConfirmation(sessionId: string, wasPublished: boolean) {
   try {
     return await runSessionLockWaiter(async (tx) => {
-      if (!wasPublished) await assertPresenterConfirmationForPublish(tx, [sessionId]);
+      // Callers still pass the pre-lock snapshot. It is not the written bit.
+      void wasPublished;
+      await lockSessionsForPublish(tx, [sessionId]);
+      const live = await tx.session.findUnique({
+        where: { id: sessionId },
+        select: { isPublished: true },
+      });
+      if (!live) {
+        // A missing row must not be published. The update throws the not-found
+        // error and does not set isPublished true.
+        return tx.session.update({
+          where: { id: sessionId },
+          data: { isPublished: false },
+          include: { track: true, room: true },
+        });
+      }
+      if (!live.isPublished) await assertPresenterConfirmationForPublish(tx, [sessionId]);
       return tx.session.update({
         where: { id: sessionId },
-        data: { isPublished: !wasPublished },
+        data: { isPublished: !live.isPublished },
         include: { track: true, room: true },
       });
     });
