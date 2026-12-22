@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { describe, expect, it } from 'vitest';
-import { speakerInvitationState } from '@/lib/speaker-invitation';
+import {
+  speakerInvitationState,
+  speakerResponsePath,
+  submissionIdFromSpeakerResponseUrl,
+} from '@/lib/speaker-invitation';
 
 const sentAt = new Date('2027-03-12T14:00:00Z');
 const pending = { sentAt, status: 'SENT', submissionStatus: 'ACCEPTED' };
@@ -54,5 +58,11 @@ describe('speaker invitation window', () => {
   });
   it('stays inactive when a bounced acceptance is withdrawn', () => {
     expect(speakerInvitationState({...pending,status:'BOUNCED',submissionStatus:'WITHDRAWN'},after(6*day))).toEqual({state:'inactive'});
+  });
+  it('builds a talk-specific response path and reads the submission id back', () => {
+    expect(speakerResponsePath('talk 1')).toBe('/speaker/respond/talk%201');
+    expect(submissionIdFromSpeakerResponseUrl('https://events.example/speaker/respond/talk%201')).toBe('talk 1');
+    expect(submissionIdFromSpeakerResponseUrl('/speaker/respond/talk%201?utm=mail')).toBe('talk 1');
+    expect(submissionIdFromSpeakerResponseUrl('https://events.example/speaker')).toBeNull();
   });
 });

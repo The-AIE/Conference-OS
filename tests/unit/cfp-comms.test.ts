@@ -4,7 +4,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CFP_COMMUNICATION_SETTINGS } from '@/lib/cfp-templates';
+import { MAX_EMAIL_TEXT_LENGTH } from '@/lib/email-content';
+import { DEFAULT_CFP_COMMUNICATION_SETTINGS, renderCfpTemplate } from '@/lib/cfp-templates';
 
 const mocks = vi.hoisted(() => ({
   settingsFindUnique: vi.fn(),
@@ -33,6 +34,7 @@ import {
   buildCfpAcceptedEmail,
   buildCfpDeclinedEmail,
   buildCfpReceivedEmail,
+  formatTalkFormatLabel,
   notifyCfpReceived,
   notifyCfpStatusChange,
 } from '@/lib/cfp-comms';
@@ -107,9 +109,91 @@ describe('CFP communication rendering and delivery', () => {
     expect(accepted.text).toContain(
       DEFAULT_CFP_COMMUNICATION_SETTINGS.acceptedNextStepsText
     );
+    expect(accepted.text).toContain('https://app.example/speaker/respond/sub-1');
+    expect(accepted.html).toContain('https://app.example/speaker/respond/sub-1');
+    expect(declined.text).not.toContain('/speaker/respond/');
+    expect(buildCfpReceivedEmail(target).text).not.toContain('/speaker/respond/');
     expect(declined.text.toLowerCase()).not.toMatch(
       /discount|coupon|promo|ticket price|pricing/
     );
+  });
+
+  it('matches the response link only as its own path token', () => {
+    const link = 'https://app.example/speaker/respond/sub-1';
+    const longer = 'https://app.example/speaker/respond/sub-10';
+    const prefixed = buildCfpAcceptedEmail(
+      { ...target, submissionId: 'sub-1' },
+      {
+        ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+        acceptedBody: `See ${longer} for a different talk. {{nextSteps}}`,
+      },
+    );
+    expect(prefixed.text).toContain(longer);
+    expect(prefixed.text).toContain(`Respond to this invitation: ${link}`);
+
+    const exact = buildCfpAcceptedEmail(
+      { ...target, submissionId: 'sub-1' },
+      {
+        ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+        acceptedBody: `Respond to this invitation: ${link}\n{{nextSteps}}`,
+      },
+    );
+    expect(exact.text.split(link).length - 1).toBe(1);
+  });
+
+  it('appends the talk response link when an acceptance template omits it', async () => {
+    const link = 'https://app.example/speaker/respond/sub-1';
+    const email = buildCfpAcceptedEmail(target, {
+      ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+      acceptedBody:
+        'Hi {{firstName}}, “{{talkTitle}}” ({{talkFormat}}) is in {{eventName}}. {{nextSteps}}',
+    });
+
+    expect(email.text).toContain(link);
+    expect(email.text).not.toContain(`${link}\n\nRespond to this invitation: ${link}`);
+
+    await notifyCfpStatusChange(target, 'ACCEPTED');
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'ada@example.com',
+        text: expect.stringContaining(link),
+        html: expect.stringContaining(link),
+        idempotencyKey: 'cfp-accepted-sub-1',
+      }),
+    );
+  });
+
+  it('keeps the response link when the acceptance body already fills the text limit', () => {
+    const link = 'https://app.example/speaker/respond/sub-1';
+    const prefix = '{{firstName}} {{eventName}} {{talkTitle}} {{talkFormat}} {{nextSteps}}\n';
+    const values = {
+      firstName: target.firstName,
+      eventName: target.eventName,
+      talkTitle: target.talkTitle,
+      talkFormat: formatTalkFormatLabel(target.talkFormat),
+      talkLevel: '',
+      reviewWindow: '',
+      decisionDate: '',
+      statusUrl: '',
+      nextSteps: DEFAULT_CFP_COMMUNICATION_SETTINGS.acceptedNextStepsText,
+    };
+    const renderedPrefix = renderCfpTemplate(prefix, values);
+    const filler = 'A'.repeat(MAX_EMAIL_TEXT_LENGTH - renderedPrefix.length - 10);
+    const acceptedBody = `${prefix}${filler}`;
+    const rendered = renderCfpTemplate(acceptedBody, values);
+    const suffix = `\n\nRespond to this invitation: ${link}`;
+
+    expect(rendered.length).toBeLessThanOrEqual(MAX_EMAIL_TEXT_LENGTH);
+    expect(rendered.length + suffix.length).toBeGreaterThan(MAX_EMAIL_TEXT_LENGTH);
+
+    const email = buildCfpAcceptedEmail(target, {
+      ...DEFAULT_CFP_COMMUNICATION_SETTINGS,
+      acceptedBody,
+    });
+
+    expect(email.text.length).toBeLessThanOrEqual(MAX_EMAIL_TEXT_LENGTH);
+    expect(email.text).toContain(link);
+    expect(email.html).toContain(link);
   });
 
   it('uses only the target event settings and records a deterministic successful send', async () => {
@@ -283,6 +367,26 @@ describe('CFP communication rendering and delivery', () => {
         status: { in: ['PENDING'] },
       },
       data: expect.objectContaining({ status: 'SENT' }),
+    });
+  });
+
+  it('records the acceptance send time when a bounce wins the in-flight claim', async () => {
+    mocks.speakerCommUpdateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 });
+
+    await expect(notifyCfpStatusChange(target, 'ACCEPTED')).resolves.toMatchObject({
+      emailed: true,
+      commType: 'CFP_ACCEPTED',
+    });
+
+    expect(mocks.speakerCommUpdateMany).toHaveBeenNthCalledWith(1, {
+      where: { id: 'cfp-accepted-sub-1', status: { in: ['PENDING'] } },
+      data: expect.objectContaining({ status: 'SENT', sentAt: expect.any(Date) }),
+    });
+    expect(mocks.speakerCommUpdateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: 'cfp-accepted-sub-1', status: 'BOUNCED', sentAt: null },
+      data: { sentAt: expect.any(Date) },
     });
   });
 });

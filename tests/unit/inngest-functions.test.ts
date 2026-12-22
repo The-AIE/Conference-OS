@@ -21,3 +21,14 @@ describe("Inngest function registry (#2004)", () => {
 it("registers the unpaid ticket hold sweep exactly once (#524)", () => {
   expect(functions.filter(fn => fn.opts.id === "expired-ticket-holds")).toHaveLength(1);
 });
+
+it("registers the speaker invitation reminder cron once (#817)", () => {
+  const matches = functions.filter((fn) => fn.opts.id === "speaker-invitation-reminders");
+  expect(matches).toHaveLength(1);
+  expect(matches[0]?.opts).toMatchObject({
+    id: "speaker-invitation-reminders",
+    triggers: [{ cron: "0 * * * *" }],
+    concurrency: { limit: 1 },
+    retries: 2,
+  });
+});

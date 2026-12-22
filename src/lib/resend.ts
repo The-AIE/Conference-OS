@@ -115,6 +115,8 @@ export async function sendEmail({
   cc,
   headers,
   idempotencyKey,
+  tags,
+  beforeProviderSend,
 }: {
   to: string | string[];
   subject: string;
@@ -128,6 +130,10 @@ export async function sendEmail({
   /** Pass custom RFC 5322 threading headers through to Resend unchanged. */
   headers?: Record<string, string>;
   idempotencyKey?: string;
+  /** Provider tags echoed on webhook events. Invalid tags are omitted. */
+  tags?: { name: string; value: string }[];
+  /** Runs after the send-slot wait and before the provider request. False skips the send. */
+  beforeProviderSend?: () => Promise<boolean>;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const sender = from ?? resolveDefaultFrom();
@@ -159,10 +165,38 @@ export async function sendEmail({
         ([, v]) => typeof v === 'string' && v.trim().length > 0
       )
     );
+  const cleanTags = tags?.filter(
+    (tag) =>
+      /^[A-Za-z0-9_-]{1,256}$/.test(tag.name) &&
+      /^[A-Za-z0-9_-]{1,256}$/.test(tag.value),
+  );
 
   try {
     // Pace configured sends through the shared team-wide limiter after the missing-key no-op.
     await waitForResendSendSlot();
+    if (beforeProviderSend) {
+      let open = false;
+      try {
+        open = await beforeProviderSend();
+      } catch {
+        // The provider was not called. A failed recheck must stay retryable.
+        return {
+          success: false as const,
+          skipped: true as const,
+          error: ERROR_CODES.ERR_EMAIL_001.message,
+          code: 'ERR_EMAIL_001' as const,
+        };
+      }
+      if (!open) {
+        return {
+          success: false as const,
+          skipped: true as const,
+          closed: true as const,
+          error: ERROR_CODES.ERR_EMAIL_001.message,
+          code: 'ERR_EMAIL_001' as const,
+        };
+      }
+    }
     const result = await new Resend(apiKey).emails.send(
       {
         from: sender,
@@ -183,6 +217,7 @@ export async function sendEmail({
         ...(cleanHeaders && Object.keys(cleanHeaders).length > 0
           ? { headers: cleanHeaders }
           : {}),
+        ...(cleanTags && cleanTags.length > 0 ? { tags: cleanTags } : {}),
       },
       { idempotencyKey }
     );

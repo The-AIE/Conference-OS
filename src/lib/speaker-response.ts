@@ -88,6 +88,15 @@ function hasOtherPresenters(
   );
 }
 
+/** Outbound mail has no signed-in actor. Use the submission's linked account,
+ * or none, and treat every other presenter as an ambiguous recipient. */
+export function speakerInvitationHasOtherPresenters(
+  talk: PresenterTalk & { clerkUserId: string | null },
+  session: PresenterSession | null | undefined,
+): boolean {
+  return hasOtherPresenters(talk, session, talk.clerkUserId ?? '');
+}
+
 export async function loadSpeakerInvitation(id: string, actor: IdentityActor) {
   const invitation = await prisma.speakerComm.findUnique({
     where: { id: `cfp-accepted-${id}` },
