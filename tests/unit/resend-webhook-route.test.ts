@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   applyEmailDeliverabilityEvent: vi.fn(),
   bounceErrorMessage: vi.fn(),
   extractEventRecipients: vi.fn(),
+  extractSpeakerCommId: vi.fn(),
   isEmailDeliverabilityEvent: vi.fn(),
   isResendWebhookConfigured: vi.fn(),
   verifyResendWebhookPayload: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('@/lib/resend-webhooks', () => ({
   applyEmailDeliverabilityEvent: mocks.applyEmailDeliverabilityEvent,
   bounceErrorMessage: mocks.bounceErrorMessage,
   extractEventRecipients: mocks.extractEventRecipients,
+  extractSpeakerCommId: mocks.extractSpeakerCommId,
   isEmailDeliverabilityEvent: mocks.isEmailDeliverabilityEvent,
   isResendWebhookConfigured: mocks.isResendWebhookConfigured,
   verifyResendWebhookPayload: mocks.verifyResendWebhookPayload,
@@ -54,6 +56,7 @@ beforeEach(() => {
       t === 'email.suppressed'
   );
   mocks.extractEventRecipients.mockReturnValue(['ada@example.com']);
+  mocks.extractSpeakerCommId.mockReturnValue(null);
   mocks.verifyResendWebhookPayload.mockReturnValue({
     type: 'email.bounced',
     data: { to: ['ada@example.com'] },
@@ -130,6 +133,20 @@ describe('Resend webhook route', () => {
     );
     const json = await res.json();
     expect(json).toMatchObject({ received: true, handled: true });
+  });
+
+  it('passes a named speaker message id through to the bounce handler', async () => {
+    mocks.extractSpeakerCommId.mockReturnValue('cfp-accepted-reminder-3-sub-1');
+    const res = await POST(
+      signedRequest('{"type":"email.bounced"}') as unknown as Parameters<typeof POST>[0]
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.applyEmailDeliverabilityEvent).toHaveBeenCalledWith(
+      'email.bounced',
+      'ada@example.com',
+      expect.anything(),
+      { errorDetail: 'bounced', speakerCommId: 'cfp-accepted-reminder-3-sub-1' }
+    );
   });
 
   it('acks non-deliverability events without applying suppression', async () => {
