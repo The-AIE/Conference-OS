@@ -259,8 +259,12 @@ describe('speaker invitation reminders (#817)', () => {
     harness.queries.length = 0;
     harness.sendEmail.mockReset();
     harness.sendEmail.mockImplementation(async (message: MailMessage & { beforeProviderSend?: () => Promise<boolean> }) => {
-      if (message.beforeProviderSend && !(await message.beforeProviderSend())) {
-        return { success: false, skipped: true, closed: true };
+      if (message.beforeProviderSend) {
+        try {
+          if (!(await message.beforeProviderSend())) return { success: false, skipped: true, closed: true };
+        } catch {
+          return { success: false, skipped: true };
+        }
       }
       return { success: true, data: { id: 'mail-1' } };
     });
@@ -801,6 +805,28 @@ describe('speaker invitation reminders (#817)', () => {
     expect(harness.rows.get('cfp-accepted-reminder-6-slot-deadline')?.status).toBe('PENDING');
     await scanAt(now);
     expect(harness.sendEmail).toHaveBeenCalledTimes(1);
+  });
+  it('retries a reminder when the post-wait recheck throws before the provider call', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    seedNotice('recheck-throw', SENT_AT);
+    let fail = true;
+    const findUnique = harness.prisma.speakerComm.findUnique;
+    harness.prisma.speakerComm.findUnique = async (args) => {
+      const claim = harness.rows.get('cfp-accepted-reminder-3-recheck-throw');
+      if (fail && claim?.status === 'PENDING' && args.where.id === 'cfp-accepted-reminder-3-recheck-throw') {
+        fail = false;
+        throw new Error('recheck unavailable');
+      }
+      return findUnique(args);
+    };
+    try {
+      await scanAt(now);
+      expect(harness.rows.get('cfp-accepted-reminder-3-recheck-throw')?.status).toBe('FAILED');
+      await scanAt(now);
+      expect(harness.rows.get('cfp-accepted-reminder-3-recheck-throw')?.status).toBe('SENT');
+    } finally {
+      harness.prisma.speakerComm.findUnique = findUnique;
+    }
   });
   it('records the reminder send time when the provider accepts it', async () => {
     const now = new Date(SENT_AT.getTime() + 3 * DAY);

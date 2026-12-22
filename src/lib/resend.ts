@@ -174,14 +174,28 @@ export async function sendEmail({
   try {
     // Pace configured sends through the shared team-wide limiter after the missing-key no-op.
     await waitForResendSendSlot();
-    if (beforeProviderSend && !(await beforeProviderSend())) {
-      return {
-        success: false as const,
-        skipped: true as const,
-        closed: true as const,
-        error: ERROR_CODES.ERR_EMAIL_001.message,
-        code: 'ERR_EMAIL_001' as const,
-      };
+    if (beforeProviderSend) {
+      let open = false;
+      try {
+        open = await beforeProviderSend();
+      } catch {
+        // The provider was not called. A failed recheck must stay retryable.
+        return {
+          success: false as const,
+          skipped: true as const,
+          error: ERROR_CODES.ERR_EMAIL_001.message,
+          code: 'ERR_EMAIL_001' as const,
+        };
+      }
+      if (!open) {
+        return {
+          success: false as const,
+          skipped: true as const,
+          closed: true as const,
+          error: ERROR_CODES.ERR_EMAIL_001.message,
+          code: 'ERR_EMAIL_001' as const,
+        };
+      }
     }
     const result = await new Resend(apiKey).emails.send(
       {
