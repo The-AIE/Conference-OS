@@ -55,9 +55,11 @@ const harness = vi.hoisted(() => {
         cursor?: { id: string };
       }) {
         queries.push(args.where);
+        const reminderScan = (args.where as { commType?: string }).commType === 'CONFIRM_ATTENDANCE';
         const notices = [...rows.values()]
-          .filter((row) => row.commType === 'CFP_ACCEPTED')
+          .filter((row) => row.commType === (reminderScan ? 'CONFIRM_ATTENDANCE' : 'CFP_ACCEPTED'))
           .filter((row) => {
+            if (reminderScan) return true;
             const talk = row.cfpSubmissionId ? talks.get(row.cfpSubmissionId) : undefined;
             return demoQueryAllows(args.where, talk?.event.demoMode ?? null);
           })
@@ -69,6 +71,9 @@ const harness = vi.hoisted(() => {
             status: row.status,
             sentAt: row.sentAt,
             commType: row.commType,
+            subject: row.subject,
+            body: row.body,
+            cfpSubmissionId: row.cfpSubmissionId,
             cfpSubmission: row.cfpSubmissionId ? talks.get(row.cfpSubmissionId) ?? null : null,
           }));
         let start = 0;
@@ -253,7 +258,12 @@ describe('speaker invitation reminders (#817)', () => {
     harness.talks.clear();
     harness.queries.length = 0;
     harness.sendEmail.mockReset();
-    harness.sendEmail.mockResolvedValue({ success: true, data: { id: 'mail-1' } });
+    harness.sendEmail.mockImplementation(async (message: MailMessage & { beforeProviderSend?: () => Promise<boolean> }) => {
+      if (message.beforeProviderSend && !(await message.beforeProviderSend())) {
+        return { success: false, skipped: true, closed: true };
+      }
+      return { success: true, data: { id: 'mail-1' } };
+    });
     vi.useRealTimers();
   });
   afterEach(() => {
@@ -748,6 +758,63 @@ describe('speaker invitation reminders (#817)', () => {
     } finally {
       harness.prisma.speakerComm.updateMany = updateMany;
     }
+  });
+  it('redacts a leftover reminder claim after the invitation leaves the scan window', async () => {
+    const alias = 'erased+0123456789ab@erased.invalid';
+    const sentAt = new Date(SENT_AT.getTime() - 8 * DAY);
+    seedNotice('aged-erased', sentAt, { email: alias }, { recipientEmail: alias, sentAt });
+    harness.rows.set('cfp-accepted-reminder-3-aged-erased', {
+      id: 'cfp-accepted-reminder-3-aged-erased',
+      eventId: 'event-a',
+      cfpSubmissionId: 'aged-erased',
+      recipientEmail: 'ada@example.com',
+      recipientName: 'Ada Lovelace',
+      commType: 'CONFIRM_ATTENDANCE',
+      subject: 'Reminder: please respond to your Harbor Forum invitation',
+      body: 'Private routing notes',
+      status: 'SCHEDULED',
+      sentAt: null,
+      triggeredBy: 'speaker-invitation-reminder-3',
+    });
+    await scanAt(SENT_AT);
+    expect(reminderMessages()).toEqual([]);
+    expect(harness.rows.get('cfp-accepted-reminder-3-aged-erased')).toMatchObject({
+      recipientEmail: alias,
+      recipientName: 'Redacted',
+      subject: '[redacted]',
+      body: '[redacted]',
+    });
+  });
+  it('does not send when the deadline passes while waiting for a send slot', async () => {
+    const now = new Date(SENT_AT.getTime() + 6 * DAY);
+    const deadline = new Date(SENT_AT.getTime() + 7 * DAY);
+    seedNotice('slot-deadline', SENT_AT);
+    harness.sendEmail.mockImplementation(async (message: MailMessage & { beforeProviderSend?: () => Promise<boolean> }) => {
+      vi.setSystemTime(deadline);
+      if (message.beforeProviderSend && !(await message.beforeProviderSend())) {
+        return { success: false, skipped: true, closed: true };
+      }
+      return { success: true, data: { id: 'mail-1' } };
+    });
+    await scanAt(now);
+    await expect(harness.sendEmail.mock.results[0]?.value).resolves.toMatchObject({ skipped: true, closed: true });
+    expect(harness.rows.get('cfp-accepted-reminder-6-slot-deadline')?.status).toBe('PENDING');
+    await scanAt(now);
+    expect(harness.sendEmail).toHaveBeenCalledTimes(1);
+  });
+  it('records the reminder send time when the provider accepts it', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    const acceptedAt = new Date(now.getTime() + 5 * 60_000);
+    seedNotice('sent-at', SENT_AT);
+    harness.sendEmail.mockImplementation(async (message: MailMessage & { beforeProviderSend?: () => Promise<boolean> }) => {
+      if (message.beforeProviderSend && !(await message.beforeProviderSend())) {
+        return { success: false, skipped: true, closed: true };
+      }
+      vi.setSystemTime(acceptedAt);
+      return { success: true, data: { id: 'mail-1' } };
+    });
+    await scanAt(now);
+    expect(harness.rows.get('cfp-accepted-reminder-3-sent-at')?.sentAt).toEqual(acceptedAt);
   });
   it('registers the hourly reminder cron', () => {
     expect(speakerInvitationReminderCron.opts).toMatchObject({

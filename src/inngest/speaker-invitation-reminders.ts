@@ -34,7 +34,7 @@ export type SpeakerReminderMail = {
 };
 export type SpeakerReminderDelivery =
   | { success: true }
-  | { success: false; outcome?: 'refused' | 'unknown'; skipped?: boolean };
+  | { success: false; outcome?: 'refused' | 'unknown'; skipped?: boolean; closed?: boolean };
 export type SpeakerReminderMailer = (
   message: SpeakerReminderMail,
 ) => Promise<SpeakerReminderDelivery>;
@@ -111,9 +111,15 @@ function hasPrismaCode(error: unknown, code: string): boolean {
 async function deliverWithResend(message: SpeakerReminderMail): Promise<SpeakerReminderDelivery> {
   try {
     const tag = speakerCommSendTag(message.idempotencyKey);
-    const delivery = await sendEmail({ ...message, ...(tag ? { tags: [tag] } : {}) });
+    const delivery = await sendEmail({
+      ...message,
+      ...(tag ? { tags: [tag] } : {}),
+      beforeProviderSend: () => reminderStillSendable(message.idempotencyKey),
+    });
     if (delivery.success) return { success: true };
-    if ('skipped' in delivery && delivery.skipped) return { success: false, skipped: true };
+    if ('skipped' in delivery && delivery.skipped) {
+      return { success: false, skipped: true, closed: 'closed' in delivery && delivery.closed === true };
+    }
     if ('outcome' in delivery && delivery.outcome === 'refused') {
       return { success: false, outcome: 'refused' };
     }
@@ -197,30 +203,52 @@ function reminderEmailFor(notice: SpeakerAcceptanceNotice, deadline: Date) {
   const talk = notice.cfpSubmission;
   if (!talk) return null;
   return buildSpeakerInvitationReminderEmail({
-    firstName: talk.firstName,
-    eventName: talk.event.name,
-    talkTitle: talk.talkTitle,
-    submissionId: talk.id,
-    deadline,
+    firstName: talk.firstName, eventName: talk.event.name, talkTitle: talk.talkTitle, submissionId: talk.id, deadline,
   });
 }
 function isAcceptanceNotice(value: unknown): value is SpeakerAcceptanceNotice {
   if (!value || typeof value !== 'object') return false;
   const row = value as SpeakerAcceptanceNotice;
-  return typeof row.id === 'string'
-    && typeof row.eventId === 'string'
-    && typeof row.recipientEmail === 'string'
-    && typeof row.status === 'string'
-    && typeof row.commType === 'string'
+  return typeof row.id === 'string' && typeof row.eventId === 'string' && typeof row.recipientEmail === 'string'
+    && typeof row.status === 'string' && typeof row.commType === 'string'
     && (row.sentAt === null || row.sentAt instanceof Date)
     && (row.cfpSubmission === null || (!!row.cfpSubmission && typeof row.cfpSubmission === 'object'));
 }
-async function loadAcceptanceNotice(
-  db: SpeakerReminderDb,
-  id: string,
-): Promise<SpeakerAcceptanceNotice | null> {
+async function loadAcceptanceNotice(db: SpeakerReminderDb, id: string): Promise<SpeakerAcceptanceNotice | null> {
   const row = await db.speakerComm.findUnique({ where: { id }, select: ACCEPTANCE_SELECT });
   return isAcceptanceNotice(row) ? row : null;
+}
+async function reminderStillSendable(key: string): Promise<boolean> {
+  const match = /^cfp-accepted-reminder-([36])-(.+)$/.exec(key);
+  if (!match?.[1] || !match[2]) return false;
+  const db = prisma as unknown as SpeakerReminderDb;
+  const claim = await db.speakerComm.findUnique({ where: { id: key }, select: { recipientEmail: true, subject: true, body: true } });
+  const claimRow = claim && typeof claim === 'object' ? claim as { recipientEmail?: unknown; subject?: unknown; body?: unknown } : null;
+  if (!claimRow || claimWasErased(claimRow) || typeof claimRow.recipientEmail !== 'string') return false;
+  const notice = await loadAcceptanceNotice(db, `cfp-accepted-${match[2]}`);
+  if (!notice || erasedMailbox(notice) || claimRow.recipientEmail !== notice.recipientEmail) return false;
+  return reminderStillEligible(notice, Number(match[1]) as SpeakerInvitationReminderDay, new Date());
+}
+async function scrubAgedErasedReminderClaims(db: SpeakerReminderDb): Promise<void> {
+  let cursor: string | null = null;
+  for (;;) {
+    const page = await db.speakerComm.findMany({
+      where: { commType: REMINDER_COMM_TYPE },
+      select: { id: true, recipientEmail: true, subject: true, body: true, cfpSubmissionId: true },
+      orderBy: { id: 'asc' }, take: SPEAKER_INVITATION_REMINDER_PAGE_SIZE,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    if (page.length === 0) break;
+    cursor = page[page.length - 1]?.id ?? cursor;
+    for (const row of page) {
+      const claim = row as unknown as { id?: string; cfpSubmissionId?: string | null; recipientEmail?: string; subject?: string; body?: string };
+      if (!claim.id?.startsWith('cfp-accepted-reminder-') || !claim.cfpSubmissionId || claimWasErased(claim)) continue;
+      const notice = await loadAcceptanceNotice(db, `cfp-accepted-${claim.cfpSubmissionId}`);
+      const alias = notice ? erasedMailbox(notice) : null;
+      if (alias) await withholdErasedClaim(db, claim.id, alias);
+    }
+    if (page.length < SPEAKER_INVITATION_REMINDER_PAGE_SIZE) break;
+  }
 }
 function reminderStillEligible(
   notice: SpeakerAcceptanceNotice,
@@ -381,7 +409,13 @@ export async function runSpeakerInvitationReminderScan(
         skipped += 1;
         continue;
       }
-      const claimed = await claimReminder(db, notice, choice.day, email);
+      const freshChoice = fresh ? selectSpeakerInvitationReminder(fresh, now) : null;
+      const freshEmail = fresh && freshChoice ? reminderEmailFor(fresh, freshChoice.deadline) : null;
+      if (!fresh || !freshChoice || freshChoice.day !== choice.day || !freshEmail) {
+        skipped += 1;
+        continue;
+      }
+      const claimed = await claimReminder(db, fresh, freshChoice.day, freshEmail);
       if (claimed !== 'send') {
         skipped += 1;
         continue;
@@ -393,7 +427,7 @@ export async function runSpeakerInvitationReminderScan(
       if (
         !current ||
         recipientErased(current.recipientEmail) ||
-        current.recipientEmail !== notice.recipientEmail ||
+        current.recipientEmail !== fresh.recipientEmail ||
         !liveEmail ||
         !reminderStillEligible(current, choice.day, checkedAt)
       ) {
@@ -472,6 +506,12 @@ export async function runSpeakerInvitationReminderScan(
       } catch {
         delivery = { success: false, outcome: 'unknown' };
       }
+      if (delivery.success === false && delivery.closed) {
+        const closedNotice = await loadAcceptanceNotice(db, notice.id);
+        await parkUnsentClaim(db, key, closedNotice, new Date());
+        skipped += 1;
+        continue;
+      }
       const claimWhere = {
         id: key,
         status: ATTEMPTED_STATUS,
@@ -483,7 +523,7 @@ export async function runSpeakerInvitationReminderScan(
         if (delivery.success) {
           const updated = await db.speakerComm.updateMany({
             where: claimWhere,
-            data: { status: 'SENT', sentAt: now },
+            data: { status: 'SENT', sentAt: new Date() },
           });
           if (updated.count === 1) reminders.push({ submissionId: talk.id, day: choice.day });
           else skipped += 1;
@@ -520,30 +560,18 @@ export async function runSpeakerInvitationReminderScan(
     }
     if (page.length < pageSize) break;
   }
+  await scrubAgedErasedReminderClaims(db);
   if (transientFailures > 0) {
-    log.error('Speaker invitation reminder sends were refused', undefined, {
-      transientFailures,
-      scanned,
-      sent: reminders.length,
-    });
-    throw new Error(
-      `speaker invitation reminders: ${transientFailures} send(s) were refused`,
-    );
+    log.error('Speaker invitation reminder sends were refused', undefined, { transientFailures, scanned, sent: reminders.length });
+    throw new Error(`speaker invitation reminders: ${transientFailures} send(s) were refused`);
   }
   return { scanned, sent: reminders.length, skipped, reminders };
 }
 export const speakerInvitationReminderCron = inngest.createFunction(
-  {
-    id: SPEAKER_INVITATION_REMINDER_CRON_ID,
-    triggers: { cron: '0 * * * *' },
-    concurrency: { limit: 1 },
-    retries: 2,
-  },
+  { id: SPEAKER_INVITATION_REMINDER_CRON_ID, triggers: { cron: '0 * * * *' }, concurrency: { limit: 1 }, retries: 2 },
   async ({ step }) => {
     const nowIso = await step.run('stamp-now', async () => new Date().toISOString());
-    const result = await step.run('scan-and-remind', async () =>
-      runSpeakerInvitationReminderScan(new Date(nowIso)),
-    );
+    const result = await step.run('scan-and-remind', async () => runSpeakerInvitationReminderScan(new Date(nowIso)));
     return { at: nowIso, ...result };
   },
 );
