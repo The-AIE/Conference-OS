@@ -10,6 +10,8 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
   BULK_PUBLISH_TX,
+  runSessionLockWaiter,
+  SESSION_LOCK_ACQUIRED_TX,
   SESSION_LOCK_ATTEMPT_LOCK_TIMEOUT_MS,
   SESSION_LOCK_ATTEMPT_TX,
   SESSION_LOCK_WAITER_TX,
@@ -238,9 +240,15 @@ it('keeps the bulk hold at 60s and gives Session-lock waiters a longer budget', 
   expect(SESSION_LOCK_ATTEMPT_TX.timeout).toBeLessThan(5_000);
   expect(SESSION_LOCK_ATTEMPT_LOCK_TIMEOUT_MS).toBeLessThan(SESSION_LOCK_ATTEMPT_TX.timeout);
   expect(SESSION_LOCK_ATTEMPT_TX.maxWait).toBeGreaterThanOrEqual(5_000);
+  expect(SESSION_LOCK_ACQUIRED_TX.timeout).toBeGreaterThan(2_500);
+  expect(SESSION_LOCK_ACQUIRED_TX.timeout).toBeGreaterThanOrEqual(BULK_PUBLISH_TX.timeout);
+  expect(SESSION_LOCK_ACQUIRED_TX.timeout).toBeGreaterThan(SESSION_LOCK_ATTEMPT_TX.timeout);
+  expect(SESSION_LOCK_ACQUIRED_TX).not.toBe(SESSION_LOCK_ATTEMPT_TX);
+  expect(SESSION_LOCK_ACQUIRED_TX).not.toBe(BULK_PUBLISH_TX);
   const helper = functionSlice(readFileSync('src/lib/session-lock-tx.ts', 'utf8'), 'runSessionLockWaiter');
   expect(helper).toContain('SESSION_LOCK_WAITER_TX.timeout');
   expect(helper).toContain('SESSION_LOCK_ATTEMPT_TX');
+  expect(helper).toContain('SESSION_LOCK_ACQUIRED_TX');
   expect(helper).toContain('lock_timeout');
 });
 
@@ -307,47 +315,73 @@ async function lastOptions(run: () => Promise<unknown>) {
 }
 
 it('passes the waiter budget into each production transaction the mock can reach', async () => {
-  expect(await lastOptions(() => toggleSessionPublishedWithConfirmation('s', false))).toBe(SESSION_LOCK_ATTEMPT_TX);
+  expect(await lastOptions(() => toggleSessionPublishedWithConfirmation('s', false))).toBe(SESSION_LOCK_ACQUIRED_TX);
   expect(await lastOptions(() => bulkPublishSessionsWithConfirmation(['s']))).toBe(BULK_PUBLISH_TX);
-  expect(await lastOptions(() => writeSessionWithSpeakerLinkGuard('s', 'Ada', async () => 'ok'))).toBe(SESSION_LOCK_ATTEMPT_TX);
-  expect(await lastOptions(() => writeSessionPrimaryWithLineupSync('s', undefined, { isPublished: true }, async () => 'ok'))).toBe(SESSION_LOCK_ATTEMPT_TX);
-  expect(await lastOptions(() => writeSessionPrimaryWithLineupSync('s', undefined, { speakerTitle: 'T' }, async () => 'ok'))).toBe(SESSION_LOCK_ATTEMPT_TX);
+  expect(await lastOptions(() => writeSessionWithSpeakerLinkGuard('s', 'Ada', async () => 'ok'))).toBe(SESSION_LOCK_ACQUIRED_TX);
+  expect(await lastOptions(() => writeSessionPrimaryWithLineupSync('s', undefined, { isPublished: true }, async () => 'ok'))).toBe(SESSION_LOCK_ACQUIRED_TX);
+  expect(await lastOptions(() => writeSessionPrimaryWithLineupSync('s', undefined, { speakerTitle: 'T' }, async () => 'ok'))).toBe(SESSION_LOCK_ACQUIRED_TX);
   expect(await lastOptions(() => createSessionSpeaker({
     eventId: 'e',
     sessionId: 's',
     source: { kind: 'fields', name: 'Ada Lovelace' },
     dryRun: true,
     audit: async () => undefined,
-  }))).toBe(SESSION_LOCK_ATTEMPT_TX);
+  }))).toBe(SESSION_LOCK_ACQUIRED_TX);
   expect(await lastOptions(() => deleteSessionSpeaker({
     eventId: 'e',
     sessionSpeakerId: 'row',
     dryRun: true,
     audit: async () => undefined,
-  }))).toBe(SESSION_LOCK_ATTEMPT_TX);
-  expect(await lastOptions(() => unlinkSessionSpeaker('s', { speakerName: 'Ada', clerkUserId: 'user' }))).toBe(SESSION_LOCK_ATTEMPT_TX);
-  expect(await lastOptions(() => respondToSpeakerInvitation('talk', actor, 'decline'))).toBe(SESSION_LOCK_ATTEMPT_TX);
+  }))).toBe(SESSION_LOCK_ACQUIRED_TX);
+  expect(await lastOptions(() => unlinkSessionSpeaker('s', { speakerName: 'Ada', clerkUserId: 'user' }))).toBe(SESSION_LOCK_ACQUIRED_TX);
+  expect(await lastOptions(() => respondToSpeakerInvitation('talk', actor, 'decline'))).toBe(SESSION_LOCK_ACQUIRED_TX);
 });
 
 it('retries a blocked lock attempt and a pool checkout timeout, and does not retry a refusal', async () => {
   seen.failures.push(Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' }));
   await toggleSessionPublishedWithConfirmation('s', false);
-  expect(seen.options).toEqual([SESSION_LOCK_ATTEMPT_TX, SESSION_LOCK_ATTEMPT_TX]);
+  expect(seen.options).toEqual([SESSION_LOCK_ACQUIRED_TX, SESSION_LOCK_ACQUIRED_TX]);
 
   seen.options = [];
   seen.failures.push(new Error('timeout exceeded when trying to connect'));
   await toggleSessionPublishedWithConfirmation('s', false);
-  expect(seen.options).toEqual([SESSION_LOCK_ATTEMPT_TX, SESSION_LOCK_ATTEMPT_TX]);
+  expect(seen.options).toEqual([SESSION_LOCK_ACQUIRED_TX, SESSION_LOCK_ACQUIRED_TX]);
+
+  seen.options = [];
+  seen.failures.push(Object.assign(new Error('Unable to start a transaction in the given time.'), { code: 'P2028' }));
+  await toggleSessionPublishedWithConfirmation('s', false);
+  expect(seen.options).toEqual([SESSION_LOCK_ACQUIRED_TX, SESSION_LOCK_ACQUIRED_TX]);
 
   seen.options = [];
   seen.failures.push(new PresenterConfirmationRequiredError());
   await expect(toggleSessionPublishedWithConfirmation('s', false)).resolves.toEqual({
     refused: PRESENTER_CONFIRMATION_REQUIRED,
   });
-  expect(seen.options).toEqual([SESSION_LOCK_ATTEMPT_TX]);
+  expect(seen.options).toEqual([SESSION_LOCK_ACQUIRED_TX]);
 
   seen.options = [];
   seen.failures.push(new Error('schema mismatch'));
   await expect(toggleSessionPublishedWithConfirmation('s', false)).rejects.toThrow('schema mismatch');
-  expect(seen.options).toEqual([SESSION_LOCK_ATTEMPT_TX]);
+  expect(seen.options).toEqual([SESSION_LOCK_ACQUIRED_TX]);
+});
+
+it('invokes a started waiter callback once when it rejects with P2028', async () => {
+  let calls = 0;
+  const pending = runSessionLockWaiter(async () => {
+    calls += 1;
+    throw Object.assign(new Error('Transaction already closed'), { code: 'P2028' });
+  });
+  const settled = pending.then(
+    () => ({ status: 'resolved' as const }),
+    (error: unknown) => ({ status: 'rejected' as const, error }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(calls).toBe(1);
+  const outcome = await Promise.race([
+    settled,
+    new Promise<{ status: 'pending' }>((resolve) => setTimeout(() => resolve({ status: 'pending' }), 1_000)),
+  ]);
+  expect(outcome.status).toBe('rejected');
+  if (outcome.status !== 'rejected') return;
+  expect(outcome.error).toMatchObject({ code: 'P2028' });
 });

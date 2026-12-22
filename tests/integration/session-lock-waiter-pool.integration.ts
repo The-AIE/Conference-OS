@@ -16,6 +16,7 @@ import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/pos
 const state = vi.hoisted(() => ({ client: undefined as PrismaClient | undefined }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
 
+import { runSessionLockWaiter, SESSION_LOCK_ACQUIRED_TX } from '@/lib/session-lock-tx';
 import { toggleSessionPublishedWithConfirmation } from '@/lib/session-publish-guard';
 
 const POOL_MAX = 1;
@@ -114,6 +115,54 @@ describeWithPostgres('Session-lock waiter releases the only pooled connection (#
       state.client = undefined;
     }
   }, 30_000);
+
+  it('commits one Session-lock callback that outlasts the 2.5s attempt budget', async () => {
+    const harness = getDb().client;
+    const eventStart = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+    const event = await harness.event.create({ data: {
+      name: 'Acquired lock duration proof',
+      slug: randomUUID(),
+      startDate: eventStart,
+      endDate: new Date(eventStart.getTime() + 24 * 60 * 60 * 1000),
+    } });
+    const session = await harness.session.create({ data: {
+      eventId: event.id,
+      title: 'Duration fixture',
+      speakerName: 'Ada Lovelace',
+      sessionType: 'TALK',
+      isPublished: false,
+      startTime: eventStart,
+      endTime: new Date(eventStart.getTime() + 60 * 60 * 1000),
+    } });
+    state.client = harness;
+    let calls = 0;
+    let heldMs = 0;
+    const run = runSessionLockWaiter(async (tx) => {
+      calls += 1;
+      await tx.$queryRaw`SELECT "id" FROM "Session" WHERE "id" = ${session.id} FOR UPDATE`;
+      const started = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 3_200));
+      heldMs = Date.now() - started;
+      await tx.session.update({ where: { id: session.id }, data: { title: 'held-lock-committed' } });
+      return 'committed' as const;
+    }).then(
+      (value) => ({ kind: 'done' as const, value }),
+      (error: unknown) => ({ kind: 'failed' as const, error }),
+    );
+    try {
+      const outcome = await Promise.race([
+        run,
+        new Promise<{ kind: 'pending' }>((resolve) => setTimeout(() => resolve({ kind: 'pending' }), 12_000)),
+      ]);
+      expect(calls).toBe(1);
+      expect(outcome).toEqual({ kind: 'done', value: 'committed' });
+      expect(heldMs).toBeGreaterThan(2_500);
+      expect(heldMs).toBeLessThan(SESSION_LOCK_ACQUIRED_TX.timeout);
+      expect((await harness.session.findUniqueOrThrow({ where: { id: session.id } })).title).toBe('held-lock-committed');
+    } finally {
+      state.client = undefined;
+    }
+  }, 20_000);
 }, { runChild: createSetsidPostgresRunner() });
 
 async function waitForBlockedSessionLock(db: PrismaClient): Promise<void> {
