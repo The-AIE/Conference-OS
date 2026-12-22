@@ -4,7 +4,7 @@
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
-import { BULK_PUBLISH_TX, SESSION_LOCK_WAITER_TX } from './session-lock-tx';
+import { BULK_PUBLISH_TX, runSessionLockWaiter } from './session-lock-tx';
 import { lockSessionForSpeakerLinkSql } from './speaker-account-link';
 
 /** Shown to organizers and programmatic callers when a publish is refused. */
@@ -145,14 +145,14 @@ async function assertPresenterConfirmationForPublish(
  * in one transaction; unpublishing is never gated. Returns the refusal as data. */
 export async function toggleSessionPublishedWithConfirmation(sessionId: string, wasPublished: boolean) {
   try {
-    return await prisma.$transaction(async (tx) => {
+    return await runSessionLockWaiter(async (tx) => {
       if (!wasPublished) await assertPresenterConfirmationForPublish(tx, [sessionId]);
       return tx.session.update({
         where: { id: sessionId },
         data: { isPublished: !wasPublished },
         include: { track: true, room: true },
       });
-    }, SESSION_LOCK_WAITER_TX);
+    });
   } catch (error) {
     return publishRefusal(error);
   }

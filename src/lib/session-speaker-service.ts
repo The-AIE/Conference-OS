@@ -16,7 +16,7 @@ import {
   type SpeakerLinkClear,
 } from "@/lib/speaker-account-link";
 import { assertPresenterConfirmedForPublish, lockSessionsForPublish } from "@/lib/session-publish-guard";
-import { SESSION_LOCK_WAITER_TX } from "@/lib/session-lock-tx";
+import { runSessionLockWaiter } from "@/lib/session-lock-tx";
 import {
   findPrimarySpeakerRow,
   normalizeCoSpeakers,
@@ -241,7 +241,7 @@ export async function createSessionSpeaker(input: {
   const personKey = normalizeSpeakerPersonName(person.name);
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    return await runSessionLockWaiter(async (tx) => {
       await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
       const session = await tx.session.findUnique({
         where: { id: sessionId },
@@ -319,7 +319,7 @@ export async function createSessionSpeaker(input: {
         primaryCreated: primaryRow !== null,
         ...created,
       }, { audit, changed });
-    }, SESSION_LOCK_WAITER_TX);
+    });
   } catch (error) {
     wrapInternal(error);
   }
@@ -357,7 +357,7 @@ export async function deleteSessionSpeaker(input: {
   const sessionId = found.sessionId;
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    return await runSessionLockWaiter(async (tx) => {
       await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
       const session = await tx.session.findUnique({
         where: { id: sessionId },
@@ -393,7 +393,7 @@ export async function deleteSessionSpeaker(input: {
       const changed = [{ entityType: "session_speaker", entityId: row.id, data: null }];
       const audit = await input.audit(tx, row.id, { eventId, sessionId, deleted: row });
       return auditedWriteResult({ dryRun: false as const, deleted: true, sessionSpeakerId }, { audit, changed });
-    }, SESSION_LOCK_WAITER_TX);
+    });
   } catch (error) {
     wrapInternal(error);
   }
@@ -543,7 +543,7 @@ export async function writeSessionPrimaryWithLineupSync<T>(
   // and its linked submission before the write, including the publish-only
   // path that otherwise writes without a lock (#819).
   if (patch.isPublished === true) {
-    return prisma.$transaction(async (tx) => {
+    return runSessionLockWaiter(async (tx) => {
       await lockSessionsForPublish(tx, [sessionId]);
       const [locked] = await tx.$queryRaw<
         { speakerName: string | null; speakerClerkUserId: string | null }[]
@@ -572,7 +572,7 @@ export async function writeSessionPrimaryWithLineupSync<T>(
         });
       }
       return result;
-    }, SESSION_LOCK_WAITER_TX);
+    });
   }
   if (!touchesSpeakerFields && coSpeakers === undefined) {
     return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, write);
@@ -590,10 +590,10 @@ export async function writeSessionPrimaryWithLineupSync<T>(
   if (nextSpeakerName !== undefined) {
     return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, writeAndSync);
   }
-  return prisma.$transaction(async (tx) => {
+  return runSessionLockWaiter(async (tx) => {
     await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
     return writeAndSync(tx, {});
-  }, SESSION_LOCK_WAITER_TX);
+  });
 }
 
 /** Expected organizer conflict, serialized without names or account identifiers. */

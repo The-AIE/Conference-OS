@@ -8,10 +8,16 @@
  */
 import { readFileSync } from 'node:fs';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { BULK_PUBLISH_TX, SESSION_LOCK_WAITER_TX } from '@/lib/session-lock-tx';
+import {
+  BULK_PUBLISH_TX,
+  SESSION_LOCK_ATTEMPT_LOCK_TIMEOUT_MS,
+  SESSION_LOCK_ATTEMPT_TX,
+  SESSION_LOCK_WAITER_TX,
+} from '@/lib/session-lock-tx';
 
 const seen = vi.hoisted(() => ({
   options: [] as unknown[],
+  failures: [] as unknown[],
   speakerCommFindUnique: vi.fn(),
   sessionFindUnique: vi.fn(),
   sessionSpeakerFindUnique: vi.fn(),
@@ -21,7 +27,10 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>, options?: unknown) => {
       seen.options.push(options);
+      const failure = seen.failures.shift();
+      if (failure) throw failure;
       const tx = {
+        $executeRaw: vi.fn(async () => 0),
         $queryRaw: vi.fn(async () => []),
         session: {
           count: vi.fn(async () => 0),
@@ -47,24 +56,28 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-import { bulkPublishSessionsWithConfirmation, toggleSessionPublishedWithConfirmation } from '@/lib/session-publish-guard';
+import {
+  bulkPublishSessionsWithConfirmation,
+  PRESENTER_CONFIRMATION_REQUIRED,
+  PresenterConfirmationRequiredError,
+  toggleSessionPublishedWithConfirmation,
+} from '@/lib/session-publish-guard';
 import { writeSessionWithSpeakerLinkGuard, unlinkSessionSpeaker } from '@/lib/speaker-account-link';
 import { createSessionSpeaker, deleteSessionSpeaker, writeSessionPrimaryWithLineupSync } from '@/lib/session-speaker-service';
 import { respondToSpeakerInvitation } from '@/lib/speaker-response';
 
-const WAITER = 'SESSION_LOCK_WAITER_TX';
 const BULK = 'BULK_PUBLISH_TX';
 
-const SITES: readonly (readonly [string, string, string, number])[] = [
-  ['src/lib/session-publish-guard.ts', 'toggleSessionPublishedWithConfirmation', WAITER, 1],
-  ['src/lib/session-publish-guard.ts', 'bulkPublishSessionsWithConfirmation', BULK, 1],
-  ['src/lib/speaker-response.ts', 'respondToSpeakerInvitation', WAITER, 1],
-  ['src/lib/session-speaker-service.ts', 'createSessionSpeaker', WAITER, 1],
-  ['src/lib/session-speaker-service.ts', 'deleteSessionSpeaker', WAITER, 1],
-  ['src/lib/session-speaker-service.ts', 'writeSessionPrimaryWithLineupSync', WAITER, 2],
-  ['src/lib/speaker-account-link.ts', 'writeSessionWithSpeakerLinkGuard', WAITER, 1],
-  ['src/lib/speaker-account-link.ts', 'linkSessionToAccount', WAITER, 1],
-  ['src/lib/speaker-account-link.ts', 'unlinkSessionSpeaker', WAITER, 1],
+const SITES: readonly (readonly [string, string, 'waiter' | 'bulk', number])[] = [
+  ['src/lib/session-publish-guard.ts', 'toggleSessionPublishedWithConfirmation', 'waiter', 1],
+  ['src/lib/session-publish-guard.ts', 'bulkPublishSessionsWithConfirmation', 'bulk', 1],
+  ['src/lib/speaker-response.ts', 'respondToSpeakerInvitation', 'waiter', 1],
+  ['src/lib/session-speaker-service.ts', 'createSessionSpeaker', 'waiter', 1],
+  ['src/lib/session-speaker-service.ts', 'deleteSessionSpeaker', 'waiter', 1],
+  ['src/lib/session-speaker-service.ts', 'writeSessionPrimaryWithLineupSync', 'waiter', 2],
+  ['src/lib/speaker-account-link.ts', 'writeSessionWithSpeakerLinkGuard', 'waiter', 1],
+  ['src/lib/speaker-account-link.ts', 'linkSessionToAccount', 'waiter', 1],
+  ['src/lib/speaker-account-link.ts', 'unlinkSessionSpeaker', 'waiter', 1],
 ];
 
 function isIdentChar(char: string): boolean {
@@ -180,6 +193,27 @@ function skipSpace(source: string, i: number): number {
   return at;
 }
 
+function callCount(source: string, name: string): number {
+  let count = 0;
+  let i = 0;
+  while (i < source.length) {
+    i = nextCode(source, i);
+    if (i >= source.length) break;
+    if (
+      source.startsWith(name, i) &&
+      !isIdentChar(source[i - 1] ?? '') &&
+      !isIdentChar(source[i + name.length] ?? '')
+    ) {
+      const open = nextCode(source, i + name.length);
+      if (source[open] === '(') count += 1;
+      i = open + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return count;
+}
+
 function optionName(source: string, openParen: number): string {
   const arrow = indexOfToken(source, '=>', openParen);
   if (arrow < 0) return '';
@@ -200,20 +234,33 @@ it('keeps the bulk hold at 60s and gives Session-lock waiters a longer budget', 
   expect(SESSION_LOCK_WAITER_TX.timeout).toBeGreaterThan(60_000);
   expect(SESSION_LOCK_WAITER_TX.maxWait).toBeGreaterThanOrEqual(15_000);
   expect(SESSION_LOCK_WAITER_TX).not.toBe(BULK_PUBLISH_TX);
+  expect(SESSION_LOCK_ATTEMPT_LOCK_TIMEOUT_MS).toBeLessThan(5_000);
+  expect(SESSION_LOCK_ATTEMPT_TX.timeout).toBeLessThan(5_000);
+  expect(SESSION_LOCK_ATTEMPT_LOCK_TIMEOUT_MS).toBeLessThan(SESSION_LOCK_ATTEMPT_TX.timeout);
+  expect(SESSION_LOCK_ATTEMPT_TX.maxWait).toBeGreaterThanOrEqual(5_000);
+  const helper = functionSlice(readFileSync('src/lib/session-lock-tx.ts', 'utf8'), 'runSessionLockWaiter');
+  expect(helper).toContain('SESSION_LOCK_WAITER_TX.timeout');
+  expect(helper).toContain('SESSION_LOCK_ATTEMPT_TX');
+  expect(helper).toContain('lock_timeout');
 });
 
 it('fails when a listed call site drops the waiter options', () => {
   const dropped = 'function sample() { await prisma.$transaction(async (tx) => { const note = "submission\'s"; }); }';
+  expect(callCount(functionSlice(dropped, 'sample'), 'runSessionLockWaiter')).toBe(0);
   expect(transactionOptionNames(functionSlice(dropped, 'sample'))).toEqual(['']);
-  const kept = 'function sample() { await prisma.$transaction(async tx => { return 1; }, SESSION_LOCK_WAITER_TX); }';
-  expect(transactionOptionNames(functionSlice(kept, 'sample'))).toEqual([WAITER]);
+  const kept = 'function sample() { await runSessionLockWaiter(async tx => { return 1; }); }';
+  expect(callCount(functionSlice(kept, 'sample'), 'runSessionLockWaiter')).toBe(1);
 });
 
 it('passes the shared waiter budget from every listed Session-lock transaction', () => {
-  for (const [file, name, constant, count] of SITES) {
+  for (const [file, name, kind, count] of SITES) {
     const body = functionSlice(readFileSync(file, 'utf8'), name);
-    const options = transactionOptionNames(body);
-    expect(options, `${file} ${name}`).toEqual(Array.from({ length: count }, () => constant));
+    if (kind === 'bulk') {
+      expect(transactionOptionNames(body), `${file} ${name}`).toEqual(Array.from({ length: count }, () => BULK));
+      continue;
+    }
+    expect(callCount(body, 'runSessionLockWaiter'), `${file} ${name}`).toBe(count);
+    expect(transactionOptionNames(body), `${file} ${name}`).toEqual([]);
   }
 });
 
@@ -229,6 +276,7 @@ const actor = {
 
 beforeEach(() => {
   seen.options = [];
+  seen.failures = [];
   seen.sessionFindUnique.mockResolvedValue({ id: 's', eventId: 'e', event: { slug: 'slug' } });
   seen.sessionSpeakerFindUnique.mockResolvedValue({ sessionId: 's', session: { eventId: 'e' } });
   seen.speakerCommFindUnique.mockResolvedValue({
@@ -259,24 +307,47 @@ async function lastOptions(run: () => Promise<unknown>) {
 }
 
 it('passes the waiter budget into each production transaction the mock can reach', async () => {
-  expect(await lastOptions(() => toggleSessionPublishedWithConfirmation('s', false))).toBe(SESSION_LOCK_WAITER_TX);
+  expect(await lastOptions(() => toggleSessionPublishedWithConfirmation('s', false))).toBe(SESSION_LOCK_ATTEMPT_TX);
   expect(await lastOptions(() => bulkPublishSessionsWithConfirmation(['s']))).toBe(BULK_PUBLISH_TX);
-  expect(await lastOptions(() => writeSessionWithSpeakerLinkGuard('s', 'Ada', async () => 'ok'))).toBe(SESSION_LOCK_WAITER_TX);
-  expect(await lastOptions(() => writeSessionPrimaryWithLineupSync('s', undefined, { isPublished: true }, async () => 'ok'))).toBe(SESSION_LOCK_WAITER_TX);
-  expect(await lastOptions(() => writeSessionPrimaryWithLineupSync('s', undefined, { speakerTitle: 'T' }, async () => 'ok'))).toBe(SESSION_LOCK_WAITER_TX);
+  expect(await lastOptions(() => writeSessionWithSpeakerLinkGuard('s', 'Ada', async () => 'ok'))).toBe(SESSION_LOCK_ATTEMPT_TX);
+  expect(await lastOptions(() => writeSessionPrimaryWithLineupSync('s', undefined, { isPublished: true }, async () => 'ok'))).toBe(SESSION_LOCK_ATTEMPT_TX);
+  expect(await lastOptions(() => writeSessionPrimaryWithLineupSync('s', undefined, { speakerTitle: 'T' }, async () => 'ok'))).toBe(SESSION_LOCK_ATTEMPT_TX);
   expect(await lastOptions(() => createSessionSpeaker({
     eventId: 'e',
     sessionId: 's',
     source: { kind: 'fields', name: 'Ada Lovelace' },
     dryRun: true,
     audit: async () => undefined,
-  }))).toBe(SESSION_LOCK_WAITER_TX);
+  }))).toBe(SESSION_LOCK_ATTEMPT_TX);
   expect(await lastOptions(() => deleteSessionSpeaker({
     eventId: 'e',
     sessionSpeakerId: 'row',
     dryRun: true,
     audit: async () => undefined,
-  }))).toBe(SESSION_LOCK_WAITER_TX);
-  expect(await lastOptions(() => unlinkSessionSpeaker('s', { speakerName: 'Ada', clerkUserId: 'user' }))).toBe(SESSION_LOCK_WAITER_TX);
-  expect(await lastOptions(() => respondToSpeakerInvitation('talk', actor, 'decline'))).toBe(SESSION_LOCK_WAITER_TX);
+  }))).toBe(SESSION_LOCK_ATTEMPT_TX);
+  expect(await lastOptions(() => unlinkSessionSpeaker('s', { speakerName: 'Ada', clerkUserId: 'user' }))).toBe(SESSION_LOCK_ATTEMPT_TX);
+  expect(await lastOptions(() => respondToSpeakerInvitation('talk', actor, 'decline'))).toBe(SESSION_LOCK_ATTEMPT_TX);
+});
+
+it('retries a blocked lock attempt and a pool checkout timeout, and does not retry a refusal', async () => {
+  seen.failures.push(Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' }));
+  await toggleSessionPublishedWithConfirmation('s', false);
+  expect(seen.options).toEqual([SESSION_LOCK_ATTEMPT_TX, SESSION_LOCK_ATTEMPT_TX]);
+
+  seen.options = [];
+  seen.failures.push(new Error('timeout exceeded when trying to connect'));
+  await toggleSessionPublishedWithConfirmation('s', false);
+  expect(seen.options).toEqual([SESSION_LOCK_ATTEMPT_TX, SESSION_LOCK_ATTEMPT_TX]);
+
+  seen.options = [];
+  seen.failures.push(new PresenterConfirmationRequiredError());
+  await expect(toggleSessionPublishedWithConfirmation('s', false)).resolves.toEqual({
+    refused: PRESENTER_CONFIRMATION_REQUIRED,
+  });
+  expect(seen.options).toEqual([SESSION_LOCK_ATTEMPT_TX]);
+
+  seen.options = [];
+  seen.failures.push(new Error('schema mismatch'));
+  await expect(toggleSessionPublishedWithConfirmation('s', false)).rejects.toThrow('schema mismatch');
+  expect(seen.options).toEqual([SESSION_LOCK_ATTEMPT_TX]);
 });

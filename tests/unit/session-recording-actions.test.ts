@@ -21,6 +21,7 @@ vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock('@/lib/db', () => {
   const client = {
     $queryRaw: vi.fn(async () => []),
+    $executeRaw: vi.fn(async () => 0),
     session: {
       create: mocks.sessionCreate,
       updateMany: mocks.sessionUpdateMany,

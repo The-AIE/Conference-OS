@@ -8,6 +8,7 @@ import { loadSpeakerInvitation, respondToSpeakerInvitation } from '@/lib/speaker
 
 const db = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
+  $executeRaw: vi.fn(async () => 0),
   speakerComm: { findUnique: vi.fn() },
   cfpSubmission: { updateMany: vi.fn(), findFirst: vi.fn() },
   cfpSubmissionNote: { create: vi.fn() },
