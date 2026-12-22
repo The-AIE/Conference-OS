@@ -16,6 +16,7 @@ import {
   type SpeakerLinkClear,
 } from "@/lib/speaker-account-link";
 import { assertPresenterConfirmedForPublish, lockSessionsForPublish } from "@/lib/session-publish-guard";
+import { SESSION_LOCK_WAITER_TX } from "@/lib/session-lock-tx";
 import {
   findPrimarySpeakerRow,
   normalizeCoSpeakers,
@@ -318,7 +319,7 @@ export async function createSessionSpeaker(input: {
         primaryCreated: primaryRow !== null,
         ...created,
       }, { audit, changed });
-    });
+    }, SESSION_LOCK_WAITER_TX);
   } catch (error) {
     wrapInternal(error);
   }
@@ -392,7 +393,7 @@ export async function deleteSessionSpeaker(input: {
       const changed = [{ entityType: "session_speaker", entityId: row.id, data: null }];
       const audit = await input.audit(tx, row.id, { eventId, sessionId, deleted: row });
       return auditedWriteResult({ dryRun: false as const, deleted: true, sessionSpeakerId }, { audit, changed });
-    });
+    }, SESSION_LOCK_WAITER_TX);
   } catch (error) {
     wrapInternal(error);
   }
@@ -571,7 +572,7 @@ export async function writeSessionPrimaryWithLineupSync<T>(
         });
       }
       return result;
-    });
+    }, SESSION_LOCK_WAITER_TX);
   }
   if (!touchesSpeakerFields && coSpeakers === undefined) {
     return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, write);
@@ -592,7 +593,7 @@ export async function writeSessionPrimaryWithLineupSync<T>(
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
     return writeAndSync(tx, {});
-  });
+  }, SESSION_LOCK_WAITER_TX);
 }
 
 /** Expected organizer conflict, serialized without names or account identifiers. */

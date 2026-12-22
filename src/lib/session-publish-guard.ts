@@ -4,6 +4,7 @@
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import { BULK_PUBLISH_TX, SESSION_LOCK_WAITER_TX } from './session-lock-tx';
 import { lockSessionForSpeakerLinkSql } from './speaker-account-link';
 
 /** Shown to organizers and programmatic callers when a publish is refused. */
@@ -151,15 +152,11 @@ export async function toggleSessionPublishedWithConfirmation(sessionId: string, 
         data: { isPublished: !wasPublished },
         include: { track: true, room: true },
       });
-    });
+    }, SESSION_LOCK_WAITER_TX);
   } catch (error) {
     return publishRefusal(error);
   }
 }
-
-/** Above Prisma's 5s default so a schedule-sized publish-all batch can finish
- * the ordered lock. A refusal still publishes none of the batch. */
-const BULK_PUBLISH_TX = { maxWait: 15_000, timeout: 60_000 } as const;
 
 /** Organizer bulk publish. Refuses the whole batch when any unpublished session
  * still awaits presenter confirmation, so it never lands partially. */

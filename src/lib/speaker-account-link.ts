@@ -6,6 +6,7 @@
 import { Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { SESSION_LOCK_WAITER_TX } from "@/lib/session-lock-tx";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { findIdsMatchingVerifiedEmails } from "@/lib/identity/verified-email-match";
 import {
@@ -129,7 +130,7 @@ export async function writeSessionWithSpeakerLinkGuard<T>(
       });
     }
     return result;
-  });
+  }, SESSION_LOCK_WAITER_TX);
 }
 
 /**
@@ -209,7 +210,7 @@ async function linkSessionToAccount(
       session: linkedSession.count,
       speakerRows: linkedRows.count,
     };
-  });
+  }, SESSION_LOCK_WAITER_TX);
 }
 
 export type SpeakerRecordLinkResult = {
@@ -422,7 +423,7 @@ export async function unlinkSessionSpeaker(
       data: { clerkUserId: null },
     });
     return "unlinked" as const;
-  });
+  }, SESSION_LOCK_WAITER_TX);
   if (outcome === "not_found") return { ok: false, error: "Session not found." };
   if (outcome === "changed") {
     return { ok: false, error: SPEAKER_CHANGED_WHILE_UNLINKING };
