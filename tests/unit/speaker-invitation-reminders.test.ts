@@ -701,7 +701,7 @@ describe('speaker invitation reminders (#817)', () => {
     const updateMany = harness.prisma.speakerComm.updateMany;
     let failPending = true;
     harness.prisma.speakerComm.updateMany = async (args) => {
-      if (failPending && args.data.status === 'PENDING') {
+      if (failPending && args.where.status === 'PENDING' && args.data.status === 'PENDING') {
         failPending = false;
         throw new Error('pending write failed');
       }
@@ -710,6 +710,54 @@ describe('speaker invitation reminders (#817)', () => {
     try {
       await scanAt(now);
       expect(harness.rows.get('cfp-accepted-reminder-3-unknown-writeback')?.status).toBe('PENDING');
+      await scanAt(now);
+      expect(reminderMessages()).toHaveLength(1);
+    } finally {
+      harness.prisma.speakerComm.updateMany = updateMany;
+    }
+  });
+
+  it('does not send when erasure commits before the refreshed eligibility check', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    seedNotice('erased-refresh', SENT_AT, { talkTitle: 'Private routing notes' });
+    const alias = 'erased+0123456789ab@erased.invalid';
+    const findUnique = harness.prisma.speakerComm.findUnique;
+    harness.prisma.speakerComm.findUnique = async (args) => {
+      if (args.where.id === 'cfp-accepted-erased-refresh') {
+        const notice = harness.rows.get(args.where.id);
+        const talk = harness.talks.get('erased-refresh');
+        if (notice) notice.recipientEmail = alias;
+        if (talk) {
+          talk.email = alias;
+          talk.firstName = 'Redacted';
+          talk.talkTitle = 'Redacted';
+        }
+      }
+      return findUnique(args);
+    };
+    try {
+      await scanAt(now);
+      expect(reminderMessages()).toEqual([]);
+      expect(harness.rows.get('cfp-accepted-reminder-3-erased-refresh')?.status).toBe('SCHEDULED');
+    } finally {
+      harness.prisma.speakerComm.findUnique = findUnique;
+    }
+  });
+
+  it('does not send again when both outcome writes fail after the provider attempt', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    seedNotice('lost-outcome', SENT_AT);
+    const updateMany = harness.prisma.speakerComm.updateMany;
+    harness.prisma.speakerComm.updateMany = async (args) => {
+      if (args.data.status === 'SENT' || (args.where.status === 'PENDING' && args.data.status === 'PENDING')) {
+        throw new Error('outcome write failed');
+      }
+      return updateMany(args);
+    };
+    try {
+      await scanAt(now);
+      expect(reminderMessages()).toHaveLength(1);
+      expect(harness.rows.get('cfp-accepted-reminder-3-lost-outcome')?.status).toBe('PENDING');
       await scanAt(now);
       expect(reminderMessages()).toHaveLength(1);
     } finally {

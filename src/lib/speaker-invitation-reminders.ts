@@ -73,6 +73,8 @@ export function selectSpeakerInvitationReminder(
   }
   if (!(talk.event.startDate > now)) return null;
   if (talk.email.trim().toLowerCase() !== notice.recipientEmail.trim().toLowerCase()) return null;
+  if (notice.recipientEmail.trim().toLowerCase().endsWith('@erased.invalid')) return null;
+  if (talk.email.trim().toLowerCase().endsWith('@erased.invalid')) return null;
   if (speakerInvitationHasOtherPresenters(talk, talk.session)) return null;
 
   const window = speakerInvitationState(

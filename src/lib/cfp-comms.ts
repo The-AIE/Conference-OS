@@ -332,12 +332,21 @@ async function deliverCfpEmail(
   const unknown = !delivery.success && !('skipped' in delivery && delivery.skipped) &&
     (!('outcome' in delivery) || delivery.outcome !== 'refused');
   try {
-    await prisma.speakerComm.updateMany({
+    const recorded = await prisma.speakerComm.updateMany({
       where: { id: deliveryKey, status: { in: ['PENDING'] } },
       data: delivery.success
         ? { status: 'SENT', sentAt: new Date(), subject: email.subject, body: email.text }
         : { status: unknown ? 'PENDING' : 'FAILED', sentAt: null, subject: email.subject, body: email.text },
     });
+    // A tagged bounce can mark the in-flight acceptance BOUNCED before this
+    // write. The provider already accepted the message, so the send time must
+    // still start the response window. Leave the bounce status in place.
+    if (delivery.success && recorded.count === 0) {
+      await prisma.speakerComm.updateMany({
+        where: { id: deliveryKey, status: 'BOUNCED', sentAt: null },
+        data: { sentAt: new Date() },
+      });
+    }
   } catch {
     log.error('Failed to update CFP email delivery log');
     return { emailed: delivery.success, commType: email.commType, error: CFP_DELIVERY_UNKNOWN, outcome: 'unknown' };

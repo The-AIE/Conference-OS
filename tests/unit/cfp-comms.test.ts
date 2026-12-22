@@ -369,4 +369,24 @@ describe('CFP communication rendering and delivery', () => {
       data: expect.objectContaining({ status: 'SENT' }),
     });
   });
+
+  it('records the acceptance send time when a bounce wins the in-flight claim', async () => {
+    mocks.speakerCommUpdateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 });
+
+    await expect(notifyCfpStatusChange(target, 'ACCEPTED')).resolves.toMatchObject({
+      emailed: true,
+      commType: 'CFP_ACCEPTED',
+    });
+
+    expect(mocks.speakerCommUpdateMany).toHaveBeenNthCalledWith(1, {
+      where: { id: 'cfp-accepted-sub-1', status: { in: ['PENDING'] } },
+      data: expect.objectContaining({ status: 'SENT', sentAt: expect.any(Date) }),
+    });
+    expect(mocks.speakerCommUpdateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: 'cfp-accepted-sub-1', status: 'BOUNCED', sentAt: null },
+      data: { sentAt: expect.any(Date) },
+    });
+  });
 });

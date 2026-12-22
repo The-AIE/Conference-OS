@@ -8,9 +8,9 @@
  * invitation clock requests for that instant (day 3 or day 6, never both,
  * and never after the seven-day deadline). A SpeakerComm row is claimed
  * before the provider call. The worker rechecks the deadline, the event
- * start, and the current response row immediately before that call. A claim
- * abandoned before the provider call can be retried inside the window. An
- * unknown provider outcome is not sent again.
+ * start, the current response row, and erasure immediately before that call.
+ * A claim abandoned before the provider attempt can be retried inside the
+ * window. An attempted claim is not sent again.
  */
 
 import { createLogger } from '@/lib/logger';
@@ -34,8 +34,9 @@ export const SPEAKER_INVITATION_REMINDER_PAGE_SIZE = 100;
 
 const REMINDER_COMM_TYPE = 'CONFIRM_ATTENDANCE';
 const SENT_NOTICE_STATUSES = ['SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'BOUNCED'] as const;
-/** SCHEDULED is the pre-provider claim and stays retryable. PENDING is not. */
+/** SCHEDULED is the pre-provider claim and stays retryable. PENDING means the provider was attempted. */
 const CLAIM_STATUS = 'SCHEDULED';
+const ATTEMPTED_STATUS = 'PENDING';
 const FINISHED_REMINDER_STATUSES = ['SENT', 'DELIVERED', 'OPENED', 'CLICKED', 'PENDING', 'BOUNCED'] as const;
 
 export type SpeakerReminderMail = {
@@ -143,9 +144,25 @@ async function deliverWithResend(message: SpeakerReminderMail): Promise<SpeakerR
   }
 }
 
+function recipientErased(email: string): boolean {
+  return email.trim().toLowerCase().endsWith('@erased.invalid');
+}
+
 function claimWasErased(row: { recipientEmail?: unknown; subject?: unknown; body?: unknown }): boolean {
-  const email = typeof row.recipientEmail === 'string' ? row.recipientEmail.trim().toLowerCase() : '';
-  return email.endsWith('@erased.invalid') || row.subject === '[redacted]' || row.body === '[redacted]';
+  const email = typeof row.recipientEmail === 'string' ? row.recipientEmail : '';
+  return recipientErased(email) || row.subject === '[redacted]' || row.body === '[redacted]';
+}
+
+function reminderEmailFor(notice: SpeakerAcceptanceNotice, deadline: Date) {
+  const talk = notice.cfpSubmission;
+  if (!talk) return null;
+  return buildSpeakerInvitationReminderEmail({
+    firstName: talk.firstName,
+    eventName: talk.event.name,
+    talkTitle: talk.talkTitle,
+    submissionId: talk.id,
+    deadline,
+  });
 }
 
 function isAcceptanceNotice(value: unknown): value is SpeakerAcceptanceNotice {
@@ -319,13 +336,7 @@ export async function runSpeakerInvitationReminderScan(
         skipped += 1;
         continue;
       }
-      const email = buildSpeakerInvitationReminderEmail({
-        firstName: talk.firstName,
-        eventName: talk.event.name,
-        talkTitle: talk.talkTitle,
-        submissionId: talk.id,
-        deadline: choice.deadline,
-      });
+      const email = reminderEmailFor(notice, choice.deadline);
       if (!email) {
         skipped += 1;
         continue;
@@ -339,26 +350,95 @@ export async function runSpeakerInvitationReminderScan(
       const key = speakerInvitationReminderDeliveryKey(talk.id, choice.day);
       const current = await loadAcceptanceNotice(db, notice.id);
       const checkedAt = new Date();
-      if (!current || !reminderStillEligible(current, choice.day, checkedAt)) {
+      const liveEmail = current ? reminderEmailFor(current, choice.deadline) : null;
+      if (
+        !current ||
+        recipientErased(current.recipientEmail) ||
+        current.recipientEmail !== notice.recipientEmail ||
+        !liveEmail ||
+        !reminderStillEligible(current, choice.day, checkedAt)
+      ) {
         // A closed or answered invitation must not send on a later retry.
         // Leave a still-open claim so a later eligible window is not lost.
         if (current && invitationWindowClosed(current, checkedAt)) {
           await db.speakerComm.updateMany({
             where: { id: key, status: CLAIM_STATUS },
-            data: { status: 'PENDING', sentAt: null },
+            data: { status: ATTEMPTED_STATUS, sentAt: null },
           });
         }
         skipped += 1;
         continue;
       }
 
+      const claim = await db.speakerComm.findUnique({
+        where: { id: key },
+        select: { status: true, recipientEmail: true, subject: true, body: true },
+      });
+      const claimRow = claim && typeof claim === 'object'
+        ? claim as { status?: unknown; recipientEmail?: unknown; subject?: unknown; body?: unknown }
+        : null;
+      if (
+        !claimRow ||
+        claimRow.status !== CLAIM_STATUS ||
+        claimWasErased(claimRow) ||
+        claimRow.recipientEmail !== current.recipientEmail
+      ) {
+        skipped += 1;
+        continue;
+      }
+      if (claimRow.subject !== liveEmail.subject || claimRow.body !== liveEmail.text) {
+        const refreshed = await db.speakerComm.updateMany({
+          where: { id: key, status: CLAIM_STATUS, recipientEmail: current.recipientEmail },
+          data: { subject: liveEmail.subject, body: liveEmail.text },
+        });
+        if (refreshed.count !== 1) {
+          skipped += 1;
+          continue;
+        }
+      }
+
+      // Record the attempt before the provider call. A later scan must not
+      // treat a lost outcome write as an abandoned pre-send claim.
+      const attempted = await db.speakerComm.updateMany({
+        where: { id: key, status: CLAIM_STATUS, recipientEmail: current.recipientEmail },
+        data: { status: ATTEMPTED_STATUS, sentAt: null },
+      });
+      if (attempted.count !== 1) {
+        skipped += 1;
+        continue;
+      }
+
+      const latest = await loadAcceptanceNotice(db, notice.id);
+      const sendAt = new Date();
+      const sendEmailContent = latest ? reminderEmailFor(latest, choice.deadline) : null;
+      if (
+        !latest ||
+        recipientErased(latest.recipientEmail) ||
+        latest.recipientEmail !== current.recipientEmail ||
+        !sendEmailContent ||
+        !reminderStillEligible(latest, choice.day, sendAt)
+      ) {
+        skipped += 1;
+        continue;
+      }
+      if (sendEmailContent.subject !== liveEmail.subject || sendEmailContent.text !== liveEmail.text) {
+        const rewritten = await db.speakerComm.updateMany({
+          where: { id: key, status: ATTEMPTED_STATUS, recipientEmail: latest.recipientEmail },
+          data: { subject: sendEmailContent.subject, body: sendEmailContent.text },
+        });
+        if (rewritten.count !== 1) {
+          skipped += 1;
+          continue;
+        }
+      }
+
       let delivery: SpeakerReminderDelivery;
       try {
         delivery = await mail({
-          to: notice.recipientEmail,
-          subject: email.subject,
-          html: email.html,
-          text: email.text,
+          to: latest.recipientEmail,
+          subject: sendEmailContent.subject,
+          html: sendEmailContent.html,
+          text: sendEmailContent.text,
           idempotencyKey: key,
         });
       } catch {
@@ -367,10 +447,10 @@ export async function runSpeakerInvitationReminderScan(
 
       const claimWhere = {
         id: key,
-        status: CLAIM_STATUS,
-        recipientEmail: notice.recipientEmail,
-        subject: email.subject,
-        body: email.text,
+        status: ATTEMPTED_STATUS,
+        recipientEmail: latest.recipientEmail,
+        subject: sendEmailContent.subject,
+        body: sendEmailContent.text,
       };
       try {
         if (delivery.success) {
@@ -389,21 +469,20 @@ export async function runSpeakerInvitationReminderScan(
           else skipped += 1;
         } else {
           await db.speakerComm.updateMany({
-            where: { id: key, status: CLAIM_STATUS },
-            data: { status: 'PENDING', sentAt: null },
+            where: { id: key, status: ATTEMPTED_STATUS },
+            data: { status: ATTEMPTED_STATUS, sentAt: null },
           });
           skipped += 1;
         }
       } catch {
         log.error('Failed to record speaker invitation reminder outcome');
-        // A successful or unknown provider outcome must not stay retryable.
-        // SCHEDULED is the abandoned pre-send claim and would be sent again.
+        // The attempt is already PENDING. A later scan must not send it again.
         const unknown = !delivery.success && !delivery.skipped && delivery.outcome !== 'refused';
         if (delivery.success || unknown) {
           try {
             await db.speakerComm.updateMany({
-              where: { id: key, status: CLAIM_STATUS },
-              data: { status: 'PENDING', sentAt: null },
+              where: { id: key, status: ATTEMPTED_STATUS },
+              data: { status: ATTEMPTED_STATUS, sentAt: null },
             });
           } catch {
             log.error('Failed to record speaker invitation reminder outcome');
