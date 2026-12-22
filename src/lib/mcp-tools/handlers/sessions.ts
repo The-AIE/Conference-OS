@@ -11,7 +11,6 @@ import {
   validateSessionRelations,
 } from "../../schedule-service";
 import { writeSessionPrimaryWithLineupSync } from "../../session-speaker-service";
-import { updateSessionRowFromProgrammaticWrite } from "../../session-publish-guard";
 import { audit, buildPatch, optDate, reqStr, SESSION_TYPES, str } from "../_shared";
 import { SPEAKER_FIELDS } from "./speakers";
 
@@ -165,9 +164,11 @@ export async function updateSession(params: Record<string, unknown>, ctx: McpAut
     patch.speakerName as string | undefined,
     patch,
     (tx, clearLink) =>
-      updateSessionRowFromProgrammaticWrite(tx, sessionId,
-        { ...(patch as Prisma.SessionUncheckedUpdateManyInput), ...clearLink }, patch.isPublished === true,
-        { id: true, title: true, isPublished: true, startTime: true, endTime: true }),
+      tx.session.update({
+        where: { id: sessionId },
+        data: { ...(patch as Prisma.SessionUpdateInput), ...clearLink },
+        select: { id: true, title: true, isPublished: true, startTime: true, endTime: true },
+      }),
   );
   await audit(ctx, "MCP_UPDATE_SESSION", "session", sessionId, {
     eventId: existing.eventId,

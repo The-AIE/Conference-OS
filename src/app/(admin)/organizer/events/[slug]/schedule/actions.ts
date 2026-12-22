@@ -629,8 +629,8 @@ export async function togglePublishSession(sessionId: string) {
 
   const updated = await toggleSessionPublishedWithConfirmation(
     sessionId,
-    current.isPublished,
-  );
+    current.isPublished);
+  if ('refused' in updated) return updated;
 
   const event = await prisma.event.findUnique({
     where: { id: current.eventId },
@@ -760,8 +760,8 @@ export async function bulkPublishSessions(sessionIds: string[]) {
     select: { eventId: true },
   });
 
-  await bulkPublishSessionsWithConfirmation(
-    sessionIds);
+  const refusal = await bulkPublishSessionsWithConfirmation(sessionIds);
+  if (refusal) return refusal;
 
   const sessions = await prisma.session.findMany({
     where: { id: { in: sessionIds } },

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { lockSessionForSpeakerLinkSql } from './speaker-account-link';
 
@@ -15,6 +15,16 @@ export class PresenterConfirmationRequiredError extends Error {
     super(PRESENTER_CONFIRMATION_REQUIRED);
     this.name = 'PresenterConfirmationRequiredError';
   }
+}
+
+/** Serializable refusal returned by the organizer publish actions, so the
+ * schedule builder can show the reason (thrown server-action messages are
+ * redacted in production builds). */
+export type PublishRefusal = { refused: typeof PRESENTER_CONFIRMATION_REQUIRED };
+
+export function publishRefusal(error: unknown): PublishRefusal {
+  if (error instanceof PresenterConfirmationRequiredError) return { refused: PRESENTER_CONFIRMATION_REQUIRED };
+  throw error;
 }
 
 /**
@@ -30,12 +40,9 @@ export const publishableConfirmationWhere: Prisma.SessionWhereInput = {
   ],
 };
 
-/** WHERE for a write that sets isPublished true. The publishing UPDATE takes
- * the Session row lock itself and evaluates this condition while holding it.
- * The speaker decline takes the same lock before it marks the submission
- * WITHDRAWN and unpublishes, so a decline and a publish serialize: whichever
- * commits second sees the other's result. Already published sessions stay
- * editable. */
+/** WHERE for a write that sets isPublished true. Callers run it only after
+ * lockSessionsForPublish in the same transaction, so the submission status it
+ * reads cannot change before commit. Already published sessions stay editable. */
 export function publishingWriteWhere(where: Prisma.SessionWhereInput): Prisma.SessionWhereInput {
   return { AND: [where, { OR: [{ isPublished: true }, publishableConfirmationWhere] }] };
 }
@@ -47,6 +54,38 @@ async function refusedPublish(db: PublishReader, where: Prisma.SessionWhereInput
     where: { AND: [where, { isPublished: false }, { NOT: publishableConfirmationWhere }] },
   });
   return blocked > 0;
+}
+
+/**
+ * Serialize a publish with every writer of the linked submission status.
+ * The Session rows are locked first, in id order (the speaker decline and the
+ * speaker-link writes take the same lock), then the linked CfpSubmission rows
+ * (the CFP decision writer locks the submission row). Status is read after
+ * both locks, so a decline or decision that committed first is seen, and one
+ * that starts later waits until the publish commits.
+ */
+export async function lockSessionsForPublish(
+  tx: Prisma.TransactionClient,
+  sessionIds: readonly string[],
+) {
+  const ids = [...new Set(sessionIds)].sort();
+  if (ids.length === 0) return;
+  if (ids.length === 1) {
+    await tx.$queryRaw(lockSessionForSpeakerLinkSql(ids[0]));
+  } else {
+    await tx.$queryRaw(
+      Prisma.sql`SELECT "id" FROM "Session" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE`,
+    );
+  }
+  await tx.$queryRaw(
+    Prisma.sql`SELECT "id" FROM "CfpSubmission" WHERE "sessionId" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE`,
+  );
+}
+
+/** Refuse a publish of an unpublished session whose linked submission is not
+ * CONFIRMED. Call after lockSessionsForPublish in the same transaction. */
+export async function assertPresenterConfirmedForPublish(tx: PublishReader, sessionId: string) {
+  if (await refusedPublish(tx, { id: sessionId })) throw new PresenterConfirmationRequiredError();
 }
 
 /** Organizer session edit. When the edit publishes, the write itself requires
@@ -66,54 +105,62 @@ export async function updateSessionRowForPublishGuard(
   throw new Error('Session not found for this event.');
 }
 
-/** Programmatic (MCP) session update with the same publish rule. */
+/** Programmatic (MCP) session update with the same publish rule. Runs the
+ * original update and returns its own result. The caller holds the Session
+ * and submission locks (writeSessionPrimaryWithLineupSync). */
 export async function updateSessionRowFromProgrammaticWrite<S extends Prisma.SessionSelect>(
   tx: Prisma.TransactionClient,
   sessionId: string,
-  data: Prisma.SessionUncheckedUpdateManyInput,
+  data: Prisma.SessionUpdateInput,
   publishing: boolean,
   select: S,
 ) {
-  if (!publishing) return tx.session.update({ where: { id: sessionId }, data, select });
-  const updated = await tx.session.updateMany({ where: publishingWriteWhere({ id: sessionId }), data });
-  if (updated.count !== 1) {
-    if (await refusedPublish(tx, { id: sessionId })) throw new PresenterConfirmationRequiredError();
-    throw new Error('Session not found');
+  if (publishing && (await refusedPublish(tx, { id: sessionId }))) {
+    throw new PresenterConfirmationRequiredError();
   }
-  return tx.session.findUniqueOrThrow({ where: { id: sessionId }, select });
+  return tx.session.update({ where: { id: sessionId }, data, select });
 }
 
-/** Lock sessions in id order and refuse if any unpublished one is linked to a
- * submission that is not CONFIRMED. Call inside the publishing transaction. */
+/** Lock sessions and their submissions, then refuse if any unpublished one is
+ * linked to a submission that is not CONFIRMED. Call inside the publishing transaction. */
 async function assertPresenterConfirmationForPublish(
   tx: Prisma.TransactionClient,
   sessionIds: readonly string[],
 ) {
-  const ids = [...new Set(sessionIds)].sort();
-  for (const id of ids) await tx.$queryRaw(lockSessionForSpeakerLinkSql(id));
+  await lockSessionsForPublish(tx, sessionIds);
+  const ids = [...new Set(sessionIds)];
   if (ids.length > 0 && (await refusedPublish(tx, { id: { in: ids } }))) {
     throw new PresenterConfirmationRequiredError();
   }
 }
 
 /** Organizer publish toggle. Publishing locks, rechecks confirmation and writes
- * in one transaction; unpublishing is never gated. */
+ * in one transaction; unpublishing is never gated. Returns the refusal as data. */
 export async function toggleSessionPublishedWithConfirmation(sessionId: string, wasPublished: boolean) {
-  return prisma.$transaction(async (tx) => {
-    if (!wasPublished) await assertPresenterConfirmationForPublish(tx, [sessionId]);
-    return tx.session.update({
-      where: { id: sessionId },
-      data: { isPublished: !wasPublished },
-      include: { track: true, room: true },
+  try {
+    return await prisma.$transaction(async (tx) => {
+      if (!wasPublished) await assertPresenterConfirmationForPublish(tx, [sessionId]);
+      return tx.session.update({
+        where: { id: sessionId },
+        data: { isPublished: !wasPublished },
+        include: { track: true, room: true },
+      });
     });
-  });
+  } catch (error) {
+    return publishRefusal(error);
+  }
 }
 
 /** Organizer bulk publish. Refuses the whole batch when any unpublished session
  * still awaits presenter confirmation, so it never lands partially. */
 export async function bulkPublishSessionsWithConfirmation(sessionIds: string[]) {
-  await prisma.$transaction(async (tx) => {
-    await assertPresenterConfirmationForPublish(tx, sessionIds);
-    await tx.session.updateMany({ where: { id: { in: sessionIds } }, data: { isPublished: true } });
-  });
+  try {
+    await prisma.$transaction(async (tx) => {
+      await assertPresenterConfirmationForPublish(tx, sessionIds);
+      await tx.session.updateMany({ where: { id: { in: sessionIds } }, data: { isPublished: true } });
+    });
+    return null;
+  } catch (error) {
+    return publishRefusal(error);
+  }
 }
