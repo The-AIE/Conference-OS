@@ -397,17 +397,6 @@ export async function runSpeakerInvitationReminderScan(
         }
       }
 
-      // Record the attempt before the provider call. A later scan must not
-      // treat a lost outcome write as an abandoned pre-send claim.
-      const attempted = await db.speakerComm.updateMany({
-        where: { id: key, status: CLAIM_STATUS, recipientEmail: current.recipientEmail },
-        data: { status: ATTEMPTED_STATUS, sentAt: null },
-      });
-      if (attempted.count !== 1) {
-        skipped += 1;
-        continue;
-      }
-
       const latest = await loadAcceptanceNotice(db, notice.id);
       const sendAt = new Date();
       const sendEmailContent = latest ? reminderEmailFor(latest, choice.deadline) : null;
@@ -418,18 +407,37 @@ export async function runSpeakerInvitationReminderScan(
         !sendEmailContent ||
         !reminderStillEligible(latest, choice.day, sendAt)
       ) {
+        // Stay SCHEDULED when the window is still open so a later day can send.
+        // A closed window is recorded so a retry does not send this day.
+        if (latest && invitationWindowClosed(latest, sendAt)) {
+          await db.speakerComm.updateMany({
+            where: { id: key, status: CLAIM_STATUS },
+            data: { status: ATTEMPTED_STATUS, sentAt: null },
+          });
+        }
         skipped += 1;
         continue;
       }
       if (sendEmailContent.subject !== liveEmail.subject || sendEmailContent.text !== liveEmail.text) {
         const rewritten = await db.speakerComm.updateMany({
-          where: { id: key, status: ATTEMPTED_STATUS, recipientEmail: latest.recipientEmail },
+          where: { id: key, status: CLAIM_STATUS, recipientEmail: latest.recipientEmail },
           data: { subject: sendEmailContent.subject, body: sendEmailContent.text },
         });
         if (rewritten.count !== 1) {
           skipped += 1;
           continue;
         }
+      }
+
+      // Record the attempt only after the pre-send checks. A database error
+      // before this write leaves SCHEDULED, which a later scan can retry.
+      const attempted = await db.speakerComm.updateMany({
+        where: { id: key, status: CLAIM_STATUS, recipientEmail: latest.recipientEmail },
+        data: { status: ATTEMPTED_STATUS, sentAt: null },
+      });
+      if (attempted.count !== 1) {
+        skipped += 1;
+        continue;
       }
 
       let delivery: SpeakerReminderDelivery;
@@ -476,19 +484,21 @@ export async function runSpeakerInvitationReminderScan(
         }
       } catch {
         log.error('Failed to record speaker invitation reminder outcome');
-        // The attempt is already PENDING. A later scan must not send it again.
-        const unknown = !delivery.success && !delivery.skipped && delivery.outcome !== 'refused';
-        if (delivery.success || unknown) {
-          try {
-            await db.speakerComm.updateMany({
-              where: { id: key, status: ATTEMPTED_STATUS },
-              data: { status: ATTEMPTED_STATUS, sentAt: null },
-            });
-          } catch {
-            log.error('Failed to record speaker invitation reminder outcome');
-          }
+        // A refused or skipped send never reached the provider as accepted, so
+        // a failed FAILED write must stay retryable. Success and unknown stay
+        // PENDING so a later scan does not send them again.
+        const refused = !delivery.success && delivery.outcome === 'refused';
+        const retryable = !delivery.success && Boolean(delivery.skipped || refused);
+        try {
+          await db.speakerComm.updateMany({
+            where: { id: key, status: ATTEMPTED_STATUS },
+            data: { status: retryable ? 'FAILED' : ATTEMPTED_STATUS, sentAt: null },
+          });
+        } catch {
+          log.error('Failed to record speaker invitation reminder outcome');
         }
-        skipped += 1;
+        if (refused) transientFailures += 1;
+        else skipped += 1;
       }
     }
 

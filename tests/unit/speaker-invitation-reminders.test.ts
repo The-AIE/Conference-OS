@@ -744,6 +744,60 @@ describe('speaker invitation reminders (#817)', () => {
     }
   });
 
+  it('retries a claim when the final pre-send reload fails', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    seedNotice('reload-crash', SENT_AT);
+    let loads = 0;
+    const findUnique = harness.prisma.speakerComm.findUnique;
+    harness.prisma.speakerComm.findUnique = async (args) => {
+      if (args.where.id === 'cfp-accepted-reload-crash') {
+        loads += 1;
+        if (loads === 2) throw new Error('reload failed before provider');
+      }
+      return findUnique(args);
+    };
+    try {
+      await expect(scanAt(now)).rejects.toThrow(/reload failed before provider/);
+      expect(reminderMessages()).toEqual([]);
+      expect(harness.rows.get('cfp-accepted-reminder-3-reload-crash')?.status).toBe('SCHEDULED');
+      await scanAt(now);
+      expect(reminderMessages().map((message) => message.idempotencyKey)).toEqual([
+        'cfp-accepted-reminder-3-reload-crash',
+      ]);
+    } finally {
+      harness.prisma.speakerComm.findUnique = findUnique;
+    }
+  });
+
+  it('retries a refused reminder when the failed-status write throws', async () => {
+    const now = new Date(SENT_AT.getTime() + 3 * DAY);
+    seedNotice('refuse-writeback', SENT_AT);
+    harness.sendEmail.mockResolvedValueOnce({
+      success: false,
+      outcome: 'refused',
+      error: 'Email delivery failed',
+      code: 'ERR_EMAIL_002',
+    });
+    const updateMany = harness.prisma.speakerComm.updateMany;
+    let failFailed = true;
+    harness.prisma.speakerComm.updateMany = async (args) => {
+      if (failFailed && args.data.status === 'FAILED') {
+        failFailed = false;
+        throw new Error('failed write failed');
+      }
+      return updateMany(args);
+    };
+    try {
+      await expect(scanAt(now)).rejects.toThrow(/were refused/);
+      expect(harness.rows.get('cfp-accepted-reminder-3-refuse-writeback')?.status).toBe('FAILED');
+      await scanAt(now);
+      expect(reminderMessages()).toHaveLength(2);
+      expect(harness.rows.get('cfp-accepted-reminder-3-refuse-writeback')?.status).toBe('SENT');
+    } finally {
+      harness.prisma.speakerComm.updateMany = updateMany;
+    }
+  });
+
   it('does not send again when both outcome writes fail after the provider attempt', async () => {
     const now = new Date(SENT_AT.getTime() + 3 * DAY);
     seedNotice('lost-outcome', SENT_AT);
