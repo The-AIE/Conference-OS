@@ -112,6 +112,16 @@ describe('Resend email adapter', () => {
         },
       }),
     ).resolves.toMatchObject({ success: false, skipped: true });
+    const result = await sendEmail({
+      to: 'attendee@example.com',
+      subject: 'Event update',
+      html: '<p>Update</p>',
+      beforeProviderSend: async () => {
+        throw new Error('recheck unavailable');
+      },
+    });
+    expect(result).toMatchObject({ success: false, skipped: true });
+    expect(result).not.toMatchObject({ closed: true });
     expect(mocks.send).not.toHaveBeenCalled();
   });
 

@@ -55,11 +55,13 @@ const harness = vi.hoisted(() => {
         cursor?: { id: string };
       }) {
         queries.push(args.where);
-        const reminderScan = (args.where as { commType?: string }).commType === 'CONFIRM_ATTENDANCE';
+        const where = args.where as { commType?: string; id?: { in?: string[] } };
+        const reminderScan = where.commType === 'CONFIRM_ATTENDANCE';
+        const idFilter = where.id?.in;
         const notices = [...rows.values()]
-          .filter((row) => row.commType === (reminderScan ? 'CONFIRM_ATTENDANCE' : 'CFP_ACCEPTED'))
+          .filter((row) => idFilter ? idFilter.includes(row.id) : row.commType === (reminderScan ? 'CONFIRM_ATTENDANCE' : 'CFP_ACCEPTED'))
           .filter((row) => {
-            if (reminderScan) return true;
+            if (reminderScan || idFilter) return true;
             const talk = row.cfpSubmissionId ? talks.get(row.cfpSubmissionId) : undefined;
             return demoQueryAllows(args.where, talk?.event.demoMode ?? null);
           })

@@ -240,10 +240,21 @@ async function scrubAgedErasedReminderClaims(db: SpeakerReminderDb): Promise<voi
     });
     if (page.length === 0) break;
     cursor = page[page.length - 1]?.id ?? cursor;
-    for (const row of page) {
+    const claims = page.flatMap((row) => {
       const claim = row as unknown as { id?: string; cfpSubmissionId?: string | null; recipientEmail?: string; subject?: string; body?: string };
-      if (!claim.id?.startsWith('cfp-accepted-reminder-') || !claim.cfpSubmissionId || claimWasErased(claim)) continue;
-      const notice = await loadAcceptanceNotice(db, `cfp-accepted-${claim.cfpSubmissionId}`);
+      if (!claim.id?.startsWith('cfp-accepted-reminder-') || !claim.cfpSubmissionId || claimWasErased(claim)) return [];
+      return [{ id: claim.id, submissionId: claim.cfpSubmissionId }];
+    });
+    const noticeIds = [...new Set(claims.map((claim) => `cfp-accepted-${claim.submissionId}`))];
+    const notices = noticeIds.length === 0 ? [] : await db.speakerComm.findMany({
+      where: { id: { in: noticeIds } },
+      select: ACCEPTANCE_SELECT,
+      orderBy: { id: 'asc' },
+      take: noticeIds.length,
+    });
+    const byId = new Map(notices.filter(isAcceptanceNotice).map((notice) => [notice.id, notice]));
+    for (const claim of claims) {
+      const notice = byId.get(`cfp-accepted-${claim.submissionId}`);
       const alias = notice ? erasedMailbox(notice) : null;
       if (alias) await withholdErasedClaim(db, claim.id, alias);
     }
