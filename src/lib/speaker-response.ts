@@ -5,6 +5,7 @@
 import 'server-only';
 import { prisma } from './db';
 import { lockSessionForSpeakerLinkSql } from './speaker-account-link';
+import { runSessionLockWaiter } from './session-lock-tx';
 import { speakerInvitationState } from './speaker-invitation';
 import { strictSpeakerNameKey } from './speaker-display';
 import { parseCfpCoPresenters } from './cfp-validation';
@@ -132,7 +133,7 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
   const { talk } = invite;
   const stage = response === 'accept' ? 'CONFIRMED' : 'WITHDRAWN';
   const deadline = invite.window.deadline;
-  await prisma.$transaction(async tx => {
+  await runSessionLockWaiter(async tx => {
     const sessionId = await lockLinkedSession(tx, id, talk.eventId);
     // Recheck immediately after the lock wait, before any write. The wait can
     // cross the loaded event start or the response deadline. The loaded start

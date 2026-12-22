@@ -217,6 +217,7 @@ beforeEach(() => {
   };
   Object.assign(mocks.prisma, {
     $queryRaw: vi.fn(queryRaw),
+    $executeRaw: vi.fn(async () => 0),
     $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
       operations.push('begin');
       const result = await callback(mocks.prisma);
