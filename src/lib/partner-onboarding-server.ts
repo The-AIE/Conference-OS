@@ -12,7 +12,11 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import type { IdentityActor } from "@/lib/identity/types";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import {
+  createAttachedInvite,
+  deliveredInviteWhere,
+  redeemAttachedInvite,
+} from "@/lib/partner-onboarding-attachment";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -242,7 +246,8 @@ export async function issuePartnerOnboardingInviteWith(
     clerkKind,
     expiresAt: expiresAtFrom(now),
     issuedByUserId: input.issuedByUserId,
-  });
+  }).catch(() => null);
+  if (!invite) return fail("sponsor_not_found");
 
   try {
     if (existingUser) {
@@ -466,7 +471,7 @@ export function createPrismaPartnerOnboardingPorts(
     },
     async listRecentInvites(email, since) {
       const rows = await prisma.partnerOnboardingInvite.findMany({
-        where: { email, createdAt: { gte: since } },
+        where: deliveredInviteWhere(email, since),
         orderBy: { createdAt: "desc" },
       });
       return rows.map(mapInvite);
@@ -483,17 +488,7 @@ export function createPrismaPartnerOnboardingPorts(
       return pending.map(mapInvite);
     },
     async createInvite(data) {
-      const row = await prisma.partnerOnboardingInvite.create({
-        data: {
-          sponsorId: data.sponsorId,
-          eventSponsorId: data.eventSponsorId,
-          email: data.email,
-          clerkKind: data.clerkKind,
-          expiresAt: data.expiresAt,
-          issuedByUserId: data.issuedByUserId,
-        },
-      });
-      return mapInvite(row);
+      return mapInvite(await createAttachedInvite(data));
     },
     async attachClerkIds(id, ids) {
       await prisma.partnerOnboardingInvite.update({
@@ -533,24 +528,7 @@ export function createPrismaPartnerOnboardingPorts(
       };
     },
     async redeemInvite(invite, clerkUserId) {
-      return withSerializableRetry(async (tx) => {
-        const current = await tx.partnerOnboardingInvite.findUnique({
-          where: { id: invite.id }, include: { sponsor: { include: { contacts: true } } },
-        });
-        const now = new Date();
-        if (!current || current.revokedAt || current.completedAt ||
-            current.wizardStep === "complete" || !(current.expiresAt > now) ||
-            current.sponsorId !== invite.sponsorId || current.email !== invite.email ||
-            !emailIsOnSponsorRecord(current.email, current.sponsor, current.sponsor.contacts)) return false;
-        if (current.status === "REDEEMED") return current.clerkUserId === clerkUserId && current.sponsor.clerkUserId === clerkUserId ? "resumed" as const : false;
-        if (current.status !== "PENDING") return false;
-        const bound = await tx.sponsor.updateMany({
-          where: { id: current.sponsorId, OR: [{ clerkUserId: null }, { clerkUserId }] }, data: { clerkUserId },
-        });
-        if (bound.count !== 1) throw new Error("Sponsor binding unavailable");
-        await tx.partnerOnboardingInvite.update({ where: { id: current.id }, data: { status: "REDEEMED", redeemedAt: now, clerkUserId } });
-        return true;
-      });
+      return redeemAttachedInvite(invite, clerkUserId);
     },
     async sendExistingUserEmail(input) {
       const delivery = await sendEmail({
