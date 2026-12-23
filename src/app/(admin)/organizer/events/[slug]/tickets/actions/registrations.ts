@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import { DiscountNotUsableError } from '@/lib/discount-usage';
 import { prisma } from "@/lib/db";
 import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
@@ -142,7 +143,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     const readEligibleInvoice = async (tx: Prisma.TransactionClient) => {
       const invoice = await tx.ticketInvoice.findFirst({
         where: { id: invoiceId, status: 'OUTSTANDING', ticketOrder: { eventId, paymentStatus: 'PENDING' } },
-        include: { ticketOrder: { include: { registrations: { include: { ticketType: true } }, event: { select: { name: true, slug: true, totalCapacity: true } } } } },
+        include: { ticketOrder: { include: { registrations: { include: { ticketOrder: INVENTORY_RESERVATION_SELECT.ticketOrder, ticketType: true } }, event: { select: { name: true, slug: true, totalCapacity: true } } } } },
       });
       if (!invoice) return null;
       if (!invoice.ticketOrder.registrations.length || invoice.ticketOrder.registrations.some(row => row.status !== 'PENDING' || (!invoice.ticketOrder.stripeInvoiceId && !hasActiveInventoryReservation(row)))) return 'expired';

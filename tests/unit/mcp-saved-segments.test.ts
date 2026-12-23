@@ -166,8 +166,8 @@ describe("MCP SavedSegment access control", () => {
       scopedKey("evt_a")
     );
 
-    expect(response.error).toBeDefined();
-    expect(response.error!.message).toMatch(/outside this API key's event scope|does not belong/i);
+    expect(response.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(response.error!.message).not.toMatch(/outside this API key's event scope|does not belong/i);
     expect(mockRegistrationCount).not.toHaveBeenCalled();
   });
 

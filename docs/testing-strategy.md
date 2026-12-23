@@ -576,6 +576,7 @@ once. That coverage landed in #1725.
 | `src/inngest/hotel-deadline-reminders.ts` | N/A | One calendar-day match plus per-recipient `sendEmail` idempotency key; naturally no double-send. |
 | `src/inngest/session-reminders.ts` | N/A | One signup per function run; Inngest memoizes completed channel steps. |
 | `src/inngest/project-task-reminders.ts` | partial — catch-path release yes; process-death-before-catch no | Catch-path (`notify` throw restores `lastRemindedAt` from the stateful row; a retry sends once) is `tests/unit/project-task-reminders-scan.test.ts`. A true process death between the claim commit (~197–213) and the try/catch (~223–255) is not released. Inngest memoizes `stamp-now` (~271), so a retry with the same `now` is skipped by `maySendProjectReminder` until the next classification window. Tracked as #1755. |
+| `src/inngest/speaker-invitation-reminders.ts` | partial — abandoned claim before the provider attempt resumes and sends once in `tests/unit/speaker-invitation-reminders.test.ts`. An attempted claim stays `PENDING` when both outcome writes fail, and a later scan does not send it again. Refused and unknown-outcome coverage stays in that file. A process death after the provider accepts and before the outcome write is not proved. | — |
 
 ## Subject-export PostgreSQL proof
 

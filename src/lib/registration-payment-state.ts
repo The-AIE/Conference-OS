@@ -11,7 +11,7 @@
  * with its Stripe event ID.
  */
 
-import type { Prisma, RegistrationStatus } from '@prisma/client';
+import type { Prisma, PrismaClient, RegistrationStatus } from '@prisma/client';
 import {
   ACTIVITY_EVENT_NAMES,
   activityRowId,
@@ -21,7 +21,8 @@ import {
 import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { prisma } from '@/lib/db';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
-import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
+import { latestRegistrationTransitions } from '@/lib/registrations/transition-history';
+import { recordGroupRestorationReview, syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 import { stripe } from '@/lib/stripe';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
 import { createLogger } from '@/lib/logger';
@@ -413,10 +414,10 @@ function auditLogCreateData(entry: PaymentAuditRecord) {
   };
 }
 
-export function createPrismaPaymentStateStore(): PaymentStateStore {
+export function createPrismaPaymentStateStore(db: PrismaClient = prisma): PaymentStateStore {
   return {
     async findPendingRefund(stripeRefundId) {
-      const row = await prisma.pendingRefund.findUnique({
+      const row = await db.pendingRefund.findUnique({
         where: { stripeRefundId },
         select: {
           stripeRefundId: true,
@@ -430,7 +431,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
     },
     async resolvePendingRefund({ stripeRefundId, status, lastError }) {
       const resolvedAt = new Date();
-      return prisma.$transaction(async (tx) => {
+      return db.$transaction(async (tx) => {
         const pending = await tx.pendingRefund.findUnique({
           where: { stripeRefundId },
           select: {
@@ -474,7 +475,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async findByPaymentIntent(paymentIntentId) {
-      return prisma.registration.findMany({
+      return db.registration.findMany({
         where: { stripePaymentId: paymentIntentId },
         select: {
           id: true,
@@ -486,34 +487,25 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async updateStatus(id, status) {
-      await prisma.registration.update({
+      await db.registration.update({
         where: { id },
         data: { status },
       });
     },
     async createAudit(entry) {
-      await prisma.auditLog.create({
+      await db.auditLog.create({
         data: auditLogCreateData(entry),
       });
     },
     async applyTransition({ id, status, audit }) {
-      return runInventoryTransactionWithClient(prisma, async (tx) => {
+      return runInventoryTransactionWithClient(db, async (tx) => {
         const current = await tx.registration.findUniqueOrThrow({ where: { id } });
         const restoring = audit.action === 'registration.refund_failed' ||
           (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won');
         let restore: Record<string, unknown> | undefined;
         if (restoring) {
           // A later organizer cancellation or payment transition takes precedence.
-          const history = await tx.auditLog.findMany({
-            where: { entityType: 'Registration', entityId: id },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          });
-          const latest = history.find((entry) => {
-            const diff = entry.diff as Record<string, unknown> | null;
-            // Frozen/partial-refund audit-only entries do not supersede a transition.
-            return typeof diff?.status === 'string' &&
-              (diff.previousStatus !== diff.status || entry.action === 'registration.cancel');
-          });
+          const [latest] = await latestRegistrationTransitions(tx, [id]);
           if (!latest || latest.id !== audit.diff.restoresAuditId ||
               current.status !== audit.diff.previousStatus) return null;
           restore = latest.diff as Record<string, unknown>;
@@ -521,15 +513,22 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
           return null;
         }
         await tx.registration.update({ where: { id }, data: { status } });
-        const groupEvidence = await syncGroupSeatStatus(tx, id, status, restore);
+        const groupEvidence = await syncGroupSeatStatus(
+          tx, id, status, restore,
+        );
         await tx.auditLog.create({ data: auditLogCreateData({
           ...audit, diff: { ...audit.diff, previousStatus: current.status, ...groupEvidence },
         }) });
+        if (groupEvidence.groupReactivation === 'manual_review') {
+          await recordGroupRestorationReview(tx, auditLogCreateData(audit), {
+            ...groupEvidence, registrationIds: [id], registrationStatus: status, cancellationEvidence: restore,
+          });
+        }
         return current.status;
       });
     },
     async findAudits(query) {
-      const rows = await prisma.auditLog.findMany({
+      const rows = await db.auditLog.findMany({
         where: {
           entityType: 'Registration',
           ...(query.entityId ? { entityId: query.entityId } : {}),
@@ -1012,7 +1011,9 @@ async function applyDisputeState(
       paymentIntentId,
       disputeId: dispute.id,
       disputeStatus: dispute.status,
-      registrationIds: registrations.map((row) => row.id),
+      // Log how many registrations matched, not which attendees, so application
+      // logs do not tie payment and dispute identifiers to registration identifiers.
+      registrationCount: registrations.length,
     });
     for (const row of registrations) {
       if (!LIVE_PAID.has(row.status) || row.status === 'DISPUTED') continue;

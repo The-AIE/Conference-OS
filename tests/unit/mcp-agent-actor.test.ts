@@ -66,7 +66,7 @@ function expectActor(mock: typeof state.rootAudit, action: string, actorType = "
 beforeEach(() => {
   vi.clearAllMocks();
   state.rootAudit.mockResolvedValue({ id: "audit-root" });
-  state.txAudit.mockResolvedValue({ id: "audit-tx" });
+  state.txAudit.mockResolvedValue({ id: "audit-tx", createdAt: new Date("2026-12-01") });
   state.eventCreate.mockResolvedValue({ id: "created-event", name: "Event", slug: "event", status: "DRAFT" });
   state.trackCreate.mockImplementation(async ({ data }) => ({ ...data, id: "created-track" }));
   state.imageUpdate.mockResolvedValue({ count: 1 });

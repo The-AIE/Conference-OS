@@ -246,6 +246,18 @@ describe("getEventMemberAccess (#446)", () => {
     vi.clearAllMocks();
   });
 
+  it.each(["REVIEWER", "ADMIN", "OWNER"])("invoice lookup authorizes %s without identity-link writes (#564)", async role => {
+    mocks.auth.mockResolvedValue({ userId: "invoice-organizer" });
+    mocks.currentUser.mockResolvedValue(verifiedUser("invoice-organizer", "invoice@example.test"));
+    mocks.findFirst.mockResolvedValue({ id: "membership", role, userId: null, status: "ACTIVE" });
+    const { requireEventMemberAction } = await freshMember();
+    const access = await requireEventMemberAction("event_1", "event:manage", { linkIdentity: false });
+    expect(access !== null).toBe(role !== "REVIEWER");
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
   it("returns global_admin for Clerk admin without DB membership", async () => {
     mocks.auth.mockResolvedValue({ userId: "user_admin" });
     mocks.currentUser.mockResolvedValue(

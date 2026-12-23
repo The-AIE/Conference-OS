@@ -190,7 +190,7 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 vi.mock("@/lib/org-partner-contacts", () => ({
-  ensurePrimaryFromEmbedded: vi.fn(),
+  ensurePrimaryFromEmbedded: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/app/(public)/events/[eventSlug]/register/inventory", () => ({

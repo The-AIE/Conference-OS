@@ -3,16 +3,19 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import "server-only";
+import { appError } from "./errors";
 import type { Prisma, Track } from "@prisma/client";
 import { prisma } from "./db";
 import { normalizeTrackName, readTrackName } from "./track-management";
 import { isPrismaSerializationConflict, SERIALIZABLE_CONFLICT, withSerializableRetry } from "./prisma-retry";
+import { auditedWriteResult, type PersistedAudit, type AuditedChange } from "./services/audited-write";
 
 type Client = Prisma.TransactionClient;
 export type TrackChanges = Partial<Pick<Track, "name" | "description" | "color" | "roomId" | "icon" | "marketingDescription" | "orderIndex" | "listed">>;
 const include = { event: { select: { slug: true } } } as const;
 type StoredTrack = Prisma.TrackGetPayload<{ include: typeof include }>;
 type Audit = (tx: Client, row: Track, patch: TrackChanges, previous: TrackChanges) => Promise<unknown>;
+type CreateAudit = (...args: Parameters<Audit>) => Promise<PersistedAudit | void>;
 
 /** One deterministic collision predicate for all create/rename doors. */
 export async function findNamedTrack(client: Pick<Client, "track">, eventId: string, name: string, excludeId?: string) {
@@ -33,26 +36,34 @@ async function serializable<T>(work: (tx: Client) => Promise<T>): Promise<T> {
     return await withSerializableRetry(work, { classifier: "driver" });
   } catch (error) {
     if (isPrismaSerializationConflict(error, "driver")) {
-      throw Object.assign(new Error(SERIALIZABLE_CONFLICT.error), { code: SERIALIZABLE_CONFLICT.code, status: SERIALIZABLE_CONFLICT.status });
+      throw Object.assign(appError(SERIALIZABLE_CONFLICT.code), { status: SERIALIZABLE_CONFLICT.status });
     }
     throw error;
   }
 }
 
-export async function createTrackRecord(eventId: string, input: TrackChanges & { name: string }, options: { idempotent?: boolean; audit?: Audit } = {}) {
+export async function createTrackRecord<Row = Track>(eventId: string, input: TrackChanges & { name: string }, options: { idempotent?: boolean; audit?: CreateAudit; project?: (row: Track) => Row } = {}) {
   const data = { ...input, name: readTrackName(input.name) };
-  return serializable(async tx => {
+  const prepare = (row: Track, slug: string, created: boolean, mutation?: { audit: PersistedAudit | void; changed: AuditedChange["changed"] }) => {
+    const business = { row: options.project ? options.project(row) : row as unknown as Row, slug, created };
+    // Only a caller's small projection is validated under the lock; full legacy rows wait for commit.
+    return options.project ? auditedWriteResult(business, mutation) : { business, mutation };
+  };
+  const result = await serializable(async tx => {
     const event = await tx.event.findUnique({ where: { id: eventId }, select: { slug: true } });
-    if (!event) throw new Error("Event not found");
+    if (!event) throw appError("ERR_API_002", { message: "Event not found" });
     const existing = await findNamedTrack(tx, eventId, data.name);
     if (existing) {
-      if (!options.idempotent) throw new Error("Track name already exists in this event");
-      return { row: existing, slug: event.slug, created: false };
+      if (!options.idempotent) throw appError("ERR_API_006", { message: "Track name already exists in this event" });
+      return prepare(existing, event.slug, false);
     }
-    const row = await tx.track.create({ data: { ...data, eventId, seedBatch: null } });
-    await options.audit?.(tx, row, data, {});
-    return { row, slug: event.slug, created: true };
+    const persisted = { ...data, eventId, seedBatch: null };
+    const row = await tx.track.create({ data: persisted });
+    const changed = [{ entityType: "track", entityId: row.id, data: persisted }];
+    const audit = await options.audit?.(tx, row, data, {});
+    return prepare(row, event.slug, true, { audit, changed });
   });
+  return "mutation" in result ? auditedWriteResult(result.business, result.mutation) : result;
 }
 
 function changedFields(row: Track, input: TrackChanges): TrackChanges {

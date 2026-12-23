@@ -30,6 +30,8 @@ export interface CrmOrgRow {
   tierName: string;
   stage: CrmPipelineStageValue;
   paid: boolean;
+  invoiceSentDate: string | null;
+  invoiceReference: string | null;
   /** Deal amount in cents for RevenueTarget forecasting. */
   amountCents: number | null;
   expectedCloseAt: string | null;
@@ -109,6 +111,8 @@ async function loadCrmOrgDealRows(eventId: string) {
     select: {
       id: true,
       paid: true,
+      invoiceSentDate: true,
+      invoiceReference: true,
       pipelineStage: true,
       pipelineStageId: true,
       pipelineStageDef: {
@@ -161,6 +165,8 @@ export async function listCrmOrgs(
         tierName: d.tier.name,
         stage,
         paid: d.paid,
+        invoiceSentDate: d.invoiceSentDate?.toISOString().slice(0, 10) ?? null,
+        invoiceReference: d.invoiceReference ?? null,
         amountCents: d.pipelineAmountCents,
         expectedCloseAt: d.expectedCloseAt?.toISOString() ?? null,
         tags: tags.get(d.id) ?? [],
@@ -208,6 +214,8 @@ export async function listCrmPipelineDeals(
       stage,
       stageConfigured: configuredStageKeys.has(stage),
       paid: deal.paid,
+      invoiceSentDate: deal.invoiceSentDate?.toISOString().slice(0, 10) ?? null,
+      invoiceReference: deal.invoiceReference ?? null,
       amountCents: deal.pipelineAmountCents,
       expectedCloseAt: deal.expectedCloseAt?.toISOString() ?? null,
       tags: loaded.tags.get(deal.id) ?? [],

@@ -27,7 +27,7 @@ vi.mock('next/cache', () => ({ revalidatePath: m.effect, revalidateTag: m.effect
 vi.mock('@/lib/db', () => ({ prisma: {
   $transaction: m.transaction,
   sponsor: { findUnique: m.read }, partnerOnboardingInvite: { findUnique: m.read },
-  event: { findUnique: m.read }, eventSponsor: { findFirst: m.read, findUnique: m.read },
+  event: { findUnique: m.read }, eventSponsor: { findFirst: m.read, findUnique: m.read, findFirstOrThrow: m.read },
   sponsorAddOn: { findFirst: m.read }, ticketType: { findFirst: m.read }, crmDeliverableTemplate: { findFirst: m.read },
 } }));
 
@@ -85,6 +85,7 @@ const transports = [
   ['organizer purchase', () => organizer.assignAddOnAction('event', 'sponsor', 'addon')],
   ['organizer sponsor', () => organizer.addSponsorAction('event', 'event', sponsorInput)],
   ['organizer comps', () => organizer.allocateCompTicketsAction('event', 'sponsor', compInput)],
+  ['organizer override', () => organizer.setCompAllotmentOverrideAction('event', 'sponsor', null)],
   ['portal purchase', () => portal.claimAddOnAction('sponsor', 'addon')],
   ['portal hold', () => portal.holdBoothAction('sponsor', 'booth')],
   ['portal comps', () => portal.allocateCompTicketsAction('sponsor', compInput)],
@@ -294,4 +295,65 @@ it('comp allocation never retries an unrelated error in driver mode', async () =
   m.transaction.mockRejectedValue(error);
   await expect(sponsorship.allocateCompTickets({ eventId: 'event', eventSponsorId: 'sponsor', ...compInput })).rejects.toBe(error);
   expect(m.transaction).toHaveBeenCalledTimes(1);
+});
+
+it.each(navigation)('%s does not translate a committed cache failure into retry exhaustion', async (_name, call) => {
+  const error = conflict();
+  m.transaction.mockResolvedValue({ ok: true, scope: 'SITE', eventSlug: 'event' });
+  m.effect.mockImplementationOnce(() => { throw error; });
+  await expect(call()).rejects.toBe(error);
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+  expect(m.effect).toHaveBeenCalledTimes(1);
+});
+it.each([
+  ['organizer purchase', () => organizer.assignAddOnAction('event', 'sponsor', 'addon')],
+  ['organizer sponsor', () => organizer.addSponsorAction('event', 'event', sponsorInput)],
+  ['portal purchase', () => portal.claimAddOnAction('sponsor', 'addon')],
+  ['portal hold', () => portal.holdBoothAction('sponsor', 'booth')],
+] as const)('%s returns an ordinary safe database failure after committed refresh failure', async (_name, call) => {
+  m.transaction.mockResolvedValue({ id: 'sponsor' });
+  m.effect.mockImplementationOnce(() => { throw conflict(); });
+  expect(await call()).toEqual({ success: false, error: 'Database query failed', code: 'ERR_DB_002' });
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+  expect(m.effect).toHaveBeenCalledTimes(1);
+});
+it.each(transports.filter(([name]) => !name.includes('signup')))('%s does not classify a preflight database failure as exhaustion', async (_name, call) => {
+  m.read.mockRejectedValueOnce(conflict());
+  expect(await call()).toEqual({ success: false, error: 'Database query failed', code: 'ERR_DB_002' });
+  expect(m.transaction).not.toHaveBeenCalled();
+});
+it('a failed post-commit checklist refresh retains the committed purchase without raw diagnostics', async () => {
+  const marker = 'SYNTHETIC_PRIVATE_429';
+  m.transaction.mockResolvedValue({ id: 'purchase' });
+  m.read.mockRejectedValue(Object.assign(conflict(), { message: marker, stack: marker, cause: { payload: marker } }));
+  const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await sponsorship.purchaseAddOn('event', 'sponsor', 'addon')).toEqual({ id: 'purchase' });
+    expect(m.transaction).toHaveBeenCalledTimes(1);
+    expect(logger).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(logger.mock.calls)).not.toContain(marker);
+  } finally { logger.mockRestore(); }
+});
+
+it('comp override readback after commit is an ordinary database failure', async () => {
+  m.transaction.mockResolvedValue(undefined);
+  m.read.mockResolvedValueOnce({ id: 'event', slug: 'event' }).mockRejectedValueOnce(conflict());
+  expect(await organizer.setCompAllotmentOverrideAction('event', 'sponsor', null)).toEqual({ success: false, error: 'Database query failed', code: 'ERR_DB_002' });
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+  expect(m.effect).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['organizer', () => organizer.allocateCompTicketsAction('event', 'sponsor', compInput)],
+  ['portal', () => portal.allocateCompTicketsAction('sponsor', compInput)],
+] as const)('%s allocation readback cannot masquerade as exhausted transaction work', async (_name, call) => {
+  m.transaction.mockResolvedValue([]);
+  const before = { id: 'event', slug: 'event', eventId: 'event', event: { id: 'event', slug: 'event' } };
+  m.read.mockImplementation(async () => {
+    if (m.transaction.mock.calls.length) throw conflict();
+    return before;
+  });
+  expect(await call()).toEqual({ success: false, error: 'Database query failed', code: 'ERR_DB_002' });
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+  expect(m.effect).not.toHaveBeenCalled();
 });

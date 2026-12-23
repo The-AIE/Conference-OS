@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import { effectiveInventoryExpiresAt, runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { createLogger } from "@/lib/logger";
 import type { NextRequest } from "next/server";
@@ -61,7 +62,7 @@ export async function GET(request: NextRequest) {
         seats: {
           select: {
             registration: {
-              select: { inventoryExpiresAt: true, createdAt: true, status: true },
+              select: INVENTORY_RESERVATION_SELECT,
             },
           },
         },

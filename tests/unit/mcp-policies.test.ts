@@ -119,6 +119,11 @@ import { handleMcpRequest, MCP_TOOLS, toolsForRole } from "../../src/lib/mcp-ser
 
 const EVENT_A = "evt_a";
 const EVENT_B = "evt_b";
+const MISSING_EVENT = {
+  code: -32000,
+  message: "Event not found",
+  data: { code: "ERR_API_002", status: 404 },
+};
 const ORG_ID = "org_1";
 const POLICY_TOOLS = [
   "list_event_policies",
@@ -464,7 +469,8 @@ describe("router noEventTarget via handleMcpRequest", () => {
       { eventId: "evt_missing" },
       systemKey()
     );
-    expect(res.error?.message).toMatch(/Event not found/);
+    expect(res.error).toEqual(MISSING_EVENT);
+    expect(res.error?.message).not.toBe("Internal server error");
     expect(res.result).toBeUndefined();
     expect(mockEventFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "evt_missing" } })
@@ -567,7 +573,8 @@ describe("update_event_policies", () => {
 
   it("rejects a call with no built-in fields before any read", async () => {
     const res = await callTool("update_event_policies", { dryRun: false }, key());
-    expect(res.error?.message).toMatch(/No built-in policy fields/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/No built-in policy fields/);
     expect(mockEventFindUnique).not.toHaveBeenCalled();
     expect(mockEventUpdate).not.toHaveBeenCalled();
   });
@@ -587,7 +594,8 @@ describe("update_event_policies", () => {
       { refund_policy: "snake", refundPolicy: "camel", dryRun: false },
       key()
     );
-    expect(unknown.error?.message).toMatch(/Unknown parameter: refund_policy/);
+    expect(unknown.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(unknown.error?.message).not.toMatch(/Unknown parameter: refund_policy/);
     expect(mockEventFindUnique).not.toHaveBeenCalled();
     expect(mockEventUpdate).not.toHaveBeenCalled();
 
@@ -596,7 +604,8 @@ describe("update_event_policies", () => {
       { eventId: "example-conf-2027", refundPolicy: "x", dryRun: false },
       systemKey()
     );
-    expect(slug.error?.message).toMatch(/Event not found/);
+    expect(slug.error).toEqual(MISSING_EVENT);
+    expect(slug.error?.message).not.toBe("Internal server error");
     expect(mockEventFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "example-conf-2027" } })
     );
@@ -668,7 +677,7 @@ describe("update_event_policies", () => {
       { refundPolicy: "new refund", dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/connection reset/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
     expect(probe.committed()).toBe(false);
     expect(probe.txAudit).toHaveBeenCalledTimes(1);
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -678,6 +687,18 @@ describe("update_event_policies", () => {
 });
 
 describe("upsert_event_custom_policy", () => {
+  it("reports a missing event with the typed public message and writes nothing", async () => {
+    const res = await callTool(
+      "upsert_event_custom_policy",
+      { eventId: "evt_missing", title: "Photo Release", body: "x", isPublished: true, dryRun: false },
+      systemKey()
+    );
+    expect(res.error).toEqual(MISSING_EVENT);
+    expect(res.error?.message).not.toBe("Internal server error");
+    expect(res.result).toBeUndefined();
+    expectNoPolicyWrite();
+  });
+
   it("creates when no exact title matches, and stores boolean false", async () => {
     const res = await callTool(
       "upsert_event_custom_policy",
@@ -740,7 +761,8 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", body: "x", isPublished: true, dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/exact title/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/exact title/);
     expect(mockTransaction).not.toHaveBeenCalled();
     expectNoPolicyWrite();
   });
@@ -754,7 +776,8 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", body: "changed", dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/Concurrent/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/Concurrent/);
     expect(mockTransaction).toHaveBeenCalled();
     expect(mockPolicyUpdate).not.toHaveBeenCalled();
     expect(mockPolicyCreate).not.toHaveBeenCalled();
@@ -770,7 +793,8 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", body: "new", isPublished: true, dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/Concurrent/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/Concurrent/);
     expect(mockPolicyCreate).not.toHaveBeenCalled();
     expect(mockPolicyUpdate).not.toHaveBeenCalled();
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -901,7 +925,8 @@ describe("upsert_event_custom_policy", () => {
       key()
     );
 
-    expect(res.error?.message).toMatch(/Concurrent/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/Concurrent/);
     expect(order).toEqual(["find-outside", "lock-in-tx", "reread-in-tx", "clash-in-tx"]);
     expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
     expect(mockExecuteRaw.mock.calls[0]![1]).toBe(EVENT_A);
@@ -919,7 +944,8 @@ describe("upsert_event_custom_policy", () => {
       { id: "pol_1", title: "Photo Release", dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/Concurrent/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/Concurrent/);
     expect(mockPolicyUpdate).not.toHaveBeenCalled();
     expect(mockPolicyCreate).not.toHaveBeenCalled();
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -933,7 +959,7 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", body: "Bring a camera.", isPublished: true, dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/connection reset/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
     expect(probe.committed()).toBe(false);
     expect(probe.txAudit).toHaveBeenCalledTimes(1);
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -981,7 +1007,8 @@ describe("upsert_event_custom_policy", () => {
       { id: "pol_1", body: "changed", dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/not found/i);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/not found/i);
     expect(mockTransaction).toHaveBeenCalled();
     expect(mockPolicyUpdate).not.toHaveBeenCalled();
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -993,7 +1020,8 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", body: "x", isPublished: "false", dryRun: false },
       key()
     );
-    expect(bool.error?.message).toMatch(/boolean/i);
+    expect(bool.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(bool.error?.message).not.toMatch(/boolean/i);
     expect(mockPolicyFindMany).not.toHaveBeenCalled();
     expectNoPolicyWrite();
 
@@ -1002,7 +1030,8 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", displayOrder: 1.5, dryRun: false },
       key()
     );
-    expect(order.error?.message).toMatch(/integer/i);
+    expect(order.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(order.error?.message).not.toMatch(/integer/i);
     expect(mockPolicyFindMany).not.toHaveBeenCalled();
     expect(mockPolicyUpdate).not.toHaveBeenCalled();
 
@@ -1011,7 +1040,8 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", displayOrder: "2", dryRun: false },
       key()
     );
-    expect(textOrder.error?.message).toMatch(/integer/i);
+    expect(textOrder.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(textOrder.error?.message).not.toMatch(/integer/i);
     expect(mockPolicyUpdate).not.toHaveBeenCalled();
   });
 
@@ -1021,7 +1051,8 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/title, body, and isPublished/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/title, body, and isPublished/);
     expect(mockPolicyCreate).not.toHaveBeenCalled();
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
   });
@@ -1075,7 +1106,8 @@ describe("upsert_legal_document", () => {
       mockOrgFindFirst.mockClear();
       mockAuditLogCreate.mockClear();
       const res = await callTool("upsert_legal_document", args, systemKey());
-      expect(res.error?.message, JSON.stringify(args.docType ?? args.effectiveDate)).toMatch(message);
+      expect(res.error, JSON.stringify(args.docType ?? args.effectiveDate)).toEqual({ code: -32000, message: "Internal server error" });
+      expect(res.error?.message, JSON.stringify(args.docType ?? args.effectiveDate)).not.toMatch(message);
       expect(mockLegalFindUnique).not.toHaveBeenCalled();
       expect(mockLegalUpsert).not.toHaveBeenCalled();
       expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -1088,7 +1120,8 @@ describe("upsert_legal_document", () => {
       { ...clean, body: "The host is [ORGANISATION NAME].", dryRun: true },
       systemKey()
     );
-    expect(placeholder.error?.message).toMatch(/\[ORGANISATION NAME\]/);
+    expect(placeholder.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(placeholder.error?.message).not.toMatch(/\[ORGANISATION NAME\]/);
     expectNoLegalRead();
     expect(mockOrgCreate).not.toHaveBeenCalled();
 
@@ -1097,7 +1130,8 @@ describe("upsert_legal_document", () => {
       { ...clean, body: "These terms are a template for counsel.", dryRun: false },
       systemKey()
     );
-    expect(fallback.error?.message).toMatch(/unmodified legal fallback template/);
+    expect(fallback.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(fallback.error?.message).not.toMatch(/unmodified legal fallback template/);
     expect(mockLegalUpsert).not.toHaveBeenCalled();
   });
 
@@ -1170,7 +1204,8 @@ describe("upsert_legal_document", () => {
       { ...clean, body: "Refunds close on {{REFUND_DEADLINE}}." },
       systemKey()
     );
-    expect(denied.error?.message).toMatch(/\{\{REFUND_DEADLINE\}\}/);
+    expect(denied.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(denied.error?.message).not.toMatch(/\{\{REFUND_DEADLINE\}\}/);
     expect(mockLegalUpsert).not.toHaveBeenCalled();
     expect(mockLegalFindUnique).not.toHaveBeenCalled();
   });
@@ -1274,7 +1309,8 @@ describe("upsert_legal_document", () => {
       { ...clean, organizationId: "org_evil" },
       systemKey()
     );
-    expect(rejected.error?.message).toMatch(/Unknown parameter: organizationId/);
+    expect(rejected.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(rejected.error?.message).not.toMatch(/Unknown parameter: organizationId/);
     expect(mockLegalUpsert).not.toHaveBeenCalled();
     expect(mockOrgFindFirst).not.toHaveBeenCalled();
 
@@ -1308,7 +1344,7 @@ describe("upsert_legal_document", () => {
       },
       systemKey()
     );
-    expect(res.error?.message).toMatch(/connection reset/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
     expect(probe.committed()).toBe(false);
     expect(probe.txAudit).toHaveBeenCalledTimes(1);
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -1339,7 +1375,8 @@ describe("upsert_legal_document", () => {
       { ...clean, isPublished: "false" },
       systemKey()
     );
-    expect(res.error?.message).toMatch(/boolean/i);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(res.error?.message).not.toMatch(/boolean/i);
     expect(mockOrgFindFirst).not.toHaveBeenCalled();
     expectNoLegalRead();
   });

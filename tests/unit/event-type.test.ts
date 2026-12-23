@@ -318,6 +318,28 @@ describe('event-type capabilities + section defaults (#117)', () => {
     expect(resolved.sections).toContain('schedule');
   });
 
+  it('pins the complete unsaved Virtual section order with Explore after speakers', () => {
+    expect(
+      getDefaultSectionEntriesForEventType('VIRTUAL').map(({ key }) => key)
+    ).toEqual([
+      'hero',
+      'about',
+      'schedule',
+      'speakers',
+      'explore',
+      'tickets',
+      'cfp',
+      'sponsors',
+      'scholarships',
+      'tracks',
+      'sizzle',
+      'keynotes',
+      'reviews',
+      'recap',
+      'travel',
+    ]);
+  });
+
   it('Conference keeps full multi-session defaults', () => {
     const caps = getEventTypeCapabilities('CONFERENCE');
     expect(caps.showCfp).toBe(true);

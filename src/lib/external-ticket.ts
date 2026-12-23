@@ -8,6 +8,7 @@
  * Administrative comped paths continue to use native Registration rows.
  */
 
+import { isValidUrlOrPath, urlFieldError } from '@/lib/url-field-guard';
 import {
   HttpUrlValidationError,
   normalizeOptionalHttpUrl,
@@ -184,3 +185,54 @@ export function nativePaidCheckoutBlockedReason(
   if (!hasExternalTicketConfigured(externalTicketUrl)) return null;
   return 'Ticket sales for this event are handled on an external page. Native checkout is disabled.';
 }
+
+/** Read safe stored actions, including legacy public HTTP links; new writes require HTTPS. */
+export function readPublicCtaHref(value: string | null | undefined): string | null {
+  try {
+    if (/^\s*http:\/\//i.test(value ?? '') && isValidUrlOrPath(value?.trim() ?? '')) return normalizeOptionalHttpUrl(value, { label: 'Hero CTA URL' });
+    return normalizePublicCtaHref(value);
+  } catch {
+    return null;
+  }
+}
+
+/** Browser-safe validation for the organizer's public primary action field. */
+export function publicCtaHrefError(value: string, existingHref?: string | null): string | undefined {
+  if (value.trim() === existingHref?.trim() && readPublicCtaHref(value)) return undefined;
+  const error = urlFieldError(value, {
+    label: 'Primary CTA link',
+    allowSiteRelativePath: true,
+  });
+  if (error) return error;
+  if (/^\s*http:\/\//i.test(value)) {
+    return 'Primary CTA link must use HTTPS or a site path starting with /.';
+  }
+  return undefined;
+}
+
+/** Require HTTPS or a site path for newly supplied or changed public actions. */
+export function normalizePublicCtaHref(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value !== 'string') {
+    throw new HttpUrlValidationError(
+      'Hero CTA URL must be an HTTPS URL or site-relative path.'
+    );
+  }
+  const href = value.trim();
+  if (!href) return null;
+  if (href.length > 2048 || !isValidUrlOrPath(href)) {
+    throw new HttpUrlValidationError(
+      'Hero CTA URL must be an HTTPS URL or site-relative path.'
+    );
+  }
+  if (href.startsWith('/')) return href;
+  const normalized = normalizeOptionalHttpUrl(href, { label: 'Hero CTA URL' });
+  if (!normalized?.startsWith('https://')) {
+    throw new HttpUrlValidationError(
+      'Hero CTA URL must use HTTPS or a site-relative path.'
+    );
+  }
+  return normalized;
+}
+
+export const EXTERNAL_TICKET_REGISTRATION_COPY = 'Registration open. View ticket options.';

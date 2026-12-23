@@ -179,7 +179,7 @@ function expectReadOnlyCheckout() {
   expect(mocks.registrationFindUnique).toHaveBeenCalledTimes(1);
   expect(mocks.registrationFindUnique).toHaveBeenCalledWith({
     where: { id: 'registration-1', event: { slug: 'my-event' } },
-    include: { event: true, ticketType: true, discountCode: true },
+    include: { event: true, ticketType: true, discountCode: true, ticketOrder: { select: { stripeInvoiceId: true, paymentMethod: true, invoice: { select: { status: true } } } } },
   });
   expectNoCheckoutSideEffects();
 }
@@ -264,7 +264,7 @@ describe('Stripe checkout event scope before invoice responses (#658)', () => {
     for (const query of queries) {
       expect(query).toEqual({
         where: { id: 'registration-1', event: { slug: 'my-event' } },
-        include: { event: true, ticketType: true, discountCode: true },
+        include: { event: true, ticketType: true, discountCode: true, ticketOrder: { select: { stripeInvoiceId: true, paymentMethod: true, invoice: { select: { status: true } } } } },
       });
     }
   });

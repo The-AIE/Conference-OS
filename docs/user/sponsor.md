@@ -110,3 +110,5 @@ An onboarding link works only for the account that redeemed it, while its email 
 Removing a linked contact also clears its stored portal account binding. Adding a contact does not grant sponsor portal or attendee export access. Portal access requires an explicitly linked account whose email remains on the sponsor contact record.
 
 If a sponsorship change reports “Request conflicts with current resource state”, refresh the page and try again.
+
+“Booth is retired and read-only” means the booth cannot be changed; choose another booth or contact the organizer. “This add-on is sold out.” means its inventory is exhausted; choose another add-on or contact the organizer. Unexpected failures show “Something went wrong”.

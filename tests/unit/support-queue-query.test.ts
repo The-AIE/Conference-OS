@@ -35,6 +35,7 @@ vi.mock('@/lib/db', () => {
   const prisma = {
     event: { findUnique: vi.fn() },
     supportSavedView,
+    auditLog: { create: vi.fn() },
     supportQueue: { findMany: vi.fn() },
     supportCase: {
       groupBy: vi.fn(),

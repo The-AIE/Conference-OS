@@ -57,6 +57,13 @@ export default async function CrmCollisionsPage({ params }: Props) {
 
         {result.success ? (
           <>
+            {result.needsRepair > 0 ? (
+              <p role="status" className="mb-4 text-sm text-amber-200">
+                Needs repair: {result.needsRepair}. These stored collisions cannot be reviewed until their data is repaired.
+                {' '}They are excluded from the active queue and its limit; this count does not change their status.
+              </p>
+            ) : null}
+            {result.warning ? <p role="alert" className="mb-4 text-sm text-amber-200">{result.warning}</p> : null}
             {result.truncated ? (
               <div
                 role="alert"

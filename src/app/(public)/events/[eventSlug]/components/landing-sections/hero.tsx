@@ -41,7 +41,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
 
   // Gate ticket CTAs on availability. A configured custom label and href select the organizer's
   // destination, while the visible label remains Get Tickets.
-  const customHeroCta = Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
+  const customHeroCta = !ticketCtaExternal && Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
   const ticketsHref = customHeroCta
     ? resolved.heroCtaHref!
     : ticketCtaHref || `/events/${eventSlug}/register`;

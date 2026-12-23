@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { appError } from '@/lib/errors';
 import { Prisma, RoomType } from '@prisma/client';
 import { z } from 'zod';
 import { shortText, shortTextTrimmed, mediumText } from '@/lib/schemas';
@@ -35,6 +36,11 @@ export function boundedVenueJson(value: unknown): boolean {
 }
 export class VenueValidationError extends Error {
   constructor(readonly fields: string[], readonly reason: 'required' | 'invalid' | 'capacity' | 'softCapacity' | 'url', message: string) { super(message); }
+  toPublicError() {
+    const reasons = { required: 'Invalid field', invalid: 'Invalid field', capacity: 'Capacity must be a positive whole number when set', softCapacity: 'Soft capacity cannot exceed capacity', url: 'Invalid URL' };
+    const safe = this.fields.length > 0 && this.fields.every(field => field === "eventId" || Object.hasOwn(organizerFieldLabels, field));
+    return appError('ERR_API_001', { message: safe ? `VALIDATION: ${this.fields.join(', ')}: ${reasons[this.reason]}` : 'VALIDATION: Invalid field' });
+  }
   machineMessage() { return `VALIDATION: ${this.fields.join(', ')}: ${this.reason === 'url' ? 'Invalid URL' : this.reason === 'required' ? 'Invalid field' : this.message}`; }
 }
 const organizerFieldLabels: Record<string, string> = {

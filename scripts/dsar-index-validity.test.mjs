@@ -39,7 +39,7 @@ for (const invalid of [[], [{ name: 'CrmContact_email_lower_idx' }]]) {
         assert.match(sql, /n.nspname = \$2/);
         assert.ok(params[0].includes('CrmContact_email_lower_idx'));
         assert.equal(params[1], 'tenant');
-        return { rows: params[0].map((name) => ({ name, definition: definitions.get(name), valid: !invalid.some((row) => row.name === name) })) };
+        return { rows: params[0].map((name) => ({ name, definition: definitions.get(name), ready: true, valid: !invalid.some((row) => row.name === name) })) };
       }
       async end() { calls.push('end'); }
     }
@@ -74,7 +74,7 @@ for (const missingAll of [false, true]) {
       async query(sql, [names]) {
         const present = missingAll ? [] : names.filter((name) => name !== missing);
         // PostgreSQL returns no invalid rows even when an expected index is absent.
-        return { rows: sql.includes('NOT i.indisvalid') ? [] : present.map((name) => ({ name, definition: definitions.get(name), valid: true })) };
+        return { rows: sql.includes('NOT i.indisvalid') ? [] : present.map((name) => ({ name, definition: definitions.get(name), ready: true, valid: true })) };
       }
       async end() {}
     }
@@ -91,7 +91,7 @@ for (const missing of [true, false]) {
     class Client {
       async connect() {}
       async query(sql, [names]) {
-        return { rows: names.filter((name) => !missing || !broken.includes(name)).map((name) => ({ name, definition: definitions.get(name), valid: !broken.includes(name) })) };
+        return { rows: names.filter((name) => !missing || !broken.includes(name)).map((name) => ({ name, definition: definitions.get(name), ready: true, valid: !broken.includes(name) })) };
       }
       async end() {}
     }
@@ -122,7 +122,7 @@ async function withReceiptMigration(run, sql = receiptSql) {
 function catalogClient(definition, valid = true) {
   return class Client {
     async connect() {}
-    async query() { return { rows: [{ name: 'receipt_idx', valid, definition }] }; }
+    async query() { return { rows: [{ name: 'receipt_idx', ready: true, valid, definition }] }; }
     async end() {}
   };
 }
@@ -212,6 +212,7 @@ for (const state of ['invalid', 'wrong definition']) {
       async query(sql, [names]) {
         return { rows: names.map(name => ({
           name,
+          ready: true,
           valid: state !== 'invalid' || name !== broken,
           definition: name === broken && state === 'wrong definition'
             ? definitions.get(name).split(' WHERE ')[0] : definitions.get(name),

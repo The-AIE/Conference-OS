@@ -29,17 +29,30 @@ function result(response: Awaited<ReturnType<typeof call>>) {
 }
 
 const doors = ["mcp", "settings", "schedule"] as const;
+const COLLISION = "Track name already exists in this event";
+const SCOPE = "Track is outside this API key's event scope";
+type DoorRefusal = Error & { publicJson: string };
+function publishedDoorMessage(door: typeof doors[number], rename: boolean) {
+  // update_track and create_track publish different canonical internal texts. Settings and schedule still throw their own collision text.
+  if (door === "mcp") return rename ? "Internal server error" : "Failed to create track";
+  return COLLISION;
+}
+function throwPublic(response: { error?: { message: string } }): never {
+  const error = new Error(response.error!.message) as DoorRefusal;
+  error.publicJson = JSON.stringify(response);
+  throw error;
+}
 async function write(door: typeof doors[number], eventId: string, trackId: string | null, name: string) {
   if (door === "mcp") {
     if (trackId) {
       const response = await call(eventId, trackId, name);
-      if (response.error) throw new Error(response.error.message);
+      if (response.error) throwPublic(response);
       return result(response);
     }
     const response = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
       name: "create_track", arguments: { name, confirm: true },
     } }, { keyId: "integration-principal", role: "event_admin", eventId, scopes: ["mcp"] });
-    if (response.error) throw new Error(response.error.message);
+    if (response.error) throwPublic(response);
     return JSON.parse((response.result as { content: { text: string }[] }).content[0].text);
   }
   if (door === "settings") return trackId ? settings.updateTrack(trackId, { name }) : settings.createTrack(eventId, { name, description: null, color: null, roomId: null });
@@ -84,7 +97,9 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
       expect(snapshots).toHaveLength(2);
       const successes = responses.filter(response => !response.error).map(result);
       expect(successes).toHaveLength(1);
-      expect(responses.filter(response => response.error).map(response => response.error!.message)).toEqual(["Track name already exists in this event"]);
+      const failures = responses.filter(response => response.error);
+      expect(failures.map(response => response.error)).toEqual([{ code: -32000, message: "Internal server error" }]);
+      expect(JSON.stringify(responses)).not.toContain(COLLISION);
       const rows = await db.track.findMany({ where: { eventId: event.id }, orderBy: { name: "asc" } });
       const names = rows.map(row => normalizeTrackName(row.name));
       expect(new Set(names).size).toBe(2);
@@ -126,7 +141,9 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
     const { db, event, first } = await fixture();
     const foreign = await fixture();
     const before = await db.auditLog.count();
-    expect((await call(event.id, foreign.first.id, "Stolen")).error?.message).toBe("Track is outside this API key's event scope");
+    const denied = await call(event.id, foreign.first.id, "Stolen");
+    expect(denied.error).toEqual({ code: -32000, message: "Internal server error" });
+    expect(JSON.stringify(denied)).not.toContain(SCOPE);
     expect(await db.track.findUnique({ where: { id: foreign.first.id } })).toEqual(foreign.first);
     expect(await db.auditLog.count()).toBe(before);
     expect(state.revalidate).not.toHaveBeenCalled();
@@ -194,7 +211,12 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
       for (const [index, outcome] of outcomes.entries()) {
         if (outcome.status === "rejected") {
           const writer = index === 0 ? left : right;
-          expect(outcome.reason.message).toBe("Track name already exists in this event");
+          expect(outcome.reason.message).toBe(publishedDoorMessage(writer.door, writer.rename));
+          if (writer.door === "mcp") {
+            const published = (outcome.reason as DoorRefusal).publicJson;
+            expect(published).not.toContain(COLLISION);
+            expect(published).not.toContain(SCOPE);
+          }
           if (writer.rename) expect(rows.find(row => row.id === (index === 0 ? first.id : second.id))).toEqual(index === 0 ? first : second);
         }
       }
@@ -235,6 +257,11 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
     expect.soft(await db.auditLog.count()).toBe(auditsBefore);
     expect.soft(state.revalidate).not.toHaveBeenCalled();
     expect(outcome).toBeInstanceOf(Error);
-    expect(outcome.message).toBe("Track name already exists in this event");
+    expect(outcome.message).toBe(publishedDoorMessage(door, true));
+    if (door === "mcp") {
+      const published = (outcome as DoorRefusal).publicJson;
+      expect(published).not.toContain(COLLISION);
+      expect(published).not.toContain(SCOPE);
+    }
   });
 }, { runChild: createSetsidPostgresRunner() });

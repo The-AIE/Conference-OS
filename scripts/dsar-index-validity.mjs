@@ -9,11 +9,11 @@ import { isMainModule } from './lib/is-main.mjs';
 import pg from 'pg';
 import { pgConfigForDatabaseUrl } from './lib/maintenance-database-policy.mjs';
 
-/** Read definitions from the staged migration prefix, including ordinary indexes. */
+/** Read DSAR and the reviewed invoice index definitions from the staged prefix. */
 export function dsarIndexDefinitions(migrationsDir) {
   const definitions = new Map();
   for (const entry of fs.readdirSync(migrationsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (!entry.isDirectory() || !entry.name.includes('_dsar_')) continue;
+    if (!entry.isDirectory() || (!entry.name.includes('_dsar_') && entry.name !== '20261216221500_invoice_capture_order_index')) continue;
     const sql = fs.readFileSync(path.join(migrationsDir, entry.name, 'migration.sql'), 'utf8');
     for (const match of sql.matchAll(/^CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?"([^"]+)"[^;]*;?/gm)) {
       definitions.set(match[1], match[0]);
@@ -27,7 +27,7 @@ export function dsarIndexNames(migrationsDir) {
 }
 
 /**
- * Parse the expression grammar used by the committed DSAR indexes. Preserve
+ * Parse the expression grammar used by the enrolled indexes. Preserve
  * literal bytes, identifier case, operator grouping and collation placement;
  * accept PostgreSQL's redundant parentheses, literal text casts and IN/ANY
  * spelling. Unsupported syntax fails closed rather than being stripped away.
@@ -35,7 +35,7 @@ export function dsarIndexNames(migrationsDir) {
 function normalizeDefinition(sql, schema) {
   const tokens = [];
   const keywords = new Set(['create', 'unique', 'index', 'concurrently', 'if', 'not', 'exists', 'on', 'using', 'where', 'array', 'any', 'in', 'collate', 'coalesce']);
-  const lexer = /\s+|"(?:""|[^"])*"|'(?:''|[^'])*'|[a-zA-Z_][a-zA-Z_0-9$]*|::|\|\||[().,;=\[\]]/gy;
+  const lexer = /\s+|"(?:""|[^"])*"|'(?:''|[^'])*'|[a-zA-Z_][a-zA-Z_0-9$]*|::|#>|\|\||[().,;=\[\]]/gy;
   let offset = 0;
   while (offset < sql.length) {
     lexer.lastIndex = offset;
@@ -64,9 +64,9 @@ function normalizeDefinition(sql, schema) {
     expect(end);
     return values;
   };
-  const expression = (minimum = 0) => {
+  const expression = (minimum = 0, preserveLiteralCast = false) => {
     let left;
-    if (accept('(')) { left = expression(); expect(')'); }
+    if (accept('(')) { left = expression(0, preserveLiteralCast); expect(')'); }
     else if (accept('array')) { expect('['); left = ['array', list(']')]; }
     else if (tokens[cursor]?.startsWith("'")) left = take();
     else {
@@ -75,17 +75,23 @@ function normalizeDefinition(sql, schema) {
     }
     while (cursor < tokens.length) {
       const operator = tokens[cursor];
-      const precedence = { '::': 40, collate: 30, '||': 20, in: 10, '=': 10 }[operator];
+      const precedence = { '::': 40, collate: 30, '#>': 20, '||': 20, in: 10, '=': 10 }[operator];
       if (precedence === undefined || precedence < minimum) break;
       take();
       if (operator === '::') {
-        const type = identifier();
+        let type = identifier();
+        if (accept('[')) { expect(']'); type += '[]'; }
         // PostgreSQL resolves untyped string constants to text in these indexes.
-        left = type === 'text' && typeof left === 'string' && left.startsWith("'") ? left : ['cast', left, type];
+        left = !preserveLiteralCast && type === 'text' && typeof left === 'string' && left.startsWith("'") ? left : ['cast', left, type];
       } else if (operator === 'collate') left = ['collate', left, identifier()];
       else if (operator === 'in') { expect('('); left = ['in', left, list(')')]; }
       else {
-        const right = expression(precedence + 1);
+        let right = expression(precedence + 1, operator === '#>');
+        // #> resolves an untyped path literal to text[]; preserve the exact
+        // literal bytes and all explicit non-text[] casts in the comparison.
+        if (operator === '#>' && typeof right === 'string' && right.startsWith("'")) {
+          right = ['cast', right, 'text[]'];
+        }
         left = operator === '=' && right[0] === 'call' && right[1] === 'any' && right[2].length === 1 && right[2][0][0] === 'array'
           ? ['in', left, right[2][0][1]] : [operator, left, right];
       }
@@ -114,7 +120,7 @@ function normalizeDefinition(sql, schema) {
   return JSON.stringify({ unique, name, namespace, table, method, keys, predicate });
 }
 
-/** Prisma's schema diff does not expose pg_index.indisvalid for expression indexes. */
+/** Prisma's schema diff does not expose validity/readiness for expression indexes. */
 export async function verifyDsarIndexes(databaseUrl, migrationsDir, options = {}) {
   const definitions = dsarIndexDefinitions(migrationsDir);
   const names = [...definitions.keys()].sort();
@@ -129,7 +135,7 @@ export async function verifyDsarIndexes(databaseUrl, migrationsDir, options = {}
   try {
     await client.connect();
     const { rows } = await client.query(`
-      SELECT c.relname AS name, i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS definition
+      SELECT c.relname AS name, i.indisvalid AS valid, i.indisready AS ready, pg_get_indexdef(i.indexrelid) AS definition
       FROM pg_index i
       JOIN pg_class c ON c.oid = i.indexrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -142,7 +148,7 @@ export async function verifyDsarIndexes(databaseUrl, migrationsDir, options = {}
       failure = `Missing DSAR indexes: ${missing.join(', ')}`;
       throw new Error(failure);
     }
-    const invalid = rows.filter((row) => !row.valid);
+    const invalid = rows.filter((row) => row.valid !== true || row.ready !== true);
     if (invalid.length) {
       failure = `Invalid DSAR indexes: ${invalid.map((row) => row.name).join(', ')}`;
       throw new Error(failure);

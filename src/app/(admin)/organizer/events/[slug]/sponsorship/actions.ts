@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { isPrismaSerializationConflict, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
+import { sponsorshipActionFailure, type SponsorshipActionResult as ActionResult } from '@/lib/services/sponsorship-action-result';
 import { createLogger } from "@/lib/logger";
 import { getCurrentUser } from '@/lib/auth';
 import { requireEventPermission } from '@/lib/event-permission';
@@ -20,16 +21,10 @@ import {
 
 const log = createLogger("slug-sponsorship-actions");
 
-interface ActionResult {
-  success: boolean;
-  error?: string;
-  code?: string; status?: number;
-}
 
-function fail(error: unknown, classifier: "prisma" | "driver" = "prisma"): ActionResult {
-  if (isPrismaSerializationConflict(error, classifier)) return { success: false, ...SERIALIZABLE_CONFLICT };
-  log.error('Sponsorship action failed:', error);
-  return { success: false, error: error instanceof Error ? error.message : 'Something went wrong' };
+function fail(error: unknown): ActionResult {
+  log.error('Sponsorship action failed:', undefined, boundedErrorFields(error));
+  return sponsorshipActionFailure(error);
 }
 
 function refresh(slug: string) {
@@ -50,8 +45,7 @@ async function resolveEventBySlug(slug: string) {
 /** Slug is the route's event. A missing slug is not a wildcard. */
 async function eventForSlug(slug: string) {
   const event = await resolveEventBySlug(slug);
-  if (!event) return null;
-  return event;
+  return event ?? null;
 }
 
 // ─── Levels ───────────────────────────────────────────────
@@ -627,7 +621,7 @@ export async function allocateCompTicketsAction(
       remaining: result.usage.remaining,
     };
   } catch (error) {
-    const failed = fail(error, "driver");
+    const failed = fail(error);
     return failed;
   }
 }

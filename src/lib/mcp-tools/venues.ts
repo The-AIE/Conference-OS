@@ -2,8 +2,10 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { presentAuditedWrite } from './receipt';
 import { RoomType } from '@prisma/client';
 import { z } from 'zod';
+import { appError, isAppError } from '@/lib/errors';
 import { VenueValidationError } from '@/lib/services/venue-validation';
 import { crmWriteIsDryRun } from '@/lib/mcp-crm';
 import { listEventRooms, listEventVenues, writeVenueEntity } from '@/lib/services/venues';
@@ -59,20 +61,21 @@ function writeTool(entity: 'venue' | 'room', create: boolean): ToolDescriptor {
     ...(entity === 'room' ? { venueId: { type: 'string', description: create ? 'Venue owning this room.' : 'Optional ownership check; cannot move a room.' } } : {}),
   }, required: create ? entity === 'venue' ? ['name', 'address', 'city', 'state', 'zip'] : ['venueId', 'name', 'roomType'] : ['id'] };
   return {
-    tier: 'system', write: true, noEventTarget: true,
+    tier: 'system', write: true, noEventTarget: true, auditedErrors: true,
     def: makeDef(name, description, inputSchema, description, 'system', true),
     handler: async (params, ctx) => {
       const flags = flagSchema.safeParse(params);
-      if (!flags.success) throw new Error('VALIDATION: dryRun and confirm must be booleans and cannot both be true.');
+      if (!flags.success) throw appError('ERR_API_001', { message: 'VALIDATION: dryRun and confirm must be booleans and cannot both be true.' });
       const { dryRun: _dryRun, confirm: _confirm, ...input } = params;
+      let result;
       try {
-        return await writeVenueEntity(entity, create, input, crmWriteIsDryRun(flags.data), (id, diff) =>
+        result = await writeVenueEntity(entity, create, input, crmWriteIsDryRun(flags.data), (id, diff) =>
           auditLogCreateData(ctx, `MCP_${name.toUpperCase()}`, entity, id, diff));
       } catch (error) {
-        if (error instanceof VenueValidationError) throw new Error(error.machineMessage());
-        if (error instanceof Error && ['Venue not found.', 'Room not found.'].includes(error.message)) throw error;
-        throw new Error(`Failed to save ${entity}.`);
+        if (error instanceof VenueValidationError || isAppError(error)) throw error;
+        throw appError('ERR_API_004', { message: `Failed to save ${entity}.` });
       }
+      return presentAuditedWrite<typeof result.business>(result, [...Object.keys(fields), ...(entity === 'room' ? ['venueId'] : [])]);
     },
   };
 }

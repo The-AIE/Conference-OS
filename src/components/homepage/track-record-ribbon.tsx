@@ -9,10 +9,11 @@
  * Reduced motion or missing observation/animation APIs keep the complete static ribbon.
  */
 
+import { useReducedMotion } from '@/lib/hooks/use-reduced-motion';
 import { useEffect, useRef } from 'react';
 import { monthYear, type TrackRecordWeek } from '@/components/homepage/track-record-data';
 
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
 const EASE = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
 const SLOT_MS = 240;
 const SLOT_STAGGER_MS = 14;
@@ -68,12 +69,14 @@ export function TrackRecordRibbon({
 }) {
   const ribbonRef = useRef<HTMLDivElement>(null);
 
+  const reduced = useReducedMotion();
+  const attempted = useRef(false);
   useEffect(() => {
     const ribbon = ribbonRef.current;
     if (!ribbon || typeof IntersectionObserver === 'undefined') return undefined;
-    const motion =
-      typeof window.matchMedia === 'function' ? window.matchMedia(REDUCED_MOTION_QUERY) : null;
-    if (motion?.matches) return undefined;
+    if (attempted.current) return;
+    attempted.current = true;
+    if (reduced) return;
     const animations = prepareAssembly(ribbon);
     if (animations.length === 0) return undefined;
 
@@ -88,19 +91,12 @@ export function TrackRecordRibbon({
       },
       { threshold: 0.35 },
     );
-    const onMotionChange = (event: MediaQueryListEvent) => {
-      if (!event.matches) return;
-      observer.disconnect();
-      settle();
-    };
     observer.observe(ribbon);
-    motion?.addEventListener('change', onMotionChange);
     return () => {
       observer.disconnect();
-      motion?.removeEventListener('change', onMotionChange);
       settle();
     };
-  }, []);
+  }, [reduced]);
 
   const first = weeks[0];
   const last = weeks[weeks.length - 1];

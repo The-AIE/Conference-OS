@@ -5,10 +5,12 @@
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import SponsorshipDealDetail from "../../src/app/(admin)/organizer/events/[slug]/crm/people/[kind]/[id]/sponsorship-deal-detail";
 import type { SponsorDealDetailDto } from "../../src/lib/crm/sponsorship-deal-detail-read";
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('../../src/app/(admin)/organizer/events/[slug]/sponsorship/invoice-actions', () => ({ saveSponsorInvoiceAction: vi.fn() }));
 function workspace(): SponsorDealDetailDto {
   return {
     event: {
@@ -27,6 +29,8 @@ function workspace(): SponsorDealDetailDto {
       tierName: "Gold",
       stage: "PROPOSAL",
       amountCents: 25_000,
+      invoiceSentDate: null,
+      invoiceReference: null,
       expectedCloseAt: "2026-10-15T12:00:00.000Z",
       notes: "Review the proposal.",
       createdAt: "2026-08-20T12:00:00.000Z",
@@ -214,4 +218,11 @@ describe("CRM sponsorship deal detail presentation", () => {
     expect(markup).toContain("overflow-wrap:anywhere");
     expect(markup).toContain("global-partnership");
   });
+});
+
+it('renders invoice tracking on the sponsor deal page', () => {
+  const data = workspace();
+  data.deal.invoiceSentDate = '2026-12-17'; data.deal.invoiceReference = 'Deal reference';
+  const html = renderToStaticMarkup(createElement(SponsorshipDealDetail, { workspace: data }));
+  expect(html).toContain('Invoice sent date'); expect(html).toContain('value="Deal reference"');
 });

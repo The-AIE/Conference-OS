@@ -191,10 +191,79 @@ test("blank and comment-only growth remains allowed", async () => {
 test("#105 schedule track extraction retains its exact lower line cap", async () => {
   const file = "src/app/(admin)/organizer/events/[slug]/schedule/actions.ts";
   const entry = entries.find(entry => entry.path === file);
-  assert.equal(entry.lines, 999);
+  assert.equal(entry.lines, 976);
   const source = readFileSync(path.join(repoRoot, file), "utf8");
   assert.equal(countEffectiveLines(source, file), entry.lines);
   const messages = await maxLinesMessages(`${source}\nvoid 0;`, file);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].severity, 2);
+});
+
+for (const relativePath of [
+  "src/app/(admin)/organizer/events/[slug]/crm/actions.ts",
+  "src/lib/crm/contact-spine.ts",
+]) {
+  test(`collision snapshot extraction keeps the exact line cap for ${relativePath} (#471)`, async () => {
+    const entry = entries.find(({ path: entryPath }) => entryPath === relativePath);
+    assert.ok(entry);
+    const source = readFileSync(path.join(repoRoot, relativePath), "utf8");
+    assert.equal(countEffectiveLines(source, relativePath), entry.lines);
+    const messages = await maxLinesMessages(`${source}\nvoid 0;`, relativePath);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].severity, 2);
+    const raised = entries.map(row => row.path === relativePath ? { ...row, lines: row.lines + 1 } : row);
+    assert.deepEqual(baselineRatchetProblems(raised, entries), [
+      `${relativePath}: baseline count grew from ${entry.lines} to ${entry.lines + 1}`,
+    ]);
+    assert.ok(auditSourceLineBaseline({ root: repoRoot, entries: raised,
+      inventory: auditCurrentBaseline().inventory }).problems.some(problem => problem.includes(relativePath)));
+  });
+}
+
+test('#726 schedule save extraction retains its exact lower line cap', async () => {
+  const file = 'src/app/(admin)/organizer/events/[slug]/schedule/schedule-builder.tsx';
+  const entry = entries.find(entry => entry.path === file);
+  assert.equal(entry.lines, 938);
+  const source = readFileSync(path.join(repoRoot, file), 'utf8');
+  assert.equal(countEffectiveLines(source, file), entry.lines);
+  const messages = await maxLinesMessages(`${source}\nvoid 0;`, file);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].severity, 2);
+});
+
+test('retry hardening baseline reductions still reject growth and stale counts (#429)', async () => {
+  for (const filePath of [
+    'src/app/(admin)/organizer/events/[slug]/crm/actions.ts',
+    'src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts',
+    'src/lib/nav-items-actions.ts',
+    'src/lib/services/sponsorship.ts',
+    'src/lib/site-footer-write.ts',
+    'src/app/(admin)/organizer/events/[slug]/projects/actions.ts',
+    'src/app/(admin)/organizer/events/[slug]/settings/sections/event-details.tsx',
+    'src/app/(admin)/organizer/events/[slug]/sponsorship/actions.ts',
+  ]) {
+    const entry = entries.find((row) => row.path === filePath);
+    assert.ok(entry);
+    const source = readFileSync(path.join(repoRoot, filePath), 'utf8');
+    assert.equal(countEffectiveLines(source, filePath), entry.lines);
+    const messages = await maxLinesMessages(`${source}\nvoid 0;`, filePath);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].severity, 2);
+    const stale = entries.map((row) => row.path === filePath ? { ...row, lines: row.lines + 1 } : row);
+    const audit = auditSourceLineBaseline({ root: repoRoot, entries: stale, inventory: auditCurrentBaseline().inventory });
+    assert.ok(audit.problems.some((problem) => problem.includes(filePath)));
+  }
+});
+
+test('invoice read extraction lowers exact caps and rejects renewed growth (#564)', async () => {
+  for (const filePath of ['src/lib/crm/sponsorship-deal-detail-read.ts', 'src/lib/crm/sponsorship-workspace-read.ts']) {
+    const entry = entries.find(row => row.path === filePath);
+    const source = readFileSync(path.join(repoRoot, filePath), 'utf8');
+    assert.equal(countEffectiveLines(source, filePath), entry.lines);
+    const messages = await maxLinesMessages(`${source}\nvoid 0;`, filePath);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].severity, 2);
+    const raised = entries.map(row => row.path === filePath ? { ...row, lines: row.lines + 1 } : row);
+    assert.ok(baselineRatchetProblems(raised, entries).some(problem => problem.includes(filePath)));
+  }
 });

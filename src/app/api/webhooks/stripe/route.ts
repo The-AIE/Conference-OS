@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { invoiceLifecycleFailureContext } from '@/lib/payments/dispute-failure';
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
@@ -38,7 +40,7 @@ import {
   handlePaymentLifecycleEvent,
   isKnownStripeWebhookEventType,
   isPaymentLifecycleEventType,
-} from '@/lib/registration-payment-state';
+} from '@/lib/payments/payment-lifecycle';
 import {
   rejectedActivityKey,
   rejectedRefundScope,
@@ -149,15 +151,13 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       select: {
         id: true,
         eventId: true,
-        status: true,
+        ...INVENTORY_RESERVATION_SELECT,
         stripePaymentId: true,
         paidAmountCents: true,
         stripeCheckoutSessionId: true,
         ticketTypeId: true,
         ticketOrderId: true,
         discountCodeId: true,
-        createdAt: true,
-        inventoryExpiresAt: true,
         ticketType: { select: { quantity: true } },
         event: { select: { totalCapacity: true, demoMode: true } },
       },
@@ -378,11 +378,9 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
             registration: {
               select: {
                 id: true,
-                status: true,
+                ...INVENTORY_RESERVATION_SELECT,
                 ticketTypeId: true,
                 discountCodeId: true,
-                inventoryExpiresAt: true,
-                createdAt: true,
                 ticketType: { select: { name: true, quantity: true } },
               },
             },
@@ -589,18 +587,17 @@ export async function POST(request: NextRequest) {
 
     if (isPaymentLifecycleEventType(event.type)) {
       try {
-        const lifecycle = await handlePaymentLifecycleEvent({ event });
-        if (lifecycle.transitions.length > 0) {
-          invalidatePublicTicketRemainingCounts();
-        }
-      } catch (error) {
-        log.error('Failed to apply Stripe payment lifecycle event', error, {
-          code: 'ERR_API_004',
-          eventType: event.type,
-          eventId: event.id,
+        await handlePaymentLifecycleEvent({
+          event,
+          onTransitionsCommitted: () => { invalidatePublicTicketRemainingCounts(); },
         });
-        return errorResponse('ERR_API_004', {
-          message: 'Failed to apply payment lifecycle event',
+      } catch (error) {
+        log.error('Failed to apply Stripe payment lifecycle event', process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? undefined : error, {
+          ...(process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? invoiceLifecycleFailureContext(event.type, error) : { code: 'ERR_API_004' }),
+          eventType: event.type,
+          ...(process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? {} : { eventId: event.id }),
+        });
+        return errorResponse('ERR_API_004', { message: 'Failed to apply payment lifecycle event',
         });
       }
       return NextResponse.json({ received: true });

@@ -34,6 +34,11 @@ describeWithPostgres("MCP create_track PostgreSQL (#104)", getDb => {
     let release!: () => void;
     const barrier = new Promise<void>(resolve => { release = resolve; });
     const firstReads: number[] = [];
+    let wholeRowTraversals = 0;
+    const rejectWholeRow = <T extends object>(row: T): T => Object.defineProperty(row, "toJSON", { value() {
+      wholeRowTraversals++;
+      throw new Error("Full track serialization inside transaction");
+    } });
     const timer = setTimeout(release, 5_000);
     // Hold the first two real predicate reads until both see no match. This
     // proves overlap; it does not serialize the calls or fake database results.
@@ -46,8 +51,9 @@ describeWithPostgres("MCP create_track PostgreSQL (#104)", getDb => {
           await barrier;
           expect(firstReads).toEqual([0, 0]);
         }
-        return rows;
+        return rows.map(rejectWholeRow);
       },
+      async create({ args, query }) { return rejectWholeRow(await query(args)); },
     } } });
     state.revalidate.mockReset();
     try {
@@ -55,6 +61,7 @@ describeWithPostgres("MCP create_track PostgreSQL (#104)", getDb => {
       const results = responses.map(result);
       expect(firstReads).toEqual([0, 0]);
       expect(results.map(row => row.created).sort()).toEqual([false, true]);
+      expect(wholeRowTraversals).toBe(0);
       expect(new Set(results.map(row => row.id)).size).toBe(1);
       const rows = await db.track.findMany({ where: { eventId: target.id } });
       expect(rows).toHaveLength(1);
@@ -102,6 +109,13 @@ describeWithPostgres("MCP create_track PostgreSQL (#104)", getDb => {
     expect(created.created).toBe(true);
     expect(await db.track.count({ where: { id: created.id, eventId: target.id } })).toBe(1);
     expect(await db.auditLog.count({ where: { action: "MCP_CREATE_TRACK", entityId: created.id } })).toBe(1);
-    expect(result(await call(target.id, "durable"))).toEqual({ ...created, created: false });
+    const { receipt, postCommitWarnings, ...business } = created as typeof created & { receipt: unknown; postCommitWarnings: unknown };
+    expect(receipt).toMatchObject({ tool: "create_track", changed: [{ entityType: "track", entityId: created.id }] });
+    expect(postCommitWarnings).toEqual(["CACHE_INVALIDATION_FAILED"]);
+    expect(state.revalidate).toHaveBeenCalledTimes(1);
+    expect(result(await call(target.id, "durable"))).toEqual({ ...business, created: false });
+    expect(await db.track.count({ where: { eventId: target.id } })).toBe(1);
+    expect(await db.auditLog.count({ where: { action: "MCP_CREATE_TRACK", entityId: created.id } })).toBe(1);
+    expect(state.revalidate).toHaveBeenCalledTimes(1);
   });
 }, { runChild: createSetsidPostgresRunner() });

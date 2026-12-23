@@ -534,8 +534,13 @@ test("the local upgrade fails closed before database operations", async () => {
   const procedure = guide.match(/## Upgrade and restore a local install([\s\S]*?)## 3\. Upgrade a self-hosted install/)?.[1];
   assert.ok(procedure, "the local upgrade procedure must exist");
   const loads = procedure.match(/\. \.\/\.env/g) ?? [];
-  const guardedLoads = procedure.match(/unset DATABASE_URL\n   set -a\n   \. \.\/\.env \|\| \{ set \+a; exit 1; \}\n   set \+a\n   test -n "\$\{DATABASE_URL:-\}" \|\| exit 1/g) ?? [];
-  assert.equal(guardedLoads.length, loads.length, "every .env load must replace and validate DATABASE_URL");
+  const { CLEAR_LIBPQ_SELECTORS, CHECK_ENV_FILES } = await import("./lib/local-restore-contract.mjs");
+  const guardedLoads = procedure.split(`unset DATABASE_URL\n   set -a\n   . ./.env || { set +a; exit 1; }\n   set +a\n   ${CLEAR_LIBPQ_SELECTORS}\n   ${CHECK_ENV_FILES}\n   test -n "\${DATABASE_URL:-}" || exit 1`).slice(1);
+  assert.equal(
+    guardedLoads.length,
+    loads.length,
+    "every .env load must replace DATABASE_URL, clear libpq routing selectors, and validate DATABASE_URL",
+  );
   assert.equal(loads.length, 6, "every local upgrade phase must reload .env safely");
   assert.equal(
     procedure.match(/curl --fail --silent --show-error[^\n]*\/api\/status/g)?.length,

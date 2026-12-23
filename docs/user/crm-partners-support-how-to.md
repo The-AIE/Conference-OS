@@ -82,6 +82,20 @@ lawful basis. An imported contact is not marketing consent.
 Collision decisions affect future relationship composition. Do not accept a
 collision merely to remove it from the queue.
 
+If a collision decision is refused, reload the queue and compare the details
+again before accepting, rejecting, or skipping. Collision review covers the
+site organization shown in the queue.
+
+The read-only **Needs repair** count shows stored collisions whose details need
+repair before they can be reviewed. These rows cannot be accepted, rejected,
+or skipped through the normal queue until repaired. The count does not change
+their status, and other collisions remain reviewable.
+
+For repeated refusals or rows needing repair, route the issue to your
+operational support team through **Outreach → Support**, using the appropriate
+queue. Follow [Triage and resolve a support case](#triage-and-resolve-a-support-case)
+to track the investigation and resolution.
+
 ## Add notes, tasks, and tags
 
 1. Open the correct CRM subject detail.
@@ -114,6 +128,22 @@ Open **CRM → Pipeline** for the event's sponsorship portfolio and revenue view
 **Expected result:** the portfolio view shows current stages and next actions;
 the revenue view aggregates the saved event and deal values. A pipeline amount
 is a forecast, not proof of signed contract, payment, or recognized revenue.
+
+## Record an invoice sent outside ConferenceOS
+
+On a sponsor deal page, or an expanded sponsor in the event sponsorship view,
+use **Invoice sent** to record an invoice you have already sent. The date defaults
+to your browser's local calendar date. Choose a date and optionally enter an
+invoice reference, then select **Save invoice tracking**. References allow up to
+120 Unicode code points; leading and trailing whitespace is removed.
+
+Edit either value and save again to correct the record. **Clear invoice tracking**
+clears both values together. Each change is recorded in the sponsor's CRM activity
+history with the organizer, timestamp, and previous/new values.
+
+The pipeline board and portfolio show **Invoiced** when an invoice sent date is
+present and payment is not recorded. Recording or clearing an invoice does not
+change payment status or pipeline stage, send email, or generate an invoice.
 
 ## Create and fulfill a sponsorship
 
@@ -265,7 +295,9 @@ evidence for triage, not authority to grant sponsor status or benefits.
 - **A saved view cannot be created during competing changes:** after bounded
   retries, the message is "Saved view could not be created because another
   change was in progress. Try again." Retry the save. The limit remains 25
-  saved views per event and owner.
+  saved views per event and owner. Creation and its audit entry commit together;
+  if the audit cannot be recorded, the view is not saved. The audit excludes the
+  view name, filters, and sorting values.
 - **A person appears twice:** search source roles and use collision review; do
   not delete a legitimate source record to make the UI cleaner.
 - **An import creates no attendees:** expected—CRM prospects are outreach

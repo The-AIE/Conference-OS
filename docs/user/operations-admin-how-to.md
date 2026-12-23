@@ -509,6 +509,20 @@ opened. Secrets, domains, billing, and schema work retain their separate gates.
 
 ## Arrange the home page
 
+With no saved homepage section rows, the public home page uses this order:
+hero, sponsor logos, sizzle reel, tracks, program days, past speakers,
+testimonials, events directory, news, newsletter, contact, and site directory.
+Sponsor logos provide social proof immediately below the hero when available.
+Tracks and program days preview up to 12 rows each from the featured public
+event (or the next upcoming public event when none is featured). Testimonials
+preview up to 6 highlighted, approved, consented quotes from public events.
+These three sections disappear entirely when they have no eligible data.
+
+Saved homepage rows keep their order, visibility, and section configuration;
+omitted sections are not added automatically. Saved tracks and program days
+have a defensive database limit of 100 rows each; saved testimonials retain
+their existing 100-row limit.
+
 1. Open **Site settings → Homepage order and visibility**.
 2. To add a section, scroll to **Add a section**, enter a key (lowercase words
    joined by hyphens, for example `home-next-up`), choose a type, and select

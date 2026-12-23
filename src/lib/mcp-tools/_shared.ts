@@ -73,6 +73,8 @@ export interface ToolDescriptor {
   tier: McpToolTier;
   /** Whether the tool mutates state (affects audit-log action naming). */
   write: boolean;
+  /** Present on the seven audited writers. The transport boundary does not use this flag to return thrown text. */
+  auditedErrors?: true;
   /**
    * Extra ApiKey scopes required beyond role tier (e.g. expenses:write).
    * Enforced at tools/call via principalHasScopes — fail closed.

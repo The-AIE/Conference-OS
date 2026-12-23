@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import SponsorInvoiceEditor from "@/components/organizer/sponsor-invoice-editor";
 import { useMemo, useState } from "react";
 import { Plus, Trash2, Check, X, CheckSquare, Square, Mail } from "lucide-react";
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
@@ -328,6 +329,7 @@ export function SponsorsTab({
                   </ul>
                 </div>
                 <div className="space-y-4">
+                  <SponsorInvoiceEditor eventId={eventId} slug={slug} eventSponsorId={es.id} invoiceSentDate={es.invoiceSentDate} invoiceReference={es.invoiceReference} />
                   <EventSponsorLogoEditor
                     eventId={eventId}
                     slug={slug}

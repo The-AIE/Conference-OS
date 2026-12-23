@@ -15,10 +15,10 @@ import { resolveVisualTemplate } from "@/lib/visual-templates";
 import { directorySpeakerIdentities } from "@/lib/public-speaker-people";
 import {
   linkedSpeakerProfile,
-  resolveSpeakerDisplay,
+  resolvePublicSpeakerDisplay as resolveSpeakerDisplay,
   soleLinkedAccount,
   speakerSnapshot,
-  strictSpeakerNameKey,
+  publicSpeakerNameKey,
   type LinkedSpeakerProfiles,
 } from "@/lib/speaker-display";
 import { loadLinkedSpeakerProfiles } from "@/lib/speaker-linked-profiles";
@@ -82,7 +82,7 @@ type GroupedSpeaker = {
   linkedAccounts: Array<string | null>;
 };
 
-/** Prefer each available field from the linked speaker profile over its stored snapshot. */
+/** Use the linked speaker profile only for missing owned snapshot fields. */
 function withLinkedProfile(
   speaker: GroupedSpeaker,
   profiles: LinkedSpeakerProfiles,
@@ -121,7 +121,7 @@ function groupSpeakers(
       sessionId: session.id,
     };
     for (const person of directorySpeakerIdentities(session)) {
-      const key = strictSpeakerNameKey(person.name);
+      const key = publicSpeakerNameKey(person.name);
       if (!key) continue;
       const existing = byName.get(key);
       if (existing) {
@@ -186,15 +186,16 @@ export default async function SpeakersPage({
         },
         include: {
           room: true,
-          speakers: { orderBy: { displayOrder: "asc" } },
+          speakers: { orderBy: [{ displayOrder: "asc" }, { id: "asc" }] },
           cfpSubmission: {
             select: {
+              eventId: true, firstName: true, lastName: true,
               organization: true,
               jobTitle: true,
             },
           },
         },
-        orderBy: { startTime: "asc" },
+        orderBy: [{ startTime: "asc" }, { id: "asc" }],
       },
     },
   });
@@ -203,7 +204,9 @@ export default async function SpeakersPage({
 
   // Match schedule/sessions: only in-window published talks so speaker cards
   // never deep-link to #session-/* targets that the schedule omits.
-  const publicSessions = isSchedulePublished(event.scheduleStatus)
+  const publicSessions = isSchedulePublished(event.scheduleStatus) &&
+    ['PUBLISHED', 'COMPLETED'].includes(event.status) &&
+    (event.visibility == null || event.visibility === 'PUBLIC')
     ? event.sessions.filter((session) =>
         isSessionWithinEventWindow(
           session.startTime,

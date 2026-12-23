@@ -21,7 +21,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/crm/actions.ts",
-    "lines": 1136
+    "lines": 1044
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/expenses/expenses-manager.tsx",
@@ -45,11 +45,11 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
-    "lines": 664
+    "lines": 659
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts",
-    "lines": 859
+    "lines": 857
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts",
@@ -57,7 +57,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/actions.ts",
-    "lines": 999
+    "lines": 976
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/components/session-modal.tsx",
@@ -65,7 +65,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/schedule-builder.tsx",
-    "lines": 942
+    "lines": 938
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/scholarships/scholarships-client.tsx",
@@ -77,15 +77,15 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/settings/sections/event-details.tsx",
-    "lines": 707
+    "lines": 704
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/settings/sections/public-page.tsx",
-    "lines": 893
+    "lines": 891
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/sponsorship/actions.ts",
-    "lines": 647
+    "lines": 641
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/support/cases/[caseId]/case-detail-client.tsx",
@@ -124,10 +124,6 @@
     "lines": 604
   },
   {
-    "path": "src/app/(public)/events/[eventSlug]/page.tsx",
-    "lines": 603
-  },
-  {
     "path": "src/app/(public)/events/[eventSlug]/register/actions.ts",
     "lines": 805
   },
@@ -153,7 +149,7 @@
   },
   {
     "path": "src/app/api/webhooks/stripe/route.ts",
-    "lines": 980
+    "lines": 977
   },
   {
     "path": "src/app/setup/setup-client.tsx",
@@ -209,7 +205,7 @@
   },
   {
     "path": "src/lib/crm/contact-spine.ts",
-    "lines": 698
+    "lines": 643
   },
   {
     "path": "src/lib/crm/enrichment.ts",
@@ -221,11 +217,11 @@
   },
   {
     "path": "src/lib/crm/sponsorship-deal-detail-read.ts",
-    "lines": 734
+    "lines": 724
   },
   {
     "path": "src/lib/crm/sponsorship-workspace-read.ts",
-    "lines": 1133
+    "lines": 1118
   },
   {
     "path": "src/lib/crm/sync.ts",
@@ -289,7 +285,7 @@
   },
   {
     "path": "src/lib/nav-items-actions.ts",
-    "lines": 743
+    "lines": 732
   },
   {
     "path": "src/lib/openapi.ts",
@@ -301,7 +297,7 @@
   },
   {
     "path": "src/lib/public-preview-queries.ts",
-    "lines": 774
+    "lines": 732
   },
   {
     "path": "src/lib/registration-payment-state.ts",
@@ -309,7 +305,7 @@
   },
   {
     "path": "src/lib/services/sponsorship.ts",
-    "lines": 1413
+    "lines": 1411
   },
   {
     "path": "src/lib/site-chrome-config.ts",
@@ -317,7 +313,7 @@
   },
   {
     "path": "src/lib/site-footer-write.ts",
-    "lines": 608
+    "lines": 606
   },
   {
     "path": "src/lib/speaker-applicant-backfill.ts",

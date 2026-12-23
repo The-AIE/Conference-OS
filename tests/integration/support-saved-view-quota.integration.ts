@@ -72,6 +72,13 @@ describeWithPostgres('saved-view quota PostgreSQL (#474)', (getDb) => {
       { success: false, error: 'Limit of 25 saved views per event reached' },
     ]);
     expect(revalidatePath).toHaveBeenCalledTimes(3);
+    const saved = await getDb().client.supportSavedView.findFirstOrThrow({
+      where: { eventId, name: { startsWith: 'Concurrent ' } },
+    });
+    expect(await getDb().client.auditLog.findMany({ where: { action: 'support.saved_view.create' } })).toEqual([
+      expect.objectContaining({ actorType: 'HUMAN', actorId: owner, entityType: 'SupportSavedView',
+        entityId: saved.id, diff: { eventId, shared: false } }),
+    ]);
   });
 
   it('474-AC2: different owners at 24 both succeed and each independently ends at 25', async () => {
@@ -83,7 +90,35 @@ describeWithPostgres('saved-view quota PostgreSQL (#474)', (getDb) => {
       expect(rows).toHaveLength(25);
       expect(rows.filter(row => row.name === `Concurrent ${index}`)).toHaveLength(1);
       expect(rows.some(row => row.name === `Concurrent ${1 - index}`)).toBe(false);
+      const saved = rows.find(row => row.name === `Concurrent ${index}`)!;
+      expect(await getDb().client.auditLog.findMany({ where: { entityId: saved.id } })).toEqual([
+        expect.objectContaining({ actorType: 'HUMAN', actorId: owners[index], action: 'support.saved_view.create',
+          entityType: 'SupportSavedView', diff: { eventId, shared: false } }),
+      ]);
     }
     expect(revalidatePath).toHaveBeenCalledTimes(6);
+  });
+
+  it('rolls back both real rows when the required audit fails after insertion', async () => {
+    const db = getDb().client;
+    const event = await db.event.create({ data: {
+      name: 'Audit rollback proof', slug: randomUUID(), startDate: new Date(), endDate: new Date(),
+    } });
+    let auditId: string | undefined;
+    state.client = db.$extends({ query: { auditLog: {
+      async create({ args, query }) {
+        const audit = await query(args);
+        auditId = audit.id;
+        throw new Error('private audit database diagnostic');
+      },
+    } } });
+    vi.mocked(requireEventPermission).mockReset().mockResolvedValue('quota-audit-owner');
+    vi.mocked(revalidatePath).mockClear();
+    expect(await saveSupportViewAction(event.slug, { name: 'Must roll back', filtersJson: {}, sortJson: {} }))
+      .toEqual({ success: false, error: 'Failed to save view' });
+    expect(auditId).toEqual(expect.any(String));
+    expect(await db.supportSavedView.count({ where: { eventId: event.id } })).toBe(0);
+    expect(await db.auditLog.findUnique({ where: { id: auditId! } })).toBeNull();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 }, { runChild: createSetsidPostgresRunner() });

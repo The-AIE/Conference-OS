@@ -560,3 +560,15 @@ describe("update_event_travel_content (#1956)", () => {
     expectNoWrite();
   });
 });
+
+it.each(["mcp", "organizer"])("preserves legacy HTTP through unrelated %s edits and still validates replacement", async (entry) => {
+  seedConfig({ heroCtaHref: "http://partner.example/signup" });
+  if (entry === "mcp") await updateEventPageConfigTool({ heroHeadline: "Edited" }, ctx, EVENT_ID);
+  else await adminUpdateEventPageConfig(EVENT_ID, { ...store.config!, sections: [], heroHeadline: "Edited", expectedUpdatedAt: T0.toISOString() });
+  expect(store.config).toMatchObject({ heroHeadline: "Edited", heroCtaHref: "http://partner.example/signup" });
+  await expect(updateEventPageConfigTool({ heroCtaHref: "http://other.example/new" }, ctx, EVENT_ID)).rejects.toThrow(/HTTPS/);
+  await updateEventPageConfigTool({ heroCtaHref: "https://partner.example/new" }, ctx, EVENT_ID);
+  expect(store.config?.heroCtaHref).toBe("https://partner.example/new");
+  await updateEventPageConfigTool({ heroCtaHref: null }, ctx, EVENT_ID);
+  expect(store.config?.heroCtaHref).toBeNull();
+});

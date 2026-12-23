@@ -2,10 +2,13 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type Stripe from 'stripe';
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { stripe, getStripe } from '@/lib/stripe';
+import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
+import { handleInvoiceCaptureSettlement } from './invoice-capture-settlement';
 import { refundCapturedPayment } from './rejected-payment-refund';
 import type { Prisma } from '@prisma/client';
 import { assertDiscountUsable } from '@/lib/discount-usage';
@@ -19,7 +22,7 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
         include: {
           event: { select: { slug: true, totalCapacity: true } },
           groupOrder: true,
-          registrations: { orderBy: { id: 'asc' }, include: { ticketType: true, groupSeat: { select: { revokedAt: true } } } },
+          registrations: { orderBy: { id: 'asc' }, include: { ticketOrder: INVENTORY_RESERVATION_SELECT.ticketOrder, ticketType: true, groupSeat: { select: { revokedAt: true } } } },
         },
       },
     },
@@ -166,6 +169,7 @@ function rejectEvidence(reason: string) {
 }
 
 export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
+  if (invoiceDueDateHoldsEnabled()) return handleInvoiceCaptureSettlement(event, { mark: markInvoicePaidInTransaction, cancel: cancelInvoiceInTransaction });
   const delivered = event.data.object;
   const local = await prisma.ticketInvoice.findFirst({
     where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
@@ -200,13 +204,13 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   const result = await runInventoryTransaction(async tx => {
     const current = await tx.ticketInvoice.findUnique({ where: { id: local.id }, include: { ticketOrder: { include: { registrations: true } } } });
     if (!current || current.ticketOrder.stripeInvoiceId !== invoice.id || current.amountCents !== invoice.amount_paid ||
-      current.currency !== invoice.currency) { rejectEvidence('local_evidence_changed'); return null; }
+      current.currency !== invoice.currency) return { evidenceRejection: 'local_evidence_changed' as const };
     if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
-      rejectEvidence('payment_identity'); return null;
+      return { evidenceRejection: 'payment_identity' as const };
     }
     return markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
   });
-  if (!result) return;
+  if ('evidenceRejection' in result) return rejectEvidence(result.evidenceRejection);
   if ('rejected' in result && result.rejected) {
     const order = result.rejected.ticketOrder;
     const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };

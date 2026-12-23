@@ -47,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   // tests can assert what `withSerializableRetry` (real, unmocked) actually
   // threads through to Prisma (round 10 review, HIGH finding: the timeout).
   transactionOptions: vi.fn(),
+  active: false,
 }));
 
 const mockTx = {
@@ -76,9 +77,10 @@ vi.mock('@/lib/db', () => ({
     // {isolationLevel, ...}); running `fn` against a single shared mock tx
     // proves the read and the delete are the SAME transaction client, and
     // recording `options` proves what got threaded through (e.g. `timeout`).
-    $transaction: (fn: (tx: unknown) => unknown, options: unknown) => {
+    $transaction: async (fn: (tx: unknown) => unknown, options: unknown) => {
       mocks.transactionOptions(options);
-      return fn(mockTx);
+      mocks.active = true;
+      try { return await fn(mockTx); } finally { mocks.active = false; }
     },
   },
 }));
@@ -277,4 +279,40 @@ describe('deleteEvent attachment cleanup (#972 round 5 review, MEDIUM finding â€
     );
     errorSpy.mockRestore();
   });
+});
+
+// Defensive privacy and effect-boundary regressions for #429.
+it.each([0, 2])('unrelated FK after %s conflicts emits one fixed marker outside attempts', async conflicts => {
+  const canary = 'SYNTHETIC_PRIVATE_429';
+  const failure = foreignKeyError(canary);
+  Object.assign(failure, { message: canary, stack: canary, cause: { payload: { identifier: canary } } });
+  mocks.attachmentFindMany.mockResolvedValue([]);
+  mocks.eventDelete.mockRejectedValue(failure);
+  for (let i = 0; i < conflicts; i++) mocks.eventDelete.mockRejectedValueOnce(
+    new Prisma.PrismaClientKnownRequestError(canary, { code: 'P2034', clientVersion: 'test' }),
+  );
+  const phases: boolean[] = [];
+  const logger = vi.spyOn(console, 'error').mockImplementation(() => { phases.push(mocks.active); });
+  try {
+    const result = await deleteEvent(canary).catch(error => ({ message: error.message, ...error }));
+    expect(result).toMatchObject({ message: 'Failed to delete event.' });
+    expect(JSON.stringify([result, logger.mock.calls])).not.toContain(canary);
+    expect(phases).toEqual([false]);
+    expect(JSON.parse(String(logger.mock.calls[0][0]))).toMatchObject({ code: 'ERR_DB_002', context: { name: 'UnrelatedForeignKeyPreventsDeletion' } });
+    expect(mocks.eventDelete).toHaveBeenCalledTimes(conflicts + 1);
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+  } finally { logger.mockRestore(); }
+});
+it('delete exhaustion performs no cleanup or attempt-local logging', async () => {
+  mocks.attachmentFindMany.mockResolvedValue([]);
+  const error = new Prisma.PrismaClientKnownRequestError('synthetic conflict', { code: 'P2034', clientVersion: 'test' });
+  mocks.eventDelete.mockRejectedValue(error);
+  const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await expect(deleteEvent('event')).rejects.toBe(error);
+    expect(mocks.eventDelete).toHaveBeenCalledTimes(3);
+    expect(logger).not.toHaveBeenCalled();
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  } finally { logger.mockRestore(); }
 });

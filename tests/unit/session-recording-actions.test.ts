@@ -18,19 +18,24 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
-vi.mock('@/lib/db', () => ({
-  prisma: {
+vi.mock('@/lib/db', () => {
+  const client = {
+    $queryRaw: vi.fn(async () => []),
+    $executeRaw: vi.fn(async () => 0),
     session: {
       create: mocks.sessionCreate,
       updateMany: mocks.sessionUpdateMany,
+      findUnique: mocks.sessionFindFirst,
       findFirst: mocks.sessionFindFirst,
       findFirstOrThrow: mocks.sessionFindFirstOrThrow,
     },
+    sessionSpeaker: { findMany: vi.fn(async () => []) },
     event: { findUnique: mocks.eventFindUnique },
     track: { findFirst: mocks.trackFindFirst },
     room: { findUnique: mocks.roomFindUnique },
-  },
-}));
+  };
+  return { prisma: { ...client, $transaction: async (write: (tx: typeof client) => Promise<unknown>) => write(client) } };
+});
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 // Placement guard talks to the DB; unit tests here only cover recording URL wiring.
 vi.mock('@/lib/schedule-service', async () => {

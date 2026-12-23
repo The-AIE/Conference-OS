@@ -75,6 +75,56 @@ describe('Resend email adapter', () => {
     });
   });
 
+  it('rechecks the caller after the send-slot wait and skips a closed send', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null });
+    const order: string[] = [];
+    mocks.waitForResendSendSlot.mockImplementation(async () => {
+      order.push('slot');
+    });
+
+    await expect(
+      sendEmail({
+        to: 'attendee@example.com',
+        subject: 'Event update',
+        html: '<p>Update</p>',
+        beforeProviderSend: async () => {
+          order.push('check');
+          return false;
+        },
+      }),
+    ).resolves.toMatchObject({ success: false, skipped: true, closed: true });
+    expect(order).toEqual(['slot', 'check']);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed pre-send recheck retryable and does not call the provider', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null });
+
+    await expect(
+      sendEmail({
+        to: 'attendee@example.com',
+        subject: 'Event update',
+        html: '<p>Update</p>',
+        beforeProviderSend: async () => {
+          throw new Error('recheck unavailable');
+        },
+      }),
+    ).resolves.toMatchObject({ success: false, skipped: true });
+    const result = await sendEmail({
+      to: 'attendee@example.com',
+      subject: 'Event update',
+      html: '<p>Update</p>',
+      beforeProviderSend: async () => {
+        throw new Error('recheck unavailable');
+      },
+    });
+    expect(result).toMatchObject({ success: false, skipped: true });
+    expect(result).not.toMatchObject({ closed: true });
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
   it('forwards a caller-provided idempotency key to Resend', async () => {
     process.env.RESEND_API_KEY = 'test-key';
     mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null });

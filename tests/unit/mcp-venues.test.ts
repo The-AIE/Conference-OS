@@ -47,14 +47,14 @@ it.each([
 it.each(['list_venues', 'list_rooms'])('%s hides unknown event read failures at the MCP boundary', async tool => {
   db.event.findUnique.mockRejectedValue(new Error('Invalid prisma.event.findUnique() invocation: private-host'));
   const response = await call(tool, {}, scoped);
-  expect(response.error).toEqual({ code: -32000, message: 'Failed to read venues.' });
-  expect(JSON.stringify(response)).not.toMatch(/prisma|private-host|invocation/);
+  expect(response.error).toEqual({ code: -32000, message: 'Internal server error' });
+  expect(JSON.stringify(response)).not.toMatch(/prisma|private-host|invocation|Failed to read venues/);
   expect(db.room.findMany).not.toHaveBeenCalled(); noWrites();
 });
 it('list_rooms hides unknown room read failures at the MCP boundary', async () => {
   db.room.findMany.mockRejectedValue(new Error('Invalid prisma.room.findMany() invocation: private-host'));
   const response = await call('list_rooms', {}, scoped);
-  expect(response.error).toEqual({ code: -32000, message: 'Failed to read venues.' });
+  expect(response.error).toEqual({ code: -32000, message: 'Internal server error' });
   expect(JSON.stringify(response)).not.toMatch(/prisma|private-host|invocation/); noWrites();
 });
 it.each(['list_venues', 'list_rooms'])('%s preserves typed authorization and scope denials before reads', async tool => {
@@ -75,6 +75,7 @@ beforeEach(() => {
     model.update.mockImplementation(async ({ data: fields }) => ({ ...row, ...fields }));
   }
   db.$transaction.mockImplementation(async fn => fn(db));
+  db.auditLog.create.mockResolvedValue({ id: 'persisted-audit', createdAt: new Date('2026-12-01') });
 });
 describe('venue MCP contract #172', () => {
   it.each([null, 'event_admin', 'cos_admin'] as const)('exact venue exposure for role %s', role => {
@@ -118,11 +119,17 @@ describe('venue MCP contract #172', () => {
   });
   it('validates selectors before reads and hides foreign/unknown venues', async () => {
     expect((await call('list_rooms', { venueId: 'v' })).error?.code).toBe(-32602); noBusiness();
-    expect((await call('list_rooms', { eventId: 'event-a', venueId: 'v' }, scoped)).error?.message).toContain('VALIDATION'); noBusiness();
+    expect((await call('list_rooms', { eventId: 'event-a', venueId: 'v' }, scoped)).error).toEqual({ code: -32000, message: 'Internal server error' }); noBusiness();
     for (const args of [{ eventId: ' ' }, { eventId: 1 }, { venueId: ' ' }, { venueId: 1 }]) {
-      expect((await call('list_rooms', args, args.eventId === undefined ? scoped : admin)).error?.message).toMatch(/VALIDATION|eventId is required/); noBusiness();
+      const error = (await call('list_rooms', args, args.eventId === undefined ? scoped : admin)).error;
+      if (error?.code === -32602) expect(error.message).toMatch(/eventId is required/);
+      else {
+        expect(error).toEqual({ code: -32000, message: 'Internal server error' });
+        expect(error?.message).not.toMatch(/VALIDATION/);
+      }
+      noBusiness();
     }
-    for (const venueId of ['foreign', 'unknown']) expect((await call('list_rooms', { venueId }, scoped)).error).toEqual({ code: -32000, message: 'Venue not found.' });
+    for (const venueId of ['foreign', 'unknown']) expect((await call('list_rooms', { venueId }, scoped)).error).toEqual({ code: -32000, message: 'Internal server error' });
     data(await call('list_rooms', { venueId: 'v' }, scoped));
     expect(db.event.findUnique).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: 'event-a' } }));
     vi.clearAllMocks();
@@ -153,7 +160,7 @@ describe('venue MCP contract #172', () => {
     else { expect(value.name).toBe(fields.name); expect(db.auditLog.create).toHaveBeenCalledTimes(1); expect(db.$transaction).toHaveBeenCalledTimes(1); }
   });
   it.each(Object.entries(writes))('%s rejects contradictory flags and unknown fields', async (name, fields) => {
-    expect((await call(name, { ...fields, dryRun: true, confirm: true })).error?.message).toContain('VALIDATION'); noBusiness();
+    expect((await call(name, { ...fields, dryRun: true, confirm: true })).error).toEqual({ code: -32000, message: 'VALIDATION: dryRun and confirm must be booleans and cannot both be true.' }); noBusiness();
     for (const key of ['wifiNetwork', 'wifiPassword', 'boothLayouts', 'events', 'rooms', 'updatedAt', 'floorPlanUrls', 'extra']) {
       expect((await call(name, { ...fields, [key]: 'bad' })).error?.message).toContain('VALIDATION'); noBusiness();
     }
@@ -192,7 +199,9 @@ describe('venue MCP contract #172', () => {
     db.room.findFirst.mockResolvedValue(stored);
     db.room.update.mockImplementation(async ({ data }) => ({ ...stored, ...data }));
     expect(data(await call('update_room', { id: 'r', ...patch })).wouldBe).toEqual({ ...stored, ...patch }); noWrites();
-    expect(data(await call('update_room', { id: 'r', ...patch, confirm: true }))).toEqual({ ...stored, ...patch });
+    expect(data(await call('update_room', { id: 'r', ...patch, confirm: true }))).toEqual({ ...stored, ...patch, receipt: {
+      auditId: 'persisted-audit', at: '2026-12-01T00:00:00.000Z', tool: 'update_room', changed: [{ entityType: 'room', entityId: 'r', fields: Object.keys(patch).sort() }],
+    } });
   });
   it.each([null, '', ' ', '\u00a0\u2003\u202f', '\ufeff', '\u0085'])('rejects postal code %j in preview and apply without writes', async zip => {
     for (const confirm of [false, true]) {
@@ -270,7 +279,7 @@ it.each(['list_venues', 'list_rooms'])('%s distinguishes unknown and empty event
     const args = ctx.eventId ? {} : { eventId: 'missing' };
     vi.clearAllMocks();
     db.event.findUnique.mockResolvedValue(null);
-    expect((await call(tool, args, ctx)).error).toEqual({ code: -32000, message: 'Event not found.' }); noWrites();
+    expect((await call(tool, args, ctx)).error).toEqual({ code: -32000, message: 'Internal server error' }); noWrites();
     db.event.findUnique.mockResolvedValue({ venueId: null, venue: null });
     expect(data(await call(tool, args, ctx))).toEqual([]);
     expect(db.auditLog.create).toHaveBeenCalledOnce();
@@ -334,7 +343,9 @@ it('separates invalid selectors, conflicting selectors and missing target withou
     ['list_rooms', { eventId: 'x'.repeat(201) }, 'VALIDATION: Invalid or unknown selector fields.'],
   ] as const;
   for (const [tool, args, message] of cases) {
-    expect((await call(tool, args, 'eventId' in args ? admin : scoped)).error?.message).toBe(message); noBusiness();
+    const error = (await call(tool, args, 'eventId' in args ? admin : scoped)).error;
+    expect(error).toEqual({ code: -32000, message: 'Internal server error' });
+    expect(error?.message).not.toBe(message); noBusiness();
     expect((await call(tool, args, { ...scoped, role: 'speaker_admin' })).error?.code).toBe(-32003); noBusiness();
   }
   for (const args of [{}, { venueId: 'v' }]) {

@@ -4,6 +4,7 @@
  */
 
 import "server-only";
+import { SPONSOR_PORTFOLIO_SELECT } from "./sponsorship-invoice-selects";
 
 import {
   Prisma,
@@ -48,6 +49,8 @@ export type SponsorPortfolioSourceRow = {
   id: string;
   sponsorId: string;
   paid: boolean;
+  invoiceSentDate: Date | null;
+  invoiceReference: string | null;
   pipelineStage: CrmPipelineStage | null;
   pipelineAmountCents: number | null;
   expectedCloseAt: Date | null;
@@ -160,6 +163,8 @@ export type SponsorPortfolioRow = {
   tierName: string;
   stage: CrmPipelineStage;
   paid: boolean;
+  invoiceSentDate: string | null;
+  invoiceReference: string | null;
   amountCents: number | null;
   expectedCloseAt: string | null;
   createdAt: string;
@@ -1024,6 +1029,8 @@ export function createSponsorshipWorkspaceReader(
         tierName: row.tier.name,
         stage: resolvePipelineStage(row),
         paid: row.paid,
+        invoiceSentDate: row.invoiceSentDate?.toISOString().slice(0, 10) ?? null,
+        invoiceReference: row.invoiceReference ?? null,
         amountCents: row.pipelineAmountCents,
         expectedCloseAt: row.expectedCloseAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
@@ -1110,29 +1117,7 @@ const defaultDependencies: SponsorshipWorkspaceReadDependencies = {
         eventId,
         ...sponsorPortfolioCursorPredicate(cursor),
       },
-      select: {
-        id: true,
-        sponsorId: true,
-        paid: true,
-        pipelineStage: true,
-        pipelineAmountCents: true,
-        expectedCloseAt: true,
-        createdAt: true,
-        sponsor: {
-          select: {
-            companyName: true,
-            contactName: true,
-            contactEmail: true,
-            contacts: {
-              where: { isPrimary: true },
-              take: 1,
-              orderBy: { createdAt: "asc" },
-              select: { name: true, email: true },
-            },
-          },
-        },
-        tier: { select: { name: true } },
-      },
+      select: SPONSOR_PORTFOLIO_SELECT,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: pageSize + 1,
     });

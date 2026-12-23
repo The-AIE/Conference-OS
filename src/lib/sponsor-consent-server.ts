@@ -18,7 +18,7 @@ import { inngest } from '@/inngest/client';
 import { findIdsByEmail } from '@/lib/people/email-match';
 import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import { actorVerifiedEmails, type VerifiedEmailSource } from '@/lib/identity/verified-emails';
-import { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
+import { effectiveInventoryExpiresAt, INVENTORY_RESERVATION_SELECT, type InventoryReservation } from '@/lib/ticketing/inventory-policy';
 import {
   BADGE_SCAN_SHARING_PURPOSE,
   badgeScanChoiceSource,
@@ -749,7 +749,7 @@ export type LostSponsorGrantResult =
   | 'none';
 
 /** The registration fields that say whether it still holds a ticket. */
-type RetryRegistrationState = { status: string; inventoryExpiresAt: Date | null; createdAt: Date };
+type RetryRegistrationState = InventoryReservation & { status: string };
 
 /**
  * Whether a deferred sponsor grant may still be written for this
@@ -782,9 +782,7 @@ async function loadRetryHolder(job: LostBadgeScanOptOut) {
       email: true,
       clerkUserId: true,
       transferredAt: true,
-      status: true,
-      inventoryExpiresAt: true,
-      createdAt: true,
+      ...INVENTORY_RESERVATION_SELECT,
       event: { select: { name: true } },
     },
   });
@@ -823,9 +821,11 @@ async function retryHolderChangedUnderLock(
   registration: { email: string },
   requireActive = false
 ): Promise<'registration-gone' | 'holder-changed' | 'registration-inactive' | null> {
-  const [holder] = await db.$queryRaw<
-    Array<{ eventId: string; email: string; transferredAt: Date | null } & RetryRegistrationState>
-  >`SELECT "eventId", "email", "transferredAt", "status", "inventoryExpiresAt", "createdAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
+  const [holder] = await db.$queryRaw<Array<{ eventId: string; email: string; transferredAt: Date | null } & RetryRegistrationState>>
+  `SELECT (SELECT jsonb_build_object('stripeInvoiceId', o."stripeInvoiceId", 'paymentMethod', o."paymentMethod", 'invoice',
+      (SELECT jsonb_build_object('status', i."status") FROM "TicketInvoice" i WHERE i."ticketOrderId" = o."id" FOR SHARE))
+      FROM "TicketOrder" o WHERE o."id" = "Registration"."ticketOrderId" FOR SHARE) AS "ticketOrder",
+    "eventId", "email", "transferredAt", "status", "inventoryExpiresAt", "createdAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
   if (!holder || holder.eventId !== job.eventId) return 'registration-gone';
   if (
     !sameOptOutHolder(job, requestedAt, holder) ||

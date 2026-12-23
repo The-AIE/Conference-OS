@@ -1,9 +1,8 @@
 # Speaker guide
 
 ConferenceOS supports public CFP submission and organizer-managed review,
-scheduling, speaker cards, slides, and recap material. A universal self-service
-speaker portal is not part of the current contract, so use the event's stated
-communication channel after submission.
+scheduling, speaker cards, slides, and recap material. After a talk is accepted
+or confirmed, sign in and open `/speaker` to review that talk.
 
 ![ConferenceOS public call for proposals](../../public/help/images/1.0/speaker-cfp.jpg)
 
@@ -57,6 +56,27 @@ ConferenceOS reviewers score proposals; only organizers make decisions. Use the
 organizer's contact channel for corrections, changes to the co-presenters you
 listed, availability, accessibility, travel, or AV requirements.
 
+An acceptance email includes a link to `/speaker/respond/<submission-id>` for
+that talk. Sign in with the invited email address. When you are the only
+presenter and the talk is not linked to another speaker, use that link to
+accept or decline. When other presenters are listed or the talk is linked
+to another speaker, the link cannot accept or decline that talk. Contact
+the organizer. ConferenceOS sends at most one reminder on the third day and one
+on the sixth day after that email is sent. It does not send a reminder when
+the invitation was not delivered, bounced, or already answered, after the
+seven-day deadline, after the event has started, for a demo event, or when
+the invitation does not name a single recipient. A missed third-day reminder
+is not sent later together with the sixth-day reminder.
+
+The speaker portal at `/speaker` lists every accepted or confirmed talk you
+own, plus unclaimed talks whose email matches a verified address on your
+account. Each talk shows its event, status, readiness checklist, response
+deadline, and headshot upload. After the event has started, the portal no
+longer offers the invitation response. Opening the portal does not claim a
+submission; claiming still happens on `/profile`. A talk linked to the wrong
+session, or a session whose presenter was replaced, does not pick up that
+other session's schedule or slides.
+
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.
 
@@ -66,6 +86,14 @@ Acceptance does not make a session public by itself. The organizer must build
 and publish the schedule. Check `/events/<event-slug>/schedule` for the public
 time, room, speaker attribution, and description, and report discrepancies
 before the event.
+
+The speaker portal at `/speaker` shows a readiness checklist for each accepted
+or confirmed talk. An optional public share-kit link appears on that checklist
+only when you are the confirmed presenter and the session is publicly listed
+on a released schedule. Private events, draft schedules, unpublished sessions,
+and talks assigned to another presenter do not offer that public link, including
+when an organizer or admin opens the portal. Opening a share kit for a private
+event still follows the existing event unlock rules.
 
 ## Assets, slides, and recordings
 
@@ -83,3 +111,78 @@ ConferenceOS.
 Treat reviewer feedback and unpublished decisions as private. Confirm the
 event's recording, distribution, code-of-conduct, and intellectual-property
 terms with the organizer before participating.
+
+### Public event speaker previews
+
+An event landing page previews up to eight distinct speakers from that event's
+published, non-break sessions within its scheduled dates. Sessions must have a
+positive duration. Empty names and names that cannot supply an ASCII letter or
+digit for a profile URL are omitted. The preview selects the earliest eligible
+appearance, with session and speaker-row IDs breaking ties. Missing snapshot
+fields use the earliest populated field across eligible appearances. Explore uses the
+same preview to decide whether to offer the speakers destination.
+
+Public event cards and profiles prefer the owned session snapshot, then an owned
+CFP submission or linked account for missing fields. Whitespace-only fields count
+as missing. A different person's or event's fields are not a fallback. Identity
+keys collapse whitespace and fold ASCII and Latin-1 uppercase letters; other
+Unicode characters and accents remain distinct. Private, draft, and cancelled
+events do not contribute to public speaker previews or profiles.
+
+For sessions without named speaker rows, case and whitespace variants of the
+same name share the complete eligible session list on the speaker profile.
+That list also includes appearances with a named speaker row matching the same
+identity. A stale flat name cannot include a session whose named speakers are
+all different people.
+Opening that profile through a session link still uses that session's own
+snapshot fields.
+
+For a private event, unlock the event before opening a session's speaker share
+kit or downloading its card. The unlock applies only to that event. Cards and
+share kits require a published session on a published schedule within the event
+dates; sharing their URLs does not unlock the event for another visitor.
+
+Profiles opened through an eligible session ID or the speaker slug use the same
+trimmed display name from the earliest eligible appearance. Session IDs break
+equal-time ties in UTF-8 byte order. Tied lineup positions also use speaker row
+IDs in UTF-8 byte order, consistently for session links and speaker slugs. The requested session still owns its snapshot
+fields. A combined flat label such as “Ada & Grace” remains distinct from the
+individual named rows “Ada” and “Grace”.
+
+When an organizer changes the primary speaker name without sending a co-speaker
+list, the existing primary row follows the new name and snapshot in the same
+save. Other co-speakers remain in the lineup; the replacement does not inherit
+the previous person's account link or row profile fields.
+
+Metadata-only primary speaker edits (title, company, photo, bio, or LinkedIn)
+refresh the primary lineup row through both the organizer editor and MCP.
+Organizer saves return the complete refreshed lineup so the schedule updates
+without a reload.
+Without a co-speaker list, saves preserve every retained row's display order,
+including imports where the primary is not first. Changing a combined label to
+one of its named rows selects that row and keeps the other people. Renaming an
+existing primary row to another person already on the lineup is refused; the
+whole save is rolled back. Remove the conflicting row before that rename.
+
+Unchanged primary identities remain editable even when an imported lineup contains
+legacy duplicate names; metadata refreshes only the intended primary row. A rename
+to another person already on the lineup is rejected without saving any part of
+the change, and the organizer editor and MCP explain how to resolve the conflict.
+This includes a rename from “Alex Rivera” to “Alex R. Rivera” when the latter
+already has a lineup row: a middle initial distinguishes these identities.
+X handles belong to the session snapshot, so an X-handle-only edit does not rewrite
+the lineup. Direct session reads retain all selected lineup rows; speaker identity
+and profile display use a separate eligible, deterministic ordering.
+
+Metadata-only edits select the primary row by its strict name identity first.
+A similar name with a different middle initial does not claim an unlinked row
+or a row linked to another account. When an unchanged primary and a legacy
+spelling already share an account link, metadata edits preserve that row's
+spelling and order. Other lineup rows keep their profiles and account links.
+
+A middle-initial variant such as “Ada B. Lovelace” remains distinct from
+“Ada Lovelace”. Renaming another primary to “Ada Lovelace” preserves the
+variant's row, profile, order, and account. A legacy spelling can represent
+the departing primary only when both already share the exact account link.
+Without that proof, a rename or clear leaves the legacy row untouched.
+A proven departing row loses its old profile and account on replacement.

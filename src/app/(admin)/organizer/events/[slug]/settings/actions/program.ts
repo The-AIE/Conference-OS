@@ -45,7 +45,7 @@ export async function createTrack(
 ) {
   await requireEventPermission("event:manage", { eventId });
 
-  const { row: track } = await createTrackRecord(eventId, data);
+  const { business: { row: track } } = await createTrackRecord(eventId, data);
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },

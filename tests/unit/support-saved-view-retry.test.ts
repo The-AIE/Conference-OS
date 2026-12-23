@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   rootCount: vi.fn(),
   rootCreate: vi.fn(),
+  audit: vi.fn(),
+  rootAudit: vi.fn(),
   permission: vi.fn(),
   resolve: vi.fn(),
   log: vi.fn(),
@@ -19,6 +21,7 @@ vi.mock('@/lib/db', () => ({ prisma: {
   $transaction: mocks.transaction,
   event: { findUnique: mocks.resolve },
   supportSavedView: { count: mocks.rootCount, create: mocks.rootCreate },
+  auditLog: { create: mocks.rootAudit },
 } }));
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: mocks.permission }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: mocks.log }) }));
@@ -32,7 +35,7 @@ import { refreshSupport } from '../../src/app/(admin)/organizer/events/[slug]/su
 import { saveSupportViewAction } from '../../src/app/(admin)/organizer/events/[slug]/support/actions/views';
 import { SERIALIZABLE_CONFLICT } from '@/lib/prisma-retry';
 
-const tx = { supportSavedView: { count: mocks.count, create: mocks.create } };
+const tx = { supportSavedView: { count: mocks.count, create: mocks.create }, auditLog: { create: mocks.audit } };
 const input = { name: 'My view', filtersJson: {}, sortJson: {} };
 const conflict = () => new Prisma.PrismaClientKnownRequestError('private database diagnostic', {
   code: 'P2034', clientVersion: 'test',
@@ -50,6 +53,7 @@ describe('saved-view production action/retry seam (#474)', () => {
     mocks.resolve.mockResolvedValue({ id: 'event', slug: 'demo' });
     mocks.count.mockResolvedValue(24);
     mocks.create.mockResolvedValue({ id: 'view' });
+    mocks.audit.mockResolvedValue({ id: 'audit' });
     mocks.transaction.mockImplementation(async callback => {
       const result = await callback(tx);
       committed++;
@@ -67,6 +71,7 @@ describe('saved-view production action/retry seam (#474)', () => {
     }
     expect(mocks.rootCount).not.toHaveBeenCalled();
     expect(mocks.rootCreate).not.toHaveBeenCalled();
+    expect(mocks.rootAudit).not.toHaveBeenCalled();
     expect(mocks.permission).toHaveBeenCalledTimes(1);
     expect(mocks.resolve).toHaveBeenCalledTimes(1);
   }
@@ -111,6 +116,79 @@ describe('saved-view production action/retry seam (#474)', () => {
     expect(refreshSupport).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
     expect(mocks.log).not.toHaveBeenCalled();
+  });
+
+  it('commits only the successful attempt\'s view and required audit without storing filter text', async () => {
+    const storedViews: unknown[] = [];
+    const storedAudits: unknown[] = [];
+    let attempts = 0;
+    mocks.transaction.mockImplementation(async callback => {
+      const views: unknown[] = [];
+      const audits: unknown[] = [];
+      mocks.create.mockImplementation(async data => { views.push(data); return { id: 'view' }; });
+      mocks.audit.mockImplementation(async data => { audits.push(data); return { id: 'audit' }; });
+      const result = await callback(tx);
+      expect(audits).toEqual([{ data: {
+        actorType: 'HUMAN', actorId: 'owner', action: 'support.saved_view.create',
+        entityType: 'SupportSavedView', entityId: 'view', diff: { eventId: 'event', shared: true },
+      } }]);
+      expect(refreshSupport).not.toHaveBeenCalled();
+      if (++attempts === 1) throw conflict();
+      storedViews.push(...views);
+      storedAudits.push(...audits);
+      committed++;
+      return result;
+    });
+    expect(await saveSupportViewAction('demo', { ...input, shared: true })).toEqual({
+      success: true, id: 'view', message: 'Saved view “My view”',
+    });
+    expectLocalTransaction(2);
+    expect(storedViews).toHaveLength(1);
+    expect(storedAudits).toHaveLength(1);
+    expect(mocks.audit).toHaveBeenCalledTimes(2);
+    expect(refreshSupport).toHaveBeenCalledExactlyOnceWith('demo');
+    expect(revalidatePath).toHaveBeenCalledTimes(3);
+  });
+
+  it('rolls back the view when the required audit fails, without retry or post-commit effects', async () => {
+    const storedViews: unknown[] = [];
+    const storedAudits: unknown[] = [];
+    mocks.transaction.mockImplementation(async callback => {
+      const views: unknown[] = [];
+      const audits: unknown[] = [];
+      mocks.create.mockImplementation(async data => { views.push(data); return { id: 'view' }; });
+      mocks.audit.mockImplementation(async data => {
+        audits.push(data);
+        throw new Error('private audit database diagnostic');
+      });
+      const result = await callback(tx);
+      storedViews.push(...views);
+      storedAudits.push(...audits);
+      committed++;
+      return result;
+    });
+    expect(await saveSupportViewAction('demo', input)).toEqual({ success: false, error: 'Failed to save view' });
+    expectLocalTransaction(1);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.audit).toHaveBeenCalledTimes(1);
+    expect(storedViews).toEqual([]);
+    expect(storedAudits).toEqual([]);
+    expect(committed).toBe(0);
+    expect(refreshSupport).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.log.mock.calls).toEqual([['saveSupportViewAction failed:']]);
+  });
+
+  it('full quota creates neither a view nor an audit and runs no post-commit effects', async () => {
+    mocks.count.mockResolvedValue(25);
+    expect(await saveSupportViewAction('demo', input)).toEqual({
+      success: false, error: 'Limit of 25 saved views per event reached',
+    });
+    expectLocalTransaction(1);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+    expect(refreshSupport).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it('a non-P2034 failure is not retried and keeps the generic failure without logging database details', async () => {

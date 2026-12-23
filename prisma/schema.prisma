@@ -1622,6 +1622,8 @@ model EventSponsor {
   customBenefits  Json?
   contractUrl     String?
   paid            Boolean                @default(false)
+  invoiceSentDate DateTime? @db.Date
+  invoiceReference String?
   stripePaymentId String?
   notes           String?
   // #83 B42 local CRM sponsor pipeline. Null = derive from `paid` (true → PAID,

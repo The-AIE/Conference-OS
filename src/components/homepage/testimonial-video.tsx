@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, type SyntheticEvent } from "react";
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+import { useReducedMotion } from "@/lib/hooks/use-reduced-motion";
 const TESTIMONIAL_VIDEO_SELECTOR = "video[data-testimonial-video]";
 
 export interface TestimonialVideoProps {
@@ -35,26 +35,12 @@ export function TestimonialVideo({
 }: TestimonialVideoProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
 
+  const reduced = useReducedMotion();
+  const previous = useRef(reduced);
   useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return;
-    }
-
-    const query = window.matchMedia(REDUCED_MOTION_QUERY);
-    const handleChange = (event: MediaQueryListEvent) => {
-      if (event.matches) pauseVideo(videoRef.current);
-    };
-
-    if (typeof query.addEventListener === "function") {
-      query.addEventListener("change", handleChange);
-      return () => query.removeEventListener("change", handleChange);
-    }
-    query.addListener(handleChange);
-    return () => query.removeListener(handleChange);
-  }, []);
+    if (reduced && !previous.current) pauseVideo(videoRef.current);
+    previous.current = reduced;
+  }, [reduced]);
 
   const handlePlay = (event: SyntheticEvent<HTMLVideoElement>) => {
     const active = event.currentTarget;
