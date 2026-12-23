@@ -399,7 +399,7 @@ describe("community partner reciprocal quota (#822)", () => {
     expect(mocks.affiliateUpdate).toHaveBeenCalledTimes(1);
     expect(mocks.affiliateUpdate).toHaveBeenCalledWith({
       where: { id: "org-1" },
-      data: { notes: null },
+      data: { notes: "[cos:retiredCommunityPartner]" },
     });
   });
 });

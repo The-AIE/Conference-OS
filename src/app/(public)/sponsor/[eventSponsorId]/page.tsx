@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth";
 import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
+import { isRetiredCommunityPartnerSponsor } from "@/lib/community-partner-retirement";
 import {
   sponsorForUser,
   getEffectiveBenefitsForEventSponsor,
@@ -152,6 +153,9 @@ export default async function SponsorshipDetailPage({
     if (user.role !== "admin") {
       const sponsor = await sponsorForUser(user.id, user.email);
       if (!sponsor || sponsor.id !== es.sponsorId) {
+        redirect("/sponsor");
+      }
+      if (await isRetiredCommunityPartnerSponsor({ id: es.id })) {
         redirect("/sponsor");
       }
     }

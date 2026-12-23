@@ -13,6 +13,11 @@ import {
   encodeCommunityPartnerNotes,
   parseCommunityPartnerNotes,
 } from '@/lib/community-partners-core';
+import {
+  ensurePrimaryFromEmbedded,
+  normalizeContactEmail,
+  revokeSponsorContactInvites,
+} from '@/lib/org-partner-contacts';
 
 export async function reinstateCommunityPartner(
   tx: Prisma.TransactionClient,
@@ -38,6 +43,16 @@ export async function reinstateCommunityPartner(
   );
   let eventSponsorId = retained?.id ?? null;
   if (retained) {
+    const sponsor = await tx.sponsor.findUnique({
+      where: { id: retained.sponsorId },
+      select: { contactEmail: true },
+    });
+    if (
+      sponsor &&
+      normalizeContactEmail(sponsor.contactEmail) !== normalizeContactEmail(input.contactEmail)
+    ) {
+      await revokeSponsorContactInvites(tx, retained.sponsorId, sponsor.contactEmail ?? '');
+    }
     await tx.sponsor.update({
       where: { id: retained.sponsorId },
       data: {
@@ -111,5 +126,45 @@ export async function reinstateCommunityPartner(
       }),
     },
   });
+  await syncPrimaryContact(tx, { kind: 'partner', id: input.org.id }, input);
+  if (retained) {
+    await syncPrimaryContact(tx, { kind: 'sponsor', id: retained.sponsorId }, input);
+  } else if (eventSponsorId) {
+    const created = await tx.eventSponsor.findUnique({
+      where: { id: eventSponsorId },
+      select: { sponsorId: true },
+    });
+    if (created) {
+      await ensurePrimaryFromEmbedded(
+        { kind: 'sponsor', id: created.sponsorId },
+        { name: input.contactName, email: input.contactEmail },
+        tx,
+      );
+    }
+  }
   return { id: input.org.id };
+}
+
+async function syncPrimaryContact(
+  tx: Prisma.TransactionClient,
+  parent: { kind: 'partner' | 'sponsor'; id: string },
+  input: { contactName: string; contactEmail: string },
+) {
+  const primary = await ensurePrimaryFromEmbedded(
+    parent,
+    { name: input.contactName, email: input.contactEmail },
+    tx,
+  );
+  if (!primary) return;
+  if (primary.name === input.contactName && primary.email === input.contactEmail) return;
+  if (
+    parent.kind === 'sponsor' &&
+    normalizeContactEmail(primary.email) !== normalizeContactEmail(input.contactEmail)
+  ) {
+    await revokeSponsorContactInvites(tx, parent.id, primary.email);
+  }
+  await tx.orgPartnerContact.update({
+    where: { id: primary.id },
+    data: { name: input.contactName, email: input.contactEmail },
+  });
 }

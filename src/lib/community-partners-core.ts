@@ -45,6 +45,8 @@ export const MEDIA_PARTNER_TIER_NAME = PARTNER_TIER_NAME.media;
 const MARKER_LINE_RE =
   /^\[cos:communityPartner(?:\s+affiliateOrgId=([^\s\]]+))?(?:\s+eventSponsorId=([^\s\]]+))?\]\s*$/m;
 const RETIRED_GRANT_LINE_RE = /^\[cos:retiredPartnerGrants((?:\s+reg=[^\s\]]+)*)\]\s*$/m;
+const RETIRED_PARTNER_LINE_RE = /^\[cos:retiredCommunityPartner\]\s*$/m;
+export const RETIRED_COMMUNITY_PARTNER_MARKER = '[cos:retiredCommunityPartner]';
 
 export type CommunityPartnerTierLike = {
   name: string;
@@ -99,7 +101,10 @@ export function encodeCommunityPartnerNotes(meta: {
 function stripRetiredPartnerGrantLines(notes: string | null | undefined): string {
   return (notes ?? '')
     .split('\n')
-    .filter((line) => line.trim() !== '' && !RETIRED_GRANT_LINE_RE.test(line.trim()))
+    .filter((line) => {
+      const trimmed = line.trim();
+      return trimmed !== '' && !RETIRED_GRANT_LINE_RE.test(trimmed) && !RETIRED_PARTNER_LINE_RE.test(trimmed);
+    })
     .join('\n')
     .trim();
 }
@@ -118,7 +123,14 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
       eventSponsorId: null,
       freeText: (notes ?? '')
         .split('\n')
-        .filter((line) => line.trim() !== '' && !RETIRED_GRANT_LINE_RE.test(line.trim()))
+        .filter((line) => {
+          const trimmed = line.trim();
+          return (
+            trimmed !== '' &&
+            !RETIRED_GRANT_LINE_RE.test(trimmed) &&
+            !RETIRED_PARTNER_LINE_RE.test(trimmed)
+          );
+        })
         .join('\n')
         .trim(),
     };
@@ -130,7 +142,8 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
       return (
         trimmed !== '' &&
         !MARKER_LINE_RE.test(trimmed) &&
-        !RETIRED_GRANT_LINE_RE.test(trimmed)
+        !RETIRED_GRANT_LINE_RE.test(trimmed) &&
+        !RETIRED_PARTNER_LINE_RE.test(trimmed)
       );
     })
     .join('\n')
@@ -141,6 +154,19 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
     eventSponsorId: match?.[2] ?? null,
     freeText,
   };
+}
+
+export function isRetiredCommunityPartner(notes: string | null | undefined): boolean {
+  return Boolean(notes?.split('\n').some((line) => RETIRED_PARTNER_LINE_RE.test(line.trim())));
+}
+
+export function withRetiredCommunityPartnerMarker(
+  notes: string | null | undefined,
+): string {
+  const parsed = parseCommunityPartnerNotes(notes);
+  const grantIds = parseRetiredPartnerGrantIds(notes);
+  const base = withRetiredPartnerGrantIds(parsed.freeText, grantIds);
+  return base ? `${base}\n${RETIRED_COMMUNITY_PARTNER_MARKER}` : RETIRED_COMMUNITY_PARTNER_MARKER;
 }
 
 export function parseRetiredPartnerGrantIds(

@@ -10,7 +10,10 @@
  */
 
 import { prisma } from '@/lib/db';
-import { parseCommunityPartnerNotes } from '@/lib/community-partners-core';
+import {
+  isRetiredCommunityPartner,
+  parseCommunityPartnerNotes,
+} from '@/lib/community-partners-core';
 
 type RetirementClient = {
   sponsorCompTicket: {
@@ -32,6 +35,26 @@ type RetirementClient = {
     update: typeof prisma.eventSponsor.update;
   };
 };
+
+/** True when this sponsor still names an affiliate that is no longer an active partner. */
+export async function isRetiredCommunityPartnerSponsor(
+  eventSponsor: { id: string; eventId?: string; notes?: string | null },
+): Promise<boolean> {
+  const loaded = eventSponsor.eventId
+    ? { eventId: eventSponsor.eventId, notes: eventSponsor.notes ?? null }
+    : await prisma.eventSponsor.findUnique({
+        where: { id: eventSponsor.id },
+        select: { eventId: true, notes: true },
+      });
+  if (!loaded) return false;
+  const affiliateOrgId = parseCommunityPartnerNotes(loaded.notes).affiliateOrgId;
+  if (!affiliateOrgId) return false;
+  const org = await prisma.affiliateOrganization.findFirst({
+    where: { id: affiliateOrgId, eventId: loaded.eventId },
+    select: { notes: true },
+  });
+  return Boolean(org && isRetiredCommunityPartner(org.notes));
+}
 
 /** Hide a partner sponsor without deleting claimed seats that still occupy the budget. */
 export async function hidePartnerSponsorKeepingClaimedSeats(

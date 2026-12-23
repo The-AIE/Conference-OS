@@ -11,6 +11,7 @@ import { createLogger } from "@/lib/logger";
 import { requireAuthOrDemoEventSponsor } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { prisma } from '@/lib/db';
+import { isRetiredCommunityPartnerSponsor } from '@/lib/community-partner-retirement';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { revalidatePath } from 'next/cache';
 import * as sponsorship from '@/lib/services/sponsorship';
@@ -62,6 +63,13 @@ async function authorize(eventSponsorId: string) {
     include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
   });
   if (!es) {
+    throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
+  }
+  if (await isRetiredCommunityPartnerSponsor({
+    id: es.id,
+    eventId: es.event.id,
+    notes: es.notes ?? null,
+  })) {
     throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
   }
 

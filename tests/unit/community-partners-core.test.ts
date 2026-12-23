@@ -14,6 +14,7 @@ import {
   encodeCommunityPartnerNotes,
   isCommunityPartnerTier,
   isMediaPartnerTier,
+  isRetiredCommunityPartner,
   parseCommunityPartnerInput,
   parseCommunityPartnerNotes,
   partnerKindForTier,
@@ -139,6 +140,18 @@ describe('community partner notes marker', () => {
     });
     expect(encoded).not.toContain('retiredPartnerGrants');
     expect(parseCommunityPartnerNotes(encoded).freeText).toBe('Meetup group');
+  });
+
+  it('recognizes only the retired community partner marker', () => {
+    expect(isRetiredCommunityPartner('River Guild')).toBe(false);
+    expect(isRetiredCommunityPartner('[cos:retiredCommunityPartner]')).toBe(true);
+  });
+
+  it('drops a retired-partner marker typed into organizer notes', () => {
+    const encoded = encodeCommunityPartnerNotes({
+      freeText: 'Meetup group\n[cos:retiredCommunityPartner]',
+    });
+    expect(encoded).not.toContain('retiredCommunityPartner');
   });
 
   it('does not treat the marker keyword in ordinary prose as a partner link', () => {

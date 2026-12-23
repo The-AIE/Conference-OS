@@ -17,7 +17,9 @@ import {
   encodeCommunityPartnerNotes,
   isCommunityPartnerTier,
   parseCommunityPartnerNotes,
+  isRetiredCommunityPartner,
   parseRetiredPartnerGrantIds,
+  withRetiredCommunityPartnerMarker,
   withRetiredPartnerGrantIds,
   partnerKindForTier,
   syntheticPartnerContactEmail,
@@ -294,6 +296,9 @@ export async function createCommunityPartner(
       if (existingMeta.isCommunityPartner) {
         throw new Error('A community partner with this name already exists.');
       }
+      if (!isRetiredCommunityPartner(existing.notes)) {
+        throw new Error('An affiliate organization with this name already exists.');
+      }
       return reinstateCommunityPartner(tx, {
         eventId,
         org: existing,
@@ -505,9 +510,11 @@ export async function retireCommunityPartnerLinkForSponsor(
     await client.affiliateOrganization.update({
       where: { id: org.id },
       data: {
-        notes: withRetiredPartnerGrantIds(
-          orgMeta.freeText,
-          parseRetiredPartnerGrantIds(org.notes),
+        notes: withRetiredCommunityPartnerMarker(
+          withRetiredPartnerGrantIds(
+            orgMeta.freeText,
+            parseRetiredPartnerGrantIds(org.notes),
+          ),
         ),
       },
     });
@@ -605,9 +612,11 @@ export async function deleteCommunityPartner(
       await tx.affiliateOrganization.update({
         where: { id: org.id },
         data: {
-          notes: withRetiredPartnerGrantIds(
-            currentMeta.freeText,
-            parseRetiredPartnerGrantIds(current?.notes),
+          notes: withRetiredCommunityPartnerMarker(
+            withRetiredPartnerGrantIds(
+              currentMeta.freeText,
+              parseRetiredPartnerGrantIds(current?.notes),
+            ),
           ),
         },
       });
