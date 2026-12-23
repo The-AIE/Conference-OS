@@ -6,7 +6,10 @@ import { expect, test } from '@playwright/test';
 import { nanoid } from 'nanoid';
 
 import { createPrismaClient } from '@/lib/prisma-factory';
-import { PARTNER_DISCOUNT_CODE_KEY } from '@/lib/partner-discount-code';
+import {
+  PARTNER_DISCOUNT_CODE_KEY,
+  PUBLISHED_PARTNER_DISCOUNT_CODE_KEY,
+} from '@/lib/partner-discount-code';
 import { slugify } from '@/lib/slug';
 import { applyDiscountCents } from '@/lib/ticket-price';
 
@@ -72,7 +75,10 @@ test('partner page Register link applies the partner code at the checkout price'
         sponsorId: sponsor.id,
         tierId: tier.id,
         paid: true,
-        customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: discount.id },
+        customBenefits: {
+          [PARTNER_DISCOUNT_CODE_KEY]: discount.id,
+          [PUBLISHED_PARTNER_DISCOUNT_CODE_KEY]: discount.id,
+        },
         publishCodeOnPartnerPage: true,
       },
     });
