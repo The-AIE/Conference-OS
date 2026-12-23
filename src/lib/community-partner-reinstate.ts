@@ -212,9 +212,6 @@ export async function reinstateCommunityPartner(
             clerkUserId: copiedClerkUserId,
           },
         });
-    if (copiedClerkUserId) {
-      await recordCopiedBinding(tx, sponsor.id, null, input.contactEmail, copiedClerkUserId);
-    }
     const existingForSponsor = await tx.eventSponsor.findFirst({
       where: { eventId: input.eventId, sponsorId: sponsor.id },
       select: { id: true, notes: true },
@@ -236,6 +233,9 @@ export async function reinstateCommunityPartner(
       },
     });
     eventSponsorId = eventSponsor.id;
+    if (copiedClerkUserId) {
+      await recordCopiedBinding(tx, sponsor.id, eventSponsor.id, input.contactEmail, copiedClerkUserId);
+    }
     await tx.eventSponsor.update({
       where: { id: eventSponsor.id },
       data: {
@@ -296,8 +296,10 @@ async function recordCopiedBinding(
       clerkKind: 'INVITATION',
       clerkUserId,
       status: 'REDEEMED',
+      wizardStep: 'complete',
       expiresAt: new Date('2099-01-01T00:00:00.000Z'),
       redeemedAt: new Date(),
+      completedAt: new Date(),
       issuedByUserId: clerkUserId,
     },
   });

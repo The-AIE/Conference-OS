@@ -367,6 +367,9 @@ describe('retired community partner reinstatement and access', () => {
         email: 'pat@example.com',
         clerkUserId: 'user-1',
         status: 'REDEEMED',
+        wizardStep: 'complete',
+        eventSponsorId: 'es-1',
+        completedAt: expect.any(Date),
       }),
     });
     expect(mocks.sponsorUpdate).not.toHaveBeenCalledWith(
