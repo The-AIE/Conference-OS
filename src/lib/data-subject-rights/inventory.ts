@@ -318,6 +318,14 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
   UnroutedInboundEmail: linkedRow(
     'One inbound row names both the sender and the recipient, so erasure and export leave the row unchanged.',
   ),
+  BadgeToken:
+    'CONFIG/capability-reference: Opaque revocable badge credential (jti, keyId) with no contact fields; registration deletion cascades removal, and replacedById links only to a successor BadgeToken. Excluded from subject erasure and export.',
+  EventSponsorRep: linkedRow(
+    'Company sponsor-rep membership links a signed-in Clerk user to an EventSponsor with admin and removal provenance and no contact fields; excluded from subject erasure and export.',
+  ),
+  BadgeScanDisclosure: linkedRow(
+    'Audit disclosure links scanner, sponsor company, and optionally scanned registration with no contact fields; retained as disclosure evidence across registration removal and excluded from subject erasure and export.',
+  ),
 };
 /** Field-level decisions for token detection; new fields do not inherit these exceptions. */
 export const PII_FIELD_CLASSIFICATIONS: Readonly<Record<string, string>> = {
@@ -483,6 +491,15 @@ export const PERSON_REFERENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
   "PartnerOnboardingInvite.clerkInvitationId": "CONFIG/capability-reference: clerkInvitationId identifies an invitation at the identity provider, not a person; excluded from subject export.",
   "PartnerOnboardingInvite.clerkSignInTokenId": "CONFIG/capability-reference: clerkSignInTokenId identifies an identity-provider capability, not a person; excluded from subject export.",
   "PartnerOnboardingInvite.issuedByUserId": "CONFIG/operator-audit: issuedByUserId identifies the operator issuing the partner invite, not its recipient; retained as invitation provenance.",
+  "BadgeToken.registrationId": PII_EXEMPTIONS.BadgeToken!,
+  "BadgeToken.replacedById": "CONFIG/capability-reference: Self-relation pointing to the successor BadgeToken row in a rotation chain, not a person identifier; excluded from subject erasure and export.",
+  "EventSponsorRep.clerkUserId": PII_EXEMPTIONS.EventSponsorRep!,
+  "EventSponsorRep.addedByUserId": "CONFIG/operator-audit: addedByUserId records the operator who granted sponsor-rep membership, not a personal profile; retained as administrative provenance.",
+  "BadgeScanDisclosure.scannedRegistrationId": PII_EXEMPTIONS.BadgeScanDisclosure!,
+  "BadgeScanDisclosure.scannerClerkUserId": PII_EXEMPTIONS.BadgeScanDisclosure!,
+  "Lead.capturedByUserId": "CONFIG/operator-audit: capturedByUserId records the sponsor rep who captured the lead as audit context, not the scanned attendee; retained on the company lead and excluded from subject export.",
+  "Lead.assignedToUserId": "CONFIG/operator-audit: assignedToUserId records the sponsor rep currently assigned to the company lead, not the scanned attendee; retained for sponsor workflow and excluded from subject export.",
+  "Lead.registrationId": "OWNED/retained-link: registrationId links the lead to the scanned registration for de-duplication (SetNull on registration delete); primary erasure clears lead contact fields and excludes the relational key from export.",
 };
 
 /** Primary write contract. Layer 3 must derive pending predicates from it and test every field. */

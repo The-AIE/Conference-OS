@@ -120,19 +120,26 @@ on `CrmContactLink`, `CrmNote`, `CrmTask`, `CrmTagAssignment`,
 `CrmActivity`, `SupportCase`, `CrmDeliverable`, and `EventSponsor`. The
 #1375 rehearsal should time those statements on a live-size copy.
 
-**Why not `CONCURRENTLY` here.** Postgres rejects `CREATE INDEX CONCURRENTLY`
-inside a transaction (`ERROR: 25001`). Prisma wraps a migration in one
-transaction whenever the file has more than one statement
-([prisma#22922](https://github.com/prisma/prisma/issues/22922),
-[prisma#10601](https://github.com/prisma/prisma/discussions/10601)). This
-file has 29 DDL statements. Prisma only skips the wrapper for a
-single-statement migration, so using `CONCURRENTLY` would require
-splitting 13 index statements into their own migrations (or an
-unsupported disable-transaction hatch this repo does not have — there is
-zero `CONCURRENTLY` usage on `main`). That would destabilize an unshipped
-migration and enlarge the `main`/`release` gap the rehearsal already has
-to apply. **Not safely achievable in this PR. Leave the blocking
-`CREATE INDEX` statements as they are.**
+**Why not `CONCURRENTLY` here.** This section used to say Prisma wraps any
+multi-statement migration in one transaction, so `CREATE INDEX CONCURRENTLY`
+(which Postgres rejects inside a transaction, `ERROR: 25001`) couldn't be
+used. That is not true of the pinned Prisma 7.10.1: `prisma migrate deploy`
+sends a migration's statements one at a time with no transaction around them
+(#357 r4691061790). Reproduce it on a throwaway Postgres 16 database with a
+two-statement migration whose second statement fails (for example, the same
+`CREATE TABLE` twice): after the P3018 failure the first table exists and the
+migration is recorded as failed. A second migration of `CREATE TABLE` followed
+by `CREATE INDEX CONCURRENTLY` applies cleanly.
+
+So `CONCURRENTLY` is available to a multi-statement migration here, and a
+failed migration leaves every statement before the failure applied: recover
+by rolling forward (run the rest by hand, then `prisma migrate resolve
+--applied <name>`). This P1 migration has already shipped with blocking
+`CREATE INDEX` statements, and an applied migration is never edited; the
+lock impact above stands for it. A later migration that needs a non-blocking
+index build can use `CONCURRENTLY`. A failed concurrent build leaves an
+`INVALID` index behind: drop it before re-running the statement, since
+`IF NOT EXISTS` would skip the invalid index rather than rebuild it.
 
 ## Related
 
