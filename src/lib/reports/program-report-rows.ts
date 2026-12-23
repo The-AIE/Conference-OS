@@ -5,7 +5,7 @@
 
 /** Build CFP and program report rows without Prisma; runners load data and call these pure helpers. */
 
-import { speakerReadinessState } from "@/lib/speaker-readiness";
+import { presentText } from "@/lib/success-checklists/types";
 import type { ReportRow } from "./types";
 
 // ─── Shared helpers ───────────────────────────────────────────
@@ -352,14 +352,22 @@ export function buildSpeakerReadinessRows(
   filters: { ready?: string } = {}
 ): ReportRow[] {
   const rows: ReportRow[] = submissions.map((submission) => {
-    const readiness = speakerReadinessState(submission);
-    const confirmedOk = readiness.confirmedOk;
-    const bioOk = readiness.bioOk;
-    const photoOk = readiness.photoOk;
-    const slidesOk = readiness.slidesOk;
-    const avOk = readiness.avOk;
-    const gaps = readiness.gaps;
-    const ready = readiness.ready ? "Yes" : "No";
+    const confirmedOk = submission.status === "CONFIRMED";
+    const bioOk = presentText(submission.bio);
+    const photoOk = presentText(submission.photoUrl);
+    const slidesOk =
+      presentText(submission.slidesUrl) ||
+      presentText(submission.sessionSlidesUrl);
+    const avOk = presentText(submission.avNeeds);
+
+    const gaps: string[] = [];
+    if (!confirmedOk) gaps.push("confirmed");
+    if (!bioOk) gaps.push("bio");
+    if (!photoOk) gaps.push("photo");
+    if (!slidesOk) gaps.push("slides");
+    if (!avOk) gaps.push("AV needs");
+
+    const ready = gaps.length === 0 ? "Yes" : "No";
 
     return {
       __rowId: submission.id,

@@ -6,9 +6,8 @@
 import { presentText } from "@/lib/success-checklists/types";
 
 /**
- * Shared speaker-readiness gaps for the portal checklist and the organizer
- * Speaker Readiness report. Both surfaces must agree on confirmation, bio,
- * photo, slides, and AV needs for the same talk.
+ * Speaker-readiness gaps for the portal checklist: confirmation, bio,
+ * photo, slides, and AV needs.
  */
 
 export type SpeakerReadinessFields = {

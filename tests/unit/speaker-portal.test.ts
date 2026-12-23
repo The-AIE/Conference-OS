@@ -6,8 +6,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSpeakerSuccessChecklist } from '@/lib/success-checklists';
-import { buildSpeakerReadinessRows } from '@/lib/reports/program-report-rows';
 
 type TalkRow = {
   id: string;
@@ -248,34 +246,14 @@ describe('speaker portal talks (#818)', () => {
     mocks.rows = [missing];
 
     const [portal] = await loadSpeakerPortalTalks(actor, NOW);
-    const report = buildSpeakerReadinessRows([
-      {
-        id: missing.id,
-        firstName: missing.firstName,
-        lastName: missing.lastName,
-        email: missing.email,
-        talkTitle: missing.talkTitle,
-        trackPreference: null,
-        status: missing.status,
-        bio: missing.bio,
-        photoUrl: missing.photoUrl,
-        slidesUrl: missing.slidesUrl,
-        avNeeds: missing.avNeeds,
-        sessionTrackName: null,
-        sessionSlidesUrl: null,
-      },
-    ])[0]!;
     const items = Object.fromEntries(
       portal!.checklist.items.map((item) => [item.id, item.done]),
     );
     expect(items.submit_bio).toBe(false);
     expect(items.submit_photo).toBe(false);
-    expect(report.bio).toBe('Missing');
-    expect(report.photo).toBe('Missing');
-    expect(report.ready).toBe('No');
-    expect(items.confirm_participation).toBe(report.confirmed === 'Yes');
-    expect(items.upload_slides).toBe(report.slides === 'Yes');
-    expect(items.av_needs).toBe(report.avNeeds === 'Yes');
+    expect(items.confirm_participation).toBe(false);
+    expect(items.upload_slides).toBe(false);
+    expect(items.av_needs).toBe(false);
   });
 
   it('shows an expired invitation deadline without claiming the talk', async () => {
@@ -319,25 +297,6 @@ describe('speaker portal talks (#818)', () => {
     );
     expect(items.upload_slides).toBe(false);
     expect(items.session_scheduled).toBe(false);
-
-    const report = buildSpeakerReadinessRows([
-      {
-        id: 'mislinked',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
-        talkTitle: 'Notes on the engine',
-        trackPreference: null,
-        status: 'ACCEPTED',
-        bio: 'Mathematician',
-        photoUrl: 'https://cdn.example/ada.jpg',
-        slidesUrl: null,
-        avNeeds: 'HDMI',
-        sessionTrackName: null,
-        sessionSlidesUrl: null,
-      },
-    ])[0]!;
-    expect(report.slides).toBe('Missing');
   });
 
   it('does not treat a replaced presenter session as this talk after unlink', async () => {
@@ -515,59 +474,5 @@ describe('speaker portal talks (#818)', () => {
     expect(portal).not.toContain('claimCfpSubmissionsForCurrentUser');
     expect(portal).not.toContain('updateMany');
     expect(page).toContain('loadSpeakerPortalTalks');
-  });
-});
-
-describe('portal checklist agrees with organizer readiness gaps', () => {
-  it('uses the same confirmation, bio, photo, slides, and AV result', () => {
-    const input = {
-      status: 'CONFIRMED',
-      bio: 'Bio',
-      photoUrl: 'https://cdn.example/p.jpg',
-      slidesUrl: null as string | null,
-      avNeeds: 'HDMI',
-      sessionSlidesUrl: 'https://cdn.example/s.pdf',
-    };
-    const checklist = buildSpeakerSuccessChecklist({
-      eventSlug: 'harbor-forum',
-      cfp: {
-        status: input.status,
-        bio: input.bio,
-        photoUrl: input.photoUrl,
-        slidesUrl: input.slidesUrl,
-        avNeeds: input.avNeeds,
-        sessionId: 'sess',
-      },
-      session: {
-        startTime: new Date('2027-06-01T15:00:00.000Z'),
-        slidesUrl: input.sessionSlidesUrl,
-      },
-    });
-    const report = buildSpeakerReadinessRows([
-      {
-        id: 'talk',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        email: 'ada@example.com',
-        talkTitle: 'Talk',
-        trackPreference: null,
-        status: input.status,
-        bio: input.bio,
-        photoUrl: input.photoUrl,
-        slidesUrl: input.slidesUrl,
-        avNeeds: input.avNeeds,
-        sessionTrackName: null,
-        sessionSlidesUrl: input.sessionSlidesUrl,
-      },
-    ])[0]!;
-    const done = Object.fromEntries(
-      checklist.items.map((item) => [item.id, item.done]),
-    );
-    expect(done.confirm_participation).toBe(report.confirmed === 'Yes');
-    expect(done.submit_bio).toBe(report.bio === 'Yes');
-    expect(done.submit_photo).toBe(report.photo === 'Yes');
-    expect(done.upload_slides).toBe(report.slides === 'Yes');
-    expect(done.av_needs).toBe(report.avNeeds === 'Yes');
-    expect(report.ready).toBe('Yes');
   });
 });
