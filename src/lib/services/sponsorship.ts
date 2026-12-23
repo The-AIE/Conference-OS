@@ -1036,7 +1036,12 @@ export async function releaseBooth(eventId: string, boothId: string, portal?: { 
       await assertPortalBoothWrite(tx, es, portal.sponsorId);
     }
     const updated = await tx.boothSpace.updateMany({
-      where: { id: boothId, eventId, status: { not: "RETIRED" } },
+      where: {
+        id: boothId,
+        eventId,
+        status: { not: "RETIRED" },
+        ...(portal ? { eventSponsorId: portal.eventSponsorId } : {}),
+      },
       data: { status: "AVAILABLE", eventSponsorId: null, heldUntil: null },
     });
     if (updated.count !== 1) {

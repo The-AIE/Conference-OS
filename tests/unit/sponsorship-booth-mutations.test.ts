@@ -210,6 +210,40 @@ describe('RETIRED is terminal (#992 service mutations)', () => {
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
+  it('portal releaseBooth keeps the owner on the release write', async () => {
+    mocks.findFirst
+      .mockResolvedValueOnce({
+        ...RETIRED,
+        status: 'ASSIGNED',
+        eventSponsorId: 'es_1',
+      })
+      .mockResolvedValueOnce({
+        ...RETIRED,
+        status: 'ASSIGNED',
+        eventSponsorId: 'es_2',
+      });
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: 'es_1',
+      eventId: 'event_1',
+      sponsorId: 'sp_1',
+      notes: null,
+    });
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      releaseBooth('event_1', 'booth_89', { eventSponsorId: 'es_1', sponsorId: 'sp_1' }),
+    ).rejects.toThrow('Booth could not be released.');
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'booth_89',
+        eventId: 'event_1',
+        status: { not: 'RETIRED' },
+        eventSponsorId: 'es_1',
+      },
+      data: { status: 'AVAILABLE', eventSponsorId: null, heldUntil: null },
+    });
+    expect(mocks.eventSponsorUpdateMany).not.toHaveBeenCalled();
+  });
+
   it('releaseBooth CAS race: stale AVAILABLE read, updateMany count 0, row now RETIRED', async () => {
     mocks.findFirst
       .mockResolvedValueOnce({ ...RETIRED, status: 'AVAILABLE', eventSponsorId: 'es_1' })
