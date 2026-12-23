@@ -80,10 +80,9 @@ export async function loadOutboundLinkInventory(options: {
       }),
       // Includes community-partner sponsors (tier composite — website on Sponsor).
       prisma.sponsor.findMany({
-        where: {
-          NOT: { contactEmail: { endsWith: '@tombstone.invalid' } },
-          ...(options.eventId ? { events: { some: { eventId: options.eventId } } } : {}),
-        },
+        where: options.eventId
+          ? { events: { some: { eventId: options.eventId } } }
+          : undefined,
         select: {
           id: true,
           companyName: true,

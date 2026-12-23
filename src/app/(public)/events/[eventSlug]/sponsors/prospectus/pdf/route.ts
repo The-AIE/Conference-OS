@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from '@/lib/db';
-import { visibleEventSponsorWhere } from '@/lib/community-partner-retirement';
 import {
   commercialProspectusPublished,
   prospectusFor,
@@ -90,7 +89,7 @@ export async function GET(
         orderBy: { displayOrder: 'asc' },
         include: {
           benefitItems: { orderBy: { displayOrder: 'asc' } },
-          _count: { select: { eventSponsors: { where: visibleEventSponsorWhere() } } },
+          _count: { select: { eventSponsors: true } },
         },
       },
       sponsorAddOns: {

@@ -11,7 +11,6 @@ import {
   getCompTicketUsageByEvent,
 } from '@/lib/services/sponsorship-read';
 import { notFound } from 'next/navigation';
-import { isRetiredPartnerTombstoneEmail } from '@/lib/community-partners-core';
 import SponsorshipManager from './sponsorship-manager';
 
 interface SponsorshipPageProps {
@@ -68,18 +67,6 @@ export default async function SponsorshipPage({ params }: SponsorshipPageProps) 
     notFound();
   }
 
-  const visibleSponsors = event.sponsors.filter(
-    (row) => !isRetiredPartnerTombstoneEmail(row.sponsor.contactEmail),
-  );
-  const visibleCountByTier = new Map<string, number>();
-  for (const row of visibleSponsors) {
-    visibleCountByTier.set(row.tierId, (visibleCountByTier.get(row.tierId) ?? 0) + 1);
-  }
-  const tiers = event.sponsorTiers.map((tier) => ({
-    ...tier,
-    _count: { eventSponsors: visibleCountByTier.get(tier.id) ?? 0 },
-  }));
-
   const [inventory, compUsageMap, ticketTypes] = await Promise.all([
     getSponsorshipInventory(event.id),
     getCompTicketUsageByEvent(event.id),
@@ -120,10 +107,10 @@ export default async function SponsorshipPage({ params }: SponsorshipPageProps) 
     <SponsorshipManager
       eventId={event.id}
       slug={event.slug}
-      tiers={tiers}
+      tiers={event.sponsorTiers}
       addOns={event.sponsorAddOns}
       booths={event.boothSpaces}
-      eventSponsors={visibleSponsors}
+      eventSponsors={event.sponsors}
       inventoryItems={inventory.items}
       inventoryKpis={inventory.kpis}
       showProspectusAvailability={event.showProspectusAvailability === true}

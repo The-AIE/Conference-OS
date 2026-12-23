@@ -12,7 +12,7 @@ import { publicEventListingWhere } from '@/lib/public-event-listing';
  */
 
 import type { Prisma } from '@prisma/client';
-import { COMMUNITY_PARTNER_TIER_NAME, RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX } from '@/lib/community-partners-core';
+import { COMMUNITY_PARTNER_TIER_NAME } from '@/lib/community-partners-core';
 import { prisma } from '@/lib/db';
 import {
   MAX_SPEAKER_WALL_LIMIT,
@@ -321,7 +321,7 @@ export async function loadSitewideSponsorsPreview(): Promise<{
   truncated: boolean;
 }> {
   const fetched = await prisma.sponsor.findMany({
-    where: { NOT: { contactEmail: { endsWith: RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX } }, events: { some: { event: { AND: [publicEventListingWhere(), { status: { in: ['PUBLISHED', 'COMPLETED'] } }] } } } },
+    where: { events: { some: { event: { AND: [publicEventListingWhere(), { status: { in: ['PUBLISHED', 'COMPLETED'] } }] } } } },
     select: {
       id: true, companyName: true, logoUrl: true, website: true,
       events: {

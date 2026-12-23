@@ -1113,7 +1113,10 @@ const defaultDependencies: SponsorshipWorkspaceReadDependencies = {
   },
   findPortfolio(eventId, pageSize, cursor) {
     return prisma.eventSponsor.findMany({
-      where: { eventId, sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } }, ...sponsorPortfolioCursorPredicate(cursor) },
+      where: {
+        eventId,
+        ...sponsorPortfolioCursorPredicate(cursor),
+      },
       select: SPONSOR_PORTFOLIO_SELECT,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: pageSize + 1,

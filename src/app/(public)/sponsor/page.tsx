@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
+import { sponsorForUser } from "@/lib/services/sponsorship";
 import { ArrowRight, Building2 } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -19,21 +19,11 @@ export default async function SponsorPage() {
   await requireAuth();
   const user = await getCurrentUser();
 
-  const sponsors = user?.email
-    ? (
-        await prisma.sponsor.findMany({
-          where: { clerkUserId: user.id },
-          include: { contacts: true },
-        })
-      ).filter((sponsor) => emailIsOnSponsorRecord(user.email!, sponsor, sponsor.contacts))
-    : [];
+  const sponsor = user ? await sponsorForUser(user.id, user.email) : null;
 
-  const sponsorships = sponsors.length
+  const sponsorships = sponsor
     ? await prisma.eventSponsor.findMany({
-        where: {
-          sponsorId: { in: sponsors.map((sponsor) => sponsor.id) },
-          sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } },
-        },
+        where: { sponsorId: sponsor.id },
         include: {
           event: { select: { name: true, slug: true, startDate: true } },
           tier: true,
@@ -50,10 +40,10 @@ export default async function SponsorPage() {
         Sponsor portal
       </p>
       <h1 className="mt-2 text-3xl font-bold tracking-tight text-gray-900">
-        {sponsors.length === 1 ? `Welcome, ${sponsors[0].companyName}` : "Welcome, sponsor"}
+        {sponsor ? `Welcome, ${sponsor.companyName}` : "Welcome, sponsor"}
       </h1>
 
-      {sponsorships.length === 0 ? (
+      {!sponsor || sponsorships.length === 0 ? (
         <div className="mt-8 rounded-lg border border-gray-200 bg-gray-50 p-6">
           <p className="text-gray-700">
             No sponsorship is linked to your account yet. If your company is a

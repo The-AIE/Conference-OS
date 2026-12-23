@@ -74,10 +74,7 @@ const lockSql = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(client, {
-    eventSponsor: {
-      findUnique: mocks.eventSponsorFindUnique,
-      findFirst: async () => ({ id: "es_1", eventId: "evt_1", sponsorId: "sp_1", notes: null }),
-    },
+    eventSponsor: { findUnique: mocks.eventSponsorFindUnique },
     registration: { findMany: mocks.registrationFindMany, findUnique: mocks.registrationFindUnique },
     $queryRaw: mocks.queryRaw,
     attendeeConsent: { findMany: mocks.consentFindMany, create: mocks.consentCreate },

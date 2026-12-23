@@ -11,9 +11,6 @@ import { createLogger } from "@/lib/logger";
 import { requireAuthOrDemoEventSponsor } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { prisma } from '@/lib/db';
-import { isRetiredCommunityPartnerSponsor } from '@/lib/community-partner-retirement';
-import { recheckPortalSponsorWrite } from '@/lib/sponsor-portal-actor';
-import { emailIsOnSponsorRecord } from '@/lib/partner-onboarding-core';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { revalidatePath } from 'next/cache';
 import * as sponsorship from '@/lib/services/sponsorship';
@@ -55,23 +52,16 @@ async function authorize(eventSponsorId: string) {
     return { user, es };
   }
 
-  const es = await prisma.eventSponsor.findFirst({
-    where: { id: eventSponsorId },
-    include: { sponsor: { include: { contacts: true } }, event: { select: { id: true, slug: true } }, tier: true },
-  });
-  if (
-    !es ||
-    !user.email ||
-    es.sponsor.clerkUserId !== user.id ||
-    !emailIsOnSponsorRecord(user.email, es.sponsor, es.sponsor.contacts)
-  ) {
+  const sponsor = await sponsorship.sponsorForUser(user.id, user.email);
+  if (!sponsor) {
     throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
   }
-  if (await isRetiredCommunityPartnerSponsor({
-    id: es.id,
-    eventId: es.event.id,
-    notes: es.notes ?? null,
-  })) {
+
+  const es = await prisma.eventSponsor.findFirst({
+    where: { id: eventSponsorId, sponsorId: sponsor.id },
+    include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
+  });
+  if (!es) {
     throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
   }
 
@@ -79,14 +69,6 @@ async function authorize(eventSponsorId: string) {
   // Admin users are allowed through — they are managing, not demoing.
   await assertNotDemoEvent(es.event.id);
   return { user, es };
-}
-
-function portalWriteAuth(
-  user: { id: string; email?: string | null; role?: string | null },
-  sponsorId: string,
-) {
-  if (user.role === "admin") return sponsorId;
-  return { sponsorId, clerkUserId: user.id, email: user.email ?? "" };
 }
 
 function refresh(eventSponsorId: string, eventSlug: string) {
@@ -114,7 +96,6 @@ export async function toggleBenefitAction(eventSponsorId: string, benefitId: str
       benefitId,
       completed,
       byUserId: user.id,
-      portal: portalWriteAuth(user, es.sponsorId),
     });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
@@ -135,8 +116,8 @@ export async function holdBoothAction(eventSponsorId: string, boothId: string): 
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
-    await sponsorship.holdBooth(es.event.id, eventSponsorId, boothId, portalWriteAuth(user, es.sponsorId));
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.holdBooth(es.event.id, eventSponsorId, boothId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -154,8 +135,8 @@ export async function confirmBoothAction(eventSponsorId: string, boothId: string
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
-    await sponsorship.confirmBooth(es.event.id, eventSponsorId, boothId, portalWriteAuth(user, es.sponsorId));
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.confirmBooth(es.event.id, eventSponsorId, boothId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -173,20 +154,14 @@ export async function releaseMyBoothAction(eventSponsorId: string, boothId: stri
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId);
     const booth = await prisma.boothSpace.findFirst({
       where: { id: boothId, eventId: es.event.id, eventSponsorId },
     });
     if (!booth) {
       throw appError('ERR_API_001', { message: 'That booth is not yours to release.' });
     }
-    await sponsorship.releaseBooth(
-      es.event.id,
-      boothId,
-      user.role === "admin"
-        ? { eventSponsorId, sponsorId: es.sponsorId }
-        : { eventSponsorId, sponsorId: es.sponsorId, clerkUserId: user.id, email: user.email ?? "" },
-    );
+    await sponsorship.releaseBooth(es.event.id, boothId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -206,8 +181,8 @@ export async function claimAddOnAction(eventSponsorId: string, addOnId: string):
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
-    await sponsorship.purchaseAddOn(es.event.id, eventSponsorId, addOnId, portalWriteAuth(user, es.sponsorId));
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.purchaseAddOn(es.event.id, eventSponsorId, addOnId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -234,13 +209,13 @@ export async function saveVirtualBoothAction(eventSponsorId: string, input: Virt
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId);
     await sponsorship.upsertVirtualBooth(es.event.id, eventSponsorId, {
       headline: input.headline ?? null,
       body: input.body ?? null,
       videoUrl: input.videoUrl ?? '',
       isPublished: input.isPublished ?? true,
-    }, portalWriteAuth(user, es.sponsorId));
+    });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -265,8 +240,8 @@ export async function addOfferAction(eventSponsorId: string, input: OfferInput):
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
-    await sponsorship.addOffer(es.event.id, eventSponsorId, { ctaLabel: 'Learn more', ...input }, portalWriteAuth(user, es.sponsorId));
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.addOffer(es.event.id, eventSponsorId, { ctaLabel: 'Learn more', ...input });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -284,7 +259,7 @@ export async function deleteOfferAction(eventSponsorId: string, offerId: string)
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId);
     const offer = await prisma.virtualBoothOffer.findFirst({
       where: {
         id: offerId,
@@ -295,7 +270,7 @@ export async function deleteOfferAction(eventSponsorId: string, offerId: string)
     if (!offer) {
       throw appError('ERR_API_001', { message: 'Offer not found.' });
     }
-    await sponsorship.deleteOffer(es.event.id, offerId, portalWriteAuth(user, es.sponsorId));
+    await sponsorship.deleteOffer(es.event.id, offerId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -319,8 +294,8 @@ export async function addAssetAction(eventSponsorId: string, input: AssetInput):
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
-    await sponsorship.addAsset(es.event.id, eventSponsorId, input, portalWriteAuth(user, es.sponsorId));
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.addAsset(es.event.id, eventSponsorId, input);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -338,7 +313,7 @@ export async function deleteAssetAction(eventSponsorId: string, assetId: string)
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId);
     const asset = await prisma.virtualBoothAsset.findFirst({
       where: {
         id: assetId,
@@ -349,7 +324,7 @@ export async function deleteAssetAction(eventSponsorId: string, assetId: string)
     if (!asset) {
       throw appError('ERR_API_001', { message: 'Asset not found.' });
     }
-    await sponsorship.deleteAsset(es.event.id, assetId, portalWriteAuth(user, es.sponsorId));
+    await sponsorship.deleteAsset(es.event.id, assetId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -386,19 +361,18 @@ export async function allocateCompTicketsAction(
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId);
     let expiresAt: Date | null = null;
     if (input.expiryDays != null && input.expiryDays > 0) {
       expiresAt = new Date(Date.now() + input.expiryDays * 24 * 60 * 60 * 1000);
     }
-    const current = await authorize(eventSponsorId);
     const result = await sponsorship.allocateCompTickets({
-      eventId: current.es.event.id,
+      eventId: es.event.id,
       eventSponsorId,
       ticketTypeId: input.ticketTypeId,
       count: input.count,
       expiresAt,
-    }, portalWriteAuth(user, current.es.sponsorId));
+    });
     refresh(eventSponsorId, es.event.slug);
     return {
       success: true,
@@ -429,7 +403,7 @@ export async function revokeCompTicketAction(
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId);
     const seat = await prisma.sponsorCompTicket.findFirst({
       where: { id: compTicketId, eventSponsorId, eventId: es.event.id },
       select: { id: true },
@@ -437,7 +411,7 @@ export async function revokeCompTicketAction(
     if (!seat) {
       throw appError('ERR_API_001', { message: 'Pass not found for this sponsorship.' });
     }
-    await sponsorship.revokeCompTicket(es.event.id, compTicketId, portalWriteAuth(user, es.sponsorId));
+    await sponsorship.revokeCompTicket(es.event.id, compTicketId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -458,7 +432,7 @@ export async function markCompTicketSentAction(
   }
 
   try {
-    const { user, es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId);
     const seat = await prisma.sponsorCompTicket.findFirst({
       where: { id: compTicketId, eventSponsorId, eventId: es.event.id },
       select: { id: true },
@@ -466,7 +440,7 @@ export async function markCompTicketSentAction(
     if (!seat) {
       throw appError('ERR_API_001', { message: 'Pass not found for this sponsorship.' });
     }
-    await sponsorship.markCompTicketSent(es.event.id, compTicketId, portalWriteAuth(user, es.sponsorId));
+    await sponsorship.markCompTicketSent(es.event.id, compTicketId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -513,7 +487,6 @@ export async function discloseConsenteeAttendeesAction(
     const result = await prisma.$transaction(
       async (tx) => {
         await lockSponsorConsentForExport(tx, es.event.id);
-        await recheckPortalSponsorWrite(tx, es.event.id, es.id, portalWriteAuth(user, es.sponsorId));
         return discloseConsenteeAttendees(tx, {
           eventId: es.event.id,
           actorId: user.id,

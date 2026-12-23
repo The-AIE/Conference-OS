@@ -111,7 +111,7 @@ export async function listUnrenewedSponsors(input: {
   const targetIds = new Set(targetEvents.map((e) => e.id));
 
   const priorDeals = await prisma.eventSponsor.findMany({
-    where: { eventId: { in: priorIds }, sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } } },
+    where: { eventId: { in: priorIds } },
     select: {
       id: true,
       eventId: true,
@@ -131,7 +131,7 @@ export async function listUnrenewedSponsors(input: {
   });
 
   const targetDeals = await prisma.eventSponsor.findMany({
-    where: { eventId: { in: Array.from(targetIds) }, sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } } },
+    where: { eventId: { in: Array.from(targetIds) } },
     select: {
       id: true,
       eventId: true,
@@ -185,22 +185,9 @@ export async function listUnrenewedSponsors(input: {
         eventId: { in: Array.from(targetIds) },
         subjectKind: "EVENT_SPONSOR",
       },
-      select: { contactId: true, subjectId: true },
+      select: { contactId: true },
     });
-    const liveSponsorIds = new Set(
-      (
-        await prisma.eventSponsor.findMany({
-          where: {
-            id: { in: renewedLinks.map((link) => link.subjectId) },
-            sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } },
-          },
-          select: { id: true },
-        })
-      ).map((row) => row.id),
-    );
-    for (const l of renewedLinks) {
-      if (liveSponsorIds.has(l.subjectId)) renewedContactIds.add(l.contactId);
-    }
+    for (const l of renewedLinks) renewedContactIds.add(l.contactId);
   }
 
   // Resolve prior deal → contactId when possible.

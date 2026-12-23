@@ -913,12 +913,6 @@ describe('Demo Mode Guard — wired into sponsor actions (authorize)', () => {
       id: 'es-1',
       sponsorId: 'sp-1',
       event: { id: DEMO_EVENT_ID, slug: DEMO_SLUG },
-      sponsor: {
-        id: 'sp-1',
-        clerkUserId: 'user-1',
-        contactEmail: 'user@test.com',
-        contacts: [],
-      },
     });
     const { toggleBenefitAction } = await import(
       '../../src/app/(public)/sponsor/[eventSponsorId]/actions'
@@ -951,7 +945,6 @@ describe('Demo Mode Guard — wired into sponsor actions (authorize)', () => {
       benefitId: 'ben-1',
       completed: true,
       byUserId: 'admin-1',
-      portal: 'sp-1',
     });
   });
 });

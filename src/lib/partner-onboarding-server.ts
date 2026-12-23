@@ -12,11 +12,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import type { IdentityActor } from "@/lib/identity/types";
-import {
-  createAttachedInvite,
-  deliveredInviteWhere,
-  redeemAttachedInvite,
-} from "@/lib/partner-onboarding-attachment";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -246,8 +242,7 @@ export async function issuePartnerOnboardingInviteWith(
     clerkKind,
     expiresAt: expiresAtFrom(now),
     issuedByUserId: input.issuedByUserId,
-  }).catch((error) => { if (error instanceof Error && error.message === "Sponsorship not found for this event.") return null; throw error; });
-  if (!invite) return fail("event_sponsor_mismatch");
+  });
 
   try {
     if (existingUser) {
@@ -471,7 +466,7 @@ export function createPrismaPartnerOnboardingPorts(
     },
     async listRecentInvites(email, since) {
       const rows = await prisma.partnerOnboardingInvite.findMany({
-        where: deliveredInviteWhere(email, since),
+        where: { email, createdAt: { gte: since } },
         orderBy: { createdAt: "desc" },
       });
       return rows.map(mapInvite);
@@ -488,7 +483,17 @@ export function createPrismaPartnerOnboardingPorts(
       return pending.map(mapInvite);
     },
     async createInvite(data) {
-      return mapInvite(await createAttachedInvite(data));
+      const row = await prisma.partnerOnboardingInvite.create({
+        data: {
+          sponsorId: data.sponsorId,
+          eventSponsorId: data.eventSponsorId,
+          email: data.email,
+          clerkKind: data.clerkKind,
+          expiresAt: data.expiresAt,
+          issuedByUserId: data.issuedByUserId,
+        },
+      });
+      return mapInvite(row);
     },
     async attachClerkIds(id, ids) {
       await prisma.partnerOnboardingInvite.update({
@@ -528,7 +533,24 @@ export function createPrismaPartnerOnboardingPorts(
       };
     },
     async redeemInvite(invite, clerkUserId) {
-      return redeemAttachedInvite(invite, clerkUserId);
+      return withSerializableRetry(async (tx) => {
+        const current = await tx.partnerOnboardingInvite.findUnique({
+          where: { id: invite.id }, include: { sponsor: { include: { contacts: true } } },
+        });
+        const now = new Date();
+        if (!current || current.revokedAt || current.completedAt ||
+            current.wizardStep === "complete" || !(current.expiresAt > now) ||
+            current.sponsorId !== invite.sponsorId || current.email !== invite.email ||
+            !emailIsOnSponsorRecord(current.email, current.sponsor, current.sponsor.contacts)) return false;
+        if (current.status === "REDEEMED") return current.clerkUserId === clerkUserId && current.sponsor.clerkUserId === clerkUserId ? "resumed" as const : false;
+        if (current.status !== "PENDING") return false;
+        const bound = await tx.sponsor.updateMany({
+          where: { id: current.sponsorId, OR: [{ clerkUserId: null }, { clerkUserId }] }, data: { clerkUserId },
+        });
+        if (bound.count !== 1) throw new Error("Sponsor binding unavailable");
+        await tx.partnerOnboardingInvite.update({ where: { id: current.id }, data: { status: "REDEEMED", redeemedAt: now, clerkUserId } });
+        return true;
+      });
     },
     async sendExistingUserEmail(input) {
       const delivery = await sendEmail({
@@ -611,7 +633,7 @@ export async function requireBoundInvite(inviteId: string, user: Pick<IdentityAc
       !emailIsOnSponsorRecord(invite.email, invite.sponsor, invite.sponsor.contacts) ||
       invite.sponsor.id !== invite.sponsorId || !invite.eventSponsor ||
       invite.eventSponsor.id !== invite.eventSponsorId || invite.eventSponsor.sponsorId !== invite.sponsorId ||
-      (user.role !== "sponsor" && user.role !== "admin") || await (await import("@/lib/community-partner-retirement")).isRetiredCommunityPartnerSponsor({ id: invite.eventSponsor.id, eventId: invite.eventSponsor.eventId, notes: invite.eventSponsor.notes ?? null }, db)) {
+      (user.role !== "sponsor" && user.role !== "admin")) {
     return { ok: false as const, error: "This onboarding session is unavailable." };
   }
   return { ok: true as const, invite, user };

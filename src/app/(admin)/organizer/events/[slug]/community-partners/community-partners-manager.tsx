@@ -246,7 +246,7 @@ export default function CommunityPartnersManager({
                 className={fieldClass}
               />
               <span className="mt-1 block text-xs text-gray-500">
-                Sponsor-pass issuance counts approved scholarships and issued partner passes against this quota. Scholarship approval currently counts only approved scholarships, and issued sponsor passes do not yet block scholarship approval.
+                Scholarship approvals tied to this partner count against the quota.
               </span>
             </label>
             <label className="block text-sm text-gray-300">

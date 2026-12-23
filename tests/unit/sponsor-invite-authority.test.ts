@@ -5,8 +5,8 @@
 import type * as ResendModule from "@/lib/resend";
 import type * as LoggerModule from "@/lib/logger";
 import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn(), transaction: vi.fn(), sponsor: vi.fn(), bind: vi.fn(), redeem: vi.fn(), create: vi.fn() }));
-vi.mock("@/lib/db", () => ({ prisma: { $transaction: m.transaction, partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites, update: m.redeem, create: m.create }, sponsor: { findFirst: m.find, update: m.update, findUnique: m.sponsor, updateMany: m.bind }, eventSponsor: { findUnique: async () => ({ id: "es", sponsorId: "sponsor", eventId: "event", notes: null, event: { name: "Event", slug: "event" } }) } } }));
+const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn(), transaction: vi.fn(), sponsor: vi.fn(), bind: vi.fn(), redeem: vi.fn() }));
+vi.mock("@/lib/db", () => ({ prisma: { $transaction: m.transaction, partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites, update: m.redeem }, sponsor: { findFirst: m.find, update: m.update, findUnique: m.sponsor, updateMany: m.bind } } }));
 vi.mock("@clerk/backend", () => ({ createClerkClient: () => ({ users: { getUser: m.getUser, updateUser: m.updateUser } }) }));
 vi.mock("@/lib/resend", async (original) => ({ ...await original<typeof ResendModule>(), sendEmail: m.send }));
 vi.mock("@/lib/logger", async (original) => ({ ...await original<typeof LoggerModule>(), createLogger: () => ({ error: m.error }) }));
@@ -78,7 +78,7 @@ it.each(["valid", "same-account", "different-account", "removed", "revoked", "ex
   const initialAccount = state === "same-account" ? "actor" : state === "different-account" ? "account-a" : null;
   let committed = {
     sponsor: { id: "sponsor", companyName: "Partner", contactEmail: "ada@example.com", contacts: [{ email: "ada@example.com" }], clerkUserId: initialAccount as string | null },
-    invite: { id: "invite", sponsorId: "sponsor", eventSponsorId: "es", email: "ada@example.com", status: "PENDING", clerkUserId: null as string | null, expiresAt: new Date("2099-01-01"), revokedAt: null, completedAt: null, wizardStep: "profile" },
+    invite: { id: "invite", sponsorId: "sponsor", email: "ada@example.com", status: "PENDING", clerkUserId: null as string | null, expiresAt: new Date("2099-01-01"), revokedAt: null, completedAt: null, wizardStep: "profile" },
   };
   const initial = structuredClone(committed);
   let inTransaction = false;
@@ -98,8 +98,6 @@ it.each(["valid", "same-account", "different-account", "removed", "revoked", "ex
           if (where.id !== staged.sponsor.id || !(where.OR ?? [where]).some((condition) => condition.clerkUserId === staged.sponsor.clerkUserId)) return { count: 0 };
           bindingWritten = true; Object.assign(staged.sponsor, data); return { count: 1 };
         } },
-        eventSponsor: { findUnique: async () => ({ id: "es", eventId: "event", sponsorId: "sponsor", notes: null }) },
-        affiliateOrganization: { findFirst: async () => null },
       });
       committed = staged;
       return result;
@@ -138,186 +136,4 @@ it.each(["valid", "same-account", "different-account", "removed", "revoked", "ex
     expect(committed).toEqual(after);
     expect(m.transaction).toHaveBeenCalledTimes(1);
   }
-});
-
-it("redemption refuses a binding after the event sponsorship detaches", async () => {
-  let bound = false;
-  m.invite.mockResolvedValue({
-    id: "invite",
-    sponsorId: "sponsor",
-    eventSponsorId: "es",
-    email: "ada@example.com",
-    status: "PENDING",
-    clerkUserId: null,
-    expiresAt: new Date("2099-01-01"),
-    revokedAt: null,
-    completedAt: null,
-    wizardStep: "profile",
-  });
-  m.sponsor.mockResolvedValue({
-    id: "sponsor",
-    companyName: "Partner",
-    contactEmail: "ada@example.com",
-    contacts: [{ email: "ada@example.com" }],
-    clerkUserId: null,
-  });
-  m.transaction.mockImplementation(async (run) =>
-    run({
-      partnerOnboardingInvite: {
-        findUnique: async () => ({
-          id: "invite",
-          sponsorId: "sponsor",
-          eventSponsorId: "es",
-          email: "ada@example.com",
-          status: "PENDING",
-          clerkUserId: null,
-          expiresAt: new Date("2099-01-01"),
-          revokedAt: null,
-          completedAt: null,
-          wizardStep: "profile",
-          sponsor: {
-            id: "sponsor",
-            contactEmail: "ada@example.com",
-            contacts: [{ email: "ada@example.com" }],
-            clerkUserId: null,
-          },
-        }),
-        update: async () => {
-          throw new Error("invite should not be redeemed");
-        },
-      },
-      sponsor: {
-        updateMany: async () => {
-          bound = true;
-          return { count: 1 };
-        },
-      },
-      eventSponsor: {
-        findUnique: async () => ({ id: "es", eventId: "event", sponsorId: "tombstone", notes: null }),
-      },
-      affiliateOrganization: { findFirst: async () => null },
-    }),
-  );
-  const ports = createPrismaPartnerOnboardingPorts({
-    clerk: { ensureSponsorRole: async () => {} } as never,
-  });
-  const result = await redeemPartnerOnboardingInviteWith(ports, {
-    inviteId: "invite",
-    sessionUserId: "actor",
-    sessionEmail: "ada@example.com",
-    ticketPresented: false,
-    role: "sponsor",
-  });
-  expect(result).toMatchObject({ ok: false });
-  expect(bound).toBe(false);
-});
-
-it("issuance refuses an invite when retirement detaches the sponsorship before persistence", async () => {
-  let stored = false;
-  m.sponsor.mockResolvedValue({
-    id: "sponsor",
-    companyName: "Partner",
-    contactEmail: "ada@example.com",
-    clerkUserId: null,
-    contacts: [],
-  });
-  m.invites.mockResolvedValue([]);
-  m.create.mockImplementation(async () => {
-    stored = true;
-    return { id: "invite" };
-  });
-  m.transaction.mockImplementation(async (run) =>
-    run({
-      $queryRaw: async () => [{ id: "es" }],
-      eventSponsor: {
-        findUnique: async () => ({ id: "es", eventId: "event", sponsorId: "tombstone", notes: null }),
-      },
-      affiliateOrganization: { findFirst: async () => null },
-      partnerOnboardingInvite: {
-        create: async () => {
-          stored = true;
-          throw new Error("invite should not be stored");
-        },
-      },
-    }),
-  );
-  const ports = createPrismaPartnerOnboardingPorts({
-    clerk: { findUserByEmail: async () => null } as never,
-  });
-  const result = await issuePartnerOnboardingInviteWith(ports, {
-    sponsorId: "sponsor",
-    eventSponsorId: "es",
-    email: "ada@example.com",
-    issuedByUserId: "organizer",
-  });
-  expect(result).toMatchObject({ ok: false, code: "event_sponsor_mismatch" });
-  expect(stored).toBe(false);
-});
-
-it("issuance does not report an unexpected invite insert failure as a missing sponsor", async () => {
-  m.sponsor.mockResolvedValue({
-    id: "sponsor",
-    companyName: "Partner",
-    contactEmail: "ada@example.com",
-    clerkUserId: null,
-    contacts: [],
-  });
-  m.invites.mockResolvedValue([]);
-  m.transaction.mockRejectedValue(new Error("database unavailable"));
-  const ports = createPrismaPartnerOnboardingPorts({
-    clerk: { findUserByEmail: async () => null } as never,
-  });
-  await expect(
-    issuePartnerOnboardingInviteWith(ports, {
-      sponsorId: "sponsor",
-      eventSponsorId: "es",
-      email: "ada@example.com",
-      issuedByUserId: "organizer",
-    }),
-  ).rejects.toThrow("database unavailable");
-});
-
-it("invite persistence refuses a sponsorship that detached before the insert", async () => {
-  m.transaction.mockImplementation(async (run) =>
-    run({
-      $queryRaw: async () => [{ id: "es" }],
-      eventSponsor: {
-        findUnique: async () => ({ id: "es", eventId: "event", sponsorId: "tombstone", notes: null }),
-      },
-      affiliateOrganization: { findFirst: async () => null },
-      partnerOnboardingInvite: {
-        create: async () => {
-          throw new Error("invite should not be stored");
-        },
-      },
-    }),
-  );
-  await expect(
-    createPrismaPartnerOnboardingPorts().createInvite({
-      sponsorId: "sponsor",
-      eventSponsorId: "es",
-      email: "ada@example.com",
-      clerkKind: "INVITATION",
-      expiresAt: new Date("2099-01-01"),
-      issuedByUserId: "organizer",
-    }),
-  ).rejects.toThrow("Sponsorship not found for this event.");
-});
-
-it("recent invite lookup ignores provenance-only rows", async () => {
-  m.invites.mockResolvedValue([]);
-  await createPrismaPartnerOnboardingPorts().listRecentInvites("ada@example.com", new Date("2026-12-01"));
-  expect(m.invites).toHaveBeenCalledWith({
-    where: {
-      email: "ada@example.com",
-      createdAt: { gte: new Date("2026-12-01") },
-      NOT: {
-        completedAt: { not: null },
-        clerkInvitationId: null,
-        clerkSignInTokenId: null,
-        clerkUserId: { not: null },
-      },
-    },
-    orderBy: { createdAt: "desc" },
-  });
 });

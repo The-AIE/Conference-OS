@@ -35,7 +35,6 @@ The portal can include:
 - offers and booth assets;
 - physical booth selection when inventory is published;
 - complimentary-pass claim links, remaining allotment, and venue check-in status;
-- for a community partner, that remaining allotment counts approved scholarship grants and non-revoked sponsor passes;
 - a community discount code when the organizer links one to the partner;
 - captured leads and consented attendee-list access when enabled.
 

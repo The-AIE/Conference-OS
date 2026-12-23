@@ -539,7 +539,6 @@ describe("CRM sponsorship workspace read model", () => {
       expect.objectContaining({
         where: {
           eventId: "event-1",
-          sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } },
           OR: [
             { createdAt: { lt: new Date("2026-08-20T10:00:00.000Z") } },
             {

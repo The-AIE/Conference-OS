@@ -422,9 +422,8 @@ describe("listUnrenewedSponsors", () => {
       { id: "c_beta", email: "spon@beta.test" },
     ]);
     mockCrmContactLinkFindMany.mockResolvedValue([
-      { contactId: "c_beta", subjectId: "deal_beta_26" },
+      { contactId: "c_beta" },
     ]);
-    mockEventSponsorFindMany.mockResolvedValueOnce([{ id: "deal_beta_26" }]);
 
     const result = await listUnrenewedSponsors({
       priorYear: 2025,

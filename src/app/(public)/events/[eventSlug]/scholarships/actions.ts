@@ -18,7 +18,6 @@ import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notif
 import { notifyDiscordRegistrationConfirmed } from '@/lib/integrations/discord-notifications';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 import { normalizeOptionalSelfIdValue } from '@/lib/scholarship-self-id';
-import { stripRetiredCommunityPartnerNotes } from '@/lib/community-partners-core';
 import { SCHOLARSHIP_LOCATION_CODES } from '@/lib/scholarship-location';
 import { escapeHtml } from '@/lib/safe-html';
 import { scholarshipDecisionTiming } from '@/lib/scholarship-program-info';
@@ -616,7 +615,7 @@ export async function createAffiliateOrganization(
         contactName: data.contactName?.trim() || null,
         contactEmail: data.contactEmail?.trim() || null,
         quota: data.quota,
-        notes: stripRetiredCommunityPartnerNotes(data.notes),
+        notes: data.notes?.trim() || null,
       },
     });
     return { success: true, id: org.id };

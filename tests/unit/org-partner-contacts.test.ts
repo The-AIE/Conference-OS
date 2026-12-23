@@ -183,10 +183,8 @@ import {
   deleteOrgPartnerContact,
   ensurePrimaryFromEmbedded,
   listOrgPartnerContacts,
-  revokeSponsorContactInvites,
   updateOrgPartnerContact,
 } from "../../src/lib/org-partner-contacts";
-import { prisma } from "@/lib/db";
 
 beforeEach(() => {
   resetStore();
@@ -392,14 +390,6 @@ it("removal clears the bound account so re-adding its email cannot restore porta
   expect(store.sponsors.get("s1")!.clerkUserId).toBeNull();
   expect(store.invites[0].status).toBe("REVOKED");
 });
-it("revoking the embedded contact keeps a binding held by another contact", async () => {
-  store.sponsors.get("s1")!.clerkUserId = "actor";
-  store.invites.push({ sponsorId: "s1", email: "other@example.com", clerkUserId: "actor", status: "REDEEMED" });
-  await revokeSponsorContactInvites(prisma as never, "s1", "embedded@acme.com");
-  expect(store.sponsors.get("s1")!.clerkUserId).toBe("actor");
-  expect(store.invites[0].status).toBe("REDEEMED");
-});
-
 it("replacing a legacy embedded contact clears its grant and portal binding", async () => {
   store.sponsors.get("s1")!.clerkUserId = "actor";
   store.invites.push({ sponsorId: "s1", email: "embedded@acme.com", clerkUserId: "actor", status: "REDEEMED" });

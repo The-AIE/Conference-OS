@@ -201,19 +201,6 @@ event partners. Use **Partners → Vendors** for operational suppliers.
 Partner, vendor, and sponsor roles are distinct. Do not promote one into
 another merely to obtain a portal or public placement.
 
-Sponsor-pass issuance for a community partner uses one event ticket
-budget. A scholarship grant occupies a slot when it is approved and not
-yet registered, or when it has an active registration
-(`src/lib/partner-pass-budget.ts:91-104`), and non-revoked
-sponsor passes consume the same budget. Scholarship approval currently
-counts only approved scholarships for that partner. Issued sponsor
-passes do not yet block scholarship approval. A lower
-`compTicketAllotment` override restricts the sponsor-pass budget
-further. Revoking an unclaimed pass returns the slot. Removing a linked
-sponsor retires that partner link. Adding the same partner name again
-restores that retained affiliate and its existing budget, unless the
-original sponsor already has an ordinary sponsorship on that event.
-
 ## Configure support queues and routing
 
 Support is an event-scoped inbound work system. Provider and Google Workspace

@@ -44,19 +44,6 @@ export const MEDIA_PARTNER_TIER_NAME = PARTNER_TIER_NAME.media;
 
 const MARKER_LINE_RE =
   /^\[cos:communityPartner(?:\s+affiliateOrgId=([^\s\]]+))?(?:\s+eventSponsorId=([^\s\]]+))?\]\s*$/m;
-const RETIRED_GRANT_LINE_RE = /^\[cos:retiredPartnerGrants((?:\s+reg=[^\s\]]+)*)\]\s*$/m;
-const RETIRED_PARTNER_LINE_RE = /^\[cos:retiredCommunityPartner\]\s*$/m;
-const RETIRED_SPONSOR_LINE_RE = /^\[cos:retiredPartnerSponsor\s+sponsorId=([^\s\]]+)\]\s*$/m;
-export const RETIRED_COMMUNITY_PARTNER_MARKER = '[cos:retiredCommunityPartner]';
-export const RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX = '@tombstone.invalid';
-
-export function retiredPartnerTombstoneEmail(eventSponsorId: string): string {
-  return `retired-${eventSponsorId}${RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX}`;
-}
-
-export function isRetiredPartnerTombstoneEmail(email: string | null | undefined): boolean {
-  return Boolean(email?.endsWith(RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX));
-}
 
 export type CommunityPartnerTierLike = {
   name: string;
@@ -104,19 +91,8 @@ export function encodeCommunityPartnerNotes(meta: {
   if (meta.affiliateOrgId) parts.push(`affiliateOrgId=${meta.affiliateOrgId}`);
   if (meta.eventSponsorId) parts.push(`eventSponsorId=${meta.eventSponsorId}`);
   const marker = `[${parts.join(' ')}]`;
-  const free = stripRetiredPartnerGrantLines(meta.freeText);
+  const free = meta.freeText?.trim() ?? '';
   return free ? `${marker}\n${free}` : marker;
-}
-
-function stripRetiredPartnerGrantLines(notes: string | null | undefined): string {
-  return (notes ?? '')
-    .split('\n')
-    .filter((line) => {
-      const trimmed = line.trim();
-      return trimmed !== '' && !RETIRED_GRANT_LINE_RE.test(trimmed) && !RETIRED_PARTNER_LINE_RE.test(trimmed) && !RETIRED_SPONSOR_LINE_RE.test(trimmed);
-    })
-    .join('\n')
-    .trim();
 }
 
 export function parseCommunityPartnerNotes(notes: string | null | undefined): {
@@ -125,39 +101,18 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
   eventSponsorId: string | null;
   freeText: string;
 } {
-  const match = notes?.match(MARKER_LINE_RE) ?? null;
-  if (!notes || !match) {
+  if (!notes || !notes.includes(COMMUNITY_PARTNER_MARKER)) {
     return {
       isCommunityPartner: false,
       affiliateOrgId: null,
       eventSponsorId: null,
-      freeText: (notes ?? '')
-        .split('\n')
-        .filter((line) => {
-          const trimmed = line.trim();
-          return (
-            trimmed !== '' &&
-            !RETIRED_GRANT_LINE_RE.test(trimmed) &&
-            !RETIRED_PARTNER_LINE_RE.test(trimmed) &&
-            !RETIRED_SPONSOR_LINE_RE.test(trimmed)
-          );
-        })
-        .join('\n')
-        .trim(),
+      freeText: notes?.trim() ?? '',
     };
   }
+  const match = notes.match(MARKER_LINE_RE);
   const freeText = notes
     .split('\n')
-    .filter((line) => {
-      const trimmed = line.trim();
-      return (
-        trimmed !== '' &&
-            !MARKER_LINE_RE.test(trimmed) &&
-            !RETIRED_GRANT_LINE_RE.test(trimmed) &&
-            !RETIRED_PARTNER_LINE_RE.test(trimmed) &&
-            !RETIRED_SPONSOR_LINE_RE.test(trimmed)
-      );
-    })
+    .filter((line) => !MARKER_LINE_RE.test(line.trim()) && line.trim() !== '')
     .join('\n')
     .trim();
   return {
@@ -166,68 +121,6 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
     eventSponsorId: match?.[2] ?? null,
     freeText,
   };
-}
-
-export function isRetiredCommunityPartner(notes: string | null | undefined): boolean {
-  return Boolean(notes?.split('\n').some((line) => RETIRED_PARTNER_LINE_RE.test(line.trim())));
-}
-
-/** Drop system retirement markers from organizer-supplied affiliate notes. */
-export function stripRetiredCommunityPartnerNotes(
-  notes: string | null | undefined,
-): string | null {
-  const stripped = stripRetiredPartnerGrantLines(notes)
-    .split('\n')
-    .filter((line) => !MARKER_LINE_RE.test(line.trim()) && !RETIRED_SPONSOR_LINE_RE.test(line.trim()))
-    .join('\n')
-    .trim();
-  return stripped || null;
-}
-
-export function parseRetiredPartnerSponsorId(
-  notes: string | null | undefined,
-): string | null {
-  return notes?.match(RETIRED_SPONSOR_LINE_RE)?.[1] ?? null;
-}
-
-export function withRetiredCommunityPartnerMarker(
-  notes: string | null | undefined,
-  sponsorId?: string | null,
-): string {
-  const parsed = parseCommunityPartnerNotes(notes);
-  const grantIds = parseRetiredPartnerGrantIds(notes);
-  const base = withRetiredPartnerGrantIds(parsed.freeText, grantIds);
-  const marker = sponsorId
-    ? `${RETIRED_COMMUNITY_PARTNER_MARKER}\n[cos:retiredPartnerSponsor sponsorId=${sponsorId}]`
-    : RETIRED_COMMUNITY_PARTNER_MARKER;
-  return base ? `${base}\n${marker}` : marker;
-}
-
-export function parseRetiredPartnerGrantIds(
-  notes: string | null | undefined,
-): string[] {
-  const match = notes?.match(RETIRED_GRANT_LINE_RE);
-  if (!match?.[1]) return [];
-  return [...match[1].matchAll(/\s+reg=([^\s\]]+)/g)].map((part) => part[1]);
-}
-
-export function withRetiredPartnerGrantIds(
-  notes: string | null | undefined,
-  registrationIds: string[],
-): string | null {
-  const ids = [...new Set(registrationIds.filter(Boolean))];
-  const parsed = parseCommunityPartnerNotes(notes);
-  const grantLine =
-    ids.length > 0 ? `[cos:retiredPartnerGrants ${ids.map((id) => `reg=${id}`).join(' ')}]` : '';
-  const partner = parsed.isCommunityPartner
-    ? encodeCommunityPartnerNotes({
-        affiliateOrgId: parsed.affiliateOrgId,
-        eventSponsorId: parsed.eventSponsorId,
-        freeText: parsed.freeText,
-      })
-    : parsed.freeText;
-  const combined = [partner, grantLine].filter(Boolean).join('\n');
-  return combined || null;
 }
 
 /** Used = APPROVED scholarship applications tied to the partner org. */

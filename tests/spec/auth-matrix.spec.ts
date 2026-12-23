@@ -473,7 +473,7 @@ describe('portal boundaries (IDOR seeds)', () => {
       join(repoRoot, 'src/app/(public)/sponsor/[eventSponsorId]/page.tsx'),
       'utf8'
     );
-    expect(pageSrc).toMatch(/sponsor\.clerkUserId !== user\.id/);
+    expect(pageSrc).toMatch(/sponsor\.id !== es\.sponsorId/);
     expect(pageSrc).toMatch(/redirect\("\/sponsor"\)/);
     expect(pageSrc).toMatch(/eventSponsorId: es\.id/);
 
@@ -484,9 +484,12 @@ describe('portal boundaries (IDOR seeds)', () => {
       ),
       'utf8'
     );
-    // Mutations load the sponsorship and accept it only when the attached
-    // sponsor is bound to the signed-in account and the user's email is on it.
-    expect(actionsSrc).toMatch(/es\.sponsor\.clerkUserId !== user\.id/);
+    // Mutations load a non-admin sponsorship only when id and the caller's
+    // sponsorId both match, so another sponsor's row is never returned.
+    // The page still rejects with `sponsor.id !== es.sponsorId` after its read.
+    expect(actionsSrc).toMatch(
+      /where:\s*\{\s*id:\s*eventSponsorId,\s*sponsorId:\s*sponsor\.id\s*\}/
+    );
     expect(actionsSrc).toMatch(/You do not have access to this sponsorship/);
 
     const leadsSrc = readFileSync(

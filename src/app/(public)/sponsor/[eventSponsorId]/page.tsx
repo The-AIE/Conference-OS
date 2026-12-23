@@ -10,9 +10,12 @@ import {
 } from "@/lib/auth";
 import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
-import { isRetiredCommunityPartnerSponsor } from "@/lib/community-partner-retirement";
-import { getEffectiveBenefitsForEventSponsor } from "@/lib/services/sponsorship";
-import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
+import {
+  sponsorForUser,
+  computeCompAllotmentUsage,
+  getEffectiveBenefitsForEventSponsor,
+  resolveCompAllotment,
+} from "@/lib/services/sponsorship";
 import {
   activeBoothFor,
   getCompTicketUsage,
@@ -149,19 +152,8 @@ export default async function SponsorshipDetailPage({
   if (!demoPreview) {
     if (!user) redirect(buildSignInUrl(returnPath));
     if (user.role !== "admin") {
-      const sponsor = await prisma.sponsor.findUnique({
-        where: { id: es.sponsorId },
-        select: { clerkUserId: true, contactEmail: true, contacts: { select: { email: true } } },
-      });
-      if (
-        !sponsor ||
-        !user.email ||
-        sponsor.clerkUserId !== user.id ||
-        !emailIsOnSponsorRecord(user.email, sponsor, sponsor.contacts)
-      ) {
-        redirect("/sponsor");
-      }
-      if (await isRetiredCommunityPartnerSponsor({ id: es.id })) {
+      const sponsor = await sponsorForUser(user.id, user.email);
+      if (!sponsor || sponsor.id !== es.sponsorId) {
         redirect("/sponsor");
       }
     }
@@ -244,7 +236,7 @@ export default async function SponsorshipDetailPage({
       orderBy: [{ price: "asc" }, { name: "asc" }],
       select: { id: true, name: true, isComped: true, price: true },
     }),
-    getCompTicketUsage(es.id, undefined, { honorOverride: !demoPreview }),
+    getCompTicketUsage(es.id),
     loadPartnerDiscountCodeView(es, { maskCode: demoPreview }),
   ]);
 
@@ -282,10 +274,15 @@ export default async function SponsorshipDetailPage({
     })),
   };
 
-  // Demo viewers receive only the published default allotment; sponsor owners
-  // may receive their negotiated custom allotment. Remaining matches the writer.
-  const dashboardCompUsage = compUsage;
-  const allotment = dashboardCompUsage.allotment;
+  // Demo viewers receive only the published tier default; sponsor owners may
+  // receive their negotiated custom allotment.
+  const allotment = resolveCompAllotment({
+    tierTicketsIncluded: es.tier.ticketsIncluded,
+    customBenefits: demoPreview ? null : es.customBenefits,
+  });
+  const dashboardCompUsage = demoPreview
+    ? computeCompAllotmentUsage(allotment, passes)
+    : compUsage;
 
   const benefitsCompletedCount = effectiveBenefits.filter((b) =>
     effectiveStatuses.some((s) => s.benefitId === b.id && s.completed)
@@ -427,26 +424,6 @@ export default async function SponsorshipDetailPage({
     inventory: addOn.inventory,
     purchaseCount: addOn._count.purchases,
   }));
-
-  if (!demoPreview && user && user.role !== "admin") {
-    const current = await prisma.eventSponsor.findUnique({
-      where: { id: es.id },
-      select: { sponsorId: true },
-    });
-    if (!current || current.sponsorId !== es.sponsorId) redirect("/sponsor");
-    const sponsor = await prisma.sponsor.findUnique({
-      where: { id: es.sponsorId },
-      select: { clerkUserId: true, contactEmail: true, contacts: { select: { email: true } } },
-    });
-    if (
-      !sponsor ||
-      !user.email ||
-      sponsor.clerkUserId !== user.id ||
-      !emailIsOnSponsorRecord(user.email, sponsor, sponsor.contacts)
-    ) {
-      redirect("/sponsor");
-    }
-  }
 
   return (
     <>

@@ -41,9 +41,9 @@ beforeEach(() => {
 
 const paths = [
   { name: 'retired booth', call: () => holdBoothAction('sponsor', 'booth'), read: m.booth,
-    message: 'Booth is retired and read-only', reads: 2, authorizations: 1 },
+    message: 'Booth is retired and read-only', reads: 2 },
   { name: 'sold-out add-on', call: () => claimAddOnAction('sponsor', 'addon'), read: m.count,
-    message: 'This add-on is sold out.', reads: 1, authorizations: 1 },
+    message: 'This add-on is sold out.', reads: 1 },
 ];
 function assertNoEffects(code?: string, name = code ? 'AppError' : 'Error') {
   expect(m.write).not.toHaveBeenCalled();
@@ -51,9 +51,9 @@ function assertNoEffects(code?: string, name = code ? 'AppError' : 'Error') {
   expect(m.log.mock.calls).toEqual([['Sponsor portal action failed:', undefined, { name, code: code ?? 'UNKNOWN' }]]);
 }
 
-it.each(paths)('$name preserves its fixed public rejection through the production action and service', async ({ call, read, message, reads, authorizations }) => {
+it.each(paths)('$name preserves its fixed public rejection through the production action and service', async ({ call, read, message, reads }) => {
   expect(await call()).toEqual({ success: false, error: message });
-  expect(m.authorize).toHaveBeenCalledTimes(authorizations);
+  expect(m.authorize).toHaveBeenCalledTimes(1);
   expect(m.transaction).toHaveBeenCalledTimes(1);
   expect(m.sponsor).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'sponsor', eventId: 'event' } }));
   expect(read).toHaveBeenCalledTimes(reads);

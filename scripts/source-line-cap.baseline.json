@@ -221,7 +221,7 @@
   },
   {
     "path": "src/lib/crm/sponsorship-workspace-read.ts",
-    "lines": 1115
+    "lines": 1118
   },
   {
     "path": "src/lib/crm/sync.ts",
@@ -290,6 +290,10 @@
   {
     "path": "src/lib/openapi.ts",
     "lines": 606
+  },
+  {
+    "path": "src/lib/partner-onboarding-server.ts",
+    "lines": 621
   },
   {
     "path": "src/lib/public-preview-queries.ts",

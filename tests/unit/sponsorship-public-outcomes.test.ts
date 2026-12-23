@@ -4,7 +4,7 @@
  */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
-const m = vi.hoisted(() => ({ transaction: vi.fn(), event: vi.fn(), sponsor: vi.fn(), tier: vi.fn(), booth: vi.fn(), addon: vi.fn(), count: vi.fn(), tierSponsors: vi.fn(), write: vi.fn(), effect: vi.fn(), log: vi.fn(), contact: vi.fn() }));
+const m = vi.hoisted(() => ({ transaction: vi.fn(), event: vi.fn(), sponsor: vi.fn(), tier: vi.fn(), booth: vi.fn(), addon: vi.fn(), count: vi.fn(), write: vi.fn(), effect: vi.fn(), log: vi.fn(), contact: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ requireAuthOrDemoEventSponsor: async () => ({ readOnly: false }) }));
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: async () => 'actor' }));
 vi.mock('@/lib/test-mode-server', () => ({ getCurrentUserOrTestIdentity: async () => ({ id: 'actor', role: 'admin' }) }));
@@ -26,10 +26,9 @@ beforeEach(() => {
   m.booth.mockResolvedValueOnce(null).mockResolvedValue(booth);
   m.addon.mockResolvedValue({ id: 'addon', isActive: true, inventory: 5 });
   m.count.mockResolvedValue(1);
-  m.tierSponsors.mockResolvedValue([]);
   m.transaction.mockImplementation(async run => run({
     sponsorTier: { findFirst: m.tier, findUnique: m.tier, deleteMany: m.write },
-    eventSponsor: { findFirst: m.sponsor, findMany: m.tierSponsors, count: m.count, create: m.write, updateMany: m.write },
+    eventSponsor: { findFirst: m.sponsor, count: m.count, create: m.write },
     sponsor: { findFirst: async () => ({ id: 'sponsor', companyName: 'Company' }) },
     orgPartnerContact: { count: m.count, findFirst: m.contact, create: m.contact },
     boothSpace: { findFirst: m.booth, updateMany: m.write, findFirstOrThrow: m.booth },
@@ -40,7 +39,7 @@ beforeEach(() => {
   }));
 });
 const outcomes = [
-  ['tier assigned', () => organizer.deleteTierAction('summit', 'tier'), () => m.tierSponsors.mockResolvedValue([1, 2, 3].map((n) => ({ id: `es-${n}`, eventId: 'event', sponsor: { contactEmail: `s${n}@example.com` } }))), 'Cannot delete: 3 sponsor(s) are on this level. Move them first.'],
+  ['tier assigned', () => organizer.deleteTierAction('summit', 'tier'), () => m.count.mockResolvedValue(3), 'Cannot delete: 3 sponsor(s) are on this level. Move them first.'],
   ['booth assigned', () => organizer.deleteBoothAction('summit', 'booth'), () => m.booth.mockReset().mockResolvedValue({ ...booth, status: 'ASSIGNED' }), 'Cannot delete an assigned booth. Release it first.'],
   ['already has booth', hold, () => m.booth.mockReset().mockResolvedValue(booth), 'You already have booth A12. Release it before picking another.'],
   ['booth allowance', hold, () => m.sponsor.mockResolvedValue({ eventId: 'event', tier: { boothSizeOptions: ['small', 'medium'] } }), 'Your level allows small or medium booths only.'],

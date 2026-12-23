@@ -125,10 +125,7 @@ describe("CRM sponsor-pipeline read boundary", () => {
     const rows = await listCrmOrgs("event-1", "summit");
 
     expect(mocks.eventSponsorFindMany).toHaveBeenCalledWith({
-      where: {
-        eventId: "event-1",
-        sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } },
-      },
+      where: { eventId: "event-1" },
       select: {
         id: true,
         paid: true,

@@ -107,7 +107,7 @@ async function loadOpenTaskCounts(
 
 async function loadCrmOrgDealRows(eventId: string) {
   const deals = await prisma.eventSponsor.findMany({
-    where: { eventId, sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } } },
+    where: { eventId },
     select: {
       id: true,
       paid: true,

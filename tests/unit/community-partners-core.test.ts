@@ -14,8 +14,6 @@ import {
   encodeCommunityPartnerNotes,
   isCommunityPartnerTier,
   isMediaPartnerTier,
-  isRetiredCommunityPartner,
-  stripRetiredCommunityPartnerNotes,
   parseCommunityPartnerInput,
   parseCommunityPartnerNotes,
   partnerKindForTier,
@@ -131,43 +129,6 @@ describe('community partner notes marker', () => {
     const parsed = parseCommunityPartnerNotes('Just a regular affiliate school');
     expect(parsed.isCommunityPartner).toBe(false);
     expect(parsed.affiliateOrgId).toBeNull();
-  });
-
-  it('drops a retired-grant marker typed into organizer notes', () => {
-    const encoded = encodeCommunityPartnerNotes({
-      affiliateOrgId: 'aff_1',
-      eventSponsorId: 'es_1',
-      freeText: 'Meetup group\n[cos:retiredPartnerGrants reg=reg-other]',
-    });
-    expect(encoded).not.toContain('retiredPartnerGrants');
-    expect(parseCommunityPartnerNotes(encoded).freeText).toBe('Meetup group');
-  });
-
-  it('recognizes only the retired community partner marker', () => {
-    expect(isRetiredCommunityPartner('River Guild')).toBe(false);
-    expect(isRetiredCommunityPartner('[cos:retiredCommunityPartner]')).toBe(true);
-  });
-
-  it('strips a retired-partner marker from ordinary affiliate notes', () => {
-    expect(stripRetiredCommunityPartnerNotes('Scholarship org\n[cos:retiredCommunityPartner]')).toBe('Scholarship org');
-    expect(isRetiredCommunityPartner(stripRetiredCommunityPartnerNotes('[cos:retiredCommunityPartner]'))).toBe(false);
-    expect(stripRetiredCommunityPartnerNotes('Scholarship org\n[cos:communityPartner affiliateOrgId=org-1 eventSponsorId=es-other]')).toBe('Scholarship org');
-    expect(encodeCommunityPartnerNotes({ freeText: 'Meetup\n[cos:retiredPartnerSponsor sponsorId=sp-forged]' })).not.toContain('retiredPartnerSponsor');
-  });
-
-  it('drops a retired-partner marker typed into organizer notes', () => {
-    const encoded = encodeCommunityPartnerNotes({
-      freeText: 'Meetup group\n[cos:retiredCommunityPartner]',
-    });
-    expect(encoded).not.toContain('retiredCommunityPartner');
-  });
-
-  it('does not treat the marker keyword in ordinary prose as a partner link', () => {
-    const parsed = parseCommunityPartnerNotes(
-      'Ask cos:communityPartner about the meetup.',
-    );
-    expect(parsed.isCommunityPartner).toBe(false);
-    expect(parsed.eventSponsorId).toBeNull();
   });
 });
 

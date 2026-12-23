@@ -215,7 +215,6 @@ describe('broadcast multi-source audiences (#178)', () => {
       eventId: 'event_1',
       tierId: { in: ['tier_a'] },
       sponsor: {
-        NOT: { contactEmail: { endsWith: '@tombstone.invalid' } },
         OR: [
           { contactEmail: { not: '' } },
           { contacts: { some: { isPrimary: true } } },

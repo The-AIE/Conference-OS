@@ -26,13 +26,6 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     eventSponsor: { findUnique: mocks.eventSponsorFindUnique },
-    sponsor: {
-      findUnique: async () => ({
-        clerkUserId: "owner-user",
-        contactEmail: "owner@example.com",
-        contacts: [],
-      }),
-    },
     sponsorCompTicket: { findMany: mocks.compTicketFindMany },
     registration: { findMany: mocks.registrationFindMany },
     ticketType: { findMany: mocks.ticketTypeFindMany },

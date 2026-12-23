@@ -47,14 +47,12 @@ function matches(row: Record<string, unknown>, where: Record<string, unknown> = 
   return Object.entries(where).every(([key, value]) => {
     if (key === 'AND') return (value as Record<string, unknown>[]).every((v) => matches(row, v));
     if (key === 'OR') return (value as Record<string, unknown>[]).some((v) => matches(row, v));
-    if (key === 'NOT') return !matches(row, value as Record<string, unknown>);
     const actual = row[key];
     if (value && typeof value === 'object' && !(value instanceof Date)) {
       const predicate = value as Record<string, unknown>;
       if ('some' in predicate) return (actual as Record<string, unknown>[]).some((v) => matches(v, predicate.some as Record<string, unknown>));
       if ('in' in predicate) return (predicate.in as unknown[]).includes(actual);
       if ('notIn' in predicate) return !(predicate.notIn as unknown[]).includes(actual);
-      if ('endsWith' in predicate) return typeof actual === 'string' && actual.endsWith(String(predicate.endsWith));
       if ('not' in predicate) return actual !== predicate.not;
       if ('gt' in predicate || 'gte' in predicate) return true;
       return matches(actual as Record<string, unknown>, predicate);
@@ -207,11 +205,8 @@ describe('private events stay out of site-wide listings (#528)', () => {
   });
   it('excludes sponsors associated only with private events', async () => {
     db.sponsor.findMany.mockImplementation(async ({ where }) => events.map((event, i) => ({
-      id: `sponsor-${i}`, companyName: `Company ${i}`, contactEmail: `sponsor-${i}@example.com`, logoUrl: '/logo.png', events: [{ event }],
-    })).concat([
-      { id: 'orphan', companyName: 'No event', contactEmail: 'orphan@example.com', logoUrl: '/logo.png', events: [] },
-      { id: 'tombstone', companyName: 'Retired partner', contactEmail: 'retired-es-1@tombstone.invalid', logoUrl: '/logo.png', events: [{ event: events[0] }] },
-    ]).filter((s) => matches(s, where)));
+      id: `sponsor-${i}`, companyName: `Company ${i}`, logoUrl: '/logo.png', events: [{ event }],
+    })).concat([{ id: 'orphan', companyName: 'No event', logoUrl: '/logo.png', events: [] }]).filter((s) => matches(s, where)));
     expect((await loadSitewideSponsorsPreview()).items.map((s) => s.id)).toEqual(['sponsor-0', 'sponsor-1']);
   });
   it('excludes private speaker companies and a curated private featured event', async () => {

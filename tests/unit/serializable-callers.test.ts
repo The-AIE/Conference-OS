@@ -158,11 +158,7 @@ it.each([
   expect(m.transaction).toHaveBeenCalledTimes(1);
 });
 
-const invite = () => ({ id: 'invite', sponsorId: 'sponsor', email: 'actor@example.com', contactEmail: 'actor@example.com', contacts: [], status: 'PENDING', wizardStep: 'profile', expiresAt: new Date('2099-01-01'), clerkKind: 'INVITATION', clerkInvitationId: 'provider-invite', eventSponsorId: 'es', eventId: 'event', notes: null, event: { name: 'Event', slug: 'event' } });
-const attachedSponsor = () => ({
-  eventSponsor: { findUnique: async () => ({ id: 'es', eventId: 'event', sponsorId: 'sponsor', notes: null }) },
-  affiliateOrganization: { findFirst: async () => null },
-});
+const invite = () => ({ id: 'invite', sponsorId: 'sponsor', email: 'actor@example.com', contactEmail: 'actor@example.com', contacts: [], status: 'PENDING', wizardStep: 'profile', expiresAt: new Date('2099-01-01'), clerkKind: 'INVITATION', clerkInvitationId: 'provider-invite', eventSponsorId: null });
 it('redemption maps exhausted conflicts without repeating provider work', async () => {
   m.read.mockResolvedValue(invite());
   expect(await completePartnerOnboardingRedeemAction({ inviteId: 'invite', ticketPresented: false })).toEqual({ ok: false, code: 'ERR_API_006', status: 409, message: 'Request conflicts with current resource state' });
@@ -175,7 +171,7 @@ it('redemption retries only database work and revokes the provider invite once a
   let attempts = 0;
   const update = vi.fn();
   m.transaction.mockImplementation(async run => {
-    const result = await run({ partnerOnboardingInvite: { findUnique: async () => ({ ...invite(), sponsor: invite() }), update }, sponsor: { updateMany: async () => ({ count: 1 }) }, ...attachedSponsor() });
+    const result = await run({ partnerOnboardingInvite: { findUnique: async () => ({ ...invite(), sponsor: invite() }), update }, sponsor: { updateMany: async () => ({ count: 1 }) } });
     if (++attempts === 1) throw conflict();
     return result;
   });
@@ -221,7 +217,7 @@ it.each(['same-user', 'different-user', 'revoked'] as const)('redemption retry h
     attempts++;
     const current = { ...invite(), sponsor: { ...invite(), clerkUserId: 'actor' },
       ...(attempts > 1 ? { status: state === 'revoked' ? 'REVOKED' : 'REDEEMED', clerkUserId: state === 'different-user' ? 'other' : 'actor' } : {}) };
-    const result = await run({ partnerOnboardingInvite: { findUnique: async () => current, update }, sponsor: { updateMany: async () => ({ count: 1 }) }, ...attachedSponsor() });
+    const result = await run({ partnerOnboardingInvite: { findUnique: async () => current, update }, sponsor: { updateMany: async () => ({ count: 1 }) } });
     if (attempts === 1) throw conflict();
     return result;
   });
