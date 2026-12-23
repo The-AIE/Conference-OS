@@ -206,8 +206,7 @@ scholarship grant occupies a slot when it is approved and not yet
 registered, or when it has an active registration, and non-revoked
 sponsor passes consume the same budget. A lower `compTicketAllotment` override restricts that budget
 further. Revoking an unclaimed pass returns the slot. Removing a linked
-sponsor retires the partner link so later scholarship approvals use the
-remaining affiliate quota.
+sponsor retires that partner link.
 
 ## Configure support queues and routing
 

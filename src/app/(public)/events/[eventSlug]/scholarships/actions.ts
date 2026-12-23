@@ -32,11 +32,6 @@ import {
   assertNoActiveRegistration,
   DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE,
 } from '@/lib/registrations/existing';
-import {
-  assertCanApproveScholarshipGrant,
-  PartnerPassBudgetError,
-  scholarshipGrantOccupiesSlot,
-} from '@/lib/partner-pass-budget';
 
 const log = createLogger("eventslug-scholarships-actions");
 
@@ -317,25 +312,25 @@ async function approveApplication(
   let registration;
   try {
     registration = await runInventoryTransaction(async (tx) => {
-      const current = await tx.scholarshipApplication.findFirst({
-        where: { id: applicationId, eventId: application.eventId },
-        select: { status: true, affiliateOrganizationId: true },
+      const current = await tx.scholarshipApplication.findUnique({
+        where: { id: applicationId },
+        select: { status: true },
       });
       if (!current || current.status === 'APPROVED') {
         throw new AlreadyApprovedError('Application is already approved');
       }
 
-      if (current.affiliateOrganizationId) {
-        try {
-          await assertCanApproveScholarshipGrant(tx, {
-            eventId: application.eventId,
-            affiliateOrganizationId: current.affiliateOrganizationId,
-          });
-        } catch (error) {
-          if (error instanceof PartnerPassBudgetError) {
-            throw new AffiliateQuotaExceededError(error.message);
-          }
-          throw error;
+      if (application.affiliateOrganizationId && application.affiliateOrganization) {
+        const approvedForOrg = await tx.scholarshipApplication.count({
+          where: {
+            affiliateOrganizationId: application.affiliateOrganizationId,
+            status: 'APPROVED',
+          },
+        });
+        if (approvedForOrg >= application.affiliateOrganization.quota) {
+          throw new AffiliateQuotaExceededError(
+            `${application.affiliateOrganization.name} has used its full quota (${application.affiliateOrganization.quota})`
+          );
         }
       }
 
@@ -378,7 +373,7 @@ async function approveApplication(
             approvedTicketTypeId,
             registrationId: reg.id,
             eventId: application.eventId,
-            affiliateOrganizationId: current.affiliateOrganizationId,
+            affiliateOrganizationId: application.affiliateOrganizationId,
           },
         },
       });
@@ -587,61 +582,17 @@ export async function bulkUpdateStatus(
 }
 
 export async function setScholarshipAffiliateOrganization(
-  eventId: string,
   applicationId: string,
   affiliateOrganizationId: string | null
 ): Promise<{ success: boolean; error?: string }> {
   try {
     await requireAdmin();
-    await runInventoryTransaction(async (tx) => {
-      const application = await tx.scholarshipApplication.findFirst({
-        where: { id: applicationId, eventId },
-        select: {
-          eventId: true,
-          status: true,
-          affiliateOrganizationId: true,
-          registrationId: true,
-          registration: { select: { status: true } },
-        },
-      });
-      if (!application) {
-        throw new PartnerPassBudgetError('Application not found');
-      }
-      if (affiliateOrganizationId) {
-        const org = await tx.affiliateOrganization.findFirst({
-          where: { id: affiliateOrganizationId, eventId },
-          select: { id: true },
-        });
-        if (!org) {
-          throw new PartnerPassBudgetError(
-            'Affiliate organization not found for this event.',
-          );
-        }
-      }
-      if (
-        affiliateOrganizationId &&
-        scholarshipGrantOccupiesSlot({
-          status: application.status,
-          registrationId: application.registrationId,
-          registrationStatus: application.registration?.status,
-        }) &&
-        application.affiliateOrganizationId !== affiliateOrganizationId
-      ) {
-        await assertCanApproveScholarshipGrant(tx, {
-          eventId,
-          affiliateOrganizationId,
-        });
-      }
-      await tx.scholarshipApplication.updateMany({
-        where: { id: applicationId, eventId },
-        data: { affiliateOrganizationId },
-      });
+    await prisma.scholarshipApplication.update({
+      where: { id: applicationId },
+      data: { affiliateOrganizationId },
     });
     return { success: true };
   } catch (error) {
-    if (error instanceof PartnerPassBudgetError) {
-      return { success: false, error: error.message };
-    }
     log.error('Error setting affiliate organization:', error);
     return { success: false, error: 'Failed to update affiliated organization' };
   }

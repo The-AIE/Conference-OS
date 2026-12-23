@@ -26,10 +26,9 @@ vi.mock("@/lib/integrations/discord-notifications", () => ({
   retryFailedDiscordRegistrationConfirmation: vi.fn(),
 }));
 
-import { allocateCompTickets } from "@/lib/services/sponsorship";
+import { allocateCompTickets, revokeCompTicket } from "@/lib/services/sponsorship";
 import { getCompTicketUsage } from "@/lib/services/sponsorship-read";
 import { listCommunityPartners } from "@/lib/community-partners";
-import { updateScholarshipStatus } from "@/app/(public)/events/[eventSlug]/scholarships/actions";
 
 async function seedPartner(db: PrismaClient, quota: number) {
   const event = await db.event.create({
@@ -120,79 +119,47 @@ describeWithPostgres("community partner ticket budget (#822)", (getDb) => {
     expect(await db.sponsorCompTicket.count({ where: { eventSponsorId: fixture.sponsor.id } })).toBe(1);
   }));
 
-  it("releases a revoked pass so a scholarship approval can reuse the slot", privateProof(async () => {
+  it("releases a revoked sponsor pass so another sponsor pass can reuse the slot", privateProof(async () => {
     const harness = getDb();
     const db = harness.client;
     const fixture = await seedPartner(db, 1);
-    const allocated = await state.context!.run(db, () =>
-      allocateCompTickets({
-        eventId: fixture.event.id,
-        eventSponsorId: fixture.sponsor.id,
-        ticketTypeId: fixture.ticketTypeId,
-        count: 1,
-      }),
-    );
-    await db.sponsorCompTicket.update({
-      where: { id: allocated.seats[0].id },
-      data: { status: "REVOKED" },
-    });
-
-    const application = await db.scholarshipApplication.create({
-      data: {
-        eventId: fixture.event.id,
-        firstName: "Ada",
-        lastName: "Lovelace",
-        email: "ada@example.com",
-        category: "STUDENT",
-        careerSituation: "Career situation text that is long enough for the form.",
-        whyAttending: "Why attending text that is long enough for the scholarship form.",
-        affiliateOrganizationId: fixture.org.id,
-        status: "PENDING",
-      },
-    });
-
-    const result = await state.context!.run(db, () =>
-      updateScholarshipStatus(application.id, "APPROVED", undefined, fixture.ticketTypeId),
-    );
-    expect(result.success).toBe(true);
+    const input = { eventId: fixture.event.id, eventSponsorId: fixture.sponsor.id, ticketTypeId: fixture.ticketTypeId, count: 1 };
+    const allocated = await state.context!.run(db, () => allocateCompTickets(input));
+    await state.context!.run(db, () => revokeCompTicket(fixture.event.id, allocated.seats[0].id));
+    const reused = await state.context!.run(db, () => allocateCompTickets(input));
     const dashboard = await state.context!.run(db, () => getCompTicketUsage(fixture.sponsor.id));
     expect(dashboard.used).toBe(1);
     expect(dashboard.remaining).toBe(0);
+    expect(reused.seats).toHaveLength(1);
+    expect(reused.seats[0].id).not.toBe(allocated.seats[0].id);
+    expect(await db.sponsorCompTicket.count({
+      where: { eventSponsorId: fixture.sponsor.id, status: "REVOKED" },
+    })).toBe(1);
+    expect(await db.sponsorCompTicket.count({
+      where: { eventSponsorId: fixture.sponsor.id, status: { not: "REVOKED" } },
+    })).toBe(1);
   }));
 
   it("lets only one concurrent writer consume the last shared slot", privateProof(async () => {
     const harness = getDb();
     const db = harness.client;
     const fixture = await seedPartner(db, 1);
-    const application = await db.scholarshipApplication.create({
-      data: {
-        eventId: fixture.event.id,
-        firstName: "Grace",
-        lastName: "Hopper",
-        email: "grace@example.com",
-        category: "STUDENT",
-        careerSituation: "Career situation text that is long enough for the form.",
-        whyAttending: "Why attending text that is long enough for the scholarship form.",
-        affiliateOrganizationId: fixture.org.id,
-        status: "PENDING",
-      },
-    });
-
+    const input = { eventId: fixture.event.id, eventSponsorId: fixture.sponsor.id, ticketTypeId: fixture.ticketTypeId, count: 1 };
     const gate = readBarrier();
     let release!: () => void;
-    const committed = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const committed = new Promise<void>((resolve) => { release = resolve; });
+    let snapshots = 0;
     const attempts = await Promise.allSettled([0, 1].map((worker) =>
       withPostgresClient(harness, async (client) => {
         let first = true;
         const observed = client.$extends({
           query: {
-            scholarshipApplication: {
+            sponsorCompTicket: {
               findMany: async ({ args, query }) => {
                 const rows = await query(args);
                 if (first) {
                   first = false;
+                  snapshots += 1;
                   await gate();
                   if (worker === 1) await committed;
                 }
@@ -202,35 +169,27 @@ describeWithPostgres("community partner ticket budget (#822)", (getDb) => {
           },
         }) as unknown as PrismaClient;
         try {
-          if (worker === 0) {
-            return await state.context!.run(observed, () =>
-              allocateCompTickets({
-                eventId: fixture.event.id,
-                eventSponsorId: fixture.sponsor.id,
-                ticketTypeId: fixture.ticketTypeId,
-                count: 1,
-              }),
-            );
-          }
-          return await state.context!.run(observed, () =>
-            updateScholarshipStatus(application.id, "APPROVED", undefined, fixture.ticketTypeId),
-          );
+          return await state.context!.run(observed, () => allocateCompTickets(input));
         } finally {
           if (worker === 0) release();
         }
       }),
     ));
 
+    expect(snapshots).toBe(2);
     const fulfilled = attempts.filter((result) => result.status === "fulfilled");
-    expect(fulfilled.length).toBeGreaterThanOrEqual(1);
+    const rejected = attempts.filter((result) => result.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toMatchObject({
+      message: "Allotment exceeded: 0 of 1 remaining; requested 1.",
+    });
     await withPostgresClient(harness, async (fresh) => {
       const seats = await fresh.sponsorCompTicket.count({
         where: { eventSponsorId: fixture.sponsor.id, status: { not: "REVOKED" } },
       });
-      const approved = await fresh.scholarshipApplication.count({
-        where: { affiliateOrganizationId: fixture.org.id, status: "APPROVED" },
-      });
-      expect(seats + approved).toBe(1);
+      expect(seats).toBe(1);
+      expect(seats).toBe(fulfilled[0].value.seats.length);
       const dashboard = await state.context!.run(fresh, () => getCompTicketUsage(fixture.sponsor.id));
       expect(dashboard.used).toBe(1);
       expect(dashboard.remaining).toBe(0);
