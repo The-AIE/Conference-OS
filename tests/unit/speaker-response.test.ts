@@ -150,7 +150,7 @@ describe('declining removes the linked session from publication (#113 review)', 
     expect(db.session.updateMany).not.toHaveBeenCalled();
   });
 
-  it('keeps the session published when an unlinked co-presenter row remains', async () => {
+  it('keeps the session published when an unlinked co-presenter row or another primary account remains', async () => {
     db.speakerComm.findUnique.mockResolvedValue(linked([actor.id]));
     db.cfpSubmission.findFirst.mockResolvedValue(
       sessionState([row(actor.id), row(null, 'Co Presenter', 'row-co')]),
@@ -248,7 +248,7 @@ describe('presenter eligibility review fixes (#825)', () => {
     expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true, talk: { session: null } });
   });
 
-  it.each(['accept', 'decline'])('lets the talk owner %s when a mislinked session primary belongs to another account, without touching that session', async answer => {
+  it.each(['accept', 'decline'])('refuses %s when the session primary account is another presenter and there are no speaker rows', async answer => {
     const other = sessionState([], 'other-primary');
     db.speakerComm.findUnique.mockResolvedValue(withTalk({}, other.session));
     db.cfpSubmission.findFirst.mockResolvedValue(other);
@@ -389,7 +389,7 @@ describe('presenter eligibility review fixes (#825)', () => {
     }
   });
 
-  it('lets the original presenter decline after replacement without unpublishing the reused session', async () => {
+  it('refuses a decline when the displayed primary name was replaced and no speaker rows exist', async () => {
     const replaced = sessionState([], null, 'Replacement Person');
     db.speakerComm.findUnique.mockResolvedValue(withTalk({}, replaced.session));
     db.cfpSubmission.findFirst.mockResolvedValue(replaced);
@@ -508,15 +508,15 @@ describe('presenter eligibility review fixes (#825)', () => {
     expect(db.cfpSubmissionNote.create).toHaveBeenCalledTimes(1);
   });
 
-  it('stays unavailable when the primary name was renamed and a speaker row is linked to a different account', async () => {
-    const state = sessionState([row('other-account', 'Replacement Person')], actor.id, 'Replacement Person');
+  it.each([
+    ['the primary account is a different person', sessionState([row('other-account', 'Replacement Person')], 'other-account', 'Replacement Person')],
+    ['a speaker row is linked to a different account', sessionState([row('other-account', 'Replacement Person')], actor.id, 'Replacement Person')],
+  ])('stays unavailable when the primary name was renamed and %s', async (_label, state) => {
     db.speakerComm.findUnique.mockResolvedValue(withTalk({}, state.session));
-    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
-  });
-
-  it('ignores a same-event session whose primary account is a different person', async () => {
-    const state = sessionState([row('other-account', 'Replacement Person')], 'other-account', 'Replacement Person');
-    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, state.session));
+    if (state.speakerClerkUserId === actor.id) {
+      expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
+      return;
+    }
     db.cfpSubmission.findFirst.mockResolvedValue(state);
     db.session.findFirst.mockResolvedValue(state);
     expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });

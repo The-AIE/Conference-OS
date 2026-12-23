@@ -190,7 +190,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
     expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
   });
 
-  it('omits the unclaimed email match when the caller has no verified email', async () => {
+  it('omits the email clause when the caller has no email', async () => {
     mocks.requirePageActor.mockResolvedValue({
       ...USER,
       email: '  ',
