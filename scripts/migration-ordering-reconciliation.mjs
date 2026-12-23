@@ -131,7 +131,7 @@ export function evaluateReconciliation({
   baseDirs,
   outOfOrder,
   reconciliations,
-  manifestErrors = [],
+  manifestErrors = /** @type {string[]} */ ([]),
   readHeadSql,
   readBaseSql,
 }) {
