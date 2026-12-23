@@ -5,11 +5,11 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { isClerkConfigured, requirePageActor } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
+import { speakerPortalSubmissionWhere } from '@/lib/speaker-portal';
 
 const SIGN_IN_ERROR = 'Sign in to update your headshot.';
 const OWNERSHIP_ERROR =
@@ -25,26 +25,10 @@ export type UpdateSubmissionPhotoResult =
   | { ok: true }
   | { ok: false; error: string };
 
-function ownershipWhere(user: {
-  id: string;
-  email?: string | null;
-}): Prisma.CfpSubmissionWhereInput {
-  const email = user.email?.trim();
-  return {
-    status: { in: ['CONFIRMED', 'ACCEPTED'] },
-    OR: [
-      { clerkUserId: user.id },
-      ...(email
-        ? [{ email: { equals: email, mode: 'insensitive' as const } }]
-        : []),
-    ],
-  };
-}
-
 /**
  * Persist an uploaded headshot onto a confirmed/accepted submission the
- * caller owns. Ownership matches the Speaker Portal query: clerk user id,
- * or a case-insensitive email match when the caller has an email.
+ * caller owns, or an unclaimed submission whose email matches a verified
+ * address. Loading or updating a headshot does not claim the submission.
  *
  * Replacing a headshot leaves the previous UploadThing object in place.
  * The orphan costs storage only. This submission stores a URL, not per-file
@@ -68,7 +52,11 @@ export async function updateSubmissionPhoto(
   if (!isClerkConfigured) {
     return { ok: false, error: SIGN_IN_ERROR };
   }
-  let user: { id?: string | null; email?: string | null } | null;
+  let user: {
+    id?: string | null;
+    email?: string | null;
+    verifiedEmails?: readonly string[] | null;
+  } | null;
   try {
     user = await requirePageActor('/speaker');
   } catch {
@@ -78,10 +66,19 @@ export async function updateSubmissionPhoto(
   if (!user || !userId) {
     return { ok: false, error: SIGN_IN_ERROR };
   }
-  const actor = { id: userId, email: user.email };
+  const actor = {
+    id: userId,
+    email: user.email ?? undefined,
+    verifiedEmails: [...(user.verifiedEmails ?? [])],
+  };
+  const access = await speakerPortalSubmissionWhere(actor);
 
   const owned = await prisma.cfpSubmission.findFirst({
-    where: { id: submissionId, ...ownershipWhere(actor) },
+    where: {
+      id: submissionId,
+      status: { in: ['CONFIRMED', 'ACCEPTED'] },
+      ...access,
+    },
     select: {
       id: true,
       photoUrl: true,
@@ -96,7 +93,8 @@ export async function updateSubmissionPhoto(
     where: {
       id: owned.id,
       photoUrl: owned.photoUrl,
-      ...ownershipWhere(actor),
+      status: { in: ['CONFIRMED', 'ACCEPTED'] },
+      ...access,
     },
     data: { photoUrl },
   });

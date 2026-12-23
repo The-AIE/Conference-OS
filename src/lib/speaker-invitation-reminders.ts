@@ -15,6 +15,7 @@ export const SPEAKER_INVITATION_REMINDER_DAYS = [3, 6] as const;
 export type SpeakerInvitationReminderDay = (typeof SPEAKER_INVITATION_REMINDER_DAYS)[number];
 
 export type SpeakerInvitationSession = {
+  eventId: string;
   speakerName: string | null;
   speakerClerkUserId: string | null;
   speakers: { id: string; name: string; clerkUserId: string | null }[];

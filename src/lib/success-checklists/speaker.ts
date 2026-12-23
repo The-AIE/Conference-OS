@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { speakerReadinessState } from '@/lib/speaker-readiness';
 import {
   finalizeChecklist,
   hasTimestamp,
-  presentText,
   type SuccessChecklist,
   type SuccessChecklistItem,
 } from './types';
@@ -36,17 +36,24 @@ export function buildSpeakerSuccessChecklist(
 ): SuccessChecklist {
   const href = '/speaker';
   const items: SuccessChecklistItem[] = [];
+  const readiness = speakerReadinessState({
+    status: input.cfp.status,
+    bio: input.cfp.bio,
+    photoUrl: input.cfp.photoUrl,
+    slidesUrl: input.cfp.slidesUrl,
+    avNeeds: input.cfp.avNeeds,
+    sessionSlidesUrl: input.session?.slidesUrl ?? null,
+  });
 
-  const confirmed = input.cfp.status === 'CONFIRMED';
   items.push({
     id: 'confirm_participation',
     title: 'Confirm participation',
-    description: confirmed
+    description: readiness.confirmedOk
       ? 'Your talk is confirmed. Keep bio, photo, and logistics up to date.'
       : 'Accept the invitation and confirm you will speak.',
     href,
     phase: 'before',
-    done: confirmed,
+    done: readiness.confirmedOk,
     optional: false,
   });
 
@@ -56,7 +63,7 @@ export function buildSpeakerSuccessChecklist(
     description: 'A published bio helps attendees decide which sessions to attend.',
     href,
     phase: 'before',
-    done: presentText(input.cfp.bio),
+    done: readiness.bioOk,
     optional: false,
   });
 
@@ -66,20 +73,17 @@ export function buildSpeakerSuccessChecklist(
     description: 'Upload a photo for the speaker page and signage.',
     href,
     phase: 'before',
-    done: presentText(input.cfp.photoUrl),
+    done: readiness.photoOk,
     optional: false,
   });
 
-  const slidesOk =
-    presentText(input.cfp.slidesUrl) ||
-    presentText(input.session?.slidesUrl ?? null);
   items.push({
     id: 'upload_slides',
     title: 'Upload slides',
     description: 'Share your deck before the session so AV and recordings stay in sync.',
     href,
     phase: 'before',
-    done: slidesOk,
+    done: readiness.slidesOk,
     optional: false,
   });
 
@@ -89,7 +93,7 @@ export function buildSpeakerSuccessChecklist(
     description: 'Tell organizers about mic, display, or other stage requirements.',
     href,
     phase: 'before',
-    done: presentText(input.cfp.avNeeds),
+    done: readiness.avOk,
     optional: false,
   });
 

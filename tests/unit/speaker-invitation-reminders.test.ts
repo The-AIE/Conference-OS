@@ -316,8 +316,8 @@ describe('speaker invitation reminders (#817)', () => {
     seedNotice('late-day6', ago(6));
     seedNotice('delivered-day3', ago(3), {}, { status: 'DELIVERED' });
     seedNotice('email-case', ago(3), {}, { recipientEmail: 'Ada@Example.com' });
-    seedNotice('solo-session', ago(3), { coPresentersJson: '[]', session: { speakerName: null, speakerClerkUserId: null, speakers: [{ id: 'own', name: 'Ada Lovelace', clerkUserId: null }] } });
-    seedNotice('renamed-linked', ago(3), { clerkUserId: 'speaker-ada', session: { speakerName: 'Ada L.', speakerClerkUserId: 'speaker-ada', speakers: [{ id: 'linked', name: 'Ada L.', clerkUserId: 'speaker-ada' }] } });
+    seedNotice('solo-session', ago(3), { coPresentersJson: '[]', session: { eventId: 'event-a', speakerName: null, speakerClerkUserId: null, speakers: [{ id: 'own', name: 'Ada Lovelace', clerkUserId: null }] } });
+    seedNotice('renamed-linked', ago(3), { clerkUserId: 'speaker-ada', session: { eventId: 'event-a', speakerName: 'Ada L.', speakerClerkUserId: 'speaker-ada', speakers: [{ id: 'linked', name: 'Ada L.', clerkUserId: 'speaker-ada' }] } });
     seedNotice('day4', ago(4));
     seedNotice('overdue', ago(7));
     seedNotice('future-send', new Date(now.getTime() + DAY));
@@ -333,13 +333,13 @@ describe('speaker invitation reminders (#817)', () => {
     seedNotice('other-email', ago(3), {}, { recipientEmail: 'other@example.com' });
     seedNotice('co-presenter', ago(3), { coPresentersJson: '[{"name":"Grace Hopper"}]' });
     seedNotice('bad-lineup', ago(3), { coPresentersJson: '{' });
-    seedNotice('extra-speaker', ago(3), { session: { speakerName: 'Ada Lovelace', speakerClerkUserId: null, speakers: [{ id: 'own', name: 'Ada Lovelace', clerkUserId: null }, { id: 'co', name: 'Grace Hopper', clerkUserId: null }] } });
-    seedNotice('other-primary', ago(3), { session: { speakerName: 'Grace Hopper', speakerClerkUserId: null, speakers: [] } });
+    seedNotice('extra-speaker', ago(3), { session: { eventId: 'event-a', speakerName: 'Ada Lovelace', speakerClerkUserId: null, speakers: [{ id: 'own', name: 'Ada Lovelace', clerkUserId: null }, { id: 'co', name: 'Grace Hopper', clerkUserId: null }] } });
+    seedNotice('other-primary', ago(3), { session: { eventId: 'event-a', speakerName: 'Grace Hopper', speakerClerkUserId: null, speakers: [] } });
     seedNotice('wrong-event', ago(3), {}, { eventId: 'event-b' });
     seedNotice('stale-key', ago(3), {}, { id: 'cfp-accepted-not-the-talk' });
     await scanAt(now);
     await scanAt(now);
-    expect(reminderMessages().map((message) => message.idempotencyKey).sort()).toEqual(['cfp-accepted-reminder-3-clean-day3', 'cfp-accepted-reminder-3-delivered-day3', 'cfp-accepted-reminder-3-email-case', 'cfp-accepted-reminder-3-renamed-linked', 'cfp-accepted-reminder-3-solo-session', 'cfp-accepted-reminder-3-unset-demo', 'cfp-accepted-reminder-6-late-day6']);
+    expect(reminderMessages().map((message) => message.idempotencyKey).sort()).toEqual(['cfp-accepted-reminder-3-clean-day3', 'cfp-accepted-reminder-3-delivered-day3', 'cfp-accepted-reminder-3-email-case', 'cfp-accepted-reminder-3-other-primary', 'cfp-accepted-reminder-3-renamed-linked', 'cfp-accepted-reminder-3-solo-session', 'cfp-accepted-reminder-3-unset-demo', 'cfp-accepted-reminder-6-late-day6']);
     expect(reminderMessages().some((message) => message.idempotencyKey?.includes('reminder-3-late-day6'))).toBe(false);
     const late = reminderMessages().find((message) => message.idempotencyKey?.endsWith('late-day6'));
     expect(submissionIdFromSpeakerResponseUrl(late?.text ?? '')).toBe('late-day6');

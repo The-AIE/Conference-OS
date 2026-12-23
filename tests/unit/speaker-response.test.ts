@@ -41,9 +41,9 @@ const sessionState = (
   speakerClerkUserId: string | null = null,
   speakerName: string | null = 'A Speaker',
 ) => {
-  const session = { id: 'sess', speakerName, speakerClerkUserId, speakers };
+  const session = { id: 'sess', eventId: 'e', speakerName, speakerClerkUserId, speakers };
   return {
-    id: 'sess', sessionId: 'sess', speakerName, speakerClerkUserId, speakers,
+    id: 'sess', eventId: 'e', clerkUserId: actor.id, sessionId: 'sess', speakerName, speakerClerkUserId, speakers,
     firstName: 'A', lastName: 'Speaker', coPresentersJson: null, session,
     event: { startDate: new Date('2099-01-01') },
   };
@@ -55,6 +55,7 @@ describe('talk-specific speaker responses', () => {
     db.speakerComm.findUnique.mockResolvedValue(record);
     db.cfpSubmission.updateMany.mockResolvedValue({count:1});
     db.cfpSubmission.findFirst.mockResolvedValue({
+      eventId: 'e', clerkUserId: actor.id,
       firstName: 'A', lastName: 'Speaker', coPresentersJson: null, sessionId: null, session: null, event: { startDate: new Date('2099-01-01') },
     });
   });
@@ -103,7 +104,9 @@ describe('declining removes the linked session from publication (#113 review)', 
 
   it('unpublishes a published single-speaker session in the decline transaction', async () => {
     db.speakerComm.findUnique.mockResolvedValue(linked([actor.id]));
-    db.session.findFirst.mockResolvedValue({ speakerClerkUserId: actor.id, speakers: [{ clerkUserId: actor.id }] });
+    db.session.findFirst.mockResolvedValue({
+      eventId: 'e', speakerName: 'A Speaker', speakerClerkUserId: actor.id, speakers: [{ clerkUserId: actor.id }],
+    });
     await respondToSpeakerInvitation('talk', actor, 'decline');
     expect(db.cfpSubmission.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'WITHDRAWN', clerkUserId: actor.id } }));
     expect(db.$queryRaw).toHaveBeenCalledWith(lockSessionForSpeakerLinkSql('sess'));
@@ -147,15 +150,22 @@ describe('declining removes the linked session from publication (#113 review)', 
     expect(db.session.updateMany).not.toHaveBeenCalled();
   });
 
-  it('keeps the session published when an unlinked co-presenter row or another primary account remains', async () => {
+  it('keeps the session published when an unlinked co-presenter row remains', async () => {
     db.speakerComm.findUnique.mockResolvedValue(linked([actor.id]));
     db.cfpSubmission.findFirst.mockResolvedValue(
       sessionState([row(actor.id), row(null, 'Co Presenter', 'row-co')]),
     );
     await respondToSpeakerInvitation('talk', actor, 'decline');
-    db.cfpSubmission.findFirst.mockResolvedValue(sessionState([row(actor.id)], 'other-primary'));
-    await respondToSpeakerInvitation('talk', actor, 'decline');
     expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
+    expect(db.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('declines the talk without unpublishing when another primary account remains on a mislinked session', async () => {
+    db.speakerComm.findUnique.mockResolvedValue(linked([actor.id]));
+    db.cfpSubmission.findFirst.mockResolvedValue(sessionState([row(actor.id)], 'other-primary'));
+    db.session.findFirst.mockResolvedValue(sessionState([row(actor.id)], 'other-primary'));
+    await respondToSpeakerInvitation('talk', actor, 'decline');
+    expect(db.cfpSubmission.updateMany).toHaveBeenCalledTimes(1);
     expect(db.session.updateMany).not.toHaveBeenCalled();
   });
 
@@ -175,6 +185,7 @@ describe('declining removes the linked session from publication (#113 review)', 
     expect(db.cfpSubmissionNote.create).toHaveBeenCalledTimes(1);
     db.speakerComm.findUnique.mockResolvedValue(record);
     db.cfpSubmission.findFirst.mockResolvedValue({
+      eventId: 'e', clerkUserId: actor.id,
       firstName: 'A', lastName: 'Speaker', coPresentersJson: null, sessionId: null, session: null, event: { startDate: new Date('2099-01-01') },
     });
     await respondToSpeakerInvitation('talk', actor, 'decline');
@@ -191,7 +202,7 @@ describe('presenter eligibility review fixes (#825)', () => {
   const current = (session: ReturnType<typeof sessionState> | null, extra: Record<string, unknown> = {}) =>
     session
       ? { ...session, ...extra }
-      : { firstName: 'A', lastName: 'Speaker', coPresentersJson: null, sessionId: null, session: null, event: { startDate: new Date('2099-01-01') }, ...extra };
+      : { eventId: 'e', clerkUserId: actor.id, firstName: 'A', lastName: 'Speaker', coPresentersJson: null, sessionId: null, session: null, event: { startDate: new Date('2099-01-01') }, ...extra };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -226,19 +237,26 @@ describe('presenter eligibility review fixes (#825)', () => {
   it.each([
     ['names a different person', sessionState([row(null, 'Other Person', 'row-x')])],
     ['sits beside a co-presenter row', sessionState([row(null, 'A Speaker', 'row-own'), row(null, 'Co Presenter', 'row-co')])],
-    ['is shown under a different primary name', sessionState([row(null, 'A Speaker', 'row-own')], null, 'Other Person')],
   ])('treats an unlinked speaker row that %s as another presenter', async (_label, state) => {
     db.speakerComm.findUnique.mockResolvedValue(withTalk({}, state.session));
     expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
   });
 
-  it.each(['accept', 'decline'])('refuses %s when the session primary account is another presenter and there are no speaker rows', async answer => {
+  it('ignores a same-event session shown under a different primary name', async () => {
+    const state = sessionState([row(null, 'A Speaker', 'row-own')], null, 'Other Person');
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, state.session));
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true, talk: { session: null } });
+  });
+
+  it.each(['accept', 'decline'])('lets the talk owner %s when a mislinked session primary belongs to another account, without touching that session', async answer => {
     const other = sessionState([], 'other-primary');
     db.speakerComm.findUnique.mockResolvedValue(withTalk({}, other.session));
     db.cfpSubmission.findFirst.mockResolvedValue(other);
-    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
+    db.session.findFirst.mockResolvedValue(other);
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
     await respondToSpeakerInvitation('talk', actor, answer);
-    expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
+    expect(db.cfpSubmission.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.session.updateMany).not.toHaveBeenCalled();
   });
 
   it('keeps availability when the primary account is unset or the actor', async () => {
@@ -371,15 +389,15 @@ describe('presenter eligibility review fixes (#825)', () => {
     }
   });
 
-  it('refuses a decline when the displayed primary name was replaced and no speaker rows exist', async () => {
+  it('lets the original presenter decline after replacement without unpublishing the reused session', async () => {
     const replaced = sessionState([], null, 'Replacement Person');
     db.speakerComm.findUnique.mockResolvedValue(withTalk({}, replaced.session));
     db.cfpSubmission.findFirst.mockResolvedValue(replaced);
     db.session.findFirst.mockResolvedValue(replaced);
-    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
     await respondToSpeakerInvitation('talk', actor, 'decline');
-    expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
-    expect(db.cfpSubmissionNote.create).not.toHaveBeenCalled();
+    expect(db.cfpSubmission.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.cfpSubmissionNote.create).toHaveBeenCalledTimes(1);
     expect(db.session.updateMany).not.toHaveBeenCalled();
   });
 
@@ -392,8 +410,7 @@ describe('presenter eligibility review fixes (#825)', () => {
     expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
     await respondToSpeakerInvitation('talk', actor, 'decline');
     expect(db.$queryRaw).toHaveBeenCalledWith(lockSessionForSpeakerLinkSql('sess'));
-    expect(db.cfpSubmission.updateMany).not.toHaveBeenCalled();
-    expect(db.cfpSubmissionNote.create).not.toHaveBeenCalled();
+    expect(db.cfpSubmission.updateMany).toHaveBeenCalledTimes(1);
     expect(db.session.updateMany).not.toHaveBeenCalled();
   });
 
@@ -491,11 +508,27 @@ describe('presenter eligibility review fixes (#825)', () => {
     expect(db.cfpSubmissionNote.create).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ['the primary account is a different person', sessionState([row('other-account', 'Replacement Person')], 'other-account', 'Replacement Person')],
-    ['a speaker row is linked to a different account', sessionState([row('other-account', 'Replacement Person')], actor.id, 'Replacement Person')],
-  ])('stays unavailable when the primary name was renamed and %s', async (_label, state) => {
+  it('stays unavailable when the primary name was renamed and a speaker row is linked to a different account', async () => {
+    const state = sessionState([row('other-account', 'Replacement Person')], actor.id, 'Replacement Person');
     db.speakerComm.findUnique.mockResolvedValue(withTalk({}, state.session));
     expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: false });
+  });
+
+  it('ignores a same-event session whose primary account is a different person', async () => {
+    const state = sessionState([row('other-account', 'Replacement Person')], 'other-account', 'Replacement Person');
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, state.session));
+    db.cfpSubmission.findFirst.mockResolvedValue(state);
+    db.session.findFirst.mockResolvedValue(state);
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true });
+    await respondToSpeakerInvitation('talk', actor, 'decline');
+    expect(db.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('ignores a session linked from another event', async () => {
+    const foreign = sessionState([row(actor.id)], actor.id);
+    foreign.session.eventId = 'other-event';
+    db.speakerComm.findUnique.mockResolvedValue(withTalk({}, foreign.session));
+    db.cfpSubmission.findFirst.mockResolvedValue({ ...foreign, session: foreign.session });
+    expect(await loadSpeakerInvitation('talk', actor)).toMatchObject({ available: true, talk: { session: null } });
   });
 });

@@ -8,11 +8,13 @@ import { lockSessionForSpeakerLinkSql } from './speaker-account-link';
 import { runSessionLockWaiter } from './session-lock-tx';
 import { speakerInvitationState } from './speaker-invitation';
 import { strictSpeakerNameKey } from './speaker-display';
+import { boundTalkSession } from './speaker-talk-identity';
 import { parseCfpCoPresenters } from './cfp-validation';
 import type { IdentityActor } from './identity/types';
 
 const presenterSessionSelect = {
   id: true,
+  eventId: true,
   speakerName: true,
   speakerClerkUserId: true,
   speakers: { select: { id: true, name: true, clerkUserId: true } },
@@ -25,6 +27,7 @@ type PresenterTalk = {
 };
 
 type PresenterSession = {
+  eventId: string;
   speakerName: string | null;
   speakerClerkUserId: string | null;
   speakers: { id: string; name: string; clerkUserId: string | null }[];
@@ -92,10 +95,14 @@ function hasOtherPresenters(
 /** Outbound mail has no signed-in actor. Use the submission's linked account,
  * or none, and treat every other presenter as an ambiguous recipient. */
 export function speakerInvitationHasOtherPresenters(
-  talk: PresenterTalk & { clerkUserId: string | null },
+  talk: PresenterTalk & { eventId: string; clerkUserId: string | null },
   session: PresenterSession | null | undefined,
 ): boolean {
-  return hasOtherPresenters(talk, session, talk.clerkUserId ?? '');
+  return hasOtherPresenters(
+    talk,
+    boundTalkSession(talk, session),
+    talk.clerkUserId ?? '',
+  );
 }
 
 export async function loadSpeakerInvitation(id: string, actor: IdentityActor) {
@@ -122,8 +129,11 @@ export async function loadSpeakerInvitation(id: string, actor: IdentityActor) {
   const window = speakerInvitationState({ ...invitation, submissionStatus: talk.status }, now);
   // The existing CFP record has one accountable presenter. Never confirm on
   // another presenter's behalf until per-presenter responses are available.
-  const otherPresenters = hasOtherPresenters(talk, talk.session, actor.id);
-  return { talk, window, available: !otherPresenters && talk.event.startDate > now };
+  // A mislinked or replaced session is ignored so it cannot grant or block
+  // this talk through another presenter's lineup.
+  const session = boundTalkSession(talk, talk.session);
+  const otherPresenters = hasOtherPresenters(talk, session, actor.id);
+  return { talk: { ...talk, session }, window, available: !otherPresenters && talk.event.startDate > now };
 }
 
 export async function respondToSpeakerInvitation(id: string, actor: IdentityActor, response: string) {
@@ -149,6 +159,7 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
     const current = await tx.cfpSubmission.findFirst({
       where: { id, eventId: talk.eventId },
       select: {
+        eventId: true, clerkUserId: true,
         firstName: true, lastName: true, coPresentersJson: true, sessionId: true,
         session: { select: presenterSessionSelect },
         event: { select: { startDate: true } },
@@ -156,7 +167,8 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
     });
     if (!current || current.sessionId !== sessionId) return;
     if (current.event == null || checkedAt >= current.event.startDate) return;
-    if (hasOtherPresenters(current, current.session, actor.id)) return;
+    const session = boundTalkSession(current, current.session);
+    if (hasOtherPresenters(current, session, actor.id)) return;
     const result = await tx.cfpSubmission.updateMany({
       where: {
         id, eventId: talk.eventId, status: 'ACCEPTED', email: talk.email,
@@ -165,7 +177,7 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
       data: { status: stage, clerkUserId: actor.id },
     });
     if (result.count !== 1) return;
-    if (response === 'decline' && sessionId) {
+    if (response === 'decline' && sessionId && session) {
       await unpublishDeclinedSession(tx, talk.eventId, sessionId, current, actor.id);
     }
     await tx.cfpSubmissionNote.create({ data: {
@@ -211,8 +223,12 @@ async function unpublishDeclinedSession(
     where: { id: sessionId, eventId },
     select: presenterSessionSelect,
   });
-  if (!session || hasOtherPresenters(talk, session, actorId)) return;
-  const own = ownUnlinkedRowIds(talk, session);
+  const bound = boundTalkSession(
+    { ...talk, eventId, clerkUserId: actorId },
+    session,
+  );
+  if (!bound || hasOtherPresenters(talk, bound, actorId)) return;
+  const own = ownUnlinkedRowIds(talk, bound);
   await tx.session.updateMany({
     where: {
       id: sessionId,

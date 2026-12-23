@@ -1,0 +1,110 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSpeakerSuccessChecklist } from '@/lib/success-checklists';
+
+const mocks = vi.hoisted(() => ({
+  requirePageActor: vi.fn(),
+  loadSpeakerPortalTalks: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({
+  requirePageActor: mocks.requirePageActor,
+}));
+
+vi.mock('@/lib/speaker-portal', () => ({
+  loadSpeakerPortalTalks: mocks.loadSpeakerPortalTalks,
+}));
+
+vi.mock('@/app/(public)/speaker/headshot-uploader', () => ({
+  SpeakerHeadshotUploader: (props: {
+    submissionId: string;
+    talkTitle: string;
+    photoUrl: string | null;
+  }) =>
+    createElement('div', {
+      'data-headshot': `${props.submissionId}|${props.talkTitle}|${props.photoUrl ?? ''}`,
+    }),
+}));
+
+import SpeakerPage from '@/app/(public)/speaker/page';
+
+const actor = {
+  id: 'user-ada',
+  email: 'ada@example.com',
+  verifiedEmails: ['ada@example.com'],
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  imageUrl: null,
+  role: 'attendee',
+};
+
+function talk(id: string, eventName: string, title: string, status: string) {
+  return {
+    id,
+    talkTitle: title,
+    status,
+    photoUrl: `https://cdn.example/${id}.jpg`,
+    event: { name: eventName, slug: eventName.toLowerCase().replace(/\s+/g, '-') },
+    invitation:
+      status === 'ACCEPTED'
+        ? { state: 'pending' as const, deadline: new Date('2027-03-15T12:00:00.000Z'), reminder: null }
+        : { state: 'inactive' as const },
+    responsePath: `/speaker/respond/${id}`,
+    checklist: buildSpeakerSuccessChecklist({
+      eventSlug: 'harbor-forum',
+      cfp: {
+        status,
+        bio: 'Bio',
+        photoUrl: `https://cdn.example/${id}.jpg`,
+        slidesUrl: null,
+        avNeeds: null,
+        sessionId: null,
+      },
+      session: null,
+    }),
+  };
+}
+
+describe('speaker portal page (#818)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requirePageActor.mockResolvedValue(actor);
+  });
+
+  it('renders every talk with event, status, deadline, checklist, and headshot', async () => {
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([
+      talk('talk-a', 'Harbor Forum', 'Harbor keynote', 'CONFIRMED'),
+      talk('talk-b', 'Orbital Summit', 'Orbital workshop', 'ACCEPTED'),
+    ]);
+
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    expect(mocks.requirePageActor).toHaveBeenCalledWith('/speaker');
+    expect(mocks.loadSpeakerPortalTalks).toHaveBeenCalledWith(actor);
+    expect(markup).toContain('Harbor Forum');
+    expect(markup).toContain('Orbital Summit');
+    expect(markup).toContain('Harbor keynote');
+    expect(markup).toContain('Orbital workshop');
+    expect(markup).toContain('Status: Confirmed');
+    expect(markup).toContain('Status: Accepted');
+    expect(markup).toContain('Please respond by');
+    expect(markup).toContain('Review invitation');
+    expect(markup).toContain('data-headshot="talk-a|Harbor keynote|https://cdn.example/talk-a.jpg"');
+    expect(markup).toContain('data-headshot="talk-b|Orbital workshop|https://cdn.example/talk-b.jpg"');
+    expect(markup).toContain('speaker-checklist-talk-a');
+    expect(markup).toContain('speaker-checklist-talk-b');
+    expect(markup).toContain('Opening this page does not');
+  });
+
+  it('shows an empty state for an unrelated account', async () => {
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([]);
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    expect(markup).toContain('No accepted or confirmed talks are available for this account.');
+    expect(markup).not.toContain('Review invitation');
+  });
+});

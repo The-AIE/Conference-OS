@@ -6,6 +6,7 @@ import "server-only";
 
 import type { CfpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { boundTalkSession } from "@/lib/speaker-talk-identity";
 import { buildSpeakerReadinessRows } from "../program-report-rows";
 import { finalize, QUERY_LIMIT } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
@@ -27,6 +28,8 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
     take: QUERY_LIMIT,
     select: {
       id: true,
+      eventId: true,
+      clerkUserId: true,
       firstName: true,
       lastName: true,
       email: true,
@@ -39,6 +42,9 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
       avNeeds: true,
       session: {
         select: {
+          eventId: true,
+          speakerName: true,
+          speakerClerkUserId: true,
           slidesUrl: true,
           track: { select: { name: true } },
         },
@@ -47,21 +53,24 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
   });
 
   const rows = buildSpeakerReadinessRows(
-    submissions.map((submission) => ({
-      id: submission.id,
-      firstName: submission.firstName,
-      lastName: submission.lastName,
-      email: submission.email,
-      talkTitle: submission.talkTitle,
-      trackPreference: submission.trackPreference,
-      status: submission.status,
-      bio: submission.bio,
-      photoUrl: submission.photoUrl,
-      slidesUrl: submission.slidesUrl,
-      avNeeds: submission.avNeeds,
-      sessionTrackName: submission.session?.track?.name ?? null,
-      sessionSlidesUrl: submission.session?.slidesUrl ?? null,
-    })),
+    submissions.map((submission) => {
+      const session = boundTalkSession(submission, submission.session);
+      return {
+        id: submission.id,
+        firstName: submission.firstName,
+        lastName: submission.lastName,
+        email: submission.email,
+        talkTitle: submission.talkTitle,
+        trackPreference: submission.trackPreference,
+        status: submission.status,
+        bio: submission.bio,
+        photoUrl: submission.photoUrl,
+        slidesUrl: submission.slidesUrl,
+        avNeeds: submission.avNeeds,
+        sessionTrackName: session?.track?.name ?? null,
+        sessionSlidesUrl: session?.slidesUrl ?? null,
+      };
+    }),
     { ready: filters.ready }
   );
 

@@ -92,6 +92,7 @@ const ACCEPTANCE_SELECT = {
       event: { select: { name: true, slug: true, demoMode: true, startDate: true } },
       session: {
         select: {
+          eventId: true,
           speakerName: true,
           speakerClerkUserId: true,
           speakers: { select: { id: true, name: true, clerkUserId: true } },
