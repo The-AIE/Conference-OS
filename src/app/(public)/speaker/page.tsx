@@ -55,7 +55,9 @@ export default async function SpeakerPage() {
       <p className="mt-3 text-gray-600">
         Each accepted or confirmed talk lists its event, readiness checklist,
         status, response deadline, and headshot. Opening this page does not
-        claim a submission.
+        claim a submission. When a confirmed talk is on a released public
+        schedule, the readiness checklist includes a link to the public share
+        kit.
       </p>
       {talks.length === 0 ? (
         <p className="mt-8 text-sm text-gray-600">

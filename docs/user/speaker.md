@@ -86,6 +86,14 @@ and publish the schedule. Check `/events/<event-slug>/schedule` for the public
 time, room, speaker attribution, and description, and report discrepancies
 before the event.
 
+The speaker portal at `/speaker` shows a readiness checklist for each accepted
+or confirmed talk. An optional public share-kit link appears on that checklist
+only when you are the confirmed presenter and the session is publicly listed
+on a released schedule. Private events, draft schedules, unpublished sessions,
+and talks assigned to another presenter do not offer that public link, including
+when an organizer or admin opens the portal. Opening a share kit for a private
+event still follows the existing event unlock rules.
+
 ## Assets, slides, and recordings
 
 ConferenceOS includes organizer-managed speaker-card, slide, session, virtual,

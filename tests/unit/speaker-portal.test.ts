@@ -63,6 +63,10 @@ vi.mock('@/lib/cfp-submission-claim', () => ({
   claimCfpSubmissionsForCurrentUser: mocks.claim,
 }));
 
+vi.mock('@/lib/speaker-public-share-kit', () => ({
+  resolvePublicSpeakerShareKitHref: async () => null,
+}));
+
 import {
   loadSpeakerPortalTalks,
   speakerPortalSubmissionWhere,

@@ -13,11 +13,13 @@ import {
   normalizeEmailAddress,
 } from "@/lib/identity/verified-emails";
 import type { IdentityActor } from "@/lib/identity/types";
+import { logError } from "@/lib/logger";
 import {
   speakerInvitationState,
   speakerResponsePath,
   type InvitationState,
 } from "@/lib/speaker-invitation";
+import { resolvePublicSpeakerShareKitHref } from "@/lib/speaker-public-share-kit";
 import { boundTalkSession } from "@/lib/speaker-talk-identity";
 import { buildSpeakerSuccessChecklist } from "@/lib/success-checklists";
 import type { SuccessChecklist } from "@/lib/success-checklists";
@@ -172,59 +174,83 @@ export async function loadSpeakerPortalTalks(
   });
 
   const verifiedEmails = actorVerifiedEmails(actor);
-  return submissions
-    .filter((submission) =>
-      submission.clerkUserId === actor.id ||
-      unclaimedEmailStillVerified(
-        submission.clerkUserId,
-        submission.email,
-        verifiedEmails,
-      ),
-    )
-    .map((submission) => {
-    const session = boundTalkSession(submission, submission.session);
-    const invitation = invitationForTalk(
-      submission,
-      submission.commsLog[0] ?? null,
-      now,
-    );
-    const talkEmail = normalizeEmailAddress(submission.email);
-    const emailVerified = Boolean(
-      talkEmail && verifiedEmails.includes(talkEmail),
-    );
-    const pendingAccepted =
-      submission.status === "ACCEPTED" && invitation.state === "pending";
-    const canRespond =
-      pendingAccepted && !submission.event.demoMode && emailVerified;
-    const responseBlockedReason = !pendingAccepted || canRespond
-      ? null
-      : submission.event.demoMode
-        ? "demo"
-        : "unverified-email";
-    return {
-      id: submission.id,
-      talkTitle: submission.talkTitle,
-      status: submission.status,
-      photoUrl: submission.photoUrl,
-      event: { name: submission.event.name, slug: submission.event.slug },
-      invitation,
-      responsePath: speakerResponsePath(submission.id),
-      canRespond,
-      responseBlockedReason,
-      checklist: buildSpeakerSuccessChecklist({
-        eventSlug: submission.event.slug,
-        cfp: {
-          status: submission.status,
-          bio: submission.bio,
-          photoUrl: submission.photoUrl,
-          slidesUrl: submission.slidesUrl,
-          avNeeds: submission.avNeeds,
-          sessionId: session ? submission.sessionId : null,
-        },
-        session: session
-          ? { startTime: session.startTime, slidesUrl: session.slidesUrl }
-          : null,
-      }),
-    };
-  });
+  const visible = submissions.filter((submission) =>
+    submission.clerkUserId === actor.id ||
+    unclaimedEmailStillVerified(
+      submission.clerkUserId,
+      submission.email,
+      verifiedEmails,
+    ),
+  );
+
+  return Promise.all(
+    visible.map(async (submission) => {
+      const session = boundTalkSession(submission, submission.session);
+      const invitation = invitationForTalk(
+        submission,
+        submission.commsLog[0] ?? null,
+        now,
+      );
+      const talkEmail = normalizeEmailAddress(submission.email);
+      const emailVerified = Boolean(
+        talkEmail && verifiedEmails.includes(talkEmail),
+      );
+      const pendingAccepted =
+        submission.status === "ACCEPTED" && invitation.state === "pending";
+      const canRespond =
+        pendingAccepted && !submission.event.demoMode && emailVerified;
+      const responseBlockedReason = !pendingAccepted || canRespond
+        ? null
+        : submission.event.demoMode
+          ? "demo"
+          : "unverified-email";
+      let publicShareKitHref: string | null = null;
+      try {
+        publicShareKitHref = await resolvePublicSpeakerShareKitHref(
+          { id: actor.id, email: actor.email },
+          {
+            status: submission.status,
+            clerkUserId: submission.clerkUserId,
+            email: submission.email,
+            firstName: submission.firstName,
+            lastName: submission.lastName,
+            sessionId: submission.sessionId,
+            eventSlug: submission.event.slug,
+          },
+        );
+      } catch (error) {
+        logError("Speaker share-kit lookup failed", error, {
+          scope: "speaker-share-kit",
+          sessionId: submission.sessionId ?? undefined,
+          eventSlug: submission.event.slug,
+        });
+      }
+      return {
+        id: submission.id,
+        talkTitle: submission.talkTitle,
+        status: submission.status,
+        photoUrl: submission.photoUrl,
+        event: { name: submission.event.name, slug: submission.event.slug },
+        invitation,
+        responsePath: speakerResponsePath(submission.id),
+        canRespond,
+        responseBlockedReason,
+        checklist: buildSpeakerSuccessChecklist({
+          eventSlug: submission.event.slug,
+          publicShareKitHref,
+          cfp: {
+            status: submission.status,
+            bio: submission.bio,
+            photoUrl: submission.photoUrl,
+            slidesUrl: submission.slidesUrl,
+            avNeeds: submission.avNeeds,
+            sessionId: session ? submission.sessionId : null,
+          },
+          session: session
+            ? { startTime: session.startTime, slidesUrl: session.slidesUrl }
+            : null,
+        }),
+      };
+    }),
+  );
 }
