@@ -277,13 +277,11 @@ async function primaryContactOwnsBinding(
 ) {
   if (!clerkUserId) return false;
   const grants = await tx.partnerOnboardingInvite.findMany({
-    where: { sponsorId, clerkUserId, status: 'REDEEMED' },
+    where: { sponsorId, clerkUserId },
     select: { email: true },
   });
-  if (grants.some((grant) => normalizeContactEmail(grant.email) === normalizeContactEmail(contactEmail))) {
-    return true;
-  }
-  return grants.length === 0;
+  if (grants.length === 0) return true;
+  return grants.every((grant) => normalizeContactEmail(grant.email) === normalizeContactEmail(contactEmail));
 }
 
 async function syncPrimaryContact(

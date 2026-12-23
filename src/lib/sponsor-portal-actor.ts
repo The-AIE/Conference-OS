@@ -54,6 +54,21 @@ export async function assertPortalBoothWrite(
   }
 }
 
+export async function recheckPortalSponsorWrite(
+  tx: Prisma.TransactionClient,
+  eventId: string,
+  eventSponsorId: string,
+  portal?: string | PortalSponsorActor,
+) {
+  if (!portal) return;
+  const es = await tx.eventSponsor.findFirst({
+    where: { id: eventSponsorId, eventId },
+    select: { id: true, eventId: true, sponsorId: true, notes: true },
+  });
+  if (!es) throw new Error('Sponsorship not found for this event.');
+  await assertPortalBoothWrite(tx, es, portal);
+}
+
 /** Sponsor bound to this account on one event, or null when the event has no match. */
 export async function sponsorForEventUser(
   eventId: string,

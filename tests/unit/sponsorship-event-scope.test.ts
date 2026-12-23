@@ -480,7 +480,9 @@ describe("offer and asset ids are strings before they reach Prisma (#418)", () =
 
   it("deleteOffer still deletes one string id", async () => {
     setReadHandler((model, _op, args) => {
-      if (model === "virtualBoothOffer" && idOf(args) === "offer_a") return { id: "offer_a" };
+      if (model === "virtualBoothOffer" && idOf(args) === "offer_a") {
+        return { id: "offer_a", booth: { eventSponsorId: "es_a" } };
+      }
       return null;
     });
     await expect(deleteOffer("event_a", "offer_a")).resolves.toMatchObject({ id: "offer_a" });

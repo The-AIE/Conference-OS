@@ -28,7 +28,7 @@ import {
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
 import { ensurePrimaryFromEmbedded } from "@/lib/org-partner-contacts";
 import { releaseRetiredTierTombstones, visibleTierCapacityWhere } from "@/lib/community-partner-retirement";
-import { assertPortalBoothWrite, type PortalSponsorActor } from "@/lib/sponsor-portal-actor";
+import { assertPortalBoothWrite, recheckPortalSponsorWrite, type PortalSponsorActor } from "@/lib/sponsor-portal-actor";
 import {
   setCompTicketAllotmentOverride as setCompTicketAllotmentOverrideShared,
 } from "@/lib/event-sponsor-custom-benefits";
@@ -162,7 +162,7 @@ async function requireEventSponsor(
   db: SponsorshipDb,
   eventId: string,
   eventSponsorId: string,
-  portal?: PortalSponsorActor,
+  portal?: string | PortalSponsorActor,
 ) {
   const es = await db.eventSponsor.findFirst({
     where: { id: eventSponsorId, eventId },
@@ -624,8 +624,9 @@ export async function setBenefitStatus(opts: {
   completed: boolean;
   byUserId?: string | null;
   notes?: string | null;
+  portal?: string | PortalSponsorActor;
 }) {
-  const { eventId, eventSponsorId, benefitId, completed, byUserId, notes } = opts;
+  const { eventId, eventSponsorId, benefitId, completed, byUserId, notes, portal } = opts;
   requireEventId(eventId);
 
   // Money-adjacent: only allow checklist rows for benefits the sponsor is
@@ -636,22 +637,25 @@ export async function setBenefitStatus(opts: {
     throw new Error("This benefit is not part of the sponsor's entitlements.");
   }
 
-  return prisma.sponsorBenefitStatus.upsert({
-    where: { eventSponsorId_benefitId: { eventSponsorId, benefitId } },
-    create: {
-      eventSponsorId,
-      benefitId,
-      completed,
-      completedAt: completed ? new Date() : null,
-      completedBy: completed ? byUserId ?? null : null,
-      notes: notes ?? null,
-    },
-    update: {
-      completed,
-      completedAt: completed ? new Date() : null,
-      completedBy: completed ? byUserId ?? null : null,
-      ...(notes !== undefined ? { notes } : {}),
-    },
+  return prisma.$transaction(async (tx) => {
+    await recheckPortalSponsorWrite(tx, eventId, eventSponsorId, portal);
+    return tx.sponsorBenefitStatus.upsert({
+      where: { eventSponsorId_benefitId: { eventSponsorId, benefitId } },
+      create: {
+        eventSponsorId,
+        benefitId,
+        completed,
+        completedAt: completed ? new Date() : null,
+        completedBy: completed ? byUserId ?? null : null,
+        notes: notes ?? null,
+      },
+      update: {
+        completed,
+        completedAt: completed ? new Date() : null,
+        completedBy: completed ? byUserId ?? null : null,
+        ...(notes !== undefined ? { notes } : {}),
+      },
+    });
   });
 }
 
@@ -723,9 +727,11 @@ export async function purchaseAddOn(
   eventId: string,
   eventSponsorId: string,
   addOnId: string,
+  portal?: string | PortalSponsorActor,
 ) {
   requireEventId(eventId);
   const purchase = await withSerializableRetry(async (tx) => {
+    await recheckPortalSponsorWrite(tx, eventId, eventSponsorId, portal);
     const [addOn, eventSponsor] = await Promise.all([
       tx.sponsorAddOn.findFirst({ where: { id: addOnId, eventId } }),
       tx.eventSponsor.findFirst({
@@ -1055,7 +1061,7 @@ export async function upsertVirtualBooth(
   eventId: string,
   eventSponsorId: string,
   input: z.infer<typeof virtualBoothInputSchema>,
-  portal?: PortalSponsorActor,
+  portal?: string | PortalSponsorActor,
 ) {
   requireEventId(eventId);
   const data = virtualBoothInputSchema.parse(input);
@@ -1080,7 +1086,7 @@ export async function addOffer(
   eventId: string,
   eventSponsorId: string,
   input: z.input<typeof offerInputSchema>,
-  portal?: PortalSponsorActor,
+  portal?: string | PortalSponsorActor,
 ) {
   requireEventId(eventId);
   const data = offerInputSchema.parse(input);
@@ -1120,26 +1126,29 @@ export async function updateOffer(
   });
 }
 
-export async function deleteOffer(eventId: string, offerId: string) {
+export async function deleteOffer(eventId: string, offerId: string, portal?: string | PortalSponsorActor) {
   requireEventId(eventId);
   requireRecordId(offerId, "Offer");
-  const existing = await prisma.virtualBoothOffer.findFirst({
-    where: { id: offerId, booth: { eventSponsor: { eventId } } },
-    select: { id: true },
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.virtualBoothOffer.findFirst({
+      where: { id: offerId, booth: { eventSponsor: { eventId } } },
+      select: { id: true, booth: { select: { eventSponsorId: true } } },
+    });
+    if (!existing) throw new Error("Offer not found for this event.");
+    await recheckPortalSponsorWrite(tx, eventId, existing.booth.eventSponsorId, portal);
+    const deleted = await tx.virtualBoothOffer.deleteMany({
+      where: { id: offerId, booth: { eventSponsor: { eventId } } },
+    });
+    if (deleted.count !== 1) throw new Error("Offer not found for this event.");
+    return { id: existing.id };
   });
-  if (!existing) throw new Error("Offer not found for this event.");
-  const deleted = await prisma.virtualBoothOffer.deleteMany({
-    where: { id: offerId, booth: { eventSponsor: { eventId } } },
-  });
-  if (deleted.count !== 1) throw new Error("Offer not found for this event.");
-  return existing;
 }
 
 export async function addAsset(
   eventId: string,
   eventSponsorId: string,
   input: z.infer<typeof assetInputSchema>,
-  portal?: PortalSponsorActor,
+  portal?: string | PortalSponsorActor,
 ) {
   requireEventId(eventId);
   const data = assetInputSchema.parse(input);
@@ -1153,19 +1162,22 @@ export async function addAsset(
   }).catch(sponsorshipTransactionConflict);
 }
 
-export async function deleteAsset(eventId: string, assetId: string) {
+export async function deleteAsset(eventId: string, assetId: string, portal?: string | PortalSponsorActor) {
   requireEventId(eventId);
   requireRecordId(assetId, "Asset");
-  const existing = await prisma.virtualBoothAsset.findFirst({
-    where: { id: assetId, booth: { eventSponsor: { eventId } } },
-    select: { id: true },
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.virtualBoothAsset.findFirst({
+      where: { id: assetId, booth: { eventSponsor: { eventId } } },
+      select: { id: true, booth: { select: { eventSponsorId: true } } },
+    });
+    if (!existing) throw new Error("Asset not found for this event.");
+    await recheckPortalSponsorWrite(tx, eventId, existing.booth.eventSponsorId, portal);
+    const deleted = await tx.virtualBoothAsset.deleteMany({
+      where: { id: assetId, booth: { eventSponsor: { eventId } } },
+    });
+    if (deleted.count !== 1) throw new Error("Asset not found for this event.");
+    return { id: existing.id };
   });
-  if (!existing) throw new Error("Asset not found for this event.");
-  const deleted = await prisma.virtualBoothAsset.deleteMany({
-    where: { id: assetId, booth: { eventSponsor: { eventId } } },
-  });
-  if (deleted.count !== 1) throw new Error("Asset not found for this event.");
-  return existing;
 }
 
 // ─── Sponsors on an event ─────────────────────────────────
@@ -1387,7 +1399,8 @@ export type AllocatedCompTicket = {
  * Returns raw tokens once (never stored).
  */
 export async function allocateCompTickets(
-  input: z.infer<typeof allocateCompTicketsSchema>
+  input: z.infer<typeof allocateCompTicketsSchema>,
+  portal?: string | PortalSponsorActor,
 ): Promise<{ seats: AllocatedCompTicket[]; usage: CompTicketUsageSummary }> {
   const data = allocateCompTicketsSchema.parse(input);
   requireEventId(data.eventId);
@@ -1411,6 +1424,7 @@ export async function allocateCompTickets(
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
   try {
     return await withSerializableRetry(async (tx) => {
+      await recheckPortalSponsorWrite(tx, data.eventId, es.id, portal);
       await assertCanConsumeSponsorPasses(tx, {
         eventId: data.eventId, eventSponsorId: es.id, count: data.count,
       });
@@ -1443,24 +1457,21 @@ export async function allocateCompTickets(
 /**
  * Mark an open seat as SENT (optional lifecycle step after sharing the link).
  */
-export async function markCompTicketSent(eventId: string, compTicketId: string) {
+export async function markCompTicketSent(eventId: string, compTicketId: string, portal?: string | PortalSponsorActor) {
   requireEventId(eventId);
   const existing = await prisma.sponsorCompTicket.findFirst({
     where: { id: compTicketId, eventId, status: { in: ["ALLOCATED", "SENT"] } },
-    select: { id: true },
+    select: { id: true, eventSponsorId: true },
   });
   if (!existing) throw new Error("Pass not found or is no longer open.");
-  const updated = await prisma.sponsorCompTicket.updateMany({
-    where: {
-      id: compTicketId,
-      eventId,
-      status: { in: ["ALLOCATED", "SENT"] },
-    },
-    data: { status: "SENT" },
+  await prisma.$transaction(async (tx) => {
+    await recheckPortalSponsorWrite(tx, eventId, existing.eventSponsorId, portal);
+    const updated = await tx.sponsorCompTicket.updateMany({
+      where: { id: compTicketId, eventId, status: { in: ["ALLOCATED", "SENT"] } },
+      data: { status: "SENT" },
+    });
+    if (updated.count !== 1) throw new Error("Pass not found or is no longer open.");
   });
-  if (updated.count !== 1) {
-    throw new Error("Pass not found or is no longer open.");
-  }
   return prisma.sponsorCompTicket.findFirstOrThrow({ where: { id: compTicketId, eventId } });
 }
 
@@ -1468,20 +1479,23 @@ export async function markCompTicketSent(eventId: string, compTicketId: string) 
  * Revoke an unclaimed seat; frees allotment capacity.
  * Claimed seats cannot be revoked (cancel the registration separately).
  */
-export async function revokeCompTicket(eventId: string, compTicketId: string) {
+export async function revokeCompTicket(eventId: string, compTicketId: string, portal?: string | PortalSponsorActor) {
   requireEventId(eventId);
   const row = await prisma.sponsorCompTicket.findFirst({
     where: { id: compTicketId, eventId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, eventSponsorId: true },
   });
   if (!row) throw new Error("Pass not found for this event.");
   if (row.status === "CLAIMED") {
     throw new Error("Claimed passes cannot be revoked; cancel the registration instead.");
   }
   if (row.status === "REVOKED") return row;
-  const updated = await prisma.sponsorCompTicket.updateMany({
-    where: { id: compTicketId, eventId, status: row.status },
-    data: { status: "REVOKED" },
+  const updated = await prisma.$transaction(async (tx) => {
+    await recheckPortalSponsorWrite(tx, eventId, row.eventSponsorId, portal);
+    return tx.sponsorCompTicket.updateMany({
+      where: { id: compTicketId, eventId, status: row.status },
+      data: { status: "REVOKED" },
+    });
   });
   if (updated.count !== 1) throw new Error("Pass not found for this event.");
   return prisma.sponsorCompTicket.findFirstOrThrow({ where: { id: compTicketId, eventId } });
