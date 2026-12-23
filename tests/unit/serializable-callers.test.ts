@@ -311,7 +311,7 @@ it('comp override readback after commit is an ordinary database failure', async 
 it.each([
   ['organizer', () => organizer.allocateCompTicketsAction('event', 'sponsor', compInput)],
   ['portal', () => portal.allocateCompTicketsAction('sponsor', compInput)],
-] as const)('%s allocation returns claim links without a post-commit usage read', async (_name, call) => {
+] as const)('%s allocation readback cannot masquerade as exhausted transaction work', async (_name, call) => {
   const before = { id: 'event', slug: 'event', eventId: 'event', name: 'General', event: { id: 'event', slug: 'event' } };
   m.read.mockImplementation(async () => {
     if (m.transaction.mock.calls.length) throw conflict();
