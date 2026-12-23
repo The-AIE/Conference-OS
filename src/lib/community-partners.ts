@@ -9,12 +9,15 @@
  */
 
 import { prisma } from '@/lib/db';
+import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
   PARTNER_KINDS,
   encodeCommunityPartnerNotes,
   isCommunityPartnerTier,
   parseCommunityPartnerNotes,
+  parseRetiredPartnerGrantIds,
+  withRetiredPartnerGrantIds,
   partnerKindForTier,
   syntheticPartnerContactEmail,
   type CommunityPartnerParsedInput,
@@ -477,7 +480,12 @@ export async function retireCommunityPartnerLinkForSponsor(
     }
     await client.affiliateOrganization.update({
       where: { id: org.id },
-      data: { notes: orgMeta.freeText || null },
+      data: {
+        notes: withRetiredPartnerGrantIds(
+          orgMeta.freeText,
+          parseRetiredPartnerGrantIds(org.notes),
+        ),
+      },
     });
   }
 }
@@ -486,7 +494,7 @@ export async function removeEventSponsorAndRetirePartnerLink(
   eventId: string,
   eventSponsorId: string,
 ) {
-  return prisma.$transaction(async (tx) => {
+  return withSerializableRetry(async (tx) => {
     const existing = await tx.eventSponsor.findFirst({
       where: { id: eventSponsorId, eventId },
       select: { id: true },
@@ -508,37 +516,37 @@ export async function deleteCommunityPartner(
   eventId: string,
   affiliateOrgId: string
 ): Promise<void> {
-  const org = await prisma.affiliateOrganization.findFirst({
-    where: { id: affiliateOrgId, eventId },
-    include: {
-      _count: {
-        select: { scholarshipApplications: true },
-      },
-    },
-  });
-  if (!org) {
-    throw new Error('Community partner not found for this event');
-  }
-  const meta = parseCommunityPartnerNotes(org.notes);
-  if (!meta.isCommunityPartner) {
-    throw new Error('Not a community partner organization');
-  }
-
-  const claimedSeatCount = meta.eventSponsorId
-    ? await prisma.sponsorCompTicket.count({
-        where: {
-          eventSponsorId: meta.eventSponsorId,
-          status: 'CLAIMED',
-          claimedByRegistrationId: { not: null },
+  await withSerializableRetry(async (tx) => {
+    const org = await tx.affiliateOrganization.findFirst({
+      where: { id: affiliateOrgId, eventId },
+      include: {
+        _count: {
+          select: { scholarshipApplications: true },
         },
-      })
-    : 0;
+      },
+    });
+    if (!org) {
+      throw new Error('Community partner not found for this event');
+    }
+    const meta = parseCommunityPartnerNotes(org.notes);
+    if (!meta.isCommunityPartner) {
+      throw new Error('Not a community partner organization');
+    }
 
-  if (org._count.scholarshipApplications > 0 || claimedSeatCount > 0) {
-    // Keep the affiliate org so historical scholarship refs stay valid; only
-    // remove public logo placement. Clear the community-partner marker so it
-    // no longer appears in the partner manager as an active partner.
-    await prisma.$transaction(async (tx) => {
+    const claimedSeatCount = meta.eventSponsorId
+      ? await tx.sponsorCompTicket.count({
+          where: {
+            eventSponsorId: meta.eventSponsorId,
+            status: 'CLAIMED',
+            claimedByRegistrationId: { not: null },
+          },
+        })
+      : 0;
+
+    if (org._count.scholarshipApplications > 0 || claimedSeatCount > 0) {
+      // Keep the affiliate org so historical scholarship refs stay valid; only
+      // remove public logo placement. Clear the community-partner marker so it
+      // no longer appears in the partner manager as an active partner.
       if (meta.eventSponsorId) {
         await preserveClaimedPartnerRegistrations(
           tx,
@@ -550,17 +558,23 @@ export async function deleteCommunityPartner(
           where: { id: meta.eventSponsorId, eventId },
         });
       }
+      const current = await tx.affiliateOrganization.findFirst({
+        where: { id: org.id, eventId },
+        select: { notes: true },
+      });
+      const currentMeta = parseCommunityPartnerNotes(current?.notes);
       await tx.affiliateOrganization.update({
         where: { id: org.id },
         data: {
-          notes: meta.freeText || null,
+          notes: withRetiredPartnerGrantIds(
+            currentMeta.freeText,
+            parseRetiredPartnerGrantIds(current?.notes),
+          ),
         },
       });
-    });
-    return;
-  }
+      return;
+    }
 
-  await prisma.$transaction(async (tx) => {
     if (meta.eventSponsorId) {
       const es = await tx.eventSponsor.findFirst({
         where: { id: meta.eventSponsorId, eventId },

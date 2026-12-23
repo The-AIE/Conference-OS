@@ -280,6 +280,7 @@ export async function getCompTicketUsage(
     | "affiliateOrganization"
     | "scholarshipApplication"
     | "sponsorCompTicket"
+    | "registration"
   > = prisma,
   options?: { honorOverride?: boolean },
 ): Promise<CompTicketUsageSummary> {

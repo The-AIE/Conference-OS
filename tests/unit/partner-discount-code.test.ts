@@ -481,7 +481,7 @@ describe("shared customBenefits writer", () => {
     expect(mocks.txEventSponsorFindUnique).not.toHaveBeenCalled();
   });
 
-  it("reads usage on the transaction client when the root pool is occupied", async () => {
+  it("writes a restrictive cap without a usage read when the root pool is occupied", async () => {
     let transactionOpen = false;
     mocks.transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => {
       transactionOpen = true;
@@ -525,10 +525,14 @@ describe("shared customBenefits writer", () => {
     mocks.eventSponsorFindFirstOrThrow.mockResolvedValue({ id: "es_1" });
 
     await expect(
-      setCompTicketAllotmentOverride("event_1", "es_1", 3),
+      setCompTicketAllotmentOverride("event_1", "es_1", 0),
     ).resolves.toEqual({ id: "es_1" });
-    expect(mocks.txEventSponsorFindUnique).toHaveBeenCalledTimes(1);
+    expect(mocks.txEventSponsorFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventSponsorFindUnique).not.toHaveBeenCalled();
+    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith({
+      where: { id: "es_1" },
+      data: { customBenefits: { compTicketAllotment: 0 } },
+    });
   });
 
   async function runWriters(order: "allotment-first" | "discount-first") {

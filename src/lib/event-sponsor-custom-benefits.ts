@@ -8,7 +8,6 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { withSerializableRetry, type SerializableRetryOptions } from "@/lib/prisma-retry";
 import { mergeCompAllotmentOverride } from "@/lib/sponsor-comp-tickets";
-import { getCompTicketUsage } from "@/lib/services/sponsorship-read";
 
 export class EventSponsorCustomBenefitsNotFoundError extends Error {}
 
@@ -77,20 +76,10 @@ export async function setCompTicketAllotmentOverride(
   await updateEventSponsorCustomBenefits(
     eventId,
     eventSponsorId,
-    async ({ current, tx }) => {
-      if (allotment != null) {
-        const usage = await getCompTicketUsage(eventSponsorId, tx);
-        if (Math.floor(allotment) < usage.used) {
-          throw new Error(
-            `Cannot set allotment to ${Math.floor(allotment)}: ${usage.used} pass(es) already allocated.`,
-          );
-        }
-      }
-      return {
-        customBenefits: mergeCompAllotmentOverride(current, allotment),
-        result: undefined,
-      };
-    },
+    async ({ current }) => ({
+      customBenefits: mergeCompAllotmentOverride(current, allotment),
+      result: undefined,
+    }),
     { exhaustion: "typed" },
   );
   return prisma.eventSponsor.findFirstOrThrow({

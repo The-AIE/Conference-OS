@@ -44,6 +44,7 @@ export const MEDIA_PARTNER_TIER_NAME = PARTNER_TIER_NAME.media;
 
 const MARKER_LINE_RE =
   /^\[cos:communityPartner(?:\s+affiliateOrgId=([^\s\]]+))?(?:\s+eventSponsorId=([^\s\]]+))?\]\s*$/m;
+const RETIRED_GRANT_LINE_RE = /^\[cos:retiredPartnerGrants((?:\s+reg=[^\s\]]+)*)\]\s*$/m;
 
 export type CommunityPartnerTierLike = {
   name: string;
@@ -107,12 +108,23 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
       isCommunityPartner: false,
       affiliateOrgId: null,
       eventSponsorId: null,
-      freeText: notes?.trim() ?? '',
+      freeText: (notes ?? '')
+        .split('\n')
+        .filter((line) => line.trim() !== '' && !RETIRED_GRANT_LINE_RE.test(line.trim()))
+        .join('\n')
+        .trim(),
     };
   }
   const freeText = notes
     .split('\n')
-    .filter((line) => !MARKER_LINE_RE.test(line.trim()) && line.trim() !== '')
+    .filter((line) => {
+      const trimmed = line.trim();
+      return (
+        trimmed !== '' &&
+        !MARKER_LINE_RE.test(trimmed) &&
+        !RETIRED_GRANT_LINE_RE.test(trimmed)
+      );
+    })
     .join('\n')
     .trim();
   return {
@@ -121,6 +133,33 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
     eventSponsorId: match?.[2] ?? null,
     freeText,
   };
+}
+
+export function parseRetiredPartnerGrantIds(
+  notes: string | null | undefined,
+): string[] {
+  const match = notes?.match(RETIRED_GRANT_LINE_RE);
+  if (!match?.[1]) return [];
+  return [...match[1].matchAll(/\s+reg=([^\s\]]+)/g)].map((part) => part[1]);
+}
+
+export function withRetiredPartnerGrantIds(
+  notes: string | null | undefined,
+  registrationIds: string[],
+): string | null {
+  const ids = [...new Set(registrationIds.filter(Boolean))];
+  const parsed = parseCommunityPartnerNotes(notes);
+  const grantLine =
+    ids.length > 0 ? `[cos:retiredPartnerGrants ${ids.map((id) => `reg=${id}`).join(' ')}]` : '';
+  const partner = parsed.isCommunityPartner
+    ? encodeCommunityPartnerNotes({
+        affiliateOrgId: parsed.affiliateOrgId,
+        eventSponsorId: parsed.eventSponsorId,
+        freeText: parsed.freeText,
+      })
+    : parsed.freeText;
+  const combined = [partner, grantLine].filter(Boolean).join('\n');
+  return combined || null;
 }
 
 /** Used = APPROVED scholarship applications tied to the partner org. */

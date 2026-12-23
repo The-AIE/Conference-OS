@@ -317,20 +317,27 @@ it.each([
     if (m.transaction.mock.calls.length) throw conflict();
     return before;
   });
-  m.transaction.mockImplementation(async (run) => run({
-    eventSponsor: {
-      findUnique: async () => ({
-        id: 'sponsor', eventId: 'event', notes: null, customBenefits: null,
-        tier: { ticketsIncluded: 3 }, event: { slug: 'event' },
-      }),
-    },
-    sponsorCompTicket: {
-      findMany: async () => [],
-      create: async () => ({ id: 'seat', ticketTypeId: 'ticket', claimTokenExpiresAt: null, status: 'ALLOCATED' }),
-    },
-  }));
+  m.transaction.mockImplementation(async (run) => {
+    const seats: Array<{ id: string; status: string; claimedByRegistrationId: null }> = [];
+    return run({
+      eventSponsor: {
+        findUnique: async () => ({
+          id: 'sponsor', eventId: 'event', notes: null, customBenefits: null,
+          tier: { ticketsIncluded: 3 }, event: { slug: 'event' },
+        }),
+      },
+      sponsorCompTicket: {
+        findMany: async () => seats,
+        create: async () => {
+          const seat = { id: 'seat', ticketTypeId: 'ticket', claimTokenExpiresAt: null, status: 'ALLOCATED', claimedByRegistrationId: null };
+          seats.push(seat);
+          return seat;
+        },
+      },
+    });
+  });
   const result = await call();
-  expect(result).toMatchObject({ success: true, remaining: 3 });
+  expect(result).toMatchObject({ success: true, remaining: 2 });
   expect(result.seats).toHaveLength(1);
   expect(m.transaction).toHaveBeenCalledTimes(1);
 });

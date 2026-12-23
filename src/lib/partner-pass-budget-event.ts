@@ -8,8 +8,12 @@
  * single-partner readers in partner-pass-budget.ts.
  */
 
-import { parseCommunityPartnerNotes } from "@/lib/community-partners-core";
 import {
+  parseCommunityPartnerNotes,
+  parseRetiredPartnerGrantIds,
+} from "@/lib/community-partners-core";
+import {
+  ACTIVE_SCHOLARSHIP_REGISTRATION_STATUSES,
   activeScholarshipGrantWhere,
   countActivePartnerGrants,
   floorCount,
@@ -67,8 +71,12 @@ function affiliateSnapshotFromLoaded(input: {
   sponsorsById: Map<string, LoadedPartnerSponsor>;
   seats: LoadedPartnerSeat[];
   scholarships: LoadedPartnerScholarship[];
+  retiredGrants: PartnerPassScholarship[];
 }): PartnerPassBudgetSnapshot & { orgName: string; orgQuota: number } {
-  const orgScholarships = scholarshipsForOrg(input.scholarships, input.org.id);
+  const orgScholarships = [
+    ...scholarshipsForOrg(input.scholarships, input.org.id),
+    ...input.retiredGrants,
+  ];
   const orgMeta = parseCommunityPartnerNotes(input.org.notes);
   if (!orgMeta.isCommunityPartner) {
     const allotment = floorCount(input.org.quota);
@@ -170,11 +178,27 @@ async function loadEventPartnerBudgetRows(
       select: { id: true, registrationId: true, affiliateOrganizationId: true },
     }),
   ]);
+  const retiredIds = [
+    ...new Set(orgs.flatMap((org) => parseRetiredPartnerGrantIds(org.notes))),
+  ];
+  const retiredRegistrations =
+    retiredIds.length === 0
+      ? []
+      : await client.registration.findMany({
+          where: {
+            id: { in: retiredIds },
+            eventId,
+            status: { in: [...ACTIVE_SCHOLARSHIP_REGISTRATION_STATUSES] },
+          },
+          select: { id: true },
+        });
+  const activeRetired = new Set(retiredRegistrations.map((row) => row.id));
   return {
     orgs,
     sponsors,
     seats,
     scholarships,
+    activeRetired,
     sponsorsById: new Map(sponsors.map((sponsor) => [sponsor.id, sponsor])),
     orgsById: new Map(orgs.map((org) => [org.id, org])),
   };
@@ -199,6 +223,9 @@ export async function readAffiliatePartnerPassBudgetsForEvent(
         sponsorsById: loaded.sponsorsById,
         seats: loaded.seats,
         scholarships: loaded.scholarships,
+        retiredGrants: parseRetiredPartnerGrantIds(org.notes)
+          .filter((id) => loaded.activeRetired.has(id))
+          .map((id) => ({ id: `retired:${id}`, registrationId: id })),
       }),
     );
   }
@@ -238,7 +265,12 @@ export async function readSponsorPassBudgetsForEvent(
     });
     const scholarships =
       org && linkStatus === "linked"
-        ? scholarshipsForOrg(loaded.scholarships, org.id)
+        ? [
+            ...scholarshipsForOrg(loaded.scholarships, org.id),
+            ...parseRetiredPartnerGrantIds(org.notes)
+              .filter((id) => loaded.activeRetired.has(id))
+              .map((id) => ({ id: `retired:${id}`, registrationId: id })),
+          ]
         : [];
     const allotment =
       linkStatus === "linked" && org

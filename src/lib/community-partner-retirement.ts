@@ -5,11 +5,16 @@
 
 /**
  * Keep claimed community-partner registrations on the affiliate budget when a
- * linked sponsor is removed and its pass rows cascade away.
+ * linked sponsor is removed and its pass rows cascade away. Claimed attendees
+ * who never applied for a scholarship stay off scholarship read surfaces.
  */
 
 import { prisma } from '@/lib/db';
-import { parseCommunityPartnerNotes } from '@/lib/community-partners-core';
+import {
+  parseCommunityPartnerNotes,
+  parseRetiredPartnerGrantIds,
+  withRetiredPartnerGrantIds,
+} from '@/lib/community-partners-core';
 
 type RetirementClient = {
   sponsorCompTicket: {
@@ -18,13 +23,14 @@ type RetirementClient = {
   scholarshipApplication: {
     findFirst: typeof prisma.scholarshipApplication.findFirst;
     update: typeof prisma.scholarshipApplication.update;
-    create: typeof prisma.scholarshipApplication.create;
   };
   registration: {
     findFirst: typeof prisma.registration.findFirst;
   };
   affiliateOrganization: {
     findMany: typeof prisma.affiliateOrganization.findMany;
+    findFirst: typeof prisma.affiliateOrganization.findFirst;
+    update: typeof prisma.affiliateOrganization.update;
   };
 };
 
@@ -40,8 +46,15 @@ export async function preserveClaimedPartnerRegistrations(
       status: 'CLAIMED',
       claimedByRegistrationId: { not: null },
     },
-    select: { claimedByRegistrationId: true, ticketTypeId: true },
+    select: { claimedByRegistrationId: true },
   });
+  const org = await tx.affiliateOrganization.findFirst({
+    where: { id: affiliateOrganizationId, eventId },
+    select: { id: true, notes: true },
+  });
+  if (!org) return 0;
+
+  const retiredIds = new Set(parseRetiredPartnerGrantIds(org.notes));
   let preserved = 0;
   for (const seat of seats) {
     const registrationId = seat.claimedByRegistrationId;
@@ -62,31 +75,17 @@ export async function preserveClaimedPartnerRegistrations(
     }
     const registration = await tx.registration.findFirst({
       where: { id: registrationId, eventId },
-      select: {
-        firstName: true,
-        lastName: true,
-        email: true,
-        ticketTypeId: true,
-        status: true,
-      },
+      select: { status: true },
     });
     if (!registration || registration.status === 'CANCELLED') continue;
-    await tx.scholarshipApplication.create({
-      data: {
-        eventId,
-        firstName: registration.firstName,
-        lastName: registration.lastName,
-        email: registration.email,
-        category: 'NONPROFIT_PARTNER',
-        careerSituation: 'Community partner pass',
-        whyAttending: 'Claimed community partner pass',
-        status: 'APPROVED',
-        affiliateOrganizationId,
-        approvedTicketTypeId: seat.ticketTypeId ?? registration.ticketTypeId,
-        registrationId,
-      },
-    });
+    retiredIds.add(registrationId);
     preserved += 1;
+  }
+  if (retiredIds.size > 0) {
+    await tx.affiliateOrganization.update({
+      where: { id: org.id },
+      data: { notes: withRetiredPartnerGrantIds(org.notes, [...retiredIds]) },
+    });
   }
   return preserved;
 }

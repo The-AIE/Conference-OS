@@ -286,10 +286,15 @@ describe("community partner reciprocal quota (#822)", () => {
   });
 
   it("counts a live scholarship registration after the application leaves APPROVED", async () => {
-    await readAffiliatePartnerPassBudget(prisma, {
+    mocks.scholarshipFindMany.mockResolvedValue([
+      { id: "sch-denied", registrationId: "reg-live", affiliateOrganizationId: "org-1" },
+    ]);
+    const live = await readAffiliatePartnerPassBudget(prisma, {
       eventId: "event-1",
       affiliateOrganizationId: "org-1",
     });
+    expect(live.used).toBe(1);
+    expect(live.remaining).toBe(1);
     expect(mocks.scholarshipFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -308,6 +313,65 @@ describe("community partner reciprocal quota (#822)", () => {
         }),
       }),
     );
+
+    mocks.scholarshipFindMany.mockImplementation(async ({ where }: { where: { OR: Array<{ registration?: { status: { in: string[] } } }> } }) => {
+      const statuses = where.OR[1]?.registration?.status.in ?? [];
+      return statuses.includes("CANCELLED")
+        ? [{ id: "sch-denied", registrationId: "reg-cancelled", affiliateOrganizationId: "org-1" }]
+        : [];
+    });
+    const cancelled = await readAffiliatePartnerPassBudget(prisma, {
+      eventId: "event-1",
+      affiliateOrganizationId: "org-1",
+    });
+    expect(cancelled.used).toBe(0);
+    expect(cancelled.remaining).toBe(2);
+  });
+
+  it("keeps a claimed pass on the partner budget without creating a scholarship record", async () => {
+    const { preserveClaimedPartnerRegistrations } = await import("@/lib/community-partner-retirement");
+    const scholarshipCreate = vi.fn();
+    const affiliateUpdate = vi.fn().mockResolvedValue({});
+    const tx = {
+      sponsorCompTicket: {
+        findMany: vi.fn().mockResolvedValue([{ claimedByRegistrationId: "reg-pass" }]),
+      },
+      scholarshipApplication: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        update: vi.fn(),
+        create: scholarshipCreate,
+      },
+      registration: {
+        findFirst: vi.fn().mockResolvedValue({ status: "CONFIRMED" }),
+      },
+      affiliateOrganization: {
+        findMany: vi.fn(),
+        findFirst: vi.fn().mockResolvedValue({ id: "org-1", notes }),
+        update: affiliateUpdate,
+      },
+    };
+
+    await expect(
+      preserveClaimedPartnerRegistrations(tx as never, "event-1", "es-1", "org-1"),
+    ).resolves.toBe(1);
+    expect(scholarshipCreate).not.toHaveBeenCalled();
+    expect(affiliateUpdate).toHaveBeenCalledWith({
+      where: { id: "org-1" },
+      data: { notes: `${notes}\n[cos:retiredPartnerGrants reg=reg-pass]` },
+    });
+
+    mocks.affiliateFindFirst.mockResolvedValue({
+      ...linkedOrg(2),
+      notes: "[cos:retiredPartnerGrants reg=reg-pass]",
+    });
+    mocks.scholarshipCount.mockResolvedValue(0);
+    const registrationFindMany = vi.fn().mockResolvedValue([{ id: "reg-pass" }]);
+    const budget = await readAffiliatePartnerPassBudget(
+      { ...prisma, registration: { findMany: registrationFindMany } } as never,
+      { eventId: "event-1", affiliateOrganizationId: "org-1" },
+    );
+    expect(budget.used).toBe(1);
+    expect(budget.remaining).toBe(1);
   });
 
   it("retires only the partner that points at the removed sponsor", async () => {
