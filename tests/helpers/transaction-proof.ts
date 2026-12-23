@@ -101,14 +101,15 @@ export function withPrivateProofLogs<Args extends unknown[]>(work: (...args: Arg
 export function privateProof<Args extends unknown[]>(
   work: (...args: Args) => Promise<void>, policy: 'synthetic' | 'erasure' = 'synthetic',
 ) {
-  const definitionLocation = proofLocation(new Error().stack);
+  const definitionLocation = proofLocation(new Error().stack, policy === 'synthetic' ? anyProofFrame : namedProofFrame);
   return async (...args: Args) => {
     try { await work(...args); }
     catch (error) {
       let location: string | undefined;
       try {
         const stack = error instanceof Error ? error.stack : undefined;
-        location = proofLocation(stack) ?? (policy === 'synthetic' ? definitionLocation : undefined);
+        location = proofLocation(stack, policy === 'synthetic' ? anyProofFrame : namedProofFrame)
+          ?? (policy === 'synthetic' ? definitionLocation : undefined);
       } catch { /* Untrusted accessors and proxies fail closed. */ }
       // Erasure's established privacy contract deliberately exposes only numeric coordinates.
       if (policy === 'erasure') {
@@ -121,8 +122,12 @@ export function privateProof<Args extends unknown[]>(
   };
 }
 
-function proofLocation(stack: unknown): string | undefined {
-  return typeof stack === 'string' ? stack.match(/((?:transaction-proof\.test|unpaid-payment-settlement\.integration|sponsorship-inventory\.integration|discount-cap\.integration|data-subject-concurrency\.integration)\.ts:\d+:\d+)/)?.[1] : undefined;
+const namedProofFrame = /((?:transaction-proof\.test|unpaid-payment-settlement\.integration|sponsorship-inventory\.integration|discount-cap\.integration|data-subject-concurrency\.integration)\.ts:\d+:\d+)/;
+/** Synthetic proofs keep the base behavior: any integration file's frame names the failure. */
+const anyProofFrame = /((?:transaction-proof\.test|[\w-]+\.integration)\.ts:\d+:\d+)/;
+
+function proofLocation(stack: unknown, pattern: RegExp): string | undefined {
+  return typeof stack === 'string' ? stack.match(pattern)?.[1] : undefined;
 }
 
 type ReadArgs<M extends Prisma.ModelName, O extends keyof Prisma.TypeMap['model'][M]['operations']> =
