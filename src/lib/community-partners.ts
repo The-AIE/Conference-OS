@@ -31,6 +31,10 @@ import {
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 import { readPartnerDiscountCodeId } from '@/lib/partner-discount-code';
 import { readAffiliatePartnerPassBudgetsForEvent } from '@/lib/partner-pass-budget-event';
+import {
+  preserveClaimedPartnerRegistrations,
+  preserveClaimedRegistrationsForSponsor,
+} from '@/lib/community-partner-retirement';
 
 export type CommunityPartnerRow = {
   /** AffiliateOrganization id — primary handle for quota. */
@@ -488,6 +492,7 @@ export async function removeEventSponsorAndRetirePartnerLink(
       select: { id: true },
     });
     if (!existing) throw new Error('Sponsorship not found for this event.');
+    await preserveClaimedRegistrationsForSponsor(tx, eventId, eventSponsorId);
     const deleted = await tx.eventSponsor.deleteMany({
       where: { id: eventSponsorId, eventId },
     });
@@ -519,12 +524,28 @@ export async function deleteCommunityPartner(
     throw new Error('Not a community partner organization');
   }
 
-  if (org._count.scholarshipApplications > 0) {
+  const claimedSeatCount = meta.eventSponsorId
+    ? await prisma.sponsorCompTicket.count({
+        where: {
+          eventSponsorId: meta.eventSponsorId,
+          status: 'CLAIMED',
+          claimedByRegistrationId: { not: null },
+        },
+      })
+    : 0;
+
+  if (org._count.scholarshipApplications > 0 || claimedSeatCount > 0) {
     // Keep the affiliate org so historical scholarship refs stay valid; only
     // remove public logo placement. Clear the community-partner marker so it
     // no longer appears in the partner manager as an active partner.
     await prisma.$transaction(async (tx) => {
       if (meta.eventSponsorId) {
+        await preserveClaimedPartnerRegistrations(
+          tx,
+          eventId,
+          meta.eventSponsorId,
+          org.id,
+        );
         await tx.eventSponsor.deleteMany({
           where: { id: meta.eventSponsorId, eventId },
         });

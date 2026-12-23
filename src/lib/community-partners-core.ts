@@ -101,7 +101,8 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
   eventSponsorId: string | null;
   freeText: string;
 } {
-  if (!notes || !notes.includes(COMMUNITY_PARTNER_MARKER)) {
+  const match = notes?.match(MARKER_LINE_RE) ?? null;
+  if (!notes || !match) {
     return {
       isCommunityPartner: false,
       affiliateOrgId: null,
@@ -109,7 +110,6 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
       freeText: notes?.trim() ?? '',
     };
   }
-  const match = notes.match(MARKER_LINE_RE);
   const freeText = notes
     .split('\n')
     .filter((line) => !MARKER_LINE_RE.test(line.trim()) && line.trim() !== '')

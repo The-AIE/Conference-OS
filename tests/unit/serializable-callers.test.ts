@@ -205,7 +205,7 @@ it('comp allocation re-reads an override between attempts and cannot overshoot t
   });
   await expect(sponsorship.allocateCompTickets({ eventId: 'event', eventSponsorId: 'sponsor', ...compInput }))
     .rejects.toThrow('Allotment exceeded: 0 of 0 remaining; requested 1.');
-  expect(current).toHaveBeenCalledTimes(2);
+  expect(current).toHaveBeenCalledTimes(3);
   expect(created).toEqual([]);
 });
 
@@ -311,14 +311,26 @@ it('comp override readback after commit is an ordinary database failure', async 
 it.each([
   ['organizer', () => organizer.allocateCompTicketsAction('event', 'sponsor', compInput)],
   ['portal', () => portal.allocateCompTicketsAction('sponsor', compInput)],
-] as const)('%s allocation readback cannot masquerade as exhausted transaction work', async (_name, call) => {
-  m.transaction.mockResolvedValue([]);
-  const before = { id: 'event', slug: 'event', eventId: 'event', event: { id: 'event', slug: 'event' } };
+] as const)('%s allocation returns claim links without a post-commit usage read', async (_name, call) => {
+  const before = { id: 'event', slug: 'event', eventId: 'event', name: 'General', event: { id: 'event', slug: 'event' } };
   m.read.mockImplementation(async () => {
     if (m.transaction.mock.calls.length) throw conflict();
     return before;
   });
-  expect(await call()).toEqual({ success: false, error: 'Database query failed', code: 'ERR_DB_002' });
+  m.transaction.mockImplementation(async (run) => run({
+    eventSponsor: {
+      findUnique: async () => ({
+        id: 'sponsor', eventId: 'event', notes: null, customBenefits: null,
+        tier: { ticketsIncluded: 3 }, event: { slug: 'event' },
+      }),
+    },
+    sponsorCompTicket: {
+      findMany: async () => [],
+      create: async () => ({ id: 'seat', ticketTypeId: 'ticket', claimTokenExpiresAt: null, status: 'ALLOCATED' }),
+    },
+  }));
+  const result = await call();
+  expect(result).toMatchObject({ success: true, remaining: 3 });
+  expect(result.seats).toHaveLength(1);
   expect(m.transaction).toHaveBeenCalledTimes(1);
-  expect(m.effect).not.toHaveBeenCalled();
 });

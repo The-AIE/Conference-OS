@@ -130,6 +130,14 @@ describe('community partner notes marker', () => {
     expect(parsed.isCommunityPartner).toBe(false);
     expect(parsed.affiliateOrgId).toBeNull();
   });
+
+  it('does not treat the marker keyword in ordinary prose as a partner link', () => {
+    const parsed = parseCommunityPartnerNotes(
+      'Ask cos:communityPartner about the meetup.',
+    );
+    expect(parsed.isCommunityPartner).toBe(false);
+    expect(parsed.eventSponsorId).toBeNull();
+  });
 });
 
 describe('computePartnerQuotaUsage', () => {

@@ -5,6 +5,10 @@
 import { Prisma } from '@prisma/client';
 import { isPrismaSerializationConflict } from '@/lib/prisma-retry';
 import { appError } from '@/lib/errors';
+import {
+  PARTNER_LINK_INVALID_MESSAGE,
+  PartnerPassBudgetError,
+} from '@/lib/partner-pass-budget';
 
 /** Deliberate service rejections only; never classify by caught message or name. */
 export const sponsorshipPublicError = {
@@ -20,7 +24,15 @@ export const sponsorshipPublicError = {
   tierCapacity: (name: string, max: number) => appError('ERR_API_001', { message: `${name} is sold out (${max} max).` }),
   sponsorPresent: (company: string) => appError('ERR_API_001', { message: `${company} is already a sponsor of this event.` }),
   offerAllowance: (max: number) => appError('ERR_API_001', { message: `Up to ${max} offers per booth. Remove one first.` }),
+  partnerLinkInvalid: () => appError('ERR_API_001', { message: PARTNER_LINK_INVALID_MESSAGE }),
 } as const;
+
+export function rethrowPartnerCompAllocationError(error: unknown): never {
+  if (error instanceof PartnerPassBudgetError) {
+    throw sponsorshipPublicError.partnerLinkInvalid();
+  }
+  throw error;
+}
 
 /** Only used at sponsorship unique writes, never preflight or post-commit reads/effects. */
 export function sponsorshipUniqueConflict(error: unknown): never {

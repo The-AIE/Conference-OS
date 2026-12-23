@@ -217,6 +217,23 @@ describe("community partner reciprocal quota (#822)", () => {
     ).rejects.toThrow("Community partner organization link is invalid for this event.");
   });
 
+  it("shows the published tier allotment when a demo read ignores partner overrides", async () => {
+    const sponsor = linkedSponsor({ customBenefits: { compTicketAllotment: 1 } });
+    mocks.eventSponsorFindUnique.mockResolvedValue(sponsor);
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { id: "seat-1", status: "ALLOCATED" },
+    ]);
+    mocks.scholarshipFindMany.mockResolvedValue([
+      { id: "sch-1", registrationId: "reg-1", affiliateOrganizationId: "org-1" },
+    ]);
+
+    const usage = await getCompTicketUsage("es-1", undefined, { honorOverride: false });
+    expect(usage.allotment).toBe(0);
+    expect(usage.used).toBe(1);
+    expect(mocks.scholarshipFindMany).not.toHaveBeenCalled();
+    expect(mocks.affiliateFindFirst).not.toHaveBeenCalled();
+  });
+
   it("keeps an unrelated Gold tier on ticketsIncluded and ignores scholarships", async () => {
     const gold = {
       id: "es-gold",

@@ -15,7 +15,7 @@ import { createLogger } from "@/lib/logger";
 import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
 import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
-import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict } from '@/lib/services/sponsorship-public-errors';
+import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict, rethrowPartnerCompAllocationError } from '@/lib/services/sponsorship-public-errors';
 import { z } from "zod";
 import { mediumText } from "@/lib/schemas";
 import type { Prisma } from "@prisma/client";
@@ -1391,49 +1391,35 @@ export async function allocateCompTickets(
   if (!ticketType) throw new Error("Ticket type not found for this event.");
 
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
-  const seats = await withSerializableRetry(
-    async (tx) => {
+  try {
+    return await withSerializableRetry(async (tx) => {
       await assertCanConsumeSponsorPasses(tx, {
         eventId: data.eventId, eventSponsorId: es.id, count: data.count,
       });
-
       const created: AllocatedCompTicket[] = [];
       for (let i = 0; i < data.count; i += 1) {
-        const issued = issueCompClaimToken({
-          expiresAt: data.expiresAt ?? null,
-        });
+        const issued = issueCompClaimToken({ expiresAt: data.expiresAt ?? null });
         const row = await tx.sponsorCompTicket.create({
           data: {
-            eventSponsorId: es.id,
-            eventId: es.eventId,
-            ticketTypeId: ticketType.id,
-            claimTokenHash: issued.tokenHash,
-            claimTokenExpiresAt: issued.expiresAt,
+            eventSponsorId: es.id, eventId: es.eventId, ticketTypeId: ticketType.id,
+            claimTokenHash: issued.tokenHash, claimTokenExpiresAt: issued.expiresAt,
             status: "ALLOCATED",
           },
-          select: {
-            id: true,
-            ticketTypeId: true,
-            claimTokenExpiresAt: true,
-            status: true,
-          },
+          select: { id: true, ticketTypeId: true, claimTokenExpiresAt: true, status: true },
         });
         created.push({
-          id: row.id,
-          claimToken: issued.token,
+          id: row.id, claimToken: issued.token,
           claimPath: buildCompClaimPath(es.event.slug, issued.token),
           claimUrl: buildCompClaimUrl(es.event.slug, issued.token),
-          ticketTypeId: row.ticketTypeId,
-          claimTokenExpiresAt: row.claimTokenExpiresAt,
+          ticketTypeId: row.ticketTypeId, claimTokenExpiresAt: row.claimTokenExpiresAt,
           status: "ALLOCATED",
         });
       }
-      return created;
-    }, { exhaustion: "typed" }
-  );
-
-  const usage = await getCompTicketUsage(es.id);
-  return { seats, usage };
+      return { seats: created, usage: await getCompTicketUsage(es.id, tx) };
+    }, { exhaustion: "typed" });
+  } catch (error) {
+    rethrowPartnerCompAllocationError(error);
+  }
 }
 
 /**

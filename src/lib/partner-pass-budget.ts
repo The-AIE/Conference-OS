@@ -268,7 +268,7 @@ export async function readSponsorPassBudget(
     : null;
   const sponsorMeta = parseCommunityPartnerNotes(eventSponsor.notes);
 
-  if (!sponsorMeta.isCommunityPartner) {
+  if (!sponsorMeta.isCommunityPartner || !honorOverride) {
     const allotment = resolveCompAllotment({
       tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
       customBenefits: honorOverride ? eventSponsor.customBenefits : null,
