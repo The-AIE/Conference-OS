@@ -234,7 +234,7 @@ describe('speaker portal talks (#818)', () => {
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
-  it('marks missing profile fields incomplete and agrees with the organizer report', async () => {
+  it('marks missing bio, photo, confirmation, slides, and AV needs incomplete on the portal checklist', async () => {
     const missing = talk({
       id: 'missing',
       status: 'ACCEPTED',
@@ -424,6 +424,30 @@ describe('speaker portal talks (#818)', () => {
     expect(items.session_scheduled).toBe(true);
   });
 
+  it('keeps a same-name session on an unclaimed talk when the session has no linked account', async () => {
+    mocks.rows = [
+      talk({
+        id: 'unclaimed-unlinked-account',
+        clerkUserId: null,
+        slidesUrl: null,
+        sessionId: 'sess-ada',
+        session: {
+          eventId: 'event-a',
+          speakerName: 'Ada Lovelace',
+          speakerClerkUserId: null,
+          startTime: new Date('2027-06-01T15:00:00.000Z'),
+          slidesUrl: 'https://cdn.example/session.pdf',
+        },
+      }),
+    ];
+    const [portal] = await loadSpeakerPortalTalks(actor, NOW);
+    const items = Object.fromEntries(
+      portal!.checklist.items.map((item) => [item.id, item.done]),
+    );
+    expect(items.upload_slides).toBe(true);
+    expect(items.session_scheduled).toBe(true);
+  });
+
   it('keeps a same-name session on an unclaimed talk when the session account differs', async () => {
     mocks.rows = [
       talk({
@@ -444,8 +468,8 @@ describe('speaker portal talks (#818)', () => {
     const items = Object.fromEntries(
       portal!.checklist.items.map((item) => [item.id, item.done]),
     );
-    expect(items.upload_slides).toBe(true);
-    expect(items.session_scheduled).toBe(true);
+    expect(items.upload_slides).toBe(false);
+    expect(items.session_scheduled).toBe(false);
   });
 
   it('withholds the invitation link when the talk has another presenter', async () => {
