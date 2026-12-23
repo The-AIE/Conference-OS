@@ -9,6 +9,7 @@ import {
   countActivePartnerGrants,
   resolveCommunityPartnerLink,
   resolvePartnerPassAllowance,
+  scholarshipGrantOccupiesSlot,
 } from "@/lib/partner-pass-budget";
 
 const reciprocalNotes = encodeCommunityPartnerNotes({
@@ -85,6 +86,28 @@ describe("countActivePartnerGrants", () => {
         seats: [{ id: "seat-1", status: "REVOKED" }],
       }),
     ).toBe(0);
+  });
+});
+
+describe("scholarshipGrantOccupiesSlot", () => {
+  it("keeps a live registration counted after the application leaves APPROVED", () => {
+    expect(
+      scholarshipGrantOccupiesSlot({
+        status: "DENIED",
+        registrationId: "reg-1",
+        registrationStatus: "CONFIRMED",
+      }),
+    ).toBe(true);
+  });
+
+  it("releases a cancelled scholarship registration", () => {
+    expect(
+      scholarshipGrantOccupiesSlot({
+        status: "APPROVED",
+        registrationId: "reg-1",
+        registrationStatus: "CANCELLED",
+      }),
+    ).toBe(false);
   });
 });
 

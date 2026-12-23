@@ -35,6 +35,7 @@ import {
 import {
   assertCanApproveScholarshipGrant,
   PartnerPassBudgetError,
+  scholarshipGrantOccupiesSlot,
 } from '@/lib/partner-pass-budget';
 
 const log = createLogger("eventslug-scholarships-actions");
@@ -377,7 +378,7 @@ async function approveApplication(
             approvedTicketTypeId,
             registrationId: reg.id,
             eventId: application.eventId,
-            affiliateOrganizationId: application.affiliateOrganizationId,
+            affiliateOrganizationId: current.affiliateOrganizationId,
           },
         },
       });
@@ -599,6 +600,8 @@ export async function setScholarshipAffiliateOrganization(
           eventId: true,
           status: true,
           affiliateOrganizationId: true,
+          registrationId: true,
+          registration: { select: { status: true } },
         },
       });
       if (!application) {
@@ -617,7 +620,11 @@ export async function setScholarshipAffiliateOrganization(
       }
       if (
         affiliateOrganizationId &&
-        application.status === 'APPROVED' &&
+        scholarshipGrantOccupiesSlot({
+          status: application.status,
+          registrationId: application.registrationId,
+          registrationStatus: application.registration?.status,
+        }) &&
         application.affiliateOrganizationId !== affiliateOrganizationId
       ) {
         await assertCanApproveScholarshipGrant(tx, {

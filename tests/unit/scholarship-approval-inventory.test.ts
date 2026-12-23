@@ -192,6 +192,7 @@ describe('scholarship approval — atomic inventory enforcement (#495)', () => {
           status: 'APPROVED',
           approvedTicketTypeId: 'ticket-1',
           registrationId: 'reg-1',
+          affiliateOrganizationId: null,
         }),
       }),
     });
@@ -402,6 +403,45 @@ describe('scholarship approval — atomic inventory enforcement (#495)', () => {
       mocks.createRegistrationInInventoryTransaction
     ).not.toHaveBeenCalled();
   });
+
+  it('records the in-transaction affiliate organization on the approval audit', async () => {
+    mocks.createRegistrationInInventoryTransaction.mockResolvedValue({
+      id: 'reg-1',
+    });
+    mocks.applicationFindUnique.mockResolvedValue({
+      ...application,
+      affiliateOrganizationId: null,
+      affiliateOrganization: null,
+    });
+    fakeTx.scholarshipApplication.findFirst.mockResolvedValue({
+      status: 'PENDING',
+      affiliateOrganizationId: 'org-1',
+    });
+    fakeTx.affiliateOrganization.findFirst.mockResolvedValue({
+      id: 'org-1',
+      eventId: 'event-1',
+      notes: null,
+      quota: 2,
+      name: 'Acme Partners',
+    });
+    fakeTx.scholarshipApplication.count.mockResolvedValue(0);
+
+    const result = await updateScholarshipStatus(
+      'app-1',
+      'APPROVED',
+      undefined,
+      'ticket-1'
+    );
+
+    expect(result.success).toBe(true);
+    expect(fakeTx.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        diff: expect.objectContaining({
+          affiliateOrganizationId: 'org-1',
+        }),
+      }),
+    });
+  });
 });
 
 describe('scholarship affiliate reassignment budget (#822)', () => {
@@ -445,12 +485,38 @@ describe('scholarship affiliate reassignment budget (#822)', () => {
         eventId: true,
         status: true,
         affiliateOrganizationId: true,
+        registrationId: true,
+        registration: { select: { status: true } },
       },
     });
     expect(fakeTx.scholarshipApplication.updateMany).toHaveBeenCalledWith({
       where: { id: 'app-1', eventId: 'event-1' },
       data: { affiliateOrganizationId: 'org-1' },
     });
+  });
+
+  it('rejects attaching a live scholarship ticket after the application left APPROVED', async () => {
+    fakeTx.scholarshipApplication.findFirst.mockResolvedValue({
+      eventId: 'event-1',
+      status: 'DENIED',
+      affiliateOrganizationId: null,
+      registrationId: 'reg-live',
+      registration: { status: 'CONFIRMED' },
+    });
+    fakeTx.affiliateOrganization.findFirst.mockResolvedValue({
+      id: 'org-1',
+      eventId: 'event-1',
+      notes: null,
+      quota: 1,
+      name: 'Acme Partners',
+    });
+    fakeTx.scholarshipApplication.count.mockResolvedValue(1);
+
+    const result = await setScholarshipAffiliateOrganization('event-1', 'app-1', 'org-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Acme Partners has used its full quota (1)');
+    expect(fakeTx.scholarshipApplication.updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects an application that is not on the requested event', async () => {

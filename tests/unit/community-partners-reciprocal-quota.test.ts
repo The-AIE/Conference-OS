@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   scholarshipFindMany: vi.fn(),
   scholarshipCount: vi.fn(),
   sponsorCompTicketFindMany: vi.fn(),
+  affiliateUpdate: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -22,6 +23,7 @@ vi.mock("@/lib/db", () => ({
     affiliateOrganization: {
       findMany: mocks.affiliateFindMany,
       findFirst: mocks.affiliateFindFirst,
+      update: mocks.affiliateUpdate,
     },
     eventSponsor: {
       findMany: mocks.eventSponsorFindMany,
@@ -41,7 +43,10 @@ vi.mock("@/lib/org-partner-contacts", () => ({
   primaryFromPartner: () => ({ name: "Pat", email: "pat@example.com" }),
 }));
 
-import { listCommunityPartners } from "@/lib/community-partners";
+import {
+  listCommunityPartners,
+  retireCommunityPartnerLinkForSponsor,
+} from "@/lib/community-partners";
 import {
   assertCanApproveScholarshipGrant,
   assertCanConsumeSponsorPasses,
@@ -286,5 +291,25 @@ describe("community partner reciprocal quota (#822)", () => {
         }),
       }),
     );
+  });
+
+  it("retires only the partner that points at the removed sponsor", async () => {
+    const linkedElsewhere = encodeCommunityPartnerNotes({
+      affiliateOrgId: "org-2",
+      eventSponsorId: "es-2",
+    });
+    mocks.affiliateFindMany.mockResolvedValue([
+      { id: "org-1", notes },
+      { id: "org-2", notes: linkedElsewhere },
+    ]);
+    mocks.affiliateUpdate.mockResolvedValue({});
+
+    await retireCommunityPartnerLinkForSponsor(prisma, "event-1", "es-1");
+
+    expect(mocks.affiliateUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.affiliateUpdate).toHaveBeenCalledWith({
+      where: { id: "org-1" },
+      data: { notes: null },
+    });
   });
 });

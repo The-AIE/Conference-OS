@@ -460,9 +460,7 @@ export async function retireCommunityPartnerLinkForSponsor(
   },
   eventId: string,
   eventSponsorId: string,
-  notes: string | null | undefined,
 ): Promise<void> {
-  const sponsorMeta = parseCommunityPartnerNotes(notes);
   const orgs = await client.affiliateOrganization.findMany({
     where: { eventId },
     select: { id: true, notes: true },
@@ -470,10 +468,7 @@ export async function retireCommunityPartnerLinkForSponsor(
   for (const org of orgs) {
     const orgMeta = parseCommunityPartnerNotes(org.notes);
     if (!orgMeta.isCommunityPartner) continue;
-    if (
-      orgMeta.eventSponsorId !== eventSponsorId &&
-      org.id !== sponsorMeta.affiliateOrgId
-    ) {
+    if (orgMeta.eventSponsorId !== eventSponsorId) {
       continue;
     }
     await client.affiliateOrganization.update({
@@ -490,7 +485,7 @@ export async function removeEventSponsorAndRetirePartnerLink(
   return prisma.$transaction(async (tx) => {
     const existing = await tx.eventSponsor.findFirst({
       where: { id: eventSponsorId, eventId },
-      select: { id: true, notes: true },
+      select: { id: true },
     });
     if (!existing) throw new Error('Sponsorship not found for this event.');
     const deleted = await tx.eventSponsor.deleteMany({
@@ -499,12 +494,7 @@ export async function removeEventSponsorAndRetirePartnerLink(
     if (deleted.count !== 1) {
       throw new Error('Sponsorship not found for this event.');
     }
-    await retireCommunityPartnerLinkForSponsor(
-      tx,
-      eventId,
-      eventSponsorId,
-      existing.notes,
-    );
+    await retireCommunityPartnerLinkForSponsor(tx, eventId, eventSponsorId);
     return { id: existing.id };
   });
 }

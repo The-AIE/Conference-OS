@@ -62,13 +62,26 @@ export type PartnerPassBudgetClient = Pick<
   | "sponsorCompTicket"
 >;
 
-const ACTIVE_SCHOLARSHIP_REGISTRATION_STATUSES = [
+export const ACTIVE_SCHOLARSHIP_REGISTRATION_STATUSES = [
   "PENDING",
   "GROUP_RESERVED",
   "CONFIRMED",
   "CHECKED_IN",
   "DISPUTED",
 ] as const;
+
+export function scholarshipGrantOccupiesSlot(input: {
+  status: string;
+  registrationId?: string | null;
+  registrationStatus?: string | null;
+}): boolean {
+  if (input.registrationStatus) {
+    return (ACTIVE_SCHOLARSHIP_REGISTRATION_STATUSES as readonly string[]).includes(
+      input.registrationStatus,
+    );
+  }
+  return input.status === "APPROVED" && !input.registrationId;
+}
 
 /** A scholarship grant occupies a slot while approved or while its ticket is still live. */
 export function activeScholarshipGrantWhere(
