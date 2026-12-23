@@ -44,6 +44,7 @@ export type SpeakerPortalTalk = {
   invitation: InvitationState;
   responsePath: string;
   canRespond: boolean;
+  responseBlockedReason: "demo" | "unverified-email" | null;
   checklist: SuccessChecklist;
 };
 
@@ -188,11 +189,18 @@ export async function loadSpeakerPortalTalks(
       now,
     );
     const talkEmail = normalizeEmailAddress(submission.email);
+    const emailVerified = Boolean(
+      talkEmail && verifiedEmails.includes(talkEmail),
+    );
+    const pendingAccepted =
+      submission.status === "ACCEPTED" && invitation.state === "pending";
     const canRespond =
-      submission.status === "ACCEPTED" &&
-      invitation.state === "pending" &&
-      !submission.event.demoMode &&
-      Boolean(talkEmail && verifiedEmails.includes(talkEmail));
+      pendingAccepted && !submission.event.demoMode && emailVerified;
+    const responseBlockedReason = !pendingAccepted || canRespond
+      ? null
+      : submission.event.demoMode
+        ? "demo"
+        : "unverified-email";
     return {
       id: submission.id,
       talkTitle: submission.talkTitle,
@@ -202,6 +210,7 @@ export async function loadSpeakerPortalTalks(
       invitation,
       responsePath: speakerResponsePath(submission.id),
       canRespond,
+      responseBlockedReason,
       checklist: buildSpeakerSuccessChecklist({
         eventSlug: submission.event.slug,
         cfp: {

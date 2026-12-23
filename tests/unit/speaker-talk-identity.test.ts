@@ -74,12 +74,20 @@ describe('sessionBoundToTalk (#818)', () => {
     ).toBe(true);
   });
 
-  it('rejects a same-presenter session whose title belongs to another talk', () => {
+  it('keeps a linked session bound after an organizer retitles it', () => {
+    expect(
+      sessionBoundToTalk(talk, {
+        ...session,
+        title: 'A later program title',
+      }),
+    ).toBe(true);
+  });
+
+  it('rejects a same-presenter session whose stored id is a different talk', () => {
     expect(
       sessionBoundToTalk(talk, {
         ...session,
         id: 'sess-other',
-        title: 'Different talk',
       }),
     ).toBe(false);
   });

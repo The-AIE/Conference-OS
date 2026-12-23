@@ -57,6 +57,7 @@ function talk(id: string, eventName: string, title: string, status: string) {
         : { state: 'inactive' as const },
     responsePath: `/speaker/respond/${id}`,
     canRespond: status === 'ACCEPTED',
+    responseBlockedReason: null,
     checklist: buildSpeakerSuccessChecklist({
       eventSlug: 'harbor-forum',
       cfp: {
@@ -100,6 +101,20 @@ describe('speaker portal page (#818)', () => {
     expect(markup).toContain('speaker-checklist-talk-a');
     expect(markup).toContain('speaker-checklist-talk-b');
     expect(markup).toContain('Opening this page does not');
+  });
+
+  it('explains a demo invitation without asking the speaker to verify email', async () => {
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([
+      {
+        ...talk('talk-demo', 'Harbor Forum', 'Demo workshop', 'ACCEPTED'),
+        canRespond: false,
+        responseBlockedReason: 'demo',
+      },
+    ]);
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    expect(markup).toContain('Demo events do not accept invitation responses.');
+    expect(markup).not.toContain('Verify the invited email');
+    expect(markup).not.toContain('Review invitation');
   });
 
   it('shows an empty state for an unrelated account', async () => {

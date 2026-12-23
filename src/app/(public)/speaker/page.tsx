@@ -92,8 +92,11 @@ export default async function SpeakerPage() {
                         Review invitation
                       </Link>
                     </p>
-                  ) : talk.status === 'ACCEPTED' &&
-                    talk.invitation.state === 'pending' ? (
+                  ) : talk.responseBlockedReason === 'demo' ? (
+                    <p className="mt-2 text-sm text-gray-700">
+                      Demo events do not accept invitation responses.
+                    </p>
+                  ) : talk.responseBlockedReason === 'unverified-email' ? (
                     <p className="mt-2 text-sm text-gray-700">
                       Verify the invited email on this account to respond to
                       this invitation.

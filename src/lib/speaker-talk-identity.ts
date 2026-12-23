@@ -6,10 +6,11 @@
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
 
 /**
- * Bind a CFP talk to a Session only when the stored link, event, title, and
- * presenter still agree. A same-event mislink, a presenter replacement, or a
- * reused session id fails closed so logistics, slides, and invitation side
- * effects cannot cross talk or presenter boundaries.
+ * Bind a CFP talk to a Session only when the stored link, event, and presenter
+ * still agree. A same-event mislink, a presenter replacement, or a reused
+ * session id fails closed so logistics, slides, and invitation side effects
+ * cannot cross talk or presenter boundaries. Organizers may retitle a session
+ * without changing that stored link.
  */
 
 export type TalkIdentity = {
@@ -35,15 +36,11 @@ export function talkPresenterName(
   return `${talk.firstName} ${talk.lastName}`.trim();
 }
 
-function normalizeTalkTitle(value: string | null | undefined): string {
-  return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-}
-
 /**
  * True only when `session` is this talk's current presenter on the same event.
  * Matching account links survive an organizer rename. A different linked
- * account, a different strict speaker name, a mismatched stored link, a
- * different talk title, or a cross-event session is unbound.
+ * account, a different strict speaker name, a mismatched stored link, or a
+ * cross-event session is unbound. A later session retitle does not unbind.
  */
 export function sessionBoundToTalk(
   talk: TalkIdentity,
@@ -54,10 +51,6 @@ export function sessionBoundToTalk(
     return false;
   }
   if (session.eventId !== talk.eventId) return false;
-
-  const talkTitle = normalizeTalkTitle(talk.talkTitle);
-  const sessionTitle = normalizeTalkTitle(session.title);
-  if (talkTitle && sessionTitle && talkTitle !== sessionTitle) return false;
 
   const talkAccount = talk.clerkUserId;
   const sessionAccount = session.speakerClerkUserId;

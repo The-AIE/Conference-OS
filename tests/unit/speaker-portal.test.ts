@@ -387,6 +387,20 @@ describe('speaker portal talks (#818)', () => {
     const [portal] = await loadSpeakerPortalTalks(actor, NOW);
     expect(portal?.invitation.state).toBe('pending');
     expect(portal?.canRespond).toBe(false);
+    expect(portal?.responseBlockedReason).toBe('unverified-email');
+  });
+
+  it('blocks demo invitation responses without asking the speaker to verify email', async () => {
+    mocks.rows = [
+      talk({
+        id: 'demo-talk',
+        event: { name: 'Harbor Forum', slug: 'harbor-forum', demoMode: true },
+      }),
+    ];
+    const [portal] = await loadSpeakerPortalTalks(actor, NOW);
+    expect(portal?.invitation.state).toBe('pending');
+    expect(portal?.canRespond).toBe(false);
+    expect(portal?.responseBlockedReason).toBe('demo');
   });
 
   it('does not claim submissions when the speaker page loads', () => {
