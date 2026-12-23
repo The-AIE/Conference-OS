@@ -6,6 +6,9 @@ import "server-only";
 
 import type { CfpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { findVerifiedEmailsForUser } from "@/lib/identity/provider";
+import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
+import { logError } from "@/lib/logger";
 import { boundTalkSession } from "@/lib/speaker-talk-identity";
 import { buildSpeakerReadinessRows } from "../program-report-rows";
 import { finalize, QUERY_LIMIT } from "../runner-utils";
@@ -55,9 +58,46 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
     },
   });
 
+  const linkedAccountEmails = new Map<string, string[] | null>();
+  async function emailsForLinkedAccount(userId: string): Promise<string[] | null> {
+    if (linkedAccountEmails.has(userId)) {
+      return linkedAccountEmails.get(userId) ?? null;
+    }
+    try {
+      const emails = await findVerifiedEmailsForUser(userId);
+      linkedAccountEmails.set(userId, emails);
+      return emails;
+    } catch (error) {
+      logError(
+        "Speaker readiness report could not read a linked speaker account",
+        error,
+        { scope: "speaker-readiness" },
+      );
+      linkedAccountEmails.set(userId, null);
+      return null;
+    }
+  }
+
   const rows = buildSpeakerReadinessRows(
-    submissions.map((submission) => {
-      const session = boundTalkSession(submission, submission.session);
+    await Promise.all(submissions.map(async (submission) => {
+      let talkAccount = submission.clerkUserId;
+      const talkEmail = normalizeEmailAddress(submission.email);
+      if (
+        !talkAccount &&
+        submission.session?.speakerClerkUserId &&
+        talkEmail
+      ) {
+        const emails = await emailsForLinkedAccount(
+          submission.session.speakerClerkUserId,
+        );
+        if (emails?.includes(talkEmail)) {
+          talkAccount = submission.session.speakerClerkUserId;
+        }
+      }
+      const session = boundTalkSession(
+        { ...submission, clerkUserId: talkAccount },
+        submission.session,
+      );
       return {
         id: submission.id,
         firstName: submission.firstName,
@@ -73,7 +113,7 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
         sessionTrackName: session?.track?.name ?? null,
         sessionSlidesUrl: session?.slidesUrl ?? null,
       };
-    }),
+    })),
     { ready: filters.ready }
   );
 

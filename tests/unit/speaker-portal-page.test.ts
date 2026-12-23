@@ -131,6 +131,20 @@ describe('speaker portal page (#818)', () => {
     expect(markup).not.toContain('Review invitation');
   });
 
+  it('shows the expired invitation deadline beside the organizer guidance', async () => {
+    const deadline = new Date('2027-03-08T12:00:00.000Z');
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([
+      {
+        ...talk('talk-expired', 'Harbor Forum', 'Expired workshop', 'ACCEPTED'),
+        invitation: { state: 'overdue' as const, deadline },
+        canRespond: false,
+      },
+    ]);
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    expect(markup).toContain(`The response deadline of ${deadline.toUTCString()} has passed.`);
+    expect(markup).not.toContain('Review invitation');
+  });
+
   it('shows an empty state for an unrelated account', async () => {
     mocks.loadSpeakerPortalTalks.mockResolvedValue([]);
     const markup = renderToStaticMarkup(await SpeakerPage());

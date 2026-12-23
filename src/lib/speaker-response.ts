@@ -95,6 +95,28 @@ function hasOtherPresenters(
   );
 }
 
+/** True when the signed-in speaker may accept or decline this invitation now. */
+export function speakerInvitationResponseOpen(
+  talk: PresenterTalk & {
+    eventId: string;
+    sessionId?: string | null;
+    talkTitle?: string | null;
+    clerkUserId: string | null;
+  },
+  session: PresenterSession | null | undefined,
+  actorId: string,
+  startDate: Date,
+  now: Date,
+): boolean {
+  if (!(startDate > now)) return false;
+  if (linkedSessionUnresolved(talk, session, actorId)) return false;
+  const bound = boundTalkSession(
+    { ...talk, clerkUserId: talk.clerkUserId ?? actorId },
+    session,
+  );
+  return !hasOtherPresenters(talk, bound, actorId);
+}
+
 /** Outbound mail has no signed-in actor. Use the submission's linked account,
  * or none, and treat every other presenter as an ambiguous recipient. */
 export function speakerInvitationHasOtherPresenters(

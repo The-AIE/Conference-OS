@@ -32,7 +32,9 @@ function invitationCopy(
     return `Please respond by ${invitation.deadline.toUTCString()}.`;
   }
   if (invitation.state === 'overdue') {
-    return 'The response deadline has passed. Please contact the organizer.';
+    return invitation.deadline
+      ? `The response deadline of ${invitation.deadline.toUTCString()} has passed. Please contact the organizer.`
+      : 'The response deadline has passed. Please contact the organizer.';
   }
   if (status === 'ACCEPTED') {
     return 'Please contact the organizer about this invitation.';
@@ -102,6 +104,10 @@ export default async function SpeakerPage() {
                     <p className="mt-2 text-sm text-gray-700">
                       Verify the invited email on this account to respond to
                       this invitation.
+                    </p>
+                  ) : talk.responseBlockedReason === 'organizer' ? (
+                    <p className="mt-2 text-sm text-gray-700">
+                      Please contact the organizer about this invitation.
                     </p>
                   ) : null}
                 </div>

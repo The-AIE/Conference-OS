@@ -20,6 +20,7 @@ import {
   type InvitationState,
 } from "@/lib/speaker-invitation";
 import { resolvePublicSpeakerShareKitHref } from "@/lib/speaker-public-share-kit";
+import { speakerInvitationResponseOpen } from "@/lib/speaker-response";
 import { boundTalkSession } from "@/lib/speaker-talk-identity";
 import { buildSpeakerSuccessChecklist } from "@/lib/success-checklists";
 import type { SuccessChecklist } from "@/lib/success-checklists";
@@ -46,7 +47,7 @@ export type SpeakerPortalTalk = {
   invitation: InvitationState;
   responsePath: string;
   canRespond: boolean;
-  responseBlockedReason: "demo" | "unverified-email" | null;
+  responseBlockedReason: "demo" | "unverified-email" | "organizer" | null;
   checklist: SuccessChecklist;
 };
 
@@ -74,7 +75,11 @@ export async function speakerPortalSubmissionWhere(
       "cfpSubmission",
       actorVerifiedEmails(actor),
     );
-  } catch {
+  } catch (error) {
+    logError(
+      "Speaker portal verified-email lookup failed; showing owned talks only",
+      error,
+    );
     return owned;
   }
   if (unownedMatchIds.length === 0) return owned;
@@ -146,6 +151,7 @@ export async function loadSpeakerPortalTalks(
       slidesUrl: true,
       avNeeds: true,
       sessionId: true,
+      coPresentersJson: true,
       event: { select: { name: true, slug: true, demoMode: true, startDate: true } },
       session: {
         select: {
@@ -156,6 +162,7 @@ export async function loadSpeakerPortalTalks(
           speakerClerkUserId: true,
           startTime: true,
           slidesUrl: true,
+          speakers: { select: { id: true, name: true, clerkUserId: true } },
         },
       },
       commsLog: {
@@ -185,7 +192,13 @@ export async function loadSpeakerPortalTalks(
 
   return Promise.all(
     visible.map(async (submission) => {
-      const session = boundTalkSession(submission, submission.session);
+      const session = boundTalkSession(
+        {
+          ...submission,
+          clerkUserId: submission.clerkUserId ?? actor.id,
+        },
+        submission.session,
+      );
       const window = invitationForTalk(
         submission,
         submission.commsLog[0] ?? null,
@@ -202,13 +215,30 @@ export async function loadSpeakerPortalTalks(
       );
       const pendingAccepted =
         submission.status === "ACCEPTED" && invitation.state === "pending";
+      const responseOpen = speakerInvitationResponseOpen(
+        submission,
+        submission.session
+          ? {
+              ...submission.session,
+              speakers: submission.session.speakers ?? [],
+            }
+          : null,
+        actor.id,
+        submission.event.startDate,
+        now,
+      );
       const canRespond =
-        pendingAccepted && !submission.event.demoMode && emailVerified;
+        pendingAccepted &&
+        !submission.event.demoMode &&
+        emailVerified &&
+        responseOpen;
       const responseBlockedReason = !pendingAccepted || canRespond
         ? null
         : submission.event.demoMode
           ? "demo"
-          : "unverified-email";
+          : !emailVerified
+            ? "unverified-email"
+            : "organizer";
       let publicShareKitHref: string | null = null;
       try {
         publicShareKitHref = await resolvePublicSpeakerShareKitHref(

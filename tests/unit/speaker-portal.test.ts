@@ -23,6 +23,7 @@ type TalkRow = {
   slidesUrl: string | null;
   avNeeds: string | null;
   sessionId: string | null;
+  coPresentersJson: string | null;
   updatedAt: Date;
   event: { name: string; slug: string; demoMode?: boolean; startDate: Date };
   session: {
@@ -96,6 +97,7 @@ function talk(overrides: Partial<TalkRow> & Pick<TalkRow, 'id'>): TalkRow {
     slidesUrl: 'https://cdn.example/ada.pdf',
     avNeeds: 'HDMI',
     sessionId: null,
+    coPresentersJson: null,
     updatedAt: new Date('2027-03-09T00:00:00.000Z'),
     event: {
       name: 'Harbor Forum',
@@ -437,6 +439,43 @@ describe('speaker portal talks (#818)', () => {
     const [portal] = await loadSpeakerPortalTalks(actor, NOW);
     expect(portal?.invitation.state).toBe('inactive');
     expect(portal?.canRespond).toBe(false);
+  });
+
+  it('keeps an unclaimed linked session bound after an organizer rename', async () => {
+    mocks.rows = [
+      talk({
+        id: 'unclaimed-renamed',
+        clerkUserId: null,
+        slidesUrl: null,
+        sessionId: 'sess-ada',
+        session: {
+          eventId: 'event-a',
+          speakerName: 'Ada L.',
+          speakerClerkUserId: actor.id,
+          startTime: new Date('2027-06-01T15:00:00.000Z'),
+          slidesUrl: 'https://cdn.example/session.pdf',
+        },
+      }),
+    ];
+    const [portal] = await loadSpeakerPortalTalks(actor, NOW);
+    const items = Object.fromEntries(
+      portal!.checklist.items.map((item) => [item.id, item.done]),
+    );
+    expect(items.upload_slides).toBe(true);
+    expect(items.session_scheduled).toBe(true);
+  });
+
+  it('withholds the invitation link when the talk has another presenter', async () => {
+    mocks.rows = [
+      talk({
+        id: 'co-presented',
+        coPresentersJson: JSON.stringify([{ name: 'Grace Hopper' }]),
+      }),
+    ];
+    const [portal] = await loadSpeakerPortalTalks(actor, NOW);
+    expect(portal?.invitation.state).toBe('pending');
+    expect(portal?.canRespond).toBe(false);
+    expect(portal?.responseBlockedReason).toBe('organizer');
   });
 
   it('does not claim submissions when the speaker page loads', () => {
