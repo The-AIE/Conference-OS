@@ -36,10 +36,10 @@ export function deliveredInviteWhere(email: string, since: Date) {
     email,
     createdAt: { gte: since },
     NOT: {
-      status: 'REDEEMED' as const,
       completedAt: { not: null },
       clerkInvitationId: null,
       clerkSignInTokenId: null,
+      clerkUserId: { not: null },
     },
   };
 }

@@ -246,8 +246,8 @@ export async function issuePartnerOnboardingInviteWith(
     clerkKind,
     expiresAt: expiresAtFrom(now),
     issuedByUserId: input.issuedByUserId,
-  }).catch(() => null);
-  if (!invite) return fail("sponsor_not_found");
+  }).catch((error) => { if (error instanceof Error && error.message === "Sponsorship not found for this event.") return null; throw error; });
+  if (!invite) return fail("event_sponsor_mismatch");
 
   try {
     if (existingUser) {

@@ -250,8 +250,31 @@ it("issuance refuses an invite when retirement detaches the sponsorship before p
     email: "ada@example.com",
     issuedByUserId: "organizer",
   });
-  expect(result).toMatchObject({ ok: false, code: "sponsor_not_found" });
+  expect(result).toMatchObject({ ok: false, code: "event_sponsor_mismatch" });
   expect(stored).toBe(false);
+});
+
+it("issuance does not report an unexpected invite insert failure as a missing sponsor", async () => {
+  m.sponsor.mockResolvedValue({
+    id: "sponsor",
+    companyName: "Partner",
+    contactEmail: "ada@example.com",
+    clerkUserId: null,
+    contacts: [],
+  });
+  m.invites.mockResolvedValue([]);
+  m.transaction.mockRejectedValue(new Error("database unavailable"));
+  const ports = createPrismaPartnerOnboardingPorts({
+    clerk: { findUserByEmail: async () => null } as never,
+  });
+  await expect(
+    issuePartnerOnboardingInviteWith(ports, {
+      sponsorId: "sponsor",
+      eventSponsorId: "es",
+      email: "ada@example.com",
+      issuedByUserId: "organizer",
+    }),
+  ).rejects.toThrow("database unavailable");
 });
 
 it("invite persistence refuses a sponsorship that detached before the insert", async () => {
@@ -289,10 +312,10 @@ it("recent invite lookup ignores provenance-only rows", async () => {
       email: "ada@example.com",
       createdAt: { gte: new Date("2026-12-01") },
       NOT: {
-        status: "REDEEMED",
         completedAt: { not: null },
         clerkInvitationId: null,
         clerkSignInTokenId: null,
+        clerkUserId: { not: null },
       },
     },
     orderBy: { createdAt: "desc" },
