@@ -9,6 +9,11 @@ import { createLogger } from "@/lib/logger";
 import { requireEventPermission, eventPermissionRefFromInput, UNPARSED_EVENT_REF } from '@/lib/event-permission';
 import { createTrackRecord, updateTrackRecord } from "@/lib/track-write-service";
 import { prisma } from '@/lib/db';
+import {
+  bulkPublishSessionsWithConfirmation,
+  toggleSessionPublishedWithConfirmation,
+  updateSessionRowForPublishGuard,
+} from '@/lib/session-publish-guard';
 import { revalidatePath } from 'next/cache';
 import type { Prisma, SessionType } from '@prisma/client';
 import { z } from 'zod';
@@ -551,11 +556,12 @@ export async function updateSession(
     data.speakerName,
     updateData,
     async (tx, clearLink) => {
-      const updated = await tx.session.updateMany({
-        where: { id: parsedSessionId, eventId: parsedEventId },
-        data: { ...updateData, ...clearLink },
-      });
-      if (updated.count !== 1) throw new Error('Session not found for this event.');
+      await updateSessionRowForPublishGuard(
+        tx,
+        { id: parsedSessionId, eventId: parsedEventId },
+        { ...updateData, ...clearLink },
+        data.isPublished === true,
+      );
     },
     coSpeakers,
   ).catch(sessionSpeakerActionError);
@@ -621,14 +627,10 @@ export async function togglePublishSession(sessionId: string) {
     throw new Error('Session not found');
   }
 
-  const updated = await prisma.session.update({
-    where: { id: sessionId },
-    data: { isPublished: !current.isPublished },
-    include: {
-      track: true,
-      room: true,
-    },
-  });
+  const updated = await toggleSessionPublishedWithConfirmation(
+    sessionId,
+    current.isPublished);
+  if ('refused' in updated) return updated;
 
   const event = await prisma.event.findUnique({
     where: { id: current.eventId },
@@ -758,10 +760,8 @@ export async function bulkPublishSessions(sessionIds: string[]) {
     select: { eventId: true },
   });
 
-  await prisma.session.updateMany({
-    where: { id: { in: sessionIds } },
-    data: { isPublished: true },
-  });
+  const refusal = await bulkPublishSessionsWithConfirmation(sessionIds);
+  if (refusal) return refusal;
 
   const sessions = await prisma.session.findMany({
     where: { id: { in: sessionIds } },

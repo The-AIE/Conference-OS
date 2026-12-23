@@ -142,6 +142,7 @@ const db = vi.hoisted(() => {
         return { id: `audit-${state.audits.length}`, createdAt: new Date('2026-12-01') };
       },
     },
+    $executeRaw: async () => 0,
     $queryRaw: async (sql: { strings?: readonly string[]; values?: unknown[] }) => {
       // Only a SELECT ... FROM "Session" ... FOR UPDATE on a session id takes
       // the per-session lock (held until the transaction ends). Anything else

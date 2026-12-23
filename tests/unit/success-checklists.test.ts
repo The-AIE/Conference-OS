@@ -456,6 +456,24 @@ describe('buildSpeakerSuccessChecklist', () => {
     const checklist = buildSpeakerSuccessChecklist(speakerBase());
     expect(checklist.items.every((i) => i.phase !== 'after')).toBe(true);
   });
+
+  it('adds an optional public share kit without changing required progress', () => {
+    const hidden = buildSpeakerSuccessChecklist(speakerBase());
+    const shown = buildSpeakerSuccessChecklist(
+      speakerBase({
+        publicShareKitHref: '/events/example-conf-2026/speakers/sess_1/share',
+      })
+    );
+    expect(byId(hidden.items).share_kit).toBeUndefined();
+    expect(byId(shown.items).share_kit).toMatchObject({
+      href: '/events/example-conf-2026/speakers/sess_1/share',
+      optional: true,
+      done: false,
+    });
+    expect(shown.requiredTotal).toBe(hidden.requiredTotal);
+    expect(shown.requiredDone).toBe(hidden.requiredDone);
+    expect(shown.progressPercent).toBe(hidden.progressPercent);
+  });
 });
 
 describe('buildSponsorSuccessChecklist', () => {

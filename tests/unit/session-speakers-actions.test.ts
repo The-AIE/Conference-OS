@@ -162,6 +162,7 @@ const db = vi.hoisted(() => {
     event: {
       findUnique: vi.fn(async () => ({ slug: 'example-conf' })),
     },
+    $executeRaw: vi.fn(async () => 0),
     $queryRaw: vi.fn(async (sql: { values?: unknown[] }) => {
       const id = String(sql.values?.[0]);
       state.operations.push(`lock:${id}`);
