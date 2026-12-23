@@ -5,7 +5,6 @@
 import { prisma } from "../../db";
 import { isContentOnlyPrincipal, type McpAuthContext } from "../../mcp-acl";
 import { reqStr } from "../_shared";
-import { RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX } from "../../community-partners-core";
 
 /**
  * The caller's own identity and how long the connection has left, so an agent
@@ -273,7 +272,7 @@ export async function listSponsors(
   eventId: string | null
 ) {
   const sponsors = await prisma.eventSponsor.findMany({
-    where: { eventId: eventId ?? reqStr(params, "eventId"), sponsor: { NOT: { contactEmail: { endsWith: RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX } } } },
+    where: { eventId: eventId ?? reqStr(params, "eventId") },
     select: {
       sponsor: {
         select: {
