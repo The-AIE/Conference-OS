@@ -51,17 +51,18 @@ type RetirementClient = {
 /** True when this sponsor still names an affiliate that is no longer an active partner. */
 export async function isRetiredCommunityPartnerSponsor(
   eventSponsor: { id: string; eventId?: string; notes?: string | null },
+  db: Pick<typeof prisma, 'eventSponsor' | 'affiliateOrganization'> = prisma,
 ): Promise<boolean> {
   const loaded = eventSponsor.eventId
     ? { eventId: eventSponsor.eventId, notes: eventSponsor.notes ?? null }
-    : await prisma.eventSponsor.findUnique({
+    : await db.eventSponsor.findUnique({
         where: { id: eventSponsor.id },
         select: { eventId: true, notes: true },
       });
   if (!loaded) return false;
   const affiliateOrgId = parseCommunityPartnerNotes(loaded.notes).affiliateOrgId;
   if (!affiliateOrgId) return false;
-  const org = await prisma.affiliateOrganization.findFirst({
+  const org = await db.affiliateOrganization.findFirst({
     where: { id: affiliateOrgId, eventId: loaded.eventId },
     select: { notes: true },
   });

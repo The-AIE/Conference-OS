@@ -633,7 +633,7 @@ export async function requireBoundInvite(inviteId: string, user: Pick<IdentityAc
       !emailIsOnSponsorRecord(invite.email, invite.sponsor, invite.sponsor.contacts) ||
       invite.sponsor.id !== invite.sponsorId || !invite.eventSponsor ||
       invite.eventSponsor.id !== invite.eventSponsorId || invite.eventSponsor.sponsorId !== invite.sponsorId ||
-      (user.role !== "sponsor" && user.role !== "admin") || await (await import("@/lib/community-partner-retirement")).isRetiredCommunityPartnerSponsor({ id: invite.eventSponsor.id, eventId: invite.eventSponsor.eventId, notes: invite.eventSponsor.notes ?? null })) {
+      (user.role !== "sponsor" && user.role !== "admin") || await (await import("@/lib/community-partner-retirement")).isRetiredCommunityPartnerSponsor({ id: invite.eventSponsor.id, eventId: invite.eventSponsor.eventId, notes: invite.eventSponsor.notes ?? null }, db)) {
     return { ok: false as const, error: "This onboarding session is unavailable." };
   }
   return { ok: true as const, invite, user };

@@ -163,6 +163,38 @@ describe('retired community partner reinstatement and access', () => {
     );
   });
 
+  it('reuses an event sponsorship already added for the retained sponsor', async () => {
+    mocks.affiliateFindFirst.mockResolvedValue({
+      id: 'org-1',
+      notes: `${withRetiredCommunityPartnerMarker('River Guild')}\n[cos:retiredPartnerSponsor sponsorId=sp-1]`,
+    });
+    mocks.eventSponsorFindMany.mockResolvedValue([]);
+    mocks.sponsorFindUnique.mockResolvedValue({
+      id: 'sp-1',
+      contactEmail: 'pat@example.com',
+    });
+    mocks.sponsorUpdate.mockResolvedValue({ id: 'sp-1' });
+    mocks.eventSponsorFindFirst.mockResolvedValue({ id: 'es-existing', notes: null });
+    mocks.eventSponsorUpdate.mockResolvedValue({});
+
+    await expect(
+      createCommunityPartner('event-1', {
+        name: 'River Guild',
+        contactName: 'Pat',
+        contactEmail: 'pat@example.com',
+        quota: 4,
+        notes: null,
+        logoUrl: null,
+        website: null,
+      }),
+    ).resolves.toEqual({ id: 'org-1' });
+
+    expect(mocks.eventSponsorCreate).not.toHaveBeenCalled();
+    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'es-existing' } }),
+    );
+  });
+
   it('keeps the duplicate-name errors for an active partner and an ordinary affiliate', async () => {
     mocks.affiliateFindFirst.mockResolvedValueOnce({ id: 'org-1', notes: partnerNotes });
     await expect(

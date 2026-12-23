@@ -14,8 +14,11 @@ const mocks = vi.hoisted(() => ({
   seatCount: vi.fn(),
   eventSponsorFindFirst: vi.fn(),
   eventSponsorDelete: vi.fn(),
+  eventSponsorDeleteMany: vi.fn(),
   eventSponsorCount: vi.fn(),
   sponsorDelete: vi.fn(),
+  affiliateUpdate: vi.fn(),
+  seatFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -44,11 +47,13 @@ describe("deleteCommunityPartner serializable cleanup", () => {
         affiliateOrganization: {
           findFirst: mocks.affiliateFindFirst,
           delete: mocks.affiliateDelete,
+          update: mocks.affiliateUpdate,
         },
-        sponsorCompTicket: { count: mocks.seatCount },
+        sponsorCompTicket: { count: mocks.seatCount, findMany: mocks.seatFindMany },
         eventSponsor: {
           findFirst: mocks.eventSponsorFindFirst,
           delete: mocks.eventSponsorDelete,
+          deleteMany: mocks.eventSponsorDeleteMany,
           count: mocks.eventSponsorCount,
         },
         sponsor: { delete: mocks.sponsorDelete },
@@ -91,5 +96,28 @@ describe("deleteCommunityPartner serializable cleanup", () => {
     expect(mocks.eventSponsorDelete).not.toHaveBeenCalled();
     expect(mocks.sponsorDelete).not.toHaveBeenCalled();
     expect(mocks.affiliateDelete).toHaveBeenCalledWith({ where: { id: "org-1" } });
+  });
+
+  it("does not store a mismatched sponsor id for later reinstatement", async () => {
+    mocks.affiliateFindFirst.mockResolvedValue({
+      id: "org-1",
+      notes,
+      _count: { scholarshipApplications: 1 },
+    });
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: "es-1",
+      sponsorId: "sp-other",
+      notes: "ordinary sponsor",
+    });
+    mocks.seatFindMany.mockResolvedValue([]);
+    mocks.affiliateUpdate.mockResolvedValue({});
+
+    await deleteCommunityPartner("event-1", "org-1");
+
+    expect(mocks.eventSponsorDeleteMany).not.toHaveBeenCalled();
+    expect(mocks.affiliateUpdate).toHaveBeenCalledWith({
+      where: { id: "org-1" },
+      data: { notes: "[cos:retiredCommunityPartner]" },
+    });
   });
 });

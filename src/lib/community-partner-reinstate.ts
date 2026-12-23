@@ -144,6 +144,31 @@ export async function reinstateCommunityPartner(
             contactEmail: input.contactEmail,
           },
         });
+    const existingForSponsor = await tx.eventSponsor.findFirst({
+      where: { eventId: input.eventId, sponsorId: sponsor.id },
+      select: { id: true, notes: true },
+    });
+    if (existingForSponsor) {
+      const existingMeta = parseCommunityPartnerNotes(existingForSponsor.notes);
+      if (existingMeta.affiliateOrgId && existingMeta.affiliateOrgId !== input.org.id) {
+        throw new Error('That sponsor is already linked to another community partner.');
+      }
+      await tx.eventSponsor.update({
+        where: { id: existingForSponsor.id },
+        data: {
+          tierId: input.tierId,
+          logoUrl: input.logoUrl,
+          paid: true,
+          pipelineStage: null,
+          notes: encodeCommunityPartnerNotes({
+            affiliateOrgId: input.org.id,
+            eventSponsorId: existingForSponsor.id,
+            freeText: input.notes,
+          }),
+        },
+      });
+      eventSponsorId = existingForSponsor.id;
+    } else {
     const eventSponsor = await tx.eventSponsor.create({
       data: {
         eventId: input.eventId,
@@ -168,6 +193,7 @@ export async function reinstateCommunityPartner(
         }),
       },
     });
+    }
   }
 
   await tx.affiliateOrganization.update({
