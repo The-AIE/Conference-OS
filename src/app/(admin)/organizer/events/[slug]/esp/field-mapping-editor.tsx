@@ -49,19 +49,9 @@ function valueMapToText(valueMap: Record<string, string> | undefined): string {
 }
 
 /**
- * Parses "from=to" lines into a lookup table. Call
- * `findMalformedValueMapLines` first — this assumes every non-blank line
- * is already well-formed.
- *
- * Builds entries as [key, value] pairs and converts via
- * `Object.fromEntries` rather than `map[from] = value` bracket
- * assignment — a `from` typed as literally `__proto__` would otherwise
- * hit `Object.prototype`'s exotic accessor setter instead of becoming a
- * genuine own property, silently vanishing (a syntactically valid
- * "__proto__=something" line would pass `findMalformedValueMapLines`
- * but then disappear with no error, saving fewer entries than typed —
- * #80 code review round 7). `Object.fromEntries` uses
- * `CreateDataPropertyOrThrow` internally, immune to that setter.
+ * Parse already-validated from=to lines with Object.fromEntries so __proto__ becomes an own
+ * property instead of invoking the prototype setter. Call findMalformedValueMapLines before this
+ * conversion.
  */
 export function textToValueMap(text: string): Record<string, string> {
   const entries: [string, string][] = [];
@@ -78,12 +68,8 @@ export function textToValueMap(text: string): Record<string, string> {
 }
 
 /**
- * 1-based line numbers of non-blank lines that AREN'T valid "from=to"
- * pairs. Previously `textToValueMap` silently dropped these before the
- * payload was ever built, so a typo (e.g. "No declined" instead of
- * "No=declined") saved successfully with fewer entries than typed and no
- * feedback at all (#80 code review round 6). Call this before submitting
- * and block the save with a specific error instead.
+ * Return one-based line numbers for malformed nonblank from=to pairs. Block submission with a
+ * specific error so a typo cannot silently save fewer mappings than the organizer entered.
  */
 export function findMalformedValueMapLines(text: string): number[] {
   const badLines: number[] = [];

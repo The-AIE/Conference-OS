@@ -39,21 +39,32 @@ Related gates:
 
 ## Trusted client IP
 
-Resolution order in `clientIpFromRequest` / `clientIpFromHeaders`:
+`clientIpFromRequest` / `clientIpFromHeaders` use the shared resolver in
+`src/lib/client-address.ts`. Its behavior depends on the deployment boundary:
 
-1. `x-vercel-forwarded-for` (platform-set on Vercel)
-2. Left-most hop of `x-forwarded-for`
-3. `x-real-ip`
-4. `"unknown"`
+| Host | Address source | Operator requirement |
+| --- | --- | --- |
+| Vercel (`VERCEL=1`) | Only the single, platform-overwritten `x-vercel-forwarded-for` value | Let Vercel set `VERCEL`; do not set it on another host. `TRUSTED_PROXY_HOPS` is ignored. |
+| Self-hosted behind proxies (`TRUSTED_PROXY_HOPS` greater than `0`) | The configured position counted from the right of `X-Forwarded-For`; every entry in that trusted suffix must be a valid address | Set the exact number of trusted proxies, make each append its socket peer (or make the public edge overwrite the incoming header), and prevent clients from reaching the origin by a shorter path. |
+| Self-hosted without a proxy (`TRUSTED_PROXY_HOPS=0`, unset by default) | Only a transport-supplied socket address | Do not trust caller headers. Next.js App Router does not expose a socket, so these adapters resolve to `"unknown"`; use an isolated trusted proxy when distinct client limits are required. |
 
-Production sits behind Vercel; do not invent a second IP trust model per route.
+Invalid settings, malformed or missing platform values, and incomplete proxy
+chains resolve to `"unknown"`; they never fall back to another header.
+`x-real-ip`, `cf-connecting-ip`, `Forwarded`, and `true-client-ip` are ignored.
+Production currently sits behind Vercel. Do not invent a second IP trust model
+per route. Self-hosted operators must follow the complete nginx example and
+origin-isolation requirements in [`docs/user/self-hosting.md`](../user/self-hosting.md#trusted-client-addresses-and-reverse-proxies).
 
 `POST /api/public/bug-reports` (bucket `public:bug-report`, #2341) uses
 preset `publicSensitive` (5 requests per 60 seconds, fail closed — stricter
-than `publicBurst`). `rateLimitResponse` maps exhaustion to 429 and a limiter
-backend error to 503. When `clientIpFromRequest` returns `"unknown"` or a
-blank address, the route returns 503 before `checkRateLimitPreset`, so the
-shared `"unknown"` bucket never accumulates, and it does not write a report.
+than `publicBurst`). Unknown or blank client addresses share the conservative
+`public:bug-report` limiter identity and pass through `checkRateLimitPreset`.
+Valid reports that pass validation and BotID checks with an empty honeypot
+remain usable and are stored until that endpoint quota is exhausted.
+Exhaustion returns 429; 503 is reserved for limiter-backend or BotID failure.
+An unknown or blank address alone does not cause 503, skip the limiter, or
+prevent storage. This shared quota does not trust unconfigured proxy headers
+or relax address validation or rate limits.
 
 ## Monitoring
 

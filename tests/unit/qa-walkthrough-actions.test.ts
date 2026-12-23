@@ -11,6 +11,7 @@ const {
   findMany,
   getCurrentUser,
   isGitHubBugReportConfigured,
+  requireAdmin,
   resolveClerkAdminRole,
   update,
 } = vi.hoisted(() => ({
@@ -20,6 +21,7 @@ const {
     update: vi.fn(),
     getCurrentUser: vi.fn(),
     isGitHubBugReportConfigured: vi.fn(),
+    requireAdmin: vi.fn(),
     resolveClerkAdminRole: vi.fn(),
   }));
 
@@ -27,7 +29,7 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/auth', () => ({
   getCurrentUser,
   isClerkConfigured: true,
-  requireAdmin: vi.fn(),
+  requireAdmin,
   resolveClerkAdminRole,
 }));
 vi.mock('@/lib/db', () => ({
@@ -62,6 +64,8 @@ describe('QA walkthrough feedback lookup (#1302)', () => {
     update.mockReset();
     getCurrentUser.mockReset();
     getCurrentUser.mockResolvedValue(null);
+    requireAdmin.mockReset();
+    requireAdmin.mockResolvedValue('admin-1');
     isGitHubBugReportConfigured.mockReset();
     isGitHubBugReportConfigured.mockReturnValue(true);
     resolveClerkAdminRole.mockReset();
@@ -118,16 +122,13 @@ describe('QA walkthrough feedback lookup (#1302)', () => {
   });
 
   it('does not expose shared QA findings to a non-admin', async () => {
-    resolveClerkAdminRole.mockResolvedValue({
-      status: 'ok',
-      userId: 'attendee-1',
-      role: 'attendee',
-    });
+    requireAdmin.mockRejectedValue(new Error('NEXT_REDIRECT'));
 
     await expect(getQaPageFeedbackAction(['events.landing'])).resolves.toEqual(
       {},
     );
     expect(findMany).not.toHaveBeenCalled();
+    expect(requireAdmin).toHaveBeenCalled();
   });
 
   it('mirrors admin QA reports with type-specific labels', async () => {

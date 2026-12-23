@@ -5,8 +5,8 @@
  */
 
 /**
- * Form + live letter preview for #1062. No network calls, no persistence, no
- * email capture — everything happens in the browser against the pure composer.
+ * Compose the letter and live preview entirely in the browser. Do not persist inputs, capture
+ * email, or make network calls.
  */
 
 import { useMemo, useState } from 'react';

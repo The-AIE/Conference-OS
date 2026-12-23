@@ -2,9 +2,11 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  queryRaw: vi.fn(),
   eventFindMany: vi.fn(),
   sessionFindMany: vi.fn(),
   sessionCount: vi.fn(),
@@ -16,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     event: { findMany: mocks.eventFindMany },
     session: { findMany: mocks.sessionFindMany, count: mocks.sessionCount },
     sponsor: { findMany: mocks.sponsorFindMany },
@@ -56,6 +59,7 @@ import {
 describe('public preview query shapes (#1698)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.queryRaw.mockResolvedValue([]);
     mocks.eventFindMany.mockResolvedValue([]);
     mocks.sessionFindMany.mockResolvedValue([]);
     mocks.sessionCount.mockResolvedValue(0);
@@ -78,10 +82,10 @@ describe('public preview query shapes (#1698)', () => {
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.upcomingEvents.fetched,
         orderBy: upcomingEventsOrderBy(),
-        where: expect.objectContaining({
+        where: { AND: [publicEventListingWhere(), {
           status: 'PUBLISHED',
           endDate: { gte: new Date('2026-08-29T00:00:00.000Z') },
-        }),
+        }] },
       })
     );
     expect(PUBLIC_PREVIEW_BUDGETS.upcomingEvents).toEqual({
@@ -96,7 +100,7 @@ describe('public preview query shapes (#1698)', () => {
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.pastEvents.fetched,
         orderBy: pastEventsOrderBy(),
-        where: { status: 'COMPLETED' },
+        where: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
       })
     );
   });
@@ -110,7 +114,7 @@ describe('public preview query shapes (#1698)', () => {
         select: {
           id: true, companyName: true, logoUrl: true, website: true,
           events: {
-            where: { event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, OR: [{ visibility: null }, { visibility: 'PUBLIC' }] } },
+            where: { event: { AND: [publicEventListingWhere(), { status: { in: ['PUBLISHED', 'COMPLETED'] } }] } },
             orderBy: [{ event: { startDate: 'desc' } }, { id: 'asc' }],
             take: 1,
             select: { event: { select: { startDate: true } } },
@@ -234,17 +238,14 @@ describe('public preview query shapes (#1698)', () => {
         },
       })
     );
-    expect(mocks.sessionFindMany.mock.calls[2][0]).toEqual(
-      expect.objectContaining({
-        take: 16,
-        distinct: ['speakerName'],
-        where: expect.objectContaining({
-          eventId: 'evt-1',
-          isPublished: true,
-          speakerName: { not: null },
-        }),
-      })
-    );
+    const query = mocks.queryRaw.mock.calls[0][0];
+    expect(query.values.slice(-2)).toEqual(['evt-1', 8]);
+    expect(query.text).toContain('s."isPublished" = true');
+    expect(query.text).toContain('s."startTime" >= e."startDate"');
+    expect(query.text).toContain('s."endTime" <= e."endDate"');
+    expect(query.text).toContain('DISTINCT ON (person_key)');
+    expect(query.text).toMatch(/LIMIT \$\d+/);
+
   });
 
   it('counts published sessions with prisma.session.count, not a row fetch', async () => {
@@ -623,7 +624,7 @@ describe('public preview query shapes (#1698)', () => {
           isPublished: true,
           speakerName: { not: null },
           speakerPhoto: { not: null },
-          event: { status: 'COMPLETED' },
+          event: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
         },
         select: {
           id: true,
@@ -666,34 +667,20 @@ describe('public preview query shapes (#1698)', () => {
         sessionType: 'KEYNOTE',
       };
     }
-    // 9 raw distinct names, 8 unique after trim+case. Naive take:budget
-    // would keep " Ada " as a slot, drop Hal (the 8th unique / 9th raw),
-    // and never see Zoe. The buffer must keep Hal.
-    const rows = [
-      session('Ada'),
-      session(' Ada '),
-      session('Bob'),
-      session('Cara'),
-      session('Dan'),
-      session('Eve'),
-      session('Fay'),
-      session('Gus'),
-      session('Hal'),
-      session('Zoe'),
-    ];
-    mocks.sessionFindMany.mockResolvedValue(rows);
+    // PostgreSQL performs the distinct bound; real duplicate/backfill coverage is in the integration suite.
+    const rows = ['Ada', 'Bob', 'Cara', 'Dan', 'Eve', 'Fay', 'Gus', 'Hal'].map(session);
+    mocks.queryRaw.mockResolvedValue(rows.map((row) => ({
+      name: row.speakerName, photo: row.speakerPhoto, title: row.speakerTitle, company: row.speakerCompany, profile: null,
+    })));
 
     const result = await loadEventFeaturedSpeakers({
       eventId: 'evt-1',
       scheduleStatus: 'PUBLISHED',
     });
 
-    expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
-      expect.objectContaining({
-        take: 16,
-        distinct: ['speakerName'],
-      })
-    );
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    expect(mocks.queryRaw.mock.calls[0][0].values.slice(-2)).toEqual(['evt-1', 8]);
+    expect(mocks.queryRaw.mock.calls[0][0].text).toContain('DISTINCT ON (person_key)');
     expect(result).toHaveLength(budget);
     expect(result.filter((row) => row.name.toLowerCase() === 'ada')).toHaveLength(
       1

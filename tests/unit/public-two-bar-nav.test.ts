@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * #1983 "Two bars, one family": the brand payload's parent-site and events-bar
@@ -156,7 +158,7 @@ describe('brand payload: parent site and events bar (#1983)', () => {
       expect.objectContaining({ where: { slug: 'brand-2027' } })
     );
     // The featured event never appears under Past events.
-    expect(mocks.eventFindMany.mock.calls[0][0].where.id).toEqual({ not: 'evt_2027' });
+    expect(mocks.eventFindMany.mock.calls[0][0].where.AND[1].id).toEqual({ not: 'evt_2027' });
   });
 
   it('event page: the route event identity, plus the featured bar so soft navigation keeps it', async () => {
@@ -186,7 +188,7 @@ describe('brand payload: parent site and events bar (#1983)', () => {
     });
     expect(brand?.family?.featured).toEqual(FEATURED_2027_BAR);
     expect(mocks.eventFindUnique).toHaveBeenCalledTimes(2);
-    expect(mocks.eventFindMany.mock.calls[0][0].where.id).toEqual({ not: 'evt_2027' });
+    expect(mocks.eventFindMany.mock.calls[0][0].where.AND[1].id).toEqual({ not: 'evt_2027' });
   });
 
   it("the featured event's own page reuses the route load for the featured bar", async () => {
@@ -247,11 +249,12 @@ describe('Past events menu query (#1983)', () => {
 
   it('uses the homepage visibility predicate, public statuses, conferences, ended events, and excludes the featured event', () => {
     expect(pastEventsNavWhere(now, 'evt_2027')).toEqual({
-      status: { in: ['PUBLISHED', 'COMPLETED'] },
-      eventType: 'CONFERENCE',
-      endDate: { lt: now },
-      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
-      id: { not: 'evt_2027' },
+      AND: [publicEventListingWhere(), {
+        status: { in: ['PUBLISHED', 'COMPLETED'] },
+        eventType: 'CONFERENCE',
+        endDate: { lt: now },
+        id: { not: 'evt_2027' },
+      }],
     });
     expect(pastEventsNavWhere(now, null)).not.toHaveProperty('id');
   });

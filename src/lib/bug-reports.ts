@@ -4,16 +4,9 @@
  */
 
 /**
- * In-app bug reporter + triage (#291 / core of #292).
- *
- * Pure helpers for page-context capture, export shaping, and optional
- * GitHub issue mirroring. Schema lives on main (BugReport) — no migrations.
- *
- * Shared by:
- * - Signed-in / demo-session BugReporter (#291)
- * - Signed-out public route POST /api/public/bug-reports (#2341)
- * - Report-a-problem widget + error boundary (#46a)
- * - QA walkthrough panel (#1059) — marks pageContext.qaWalkthrough
+ * Share pure context capture, export shaping, and optional issue-mirroring helpers across
+ * signed-in, demo, anonymous, error-boundary, and QA feedback paths. All reports use the BugReport
+ * model and existing organizer triage.
  */
 
 import {
@@ -197,11 +190,11 @@ export type BugReportPageContext = {
   viewport?: { width: number; height: number };
   userAgent?: string;
   capturedAt?: string;
-  /** Set by QA walkthrough panel (#1059). */
+  /** Mark reports submitted from the QA walkthrough panel. */
   qaWalkthrough?: boolean;
   /** Registry key from src/lib/qa/page-tree.ts when submitted from QA mode. */
   qaPageKey?: string;
-  /** Error registry code when reported from AppErrorBoundary (#46a). */
+  /** Carry the error registry code supplied by AppErrorBoundary. */
   errorCode?: string;
   /** Logical source label (e.g. error-boundary, root). */
   source?: string;
@@ -313,7 +306,7 @@ export function normalizePageContext(
     }
   }
 
-  // QA walkthrough (#1059) — must survive storage so triage can filter.
+  // Preserve QA markers in stored context so triage can filter walkthrough reports.
   if (src.qaWalkthrough === true) {
     out.qaWalkthrough = true;
   }
@@ -322,7 +315,7 @@ export function normalizePageContext(
     if (key) out.qaPageKey = key;
   }
 
-  // Error-boundary / report-problem structured metadata (#46a).
+  // Preserve sanitized error-boundary and report-problem metadata for diagnosis.
   if (typeof src.errorCode === 'string' && src.errorCode.trim()) {
     const code = sanitizeContextToken(src.errorCode, 64);
     if (code) out.errorCode = code;
@@ -442,10 +435,8 @@ export function normalizeCreateBugReportInput(
     eventId = input.eventId.trim().slice(0, 64);
   }
 
-  // Default BUG when omitted so existing callers stay valid (#291 → #292).
-  // Codex review: reject non-string input outright rather than coercing via
-  // String() — String(["FEEDBACK"]) === "FEEDBACK", which would otherwise
-  // let an array/object slip past validation as if it were a plain string.
+  // Default omitted type to BUG for existing callers, but reject supplied non-string values. Coercing
+  // with String would let arrays such as [FEEDBACK] masquerade as valid text.
   let type: BugReportType = 'BUG';
   if (input.type != null) {
     if (typeof input.type !== 'string') {

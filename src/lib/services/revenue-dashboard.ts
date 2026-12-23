@@ -4,11 +4,8 @@
  */
 
 /**
- * Revenue dashboard service (issue #243): assembles actual vs plan vs
- * target across sponsorship + ticketing, net of expenses. Pure math lives
- * in src/lib/revenue-dashboard-core.ts. Plan/actual definitions are shared
- * with the Budget tab (src/lib/services/expenses.ts) so the two pages
- * always agree; only the organizer targets persist here.
+ * Assemble revenue actuals, plan, targets, and net expenses from the same definitions used by the
+ * Budget tab.
  */
 
 import { prisma } from "@/lib/db";
@@ -56,13 +53,10 @@ export async function setRevenueTarget(
 // ─── Dashboard assembly ───────────────────────────────────
 
 /**
- * Per-ticket-type collected revenue: paid single registrations grouped by
- * type + paid group orders grouped by type. Order-level invoice revenue has
- * no per-type amount; the core layer surfaces it as an "Other / invoiced"
- * residual against the event-level total from getTicketRevenue.
- *
- * As-of uses cash-collected dates: paidAt on group orders; createdAt proxy
- * on single registrations (no Registration.paidAt — see #262 helpers).
+ * Group collected revenue from paid individual registrations and paid group orders by ticket type,
+ * then expose invoice revenue without a per-type amount as an Other / invoiced residual against the
+ * event total. Apply as-of cutoffs using group paidAt and the documented individual-registration
+ * createdAt proxy because Registration has no paidAt.
  */
 async function getTicketTypeActuals(
   eventId: string,

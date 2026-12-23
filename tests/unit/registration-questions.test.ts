@@ -97,3 +97,18 @@ describe('registration question validation', () => {
     expect(validateRegistrationAnswers([multi], 'ticket', { q1: options.slice(0, 50) }).ok).toBe(true);
   });
 });
+
+it.each(['enc:v1:AAAA', '  enc:v1:AAAA  ', '\u0000enc:v1:AAAA'])('rejects normalized reserved text through field validation: %s (#534)', value => {
+  expect(validateRegistrationAnswers([question({ type: 'TEXT', options: [] })], 'ticket', { q1: value }))
+    .toEqual({ ok: false, error: 'Enter a valid answer for “Operating system”' });
+});
+it('rejects a reserved multiselect option through field validation (#534)', () => {
+  expect(validateRegistrationAnswers([question({ type: 'MULTISELECT', options: ['enc:v1:AAAA'] })], 'ticket', { q1: ['enc:v1:AAAA'] }))
+    .toEqual({ ok: false, error: 'Enter a valid answer for “Operating system”' });
+});
+
+it('cannot submit a writer envelope through public answer validation (#534)', () => {
+  const q1 = { sealed: 'enc:v1:row:AAAA' } as unknown as string;
+  expect(validateRegistrationAnswers([question()], 'ticket', { q1 })).toEqual({ ok: false, error: 'Answer “Operating system”' });
+  expect(validateRegistrationAnswers([question({ required: false })], 'ticket', { q1 })).toEqual({ ok: true, values: [] });
+});

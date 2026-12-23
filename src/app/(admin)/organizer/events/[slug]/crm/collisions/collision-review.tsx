@@ -42,10 +42,9 @@ export default function CollisionReviewList({
     action: 'same' | 'different' | 'skip',
   ) {
     setError(null);
-    // #1598 review round 1/3: pass back the exact snapshot the admin
-    // reviewed. The server REQUIRES this and refuses the action if the
-    // row's incoming payload changed (e.g. a re-run backfill/import
-    // refreshed it) since this was rendered — never call it without one.
+    // Return the exact snapshot fingerprint the administrator reviewed so the server can reject
+    // decisions about changed import payloads. Refuse submission when that required fingerprint is
+    // missing.
     const snapshotFingerprint = rows.find((r) => r.id === id)?.snapshotFingerprint;
     if (!snapshotFingerprint) {
       setError('Missing snapshot for this row — reload the page and try again.');

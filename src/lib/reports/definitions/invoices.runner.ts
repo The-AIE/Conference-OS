@@ -16,7 +16,7 @@ import type { ReportRunner } from "../runner-types";
 
 
 const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
-  // Deliberate select only — full ticketOrder rows are not needed (#449).
+  // Select only invoice report fields rather than loading complete ticket orders.
   const list = await prisma.ticketInvoice.findMany({
     where: {
       ticketOrder: { eventId },

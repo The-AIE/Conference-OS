@@ -19,7 +19,7 @@ function claimedPr(number, slug) {
     headRefName: `feat/lane-${number}`,
     createdAt: "2026-08-02T18:00:00Z",
     updatedAt: "2026-08-02T19:30:00Z",
-    url: `https://github.com/mrhinkle/conference-os/pull/${number}`,
+    url: `https://github.com/The-AIE/Conference-OS/pull/${number}`,
   };
 }
 
@@ -36,7 +36,7 @@ test("dispatch packet uses live open-PR-body claims for collision and cap warnin
         body: "Acceptance criteria",
         labels: [],
         milestone: { title: EXECUTION_MILESTONE_TITLES.M2 },
-        url: "https://github.com/mrhinkle/conference-os/issues/999",
+        url: "https://github.com/The-AIE/Conference-OS/issues/999",
       }),
       fetchOpenPrs: () => [
         claimedPr(1201, "issue-999-existing"),

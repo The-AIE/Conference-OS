@@ -47,23 +47,19 @@ interface SessionModalProps {
   /** Only offered in edit mode — opens the parent's confirm dialog. */
   onDelete?: (session: SessionWithRelations) => void;
   /**
-   * #2001 round 3: the session's current linked account, kept apart from
-   * `session`. A Link or Unlink updates this without replacing `session`, whose
-   * identity drives the form's initialization effect, so unsaved edits stay.
-   * Omitted: `session.speakerClerkUserId`.
+   * Store the linked account separately from session so link changes do not reinitialize the form and
+   * discard unsaved edits. When omitted, use session.speakerClerkUserId.
    */
   speakerClerkUserId?: string | null;
-  /** #2001: a Link or Unlink succeeded; update the parent's session list. */
+  /** Notify the parent session list after a successful account link or unlink. */
   onSpeakerAccountLinkChange?: (sessionId: string, clerkUserId: string | null) => void;
   onWorkshopMaterialsChange?: (
     sessionId: string,
     materials: WorkshopMaterialSummary[]
   ) => void;
   /**
-   * #2001: the session's current workshop materials, kept apart from
-   * `session`. Adding or removing a material updates this without replacing
-   * `session`, whose identity drives the form's initialization effect, so
-   * unsaved edits stay. Omitted: `session.workshopMaterials`.
+   * Store workshop materials separately from session so adding or removing files does not
+   * reinitialize the form and discard unsaved edits. When omitted, use session.workshopMaterials.
    */
   workshopMaterials?: WorkshopMaterialSummary[];
 }
@@ -107,12 +103,9 @@ function sessionFormData(
     featureImageUrl: '',
     isPublished: false,
     capacityOverride: '',
-    /** Capacity-limited sessions require attendee sign-up (#138). */
+    /** Require signup for capacity-limited sessions. */
     requireSignup: false,
-    /**
-     * #726: product on/off for seat reservations.
-     * '' = inherit event default; 'on' / 'off' force.
-     */
+    /** Use an empty mode to inherit event seat-reservation defaults and on/off for explicit overrides. */
     signupsEnabledMode: '' as '' | 'on' | 'off',
     /** Optional one-reservation-per-time-slot (Session.tags). */
     onePerTimeslot: false,
@@ -273,9 +266,8 @@ export default function SessionModal({
             ? false
             : null;
 
-      // isFeatured / featuredOrder are intentionally omitted — they are owned
-      // by toggleFeaturedSession / moveFeaturedSession. Sending stale client
-      // values here undoes a just-made reorder (#1064).
+      // Leave featured flags and ordering to their dedicated actions. Sending stale modal values would
+      // undo a recent reorder.
       const data = {
         title: formData.title,
         description: formData.description || null,
@@ -309,7 +301,7 @@ export default function SessionModal({
           ...data,
           slug: null,
           slideCount: 0,
-          // #166 recap fields start empty; generation is organizer-gated.
+          // Start recap fields empty because generation requires an organizer action.
           recapSummary: null,
           newsletterSummary: null,
           recapAiGeneratedAt: null,

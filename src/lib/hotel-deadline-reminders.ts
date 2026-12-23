@@ -4,23 +4,10 @@
  */
 
 /**
- * Hotel booking-deadline reminders (#9) — pure helpers.
- *
- * Unlike session reminders (scheduled once per signup via an Inngest
- * `sleepUntil`), a hotel deadline is organizer-editable content, not an
- * event tied to one attendee action, and an event can have many registered
- * attendees who all need the same nudge. The dispatch side
- * (`@/inngest/hotel-deadline-reminders.ts`) therefore runs a daily cron scan
- * rather than scheduling a sleep per registration: it looks for hotel
- * blocks whose deadline is exactly N days away *today* and emails every
- * registered attendee who is opted into `event_updates` email — mirroring
- * the same `canSend` gate session/project-task reminders use.
- *
- * Sending exactly once per (hotel, day) is enforced by comparing calendar
- * dates (a deadline matches on exactly one day), plus a per-recipient
- * `sendEmail` idempotency key (`@/lib/resend`) as a belt-and-suspenders
- * guard against a retried/overlapping cron run — no extra "already sent"
- * tracking table is needed for content that lives in one JSON blob.
+ * Scan editable hotel deadlines daily and send only to registered attendees allowed event_updates
+ * email, instead of scheduling a sleep for every registration. Match calendar days and use
+ * per-recipient sendEmail idempotency keys to protect against retries or overlapping cron runs
+ * without another sent-state table.
  */
 
 import type { TravelHotelBlock, EventTravelContent } from '@/lib/event-travel-content';
@@ -151,11 +138,8 @@ export function buildHotelDeadlineReminderBodies(input: {
     input.baseUrl?.replace(/\/$/, '') ||
     process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') ||
     '';
-  // #9 round 2 review, blocking finding 1: this PR adds the Travel content
-  // as a section on the existing event landing page (per the "extend the
-  // section pattern" scope decision), not a standalone `/travel` route —
-  // linking to a route that doesn't exist 404'd on every email. Deep-link
-  // to the section's heading id on the real page instead.
+  // Link to the travel-heading anchor on the event landing page. There is no standalone /travel
+  // route, so linking there would break reminder emails.
   const travelUrl = base
     ? `${base}/events/${encodeURIComponent(input.eventSlug)}#travel-heading`
     : `/events/${input.eventSlug}#travel-heading`;

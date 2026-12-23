@@ -6,6 +6,7 @@ import { randomBytes } from "crypto";
 import bcrypt from "bcryptjs";
 import type { ActorType } from "@prisma/client";
 import { prisma } from "./db";
+import { API_SCOPES } from "./api-auth";
 import { isMcpRole, DEFAULT_SCOPES_FOR_ROLE, MCP_OAUTH_KEY_NAME_PREFIX } from "./mcp-acl";
 
 /**
@@ -46,8 +47,8 @@ export type MintApiKeyResult =
 export async function mintApiKey(input: MintApiKeyInput): Promise<MintApiKeyResult> {
   const name = (input.name ?? "").trim();
   if (!name) return { ok: false, error: "name is required" };
-  // #24: this prefix marks connector sign-ins, which get the per-call access
-  // check and can be revoked from the MCP access page. Reserve it.
+  // Reserve the connector sign-in name prefix because it triggers per-call access checks and
+  // revocation controls on the MCP access page.
   if (name.startsWith(MCP_OAUTH_KEY_NAME_PREFIX.trim())) {
     return { ok: false, error: `name must not start with "${MCP_OAUTH_KEY_NAME_PREFIX.trim()}"` };
   }
@@ -57,7 +58,10 @@ export async function mintApiKey(input: MintApiKeyInput): Promise<MintApiKeyResu
   const role = input.mcpRole;
   const eventId = input.eventId || null;
 
-  // speaker/event keys must be pinned to one event; cos_admin may be system-wide.
+  // Speaker/event keys are event-scoped; cos_admin keys must be system-wide.
+  if (role === "cos_admin" && eventId) {
+    return { ok: false, error: "cos_admin keys must be system-wide (no eventId)" };
+  }
   if (role !== "cos_admin" && !eventId) {
     return { ok: false, error: `${role} keys must be scoped to an event` };
   }
@@ -67,6 +71,9 @@ export async function mintApiKey(input: MintApiKeyInput): Promise<MintApiKeyResu
   }
 
   const scopes = input.scopes && input.scopes.length ? input.scopes : DEFAULT_SCOPES_FOR_ROLE[role];
+  if (scopes.some(scope => !(API_SCOPES as readonly string[]).includes(scope))) {
+    return { ok: false, error: "scopes must contain only supported API scopes" };
+  }
   const expiresAt = input.expiresInDays
     ? new Date(Date.now() + input.expiresInDays * 86_400_000)
     : null;

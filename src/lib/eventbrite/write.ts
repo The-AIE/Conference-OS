@@ -4,18 +4,14 @@
  */
 
 /**
- * Per-attendee EventBrite import writes (#1446).
- *
- * Registration create + answer upserts + ticket sold increment run inside
- * one `prisma.$transaction`. A mid-attendee failure rolls back so a re-run
- * retries the whole attendee instead of skipping a partial row.
- *
- * Network I/O (EventBrite HTTP, Clerk create-or-link) must stay outside
- * this function — `applyImport` resolves Clerk before calling the writer.
+ * Create each attendee's registration, answers, and sold-count increment in one transaction so
+ * retries cannot skip a partial import. Resolve Eventbrite and Clerk network work before calling
+ * this writer.
  */
 
 import type { PrismaClient, RegistrationStatus } from "@prisma/client";
 import type { RegistrationWriteInput, RegistrationWriter } from "./load";
+import { toRegistrationAnswerCreateRows } from "@/lib/registration-answer-encryption";
 import type { NormalizedEventbriteAttendee } from "./types";
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
@@ -87,6 +83,9 @@ export function createPrismaWriter(prisma: PrismaClient): RegistrationWriter {
             questionIdsByLabel.get(answer.questionLabel.trim().toLowerCase()) ??
             null;
           if (!questionId) continue;
+          const [row] = toRegistrationAnswerCreateRows(registration.id,
+            [{ questionId, value: answer.value == null ? '' : typeof answer.value === 'boolean' || typeof answer.value === 'number' ? String(answer.value) : answer.value }],
+            [{ id: questionId, label: answer.questionLabel }]);
           await tx.registrationAnswer.upsert({
             where: {
               registrationId_questionId: {
@@ -94,14 +93,8 @@ export function createPrismaWriter(prisma: PrismaClient): RegistrationWriter {
                 questionId,
               },
             },
-            create: {
-              registrationId: registration.id,
-              questionId,
-              value: answer.value as object,
-            },
-            update: {
-              value: answer.value as object,
-            },
+            create: row,
+            update: { value: row.value },
           });
         }
 

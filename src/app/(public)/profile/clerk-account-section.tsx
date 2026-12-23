@@ -5,10 +5,8 @@
  */
 
 /*
- * Full Clerk <UserProfile /> embedded on the profile home (#747).
- * Path routing + optional catch-all under /profile so Account, Security,
- * connected/social accounts, email/phone, and sessions render inline —
- * not in the UserButton modal popup.
+ * Embed Clerk UserProfile with path routing under the optional /profile catch-all. Keep account,
+ * security, connected-account, contact, and session controls inline.
  */
 
 import { UserProfile } from '@clerk/nextjs';

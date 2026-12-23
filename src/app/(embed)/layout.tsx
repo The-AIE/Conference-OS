@@ -6,8 +6,8 @@
 import type { ReactNode } from "react";
 
 /**
- * Minimal chrome layout for iframe embeds (#137). No site nav, no Clerk
- * chrome, self-contained styles via globals.css.
+ * Keep iframe embeds free of site navigation and Clerk chrome, with self-contained styling from
+ * globals.css.
  */
 export default function EmbedLayout({ children }: { children: ReactNode }) {
   return (

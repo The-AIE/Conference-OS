@@ -4,14 +4,12 @@
  */
 
 /**
- * #443: peer messaging via platform relay (AttendeeMessage).
- *
- * Sender never sees recipient email/phone. Delivery uses CommPreference
- * `community` category. Contact is gated by DirectoryProfile.contactPolicy
- * (missing profile = NOBODY). Safety (#454): block, rate limit, and
- * organizer-disabled messaging are enforced server-side on send.
+ * Relay attendee messages without exposing recipient email or phone, honoring community
+ * communication preferences and contactPolicy with a NOBODY default. Enforce blocking, rate limits,
+ * and organizer-disabled messaging on the server.
  */
 
+import { isActiveAttendeeStatus } from '@/lib/registrations/active-attendee';
 import { createLogger } from "@/lib/logger";
 import { ATTENDEE_MESSAGE_MAX_BODY } from './attendee-messages-constants';
 import {
@@ -26,7 +24,7 @@ import {
   type MessageSafetyDb,
 } from '@/lib/message-safety';
 import { assertClean, ModerationError } from '@/lib/moderation';
-import { sendPushToEmail, type PushSubscriptionDb } from '@/lib/push-subscriptions';
+import { sendPushToEmail, type PushSubscriptionSendDb } from '@/lib/push-subscriptions';
 import { publicAppUrl } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, sendSms } from '@/lib/twilio';
@@ -116,20 +114,8 @@ export type AttendeeMessageDb = {
   directoryProfile: {
     findUnique: (args: {
       where: { registrationId: string };
-      select?: { contactPolicy?: boolean };
-    }) => Promise<{ contactPolicy: ContactPolicyValue } | null>;
-  };
-  /** Optional #444 mutual-connection surface; missing = treat as no mutual. */
-  directoryConnection?: {
-    findUnique: (args: {
-      where: {
-        eventId_fromRegistrationId_toRegistrationId: {
-          eventId: string;
-          fromRegistrationId: string;
-          toRegistrationId: string;
-        };
-      };
-    }) => Promise<{ id: string } | null>;
+      select?: { contactPolicy?: boolean; visible?: boolean };
+    }) => Promise<{ contactPolicy: ContactPolicyValue; visible: boolean } | null>;
   };
   attendeeMessage: {
     create: (args: {
@@ -171,7 +157,7 @@ export type AttendeeMessageDb = {
     }) => Promise<MessageRow[]>;
     count?: (args: { where: Record<string, unknown> }) => Promise<number>;
   };
-  /** Optional safety surface (#454). When present, send enforces block + rate limit. */
+  /** When optional safety stores are present, enforce blocking and rate limits during sending. */
   event?: MessageSafetyDb['event'];
   messageBlock?: MessageSafetyDb['messageBlock'];
   messageReport?: MessageSafetyDb['messageReport'];
@@ -286,8 +272,6 @@ function toPeerPublicIdentity(
 export function evaluateContactPolicy(args: {
   policy: ContactPolicyValue | null | undefined;
   hasPriorExchange: boolean;
-  /** #444: mutual DirectoryConnection (A→B and B→A) also unlocks MUTUAL_ONLY. */
-  areMutual?: boolean;
 }): { allowed: boolean; reason?: string } {
   const policy = args.policy ?? 'NOBODY';
   if (policy === 'NOBODY') {
@@ -300,14 +284,14 @@ export function evaluateContactPolicy(args: {
   if (policy === 'EVERYONE') {
     return { allowed: true };
   }
-  // MUTUAL_ONLY: prior message exchange OR mutual directory connection (#444).
-  if (args.hasPriorExchange || args.areMutual === true) {
+  // Only an exchange with a message in each direction grants MUTUAL_ONLY access.
+  if (policy === 'MUTUAL_ONLY' && args.hasPriorExchange) {
     return { allowed: true };
   }
   return {
     allowed: false,
     reason:
-      'This attendee only accepts messages from mutual connections. Connect via their QR or directory first.',
+      'This attendee only accepts messages after both of you have sent a message to each other.',
   };
 }
 
@@ -436,20 +420,20 @@ async function assertCanMessagePeer(
       'recipient_not_found'
     );
   }
-  if (fromReg.status !== 'CONFIRMED') {
+  if (!isActiveAttendeeStatus(fromReg.status)) {
     throw new PeerMessageError(
-      'Only confirmed attendees can send messages.',
+      'Only attendees with a confirmed or checked-in registration can send messages.',
       'sender_not_confirmed'
     );
   }
-  if (toReg.status !== 'CONFIRMED') {
+  if (!isActiveAttendeeStatus(toReg.status)) {
     throw new PeerMessageError(
-      'You can only message confirmed attendees.',
+      'You can only message attendees with a confirmed or checked-in registration.',
       'recipient_not_confirmed'
     );
   }
 
-  // #454: block list + organizer-disabled messaging (server-side only).
+  // Check blocking and organizer-disabled messaging on the server before delivery.
   if (db.messageBlock && db.event) {
     try {
       await assertMessagingAllowed(db as unknown as MessageSafetyDb, {
@@ -472,56 +456,45 @@ async function assertCanMessagePeer(
 
   const profile = await db.directoryProfile.findUnique({
     where: { registrationId: args.toRegistrationId },
-    select: { contactPolicy: true },
+    select: { contactPolicy: true, visible: true },
   });
 
-  const prior = await db.attendeeMessage.findFirst({
-    where: {
-      eventId: args.eventId,
-      OR: [
-        {
+  if (profile && !profile.visible) {
+    throw new PeerMessageError(
+      'Recipient is not listed in the directory',
+      'contact_policy'
+    );
+  }
+
+  // Scope both directions to this event and exclude failed or blocked attempts.
+  let hasPriorExchange = false;
+  if (profile?.contactPolicy === 'MUTUAL_ONLY') {
+    const [outbound, inbound] = await Promise.all([
+      db.attendeeMessage.findFirst({
+        where: {
+          eventId: args.eventId,
           fromRegistrationId: args.fromRegistrationId,
           toRegistrationId: args.toRegistrationId,
+          status: { in: ['PENDING', 'DELIVERED'] },
         },
-        {
+        select: { id: true },
+      }),
+      db.attendeeMessage.findFirst({
+        where: {
+          eventId: args.eventId,
           fromRegistrationId: args.toRegistrationId,
           toRegistrationId: args.fromRegistrationId,
+          status: { in: ['PENDING', 'DELIVERED'] },
         },
-      ],
-      status: { in: ['PENDING', 'DELIVERED'] },
-    },
-    select: { id: true },
-  });
-
-  let areMutual = false;
-  if (db.directoryConnection) {
-    const [aToB, bToA] = await Promise.all([
-      db.directoryConnection.findUnique({
-        where: {
-          eventId_fromRegistrationId_toRegistrationId: {
-            eventId: args.eventId,
-            fromRegistrationId: args.fromRegistrationId,
-            toRegistrationId: args.toRegistrationId,
-          },
-        },
-      }),
-      db.directoryConnection.findUnique({
-        where: {
-          eventId_fromRegistrationId_toRegistrationId: {
-            eventId: args.eventId,
-            fromRegistrationId: args.toRegistrationId,
-            toRegistrationId: args.fromRegistrationId,
-          },
-        },
+        select: { id: true },
       }),
     ]);
-    areMutual = Boolean(aToB && bToA);
+    hasPriorExchange = Boolean(outbound && inbound);
   }
 
   const decision = evaluateContactPolicy({
     policy: profile?.contactPolicy,
-    hasPriorExchange: Boolean(prior),
-    areMutual,
+    hasPriorExchange,
   });
 
   if (!decision.allowed) {
@@ -540,7 +513,7 @@ export async function sendPeerMessage(
   db: AttendeeMessageDb,
   prefDb: CommPreferenceDb,
   input: SendPeerMessageInput,
-  pushDb: PushSubscriptionDb
+  pushDb: PushSubscriptionSendDb
 ): Promise<SendPeerMessageResult> {
   let body: string;
   try {
@@ -565,7 +538,7 @@ export async function sendPeerMessage(
     throw err;
   }
 
-  // #454: per-sender daily rate limit (server-side; not bypassable by client).
+  // Enforce the sender's daily limit on the server so clients cannot bypass it.
   if (db.event && typeof db.attendeeMessage.count === 'function') {
     try {
       await assertUnderDailyRateLimit(db as unknown as MessageSafetyDb, {
@@ -680,10 +653,8 @@ export async function sendPeerMessage(
   });
 
   if (delivery.anySuccess) {
-    // Push alone can satisfy `anySuccess` (#74 B33), so a DELIVERED row may
-    // still hide a failed email or SMS leg. Keep those errors on the row
-    // instead of clearing them — the status says a channel got through, the
-    // reason says which ones did not.
+    // Retain email and SMS errors even when push alone makes the row DELIVERED. Status records that a
+    // channel succeeded, while failureReason preserves which channels did not.
     const partialFailure = delivery.errors.join('; ');
     await db.attendeeMessage.update({
       where: { id: created.id },
@@ -736,14 +707,13 @@ export type DeliveryAttemptResult = {
 };
 
 /**
- * Relay notify on community channel prefs. Graceful when Resend/Twilio/push
- * unconfigured. Push (#74 B33) is a bonus channel alongside email/SMS — it
- * never replaces them, and `sendPushToEmail` enforces the CommPreference
- * push × community opt-out itself.
+ * Deliver through configured email, SMS, and push channels while honoring community preferences and
+ * tolerating missing providers. Push supplements the other channels and enforces its own
+ * push/community opt-out.
  */
 export async function deliverPeerNotification(args: {
   prefDb: CommPreferenceDb;
-  pushDb: PushSubscriptionDb;
+  pushDb: PushSubscriptionSendDb;
   toEmail: string;
   toPhone: string | null;
   smsConsent: boolean | null;

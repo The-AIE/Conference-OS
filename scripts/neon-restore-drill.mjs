@@ -9,7 +9,7 @@
  * Proves we can create a branch from a point-in-time parent, wait until it is
  * ready, optionally SELECT 1, then delete the drill branch.
  *
- * DEFAULT TARGET: conference-os-nonprod only (late-bird-18331789).
+ * DEFAULT TARGET: conference-os-nonprod only (private canonical preview project).
  * Refuses production project ids unless --allow-prod-branch is passed, and even
  * then only creates a *child* branch — it never runs `branches restore` against
  * main (that is a human emergency path; see the runbook).
@@ -24,16 +24,19 @@
  * Exit 0 on success, 1 on failure.
  */
 
+import { loadInstallMap } from "./lib/operator-identifiers.mjs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-export const NONPROD_PROJECT_ID = "late-bird-18331789";
-export const PROD_PROJECT_ID = "quiet-dust-32833531";
+const canonical = () => loadInstallMap().installs["conference-os-vercel"].neon;
+export const NONPROD_PROJECT_ID = () => canonical().preview.projectId;
+export const PROD_PROJECT_ID = () => canonical().production.projectId;
 export const DEFAULT_PARENT = "main";
 
 export function parseArgs(argv) {
   const out = {
-    projectId: NONPROD_PROJECT_ID,
+    get projectId() { return NONPROD_PROJECT_ID(); },
+    set projectId(value) { Object.defineProperty(this, "projectId", { value, writable: true, enumerable: true }); },
     parent: DEFAULT_PARENT,
     minutesAgo: 5,
     keep: false,
@@ -89,12 +92,12 @@ export function safeErrorText(value, max = 500) {
  */
 export function assertSafeTarget(opts) {
   if (!opts.projectId) throw new Error("project id is required");
-  if (opts.projectId === PROD_PROJECT_ID && !opts.allowProdBranch) {
+  if (opts.projectId === PROD_PROJECT_ID() && !opts.allowProdBranch) {
     throw new Error(
-      `refusing project ${PROD_PROJECT_ID} (production). Pass --allow-prod-branch to create a disposable child branch only — this script never restores production main.`,
+      `refusing project ${PROD_PROJECT_ID()} (production). Pass --allow-prod-branch to create a disposable child branch only — this script never restores production main.`,
     );
   }
-  if (opts.projectId !== NONPROD_PROJECT_ID && opts.projectId !== PROD_PROJECT_ID) {
+  if (opts.projectId !== NONPROD_PROJECT_ID() && opts.projectId !== PROD_PROJECT_ID()) {
     // Allow unknown project ids only when explicitly set — operator responsibility.
     // Still never run in-place restore.
   }
@@ -124,10 +127,9 @@ function neonctl(args, execFn = execFileSync) {
 }
 
 export function createPitrBranch(
-  { projectId, name, parent, timestampIso },
+  { projectId, name, parent },
   execFn = execFileSync,
 ) {
-  const parentArg = parentSpec(parent, timestampIso);
   const raw = neonctl(
     [
       "branches",
@@ -137,7 +139,7 @@ export function createPitrBranch(
       "--name",
       name,
       "--parent",
-      parentArg,
+      parent,
       "--output",
       "json",
     ],
@@ -149,7 +151,6 @@ export function createPitrBranch(
   return {
     id: branch.id ?? branch.branch_id,
     name: branch.name ?? name,
-    parentTimestamp: branch.parent_timestamp ?? timestampIso,
     raw: branch,
   };
 }
@@ -273,7 +274,6 @@ export async function runDrill(opts, deps = {}) {
       projectId: opts.projectId,
       name,
       parent: opts.parent,
-      timestampIso,
     },
     execFn,
   );
@@ -285,6 +285,14 @@ export async function runDrill(opts, deps = {}) {
   let failure = null;
 
   try {
+    // neonctl create accepts a parent OR a timestamp, not parent@timestamp.
+    // Restore only the newly created child, explicitly naming the source.
+    waitBranchReady({ projectId: opts.projectId, nameOrId: branchRef }, execFn, sleepFn);
+    if (!created.id || created.id === opts.parent) throw new Error("invalid restore child id");
+    neonctl([
+      "branches", "restore", created.id, plannedParent,
+      "--project-id", opts.projectId, "--output", "json",
+    ], execFn);
     const ready = waitBranchReady(
       { projectId: opts.projectId, nameOrId: branchRef },
       execFn,
@@ -293,7 +301,7 @@ export async function runDrill(opts, deps = {}) {
     receipt.steps.push({
       step: "ready",
       state: ready.current_state ?? ready.state,
-      logicalSize: ready.logical_size,
+      logicalSize: ready.logical_size ?? "unknown",
     });
 
     if (!opts.skipConnect) {
@@ -361,7 +369,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (opts.help) {
     console.log(`Usage: node scripts/neon-restore-drill.mjs [options]
-  --project-id ID     default: ${NONPROD_PROJECT_ID} (nonprod)
+  --project-id ID     default: configured canonical preview project (nonprod)
   --parent NAME       default: main
   --minutes-ago N     restore point N minutes in the past (default 5)
   --keep              do not delete the drill branch

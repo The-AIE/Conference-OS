@@ -4,13 +4,9 @@
  */
 
 /**
- * Pure helpers for organizer event image uploads (#1099):
- * banner / logo / hero via UploadThing.
- *
- * Security notes (mirrors #972 Production Hub attachment discipline):
- * - Exact MIME allowlist only (no `image/*`, no SVG — XSS vector).
- * - Per-kind byte caps enforced before presign and again in onUploadComplete.
- * - URL provenance is checked with {@link isAllowedUploadThingUrl}.
+ * Allow only exact safe image MIME types, excluding SVG, and enforce per-kind byte caps before
+ * presign and again on completion. Validate uploaded URL provenance through
+ * isAllowedUploadThingUrl.
  */
 
 import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
@@ -85,12 +81,9 @@ export type EventImageCandidateFile = {
 };
 
 /**
- * Fields `upload_event_image` may set (#2278). Distinct from
- * {@link EventImageKind}, which is the organizer presign route's
- * banner|logo|hero set. hero / heroPoster / banner / sizzlePoster share
- * the 8MB cap; logo stays at 4MB.
- *
- * Organization homepage images are not in this set.
+ * Define event fields supported by upload_event_image separately from the organizer presign kind
+ * set. Hero, hero poster, banner, and sizzle poster use the 8MB cap, logo uses 4MB, and
+ * organization homepage images are excluded.
  */
 export const EVENT_IMAGE_FIELD_KINDS = [
   'hero',

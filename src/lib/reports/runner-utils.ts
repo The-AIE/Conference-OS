@@ -44,11 +44,8 @@ export class ReportSegmentError extends Error {
 }
 
 /**
- * Load an event-scoped SavedSegment and compile it to a Registration where
- * clause. Missing / cross-event ids fail closed with a clear error — never
- * silently dump the full population (#474).
- *
- * Returns `null` when no segment filter is requested.
+ * Load a SavedSegment by ID and event, failing closed for missing or cross-event values so a bad
+ * filter can never export the full population. Return null only when no segment was requested.
  */
 export async function resolveSavedSegmentWhere(
   eventId: string,

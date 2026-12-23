@@ -4,8 +4,8 @@
  */
 
 /**
- * Clear unauthorized state for disallowed embed attempts (#137).
- * Also stamps frame-ancestors via a meta CSP (middleware sets the real header).
+ * Explain denied embed access and include a frame-ancestors meta value. Middleware supplies the
+ * enforcing CSP header.
  */
 export function EmbedUnauthorized({
   message,

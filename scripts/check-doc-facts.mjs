@@ -30,6 +30,13 @@ import { join, relative } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 
+export function readOptionalText(file, reader = readFileSync) { try { return reader(file, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return null; } }
+export function loadVercelFacts(file, reader = readFileSync) {
+  const text = readOptionalText(file, reader); if (text === null) return { cronPaths: [], diagnostic: null };
+  try { const crons = JSON.parse(text).crons ?? []; if (!Array.isArray(crons)) throw new TypeError('the "crons" value must be an array'); return { cronPaths: crons.map(({ path }) => path).filter((path) => typeof path === 'string'), diagnostic: null }; } catch (error) { return { cronPaths: [], diagnostic: `[doc-facts] malformed vercel.json: ${error instanceof Error ? error.message : String(error)}` }; }
+}
+const VERCEL_FACTS = loadVercelFacts(join(ROOT, 'vercel.json'));
+const NO_VERCEL_CRONS = VERCEL_FACTS.cronPaths.length > 0 ? String.raw`\bvercel\.json\b.{0,80}\b(?:does\s+not\s+have\s+(?:a\s+)?[\`"']?crons?[\`"']?\s+key|(?:has|contains)\s+no\b.{0,15}\bcrons?\b)|(?:\bvercel\.json\b.{0,80})?\bno\s+[\`"']?crons?[\`"']?\s+key\b|\bthere\s+(?:are|is)\s+no\s+\`?vercel\.json\`?\s+crons?\b` : '(?!)';
 /**
  * A line containing any of these is exempt. Two categories:
  * historical framing ("superseded"), and lines that assert the CORRECT fact by
@@ -130,7 +137,14 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
+  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i, lineAllowPattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b|\\ball (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), allowPattern: /\b(?:not all\b[^.;\n]{0,100}\bInngest|Inngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b|all (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest|scheduled (?:work|jobs?)\b[^.;\n]{0,100}\bInngest\b[^.;\n]{0,100}\band (?:on )?Vercel Cron)\b/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
+export const DOCUMENTATION_RULES = [
+  { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
+  { id: 'documentation-middleware-routes', multiline: true, pattern: /\bmiddleware\b[^.;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^.;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^.;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, allowPattern: /\bmiddleware\b[^.;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^.;\n]{0,100}(?<!\/api)\/admin\b|\bnot\s+`?(?<!\/api)\/admin\b)/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
+  { id: 'documentation-schema-facts', pattern: /`sold`.{0,50}[Ii]ncremented on purchase|`espTagId`.{0,50}(?:[Tt]ag )?[Aa]pplied in ESP on purchase|`reviewedBy`.{0,50}Clerk user ID of reviewer|`keyHash`.{0,50}SHA-256|\bdirection\b.{0,50}[`"']?push[`"']?.{0,20}[`"']?pull\b|\brecordType\b.{0,50}[`"']?registration\b|\bstatus\b.{0,50}[`"']?success[`"']?.{0,20}[`"']?failed\b|\bdiscountCodeId\b.{0,50}[Aa]ssigned on approval\b/, message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.' },
+]; export const FILE_RULES = new Map([['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }]]);
 
 /**
  * Scanned paths: first-party docs, plus the two automated sources that were
@@ -169,7 +183,6 @@ const SCAN_EXTENSIONS = ['.md', '.yml', '.yaml', '.mjs'];
 const SELF_EXEMPT = new Set([
   'scripts/check-doc-facts.mjs',
   'scripts/check-doc-facts.test.mjs',
-  'docs/README.md',
 ]);
 
 /**
@@ -187,13 +200,78 @@ export function isExempt(line) {
   return ALLOW_MARKERS.some((marker) => line.includes(marker));
 }
 
-export function scanText(text, rules = RULES) {
+export function matchesRule(rule, current, next, nextExempt) {
+  const normalize = (candidate) => {
+    if (!rule.clauseScoped) return candidate.replace(/\*\*|__/g, '');
+    let rendered = candidate;
+    let previous;
+    do {
+      previous = rendered;
+      rendered = rendered
+        .replace(/<br\b[^>]*>/gi, ' ')
+        .replace(/<\/?(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>/gi, '')
+        .replace(/&(?:nbsp|thinsp|ensp|emsp|#0*(?:32|160)|#x0*(?:20|a0));/gi, ' ')
+        .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+        .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
+        .replace(/\[([^\]\n]+)](?![([])/g, '$1')
+        .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
+        .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
+    } while (rendered !== previous);
+    return rendered.replace(/\s+/g, ' ');
+  };
+  const splitClauses = (candidate) => {
+    const normalized = normalize(candidate);
+    let withoutAppositives = normalized;
+    let previous;
+    do {
+      previous = withoutAppositives;
+      withoutAppositives = withoutAppositives
+        .replace(/\((?!\s*(?:and|but)\b)[^()]*\)/gi, ' ')
+        .replace(/,\s*(?:including|which|who)\b[^,]*,\s*/gi, ' ');
+    } while (withoutAppositives !== previous);
+    const split = (rendered) => {
+      const parts = rendered
+        .replace(/\s+(and|but)\s*,\s*/gi, '\u001f$1 ')
+        .replace(/\((and|but)\s*,\s*/gi, '\u001f$1 ')
+        .replace(/(?<=[.;!?])(?:\s+|$)|(?<=:)\s+|(?:,|\()\s*|(?:[–—]|\s-\s*)\s*|\s+\/\s+|\|/g, '\u001f')
+        .replace(/\s+(and|but)\s+/gi, '\u001f$1 ')
+        .split('\u001f')
+        .map((clause) => clause.trim().replace(/\)(?=[.!?]*$)/g, '').trim())
+        .filter(Boolean);
+      for (let index = 0; index < parts.length - 1; index += 1) {
+        if (/^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(parts[index]) && /^and,?\s+(?:on )?Vercel Cron(?: for Meetup sync)?\.?$/i.test(parts[index + 1])) parts.splice(index, 2, `${parts[index]} ${parts[index + 1]}`);
+      }
+      return parts.map((clause) => clause.replace(/^(?:and|but),?\s+/i, ''));
+    };
+    return [...new Set([normalized, withoutAppositives].flatMap(split))];
+  };
+  const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate];
+  const lineClauses = (candidate) => {
+    if (!rule.clauseScoped) return [candidate];
+    let meetupSeen = false;
+    return splitClauses(candidate).map((clause) => {
+      const normalized = normalize(clause).trim();
+      const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(normalized);
+      const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+(?:also|still|currently))?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(normalized);
+      if (hasMeetup) meetupSeen = true;
+      return inheritsMeetup ? `Meetup sync ${clause}` : clause;
+    });
+  };
+  const violates = (candidate) => lineClauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.linePattern?.test(normalizedClause) && !rule.lineAllowPattern?.test(normalizedClause); }) || clauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.pattern.test(normalizedClause) && !rule.allowPattern?.test(normalizedClause); });
+  if (violates(current)) return true;
+  if (!rule.multiline || !next || nextExempt || violates(next)) return false; return violates(`${current} ${next}`); }
+export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   const violations = [];
   const lines = text.split('\n');
   for (const [index, line] of lines.entries()) {
-    if (isExempt(line)) continue;
+    if (honorExemptions && isExempt(line)) continue;
+    const stripped = line.replace(/^\s*>\s?/, '');
+    const nextLine = lines[index + 1] ?? '';
+    const nextStripped = nextLine.replace(/^\s*>\s?/, '');
     for (const rule of rules) {
-      if (rule.pattern.test(line)) {
+      if (rule.enabled === false) continue;
+      const nextLineExempt = honorExemptions && isExempt(nextLine);
+      if (matchesRule(rule, stripped, nextStripped, nextLineExempt)) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
@@ -206,6 +284,7 @@ export function scanText(text, rules = RULES) {
   return violations;
 }
 
+export const formatSuccessMessage = () => `[doc-facts] OK — ${RULES.filter((rule) => rule.enabled !== false).length} rules, no retired facts reasserted.`;
 function* walk(dir) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
@@ -226,16 +305,13 @@ function* targets() {
 function main() {
   const failures = [];
   const deferred = [];
+  if (VERCEL_FACTS.diagnostic) failures.push({ file: 'vercel.json', line: 1, ruleId: 'vercel-config', message: VERCEL_FACTS.diagnostic, text: '' });
   for (const file of targets()) {
     const rel = relative(ROOT, file);
     if (SELF_EXEMPT.has(rel)) continue;
-    let text;
-    try {
-      text = readFileSync(file, 'utf8');
-    } catch {
-      continue; // a listed file may not exist on every branch
-    }
-    for (const violation of scanText(text)) {
+    const text = readOptionalText(file); if (text === null) continue;
+    const config = FILE_RULES.get(rel) ?? { rules: RULES, honorExemptions: true };
+    for (const violation of scanText(text, config.rules, { honorExemptions: config.honorExemptions })) {
       const debt = KNOWN_DEBT.get(rel);
       if (debt) {
         deferred.push({ file: rel, owner: debt, ...violation });
@@ -256,7 +332,7 @@ function main() {
   }
 
   if (failures.length === 0) {
-    console.log(`[doc-facts] OK — ${RULES.length} rules, no retired facts reasserted.`);
+    console.log(formatSuccessMessage());
     return;
   }
 

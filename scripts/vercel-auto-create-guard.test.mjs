@@ -115,6 +115,16 @@ test("classifyVercelArgv binds deploy via env or prior link, not --project", () 
     classifyVercelArgv(["deploy", "--yes"], { linkedProject: true }).bound,
     true,
   );
+  for (const argv of [["deploy", "-p"], ["deploy", "--public"], ["deploy", "--project", "conference-os-ata"]]) {
+    assert.equal(classifyVercelArgv(argv, { linkedProject: true }).bound, false);
+  }
+  for (const argv of [["-p"], ["--public"], ["--public=true"], ["--project", "example"], [".", "--public"]]) {
+    assert.equal(classifyVercelArgv(argv, { linkedProject: true }).bound, false, argv.join(" "));
+  }
+  for (const argv of [["-p", "conference-os"], ["--public", "true"]]) { const classified = classifyVercelArgv(argv, { linkedProject: true }); assert.equal(classified.creating, true, argv.join(" ")); assert.equal(classified.bound, false, argv.join(" ")); }
+  for (const argv of [["link", "--project", "example"], ["pull"], ["build"]]) {
+    assert.equal(classifyVercelArgv(argv, { linkedProject: true }).bound, true, argv.join(" "));
+  }
   assert.equal(
     classifyVercelArgv(["."], { env: { VERCEL_PROJECT_ID: "prj_x" } }).bound,
     true,
@@ -316,6 +326,8 @@ test("shell link-then-deploy is accepted; deploy in an unlinked cwd is not", () 
   assert.match(unlinked[0].reason, /unbound vercel deploy/);
 });
 
+test("shell rejects public flags with separated values even in a linked checkout", () => { const findings = findUnboundVercelInvocationsInShell("vercel link --yes --project conference-os-ata\nvercel -p conference-os\nvercel --public true\n", "linked-checkout.sh"); assert.equal(findings.length, 2); assert.deepEqual(findings.map((finding) => finding.argv), [["-p", "conference-os"], ["--public", "true"]]); });
+
 test("rehearse-install-upgrade uses link-then-deploy and is accepted", async () => {
   const source = await readFile(REHEARSE, "utf8");
   assert.match(
@@ -347,3 +359,5 @@ test("quality job runs the guard as a named step so it cannot silently drop", as
   assert.match(ci, /node scripts\/vercel-auto-create-guard\.mjs/);
   assert.match(ci, /Vercel CLI stays project-bound/);
 });
+
+test("public flags preserve read-only subcommands in either order", () => {   for (const flag of ["--public", "-p", "--public=true", "-p=true"]) {     for (const command of ["ls", "whoami", "inspect", "env"]) {       for (const argv of [[flag, command], [command, flag], ["--scope", "team", flag, command]]) assert.equal(classifyVercelArgv(argv).creating, false, argv.join(" "));     }     for (const command of ["deploy", ".", "./build", "true", "project-name"]) {       for (const argv of [[flag, command], [command, flag]]) {         const result = classifyVercelArgv(argv, { linkedProject: true });         assert.equal(result.creating, true, argv.join(" "));         assert.equal(result.bound, false, argv.join(" "));       }     }   } });

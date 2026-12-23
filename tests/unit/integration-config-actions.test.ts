@@ -263,10 +263,15 @@ describe("setEventIntegrationEnabledAction", () => {
     );
 
     expect(result).toEqual({ success: true, enabled: true });
+    // The export awaits requireEventPermission, then resolveEventForAdmin awaits it again.
+    // That permission guard is the first await, before the event read.
     expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
       eventSlug: "demo-event",
     });
-    expect(mocks.requireAdmin).toHaveBeenCalledOnce();
+    expect(mocks.requireEventPermission).toHaveBeenCalledTimes(2);
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]!,
+    );
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
       where: { slug: "demo-event" },
       select: { id: true, slug: true },
@@ -543,12 +548,12 @@ describe("saveEventIntegrationConfigAction", () => {
     expect(call.update.config.notes).toBe("updated note");
   });
 
-  it("still clears an integration's own allowlisted field when omitted from the new save (no regression from the merge fix)", async () => {
+  it("still clears an integration's own allowlisted field when explicitly empty (#485 partial updates)", async () => {
     mocks.eventIntegrationFindUnique.mockResolvedValue({
       config: { notes: "will be cleared" },
     });
 
-    await saveEventIntegrationConfigAction("demo-event", "future-esp", {});
+    await saveEventIntegrationConfigAction("demo-event", "future-esp", { notes: "" });
 
     const call = mocks.eventIntegrationUpsert.mock.calls[0][0] as {
       update: { config: Record<string, unknown> };

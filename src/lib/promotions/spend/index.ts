@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Spend provider registry + sync helpers (#441).
- */
+/** Register spend providers and expose their synchronization helpers. */
 
 import type { SpendSnapshot } from '../attribution';
 import { googleSpendProvider } from './google';

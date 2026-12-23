@@ -4,9 +4,8 @@
  */
 
 /**
- * Persist and resolve LinkedIn Marketing OAuth connection (#440).
- * Tokens live in LinkedInMarketingConnection (not EventIntegration.config).
- * Access/refresh tokens are sealed at rest with SECRETS_ENCRYPTION_KEY (#95).
+ * Persist LinkedIn Marketing OAuth tokens in LinkedInMarketingConnection rather than
+ * EventIntegration.config, sealing access and refresh tokens with SECRETS_ENCRYPTION_KEY.
  */
 
 import 'server-only';
@@ -168,8 +167,8 @@ export async function resolveLinkedInAccessToken(
   | { ok: true; accessToken: string; source: 'db' | 'env'; adAccountId: string | null }
   | { ok: false; error: string; credentialError: true | false }
 > {
-  // Organizer toggle is authoritative when the settings row exists (#1219).
-  // Off means the account is not used downstream — not merely hidden in UI.
+  // Treat a stored organizer toggle as authoritative. A disabled channel must not be used downstream,
+  // even when credentials remain configured.
   if (!(await isAdsChannelEnabledForSite('linkedin'))) {
     return {
       ok: false,

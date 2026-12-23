@@ -6,16 +6,13 @@
 import 'server-only';
 
 /**
- * Outbound support-desk replies (#878).
- *
- * Sends via Resend with In-Reply-To / References + [CASE-nnn] subject token so
- * the contact's mail client threads correctly and inbound can re-attach.
- * Stores OUTBOUND SupportCaseMessage and stamps firstResponseAt on first send.
+ * Send threaded support replies through Resend, persist the outbound message, and stamp
+ * firstResponseAt only for the first human response.
  */
 
-import { randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db';
-import { sendEmail } from '@/lib/resend';
+import { hashIdempotencyPayload } from '@/lib/idempotency';
+import { senderDomain, sendEmail } from '@/lib/resend';
 import {
   MAX_REPLY_BODY,
   buildOutboundReplySubject,
@@ -34,14 +31,11 @@ export type OutboundReplyInput = {
   actorClerkId: string;
   /** Optional override of From display; defaults use queue inbound address. */
   fromName?: string | null;
-  /**
-   * #894 Stale-send guard: latest SupportCaseMessage.id the client had when
-   * drafting. If a newer message exists, reject so the client can refresh.
-   */
+  /** Reject an outbound draft when a newer case message exists than the client last observed. */
   expectedLastMessageId?: string | null;
   /**
-   * #892 Reply-all (default true): To = requester, Cc = other participants.
-   * false → To = requester only.
+   * Send reply-all to the requester and eligible participants by default; requester-only mode omits
+   * Cc.
    */
   replyAll?: boolean;
 };
@@ -65,10 +59,9 @@ export {
 } from '@/lib/support/outbound-core';
 
 /** Generate a stable unique RFC 5322 Message-ID for an outbound reply. */
-function generateOutboundMessageId(caseId: string): string {
-  const rand = randomBytes(8).toString('hex');
+function generateOutboundMessageId(caseId: string, domain: string, replyHash: string): string {
   const safeCase = caseId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'case';
-  return `support-${safeCase}-${rand}@conferenceos.app`;
+  return `support-${safeCase}-${replyHash}@${domain}`;
 }
 
 /**
@@ -125,7 +118,7 @@ export async function sendSupportCaseReply(
     return { ok: false, error: 'Case not found.', code: 'not_found' };
   }
 
-  // #894 stale-send guard
+  // Reject a stale outbound draft before sending.
   if (input.expectedLastMessageId !== undefined) {
     const latest = supportCase.messages[supportCase.messages.length - 1] as
       | { id?: string }
@@ -151,9 +144,8 @@ export async function sendSupportCaseReply(
     };
   }
 
-  // #892 reply-all recipients
-  // #924: re-filter against current queue inbounds + event support email +
-  // automation-sender guard (participant rows can go stale after capture).
+  // Recompute reply-all recipients against current queue addresses, support addresses, and
+  // automation-sender exclusions before sending.
   const replyAll = input.replyAll !== false;
   const [participants, queueRows, eventRow] = await Promise.all([
     prisma.supportCaseParticipant.findMany({
@@ -203,8 +195,6 @@ export async function sendSupportCaseReply(
     inReplyToRaw
   );
 
-  const outboundMessageId = generateOutboundMessageId(supportCase.id);
-  const outboundAngle = formatAngleMessageId(outboundMessageId);
   const subject = buildOutboundReplySubject(
     supportCase.number,
     supportCase.subject
@@ -215,7 +205,7 @@ export async function sendSupportCaseReply(
     supportCase.queue.inboundAddress?.trim() ||
     process.env.SUPPORT_FROM_EMAIL?.trim() ||
     process.env.RESEND_FROM_EMAIL?.trim() ||
-    'Conference OS Support <noreply@conferenceos.app>';
+    'Conference OS Support <noreply@example.invalid>';
   const fromLabel =
     input.fromName?.trim() ||
     supportCase.queue.name ||
@@ -224,6 +214,25 @@ export async function sendSupportCaseReply(
     ? fromAddress
     : `${fromLabel} <${fromAddress}>`;
 
+  const domain = senderDomain(from);
+  if (!domain) return { ok: false, error: "Email is not configured", code: "ERR_EMAIL_001" };
+  const delivery = {
+    to: recipients.to,
+    cc: recipients.cc.length > 0 ? [...recipients.cc].sort() : undefined,
+    subject,
+    html: prepared.html,
+    text: prepared.bodyText || undefined,
+    from,
+    replyTo: supportCase.queue.inboundAddress?.trim() || undefined,
+  };
+  // The same draft at the same thread position must retain its provider key,
+  // including after an ambiguous response. A new reply has a new thread position.
+  const replyHash = hashIdempotencyPayload({
+    ...delivery, eventId: input.eventId, caseId: supportCase.id,
+    lastMessageId: lastMessage?.id ?? null, inReplyToHeader, referencesHeader,
+  });
+  const outboundMessageId = generateOutboundMessageId(supportCase.id, domain, replyHash);
+  const outboundAngle = formatAngleMessageId(outboundMessageId);
   const headers: Record<string, string> = {
     'Message-ID': outboundAngle,
   };
@@ -235,13 +244,7 @@ export async function sendSupportCaseReply(
   }
 
   const sendResult = await sendEmail({
-    to: recipients.to,
-    cc: recipients.cc.length > 0 ? recipients.cc : undefined,
-    subject,
-    html: prepared.html,
-    text: prepared.bodyText || undefined,
-    from,
-    replyTo: supportCase.queue.inboundAddress?.trim() || undefined,
+    ...delivery,
     headers,
     idempotencyKey: `support-reply-${supportCase.id}-${outboundMessageId}`,
   });
@@ -249,7 +252,9 @@ export async function sendSupportCaseReply(
   if (!sendResult.success) {
     return {
       ok: false,
-      error: sendResult.error || 'Failed to send email.',
+      error: 'outcome' in sendResult && sendResult.outcome === 'unknown'
+        ? 'Email delivery outcome unknown. Check delivery before taking manual action.'
+        : sendResult.error || 'Failed to send email.',
       code: sendResult.code || 'send_failed',
     };
   }
@@ -278,7 +283,7 @@ export async function sendSupportCaseReply(
             fromAddress.includes('<')
               ? fromAddress.replace(/^.*<([^>]+)>.*$/, '$1')
               : fromAddress
-          ) ?? 'noreply@conferenceos.app',
+          ) ?? 'noreply@example.invalid',
         toEmails: storedToEmails,
         subject,
         bodyText: prepared.bodyText,

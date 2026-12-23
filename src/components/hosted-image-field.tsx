@@ -17,8 +17,8 @@ import {
 export type HostedImageFieldProps = {
   eventId: string;
   /**
-   * UploadThing `eventImage` kind. Logo is 4MB (sponsor/partner default).
-   * Banner/hero are 8MB so #1209 / #1212 can adopt this field later.
+   * Use the UploadThing eventImage kind to select the size cap: 4MB for logos and 8MB for banners or
+   * heroes.
    */
   kind?: EventImageKind;
   value: string;
@@ -29,15 +29,15 @@ export type HostedImageFieldProps = {
   disabled?: boolean;
   inputClassName?: string;
   hint?: string;
+  error?: string | null;
 };
 
 const DEFAULT_INPUT_CLASS =
   'min-w-0 flex-1 rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
 
 /**
- * Shared hosted-image control (#1220): URL paste stays usable; upload is
- * additive and writes the UploadThing HTTPS URL into the same field.
- * Failed uploads and rejected schemes leave the prior value intact.
+ * Keep URL entry available alongside upload, writing an accepted UploadThing HTTPS URL into the
+ * same field. Preserve the prior value on upload failure or a rejected scheme.
  */
 export function HostedImageField({
   eventId,
@@ -50,13 +50,15 @@ export function HostedImageField({
   disabled = false,
   inputClassName,
   hint,
+  error,
 }: HostedImageFieldProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const describedBy = fieldError ? `${hintId} ${errorId}` : hintId;
+  const displayedError = fieldError ?? error;
+  const describedBy = displayedError ? `${hintId} ${errorId}` : hintId;
   const helpText = hint ?? hostedImageHint(kind);
 
   const applyNext = (next: string) => {
@@ -70,7 +72,7 @@ export function HostedImageField({
     onChange(result.value);
   };
 
-  const previewable = value.trim() && !fieldError;
+  const previewable = value.trim() && !displayedError;
 
   return (
     <div className="space-y-1">
@@ -85,7 +87,7 @@ export function HostedImageField({
           disabled={disabled}
           placeholder={placeholder}
           aria-describedby={describedBy}
-          aria-invalid={fieldError ? true : undefined}
+          aria-invalid={displayedError ? true : undefined}
           onChange={(e) => applyNext(e.target.value)}
           className={inputClassName ?? DEFAULT_INPUT_CLASS}
         />
@@ -157,9 +159,9 @@ export function HostedImageField({
       <p id={hintId} className="text-xs text-gray-500">
         {helpText}
       </p>
-      {fieldError ? (
+      {displayedError ? (
         <p id={errorId} role="alert" className="text-xs text-red-300">
-          {fieldError}
+          {displayedError}
         </p>
       ) : null}
       {previewable ? (

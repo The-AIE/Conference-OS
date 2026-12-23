@@ -33,13 +33,9 @@ export function isTransferTokenShape(token: string): boolean {
 }
 
 /**
- * Inclusive deadline: `now === deadline` is still inside the window.
- *
- * The cutoff instant is the last millisecond of the advertised day
- * (23:59:59.999 event-local). Copy promises transfers "through" that date,
- * so that millisecond is inside the window, not past it (#1129). Availability,
- * token issue lifetime, and token-expiry checks must share this predicate
- * so a link issued at the cutoff is not already expired.
+ * Treat the advertised transfer deadline as inclusive through 23:59:59.999 in the event timezone.
+ * Availability, token issuance lifetime, and token expiry must share this predicate so a token
+ * issued at the cutoff is not immediately expired.
  */
 export function isTransferDeadlineOpen(deadline: Date, now: Date): boolean {
   return now.getTime() <= deadline.getTime();

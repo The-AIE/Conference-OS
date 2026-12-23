@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   EULA_VERSION,
   isEulaAcceptanceSatisfied,
@@ -75,6 +75,8 @@ import {
 } from "@/lib/legal/eula-acceptance";
 
 beforeEach(() => {
+  vi.stubEnv('VERCEL', '');
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '2');
   vi.clearAllMocks();
   auditLogCreate.mockResolvedValue({});
   mocks.auth.mockResolvedValue({ userId: "user_setup_1" });
@@ -295,3 +297,5 @@ describe("eula-acceptance helpers", () => {
     });
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());

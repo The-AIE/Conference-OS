@@ -4,17 +4,10 @@
  */
 
 /**
- * MCP parity for the admin Updates panel (#1096).
- *
- *   install_status   — read-only; safe to call by mistake (no pin write).
- *   promote_install  — the same gates as the UI Update button (this
- *                      Production install, blessed forward ancestor, any
- *                      migration delta refused, customer pin only, freeze
- *                      with no MCP override). confirm defaults false
- *                      (dry-run, state=planned).
- *
- * System tier / cos_admin API keys only. Clerk mcpAdmin humans stay
- * content-only; they use the organizer UI.
+ * Keep install_status read-only and promote_install subject to the UI gates: this Production
+ * install, a strict-forward blessed ancestor, no migration delta, customer pin only, and no freeze
+ * override, with confirm=false by default. Require system-tier cos_admin API keys; Clerk MCP admins
+ * use the organizer UI.
  */
 
 import {

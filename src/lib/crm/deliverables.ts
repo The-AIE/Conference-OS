@@ -6,13 +6,9 @@
 import 'server-only';
 
 /**
- * CRM deliverable checklists (#895).
- * Design decisions (settled 2026-07-28):
- * 1. CrmDeliverable is canonical — CrmTask stays organizer-internal.
- * 2. Absorbs F-6 (AssetDeadline never built); 7/3/1 is default chaser cadence.
- * 3. Benefit-driven generation links eventSponsorId/sponsorBenefitId but does
- *    NOT auto-couple to SponsorBenefitStatus.used.
- * 4. Kinds: ASSET | DECISION. Intake is manual mark RECEIVED only.
+ * Use CrmDeliverable for asset and decision checklists, with manual receipt and a default 7/3/1-day
+ * reminder cadence; CrmTask remains internal organizer work. Benefit-generated deliverables link
+ * sponsors and benefits without automatically changing SponsorBenefitStatus.used.
  */
 
 import type {
@@ -20,6 +16,7 @@ import type {
   CrmDeliverableStatus,
   CrmSubjectKind,
 } from '@prisma/client';
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from '@/lib/db';
 import {
   appliesToRoleWriteFields,
@@ -93,10 +90,8 @@ export function deliverableProgress(
 }
 
 /**
- * App-layer guard: CrmDeliverable FKs (caseId / eventSponsorId /
- * sponsorBenefitId / templateId) are not schema-constrained to eventId, so
- * callers must prove each provided reference belongs to the same event.
- * (#924 Codex retro-review)
+ * Verify that every supplied case, sponsor, benefit, and template reference belongs to the event.
+ * Foreign keys alone do not enforce those event boundaries.
  */
 export async function assertDeliverableEventScopedRefs(input: {
   eventId: string;
@@ -228,18 +223,10 @@ export async function createDeliverableTemplate(input: {
 }
 
 /**
- * Apply a template to a CRM subject: materialize each itemsJson row.
- *
- * Idempotent + concurrency-safe (#924 rework):
- * - Check + multi-item insert run inside one Serializable transaction so
- *   concurrent applies cannot both observe empty and both insert.
- * - All named items are inserted in that same transaction (all-or-nothing),
- *   so a mid-loop failure cannot leave a permanent partial checklist.
- * - "Already applied" requires a COMPLETE expected-item-count match (not
- *   "any single row exists"), so a legacy partial set can still be completed
- *   on retry without freezing the pack.
- * Schema has no unique natural key on subject+template (#889 closed), so
- * we rely on the transaction rather than P2002.
+ * Check and create all named template items in one serializable transaction because no natural
+ * unique key prevents concurrent duplicate application. Treat only a complete expected item count
+ * as already applied so legacy partial checklists can be repaired without leaving partial writes on
+ * failure.
  */
 export async function applyDeliverableTemplate(input: {
   eventId: string;
@@ -271,82 +258,65 @@ export async function applyDeliverableTemplate(input: {
   const expectedCount = namedItems.length;
   const base = input.baseDueAt ?? new Date();
 
-  // One retry on Serializable write conflicts (P2034), matching schedule-service.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      return await prisma.$transaction(
-        async (tx) => {
-          const existing = await tx.crmDeliverable.findMany({
-            where: {
-              eventId: input.eventId,
-              subjectKind: input.subjectKind,
-              subjectId: input.subjectId,
-              templateId: input.templateId,
-            },
-            select: { id: true, name: true },
-          });
-
-          // Complete set already present — skip re-expand.
-          if (expectedCount > 0 && existing.length >= expectedCount) {
-            return { created: 0, alreadyApplied: true };
-          }
-
-          if (expectedCount === 0) {
-            return {
-              created: 0,
-              alreadyApplied: existing.length > 0,
-            };
-          }
-
-          // Partial set (legacy mid-loop failure): insert only missing names
-          // so we complete the checklist without duplicating existing rows.
-          const existingNames = new Set(existing.map((row) => row.name));
-          let created = 0;
-          for (const item of namedItems) {
-            if (existingNames.has(item.name)) continue;
-            const dueOffset =
-              typeof item.dueOffsetDays === 'number'
-                ? item.dueOffsetDays
-                : null;
-            const dueAt =
-              dueOffset != null
-                ? new Date(base.getTime() + dueOffset * 86400000)
-                : null;
-            await tx.crmDeliverable.create({
-              data: {
-                eventId: input.eventId,
-                ...subjectKindWriteFields(input.subjectKind),
-                subjectId: input.subjectId,
-                name: item.name.trim().slice(0, 200),
-                description: item.description?.trim() || null,
-                kind: item.kind === 'DECISION' ? 'DECISION' : 'ASSET',
-                dueAt,
-                reminderCadenceDays: DEFAULT_CHASER_CADENCE_DAYS,
-                eventSponsorId: input.eventSponsorId ?? null,
-                sponsorBenefitId: template.sponsorBenefitId,
-                templateId: template.id,
-                status: 'PENDING',
-              },
-            });
-            created += 1;
-          }
-          return { created, alreadyApplied: false };
+  return withSerializableRetry(
+    async (tx) => {
+      const existing = await tx.crmDeliverable.findMany({
+        where: {
+          eventId: input.eventId,
+          subjectKind: input.subjectKind,
+          subjectId: input.subjectId,
+          templateId: input.templateId,
         },
-        { isolationLevel: 'Serializable' },
-      );
-    } catch (error) {
-      const isWriteConflict =
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        (error as { code?: string }).code === 'P2034';
-      if (isWriteConflict && attempt === 0) continue;
-      throw error;
-    }
-  }
+        select: { id: true, name: true },
+      });
 
-  // Unreachable: loop either returns or throws.
-  return { created: 0, alreadyApplied: false };
+      // Complete set already present — skip re-expand.
+      if (expectedCount > 0 && existing.length >= expectedCount) {
+        return { created: 0, alreadyApplied: true };
+      }
+
+      if (expectedCount === 0) {
+        return {
+          created: 0,
+          alreadyApplied: existing.length > 0,
+        };
+      }
+
+      // Partial set (legacy mid-loop failure): insert only missing names
+      // so we complete the checklist without duplicating existing rows.
+      const existingNames = new Set(existing.map((row) => row.name));
+      let created = 0;
+      for (const item of namedItems) {
+        if (existingNames.has(item.name)) continue;
+        const dueOffset =
+          typeof item.dueOffsetDays === 'number'
+            ? item.dueOffsetDays
+            : null;
+        const dueAt =
+          dueOffset != null
+            ? new Date(base.getTime() + dueOffset * 86400000)
+            : null;
+        await tx.crmDeliverable.create({
+          data: {
+            eventId: input.eventId,
+            ...subjectKindWriteFields(input.subjectKind),
+            subjectId: input.subjectId,
+            name: item.name.trim().slice(0, 200),
+            description: item.description?.trim() || null,
+            kind: item.kind === 'DECISION' ? 'DECISION' : 'ASSET',
+            dueAt,
+            reminderCadenceDays: DEFAULT_CHASER_CADENCE_DAYS,
+            eventSponsorId: input.eventSponsorId ?? null,
+            sponsorBenefitId: template.sponsorBenefitId,
+            templateId: template.id,
+            status: 'PENDING',
+          },
+        });
+        created += 1;
+      }
+      return { created, alreadyApplied: false };
+    }
+  );
 }
 
 /**

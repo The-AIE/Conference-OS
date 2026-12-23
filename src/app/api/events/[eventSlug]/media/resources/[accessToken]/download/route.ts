@@ -25,13 +25,8 @@ import {
 export const dynamic = 'force-dynamic';
 
 /**
- * Asset download for the tokenized press kit (#793).
- *
- * Granularity: one activity row per click of a Download control — event
- * logo/banner, a speaker headshot, or an organizer-uploaded file. Viewing
- * the page (including inline <img> of those assets) does not record a
- * download. Redirects to the already-curated asset URL after writing
- * activity attributed to the outlet.
+ * Record one outlet-attributed activity for each press-kit Download click before redirecting to the
+ * curated asset URL. Page views and inline images do not count as downloads.
  */
 export async function GET(
   request: Request,

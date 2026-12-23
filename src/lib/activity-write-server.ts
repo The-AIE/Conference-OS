@@ -28,17 +28,9 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Record one organizer-visible activity row on `DomainEvent`.
- *
- * Contract:
- * - Never throws — failures are logged and returned as `{ ok: false }`.
- * - Originating business operations must not fail because of activity I/O.
- * - With `idempotencyKey`, retries return the same row (`created: false`).
- * - Prefer `ACTIVITY_EVENT_NAMES` for `name` so the feed category filters work.
- *
- * This is the only recommended write path for product activity (#789 / C1).
- * CrmActivity remains the per-subject CRM timeline (notes/tasks) and is
- * intentionally separate.
+ * Write product activity through this DomainEvent path with canonical event names, logging and
+ * returning failures rather than interrupting business operations; an idempotency key returns the
+ * existing row on retries. Keep the per-subject CrmActivity timeline separate.
  */
 /** Store that can write a DomainEvent row (global prisma or a tx client). */
 export type ActivityWriteStore = {
@@ -135,12 +127,15 @@ export async function reconcileActivityRow(
   return { id: input.id, created: false };
 }
 
+/** Transactional callers propagate failures to their runner and defer logging until rollback. */
 export async function recordActivity(
   input: RecordActivityInput,
-  db: ActivityWriteStore = prisma
+  db: ActivityWriteStore = prisma,
+  options?: { transactional: boolean },
 ): Promise<RecordActivityResult> {
   const normalized = normalizeActivityWrite(input);
   if (!normalized.ok) {
+    if (options?.transactional) throw new Error(normalized.error);
     log.warn('recordActivity rejected invalid input', {
       error: normalized.error,
       name: input?.name,
@@ -180,7 +175,7 @@ export async function recordActivity(
         });
         return { ok: true, id: row.id, created: true };
       } catch (error) {
-        if (isUniqueViolation(error)) {
+        if (isUniqueViolation(error) && !options?.transactional) {
           // Concurrent or retried write — treat as success, one logical row.
           return { ok: true, id: rowId, created: false };
         }
@@ -201,6 +196,7 @@ export async function recordActivity(
     });
     return { ok: true, id: row.id, created: true };
   } catch (error) {
+    if (options?.transactional) throw error;
     log.error('recordActivity failed (originating op continues)', error, {
       eventId,
       name,
@@ -217,10 +213,7 @@ export async function recordActivity(
   }
 }
 
-/**
- * Record feed-visible activity for a VirtualRegistration create/update (#788).
- * Fail-soft — never throws; callers must not gate registration I/O on this.
- */
+/** Record virtual-registration activity without throwing so feed I/O cannot block registration. */
 export async function recordVirtualRegistrationActivity(
   params: VirtualRegistrationActivityParams
 ): Promise<RecordActivityResult> {

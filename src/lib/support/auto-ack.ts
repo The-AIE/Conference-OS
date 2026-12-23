@@ -6,20 +6,14 @@
 import 'server-only';
 
 /**
- * Per-queue auto-ack on first inbound (#879).
- *
- * Loop-guard policy is documented in `rules.ts` (RFC 3834). This module only
- * performs the side effects after pure eligibility returns ok.
- *
- * Idempotency: SupportCaseMessage.messageId = `support-auto-ack/{caseId}`
- * (UNIQUE). Concurrent sends collide on P2002 and treat as already-sent.
- *
- * Does NOT stamp firstResponseAt — that field is reserved for a human
- * organizer's first OUTBOUND reply (SLA clock).
+ * Send a queue auto-ack only after the pure RFC 3834 eligibility and loop guards pass, using the
+ * unique support-auto-ack/{caseId} message ID so concurrent P2002 collisions count as already sent.
+ * Do not stamp firstResponseAt because that SLA timestamp is reserved for the first human organizer
+ * reply.
  */
 
 import { prisma } from '@/lib/db';
-import { isResendConfigured, sendEmail } from '@/lib/resend';
+import { resolveDefaultFrom, sendEmail } from '@/lib/resend';
 import {
   autoAckMessageId,
   evaluateAutoAckEligibility,
@@ -27,6 +21,7 @@ import {
 } from '@/lib/support/rules';
 import { formatCaseSubjectToken } from '@/lib/support/thread';
 import { renderAutoAckTemplate } from '@/lib/support/workflow-config';
+import { parseFromHeader } from '@/lib/support/parse';
 
 export type SendAutoAckInput = {
   caseId: string;
@@ -72,10 +67,6 @@ export async function sendSupportAutoAck(
     return { sent: false, reason: eligibility.reason };
   }
 
-  if (!isResendConfigured()) {
-    return { sent: false, reason: 'resend_unconfigured' };
-  }
-
   const caseToken = formatCaseSubjectToken(input.caseNumber);
   const bodyText = renderAutoAckTemplate(input.autoAckTemplate, {
     caseNumber: input.caseNumber,
@@ -93,8 +84,12 @@ export async function sendSupportAutoAck(
     input.eventSupportEmail?.trim() ||
     null;
   const from = fromAddress
-    ? `${input.eventName} Support <${fromAddress}>`
-    : undefined;
+    ? fromAddress.includes('<')
+      ? fromAddress
+      : `${input.eventName} Support <${fromAddress}>`
+    : resolveDefaultFrom();
+  const fromEmail = parseFromHeader(from).email;
+  if (!fromEmail) return { sent: false, reason: 'resend_unconfigured' };
 
   const replySubject = input.subject
     .toLowerCase()
@@ -126,7 +121,7 @@ export async function sendSupportAutoAck(
         direction: 'OUTBOUND',
         messageId,
         inReplyTo: input.inReplyToMessageId || null,
-        fromEmail: fromAddress?.toLowerCase() || 'noreply@conferenceos.app',
+        fromEmail,
         toEmails: [input.toEmail.toLowerCase()],
         subject: replySubject,
         bodyText,

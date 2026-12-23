@@ -4,10 +4,8 @@
  */
 
 /**
- * Production Hub plan-of-record helpers (#1363).
- *
- * Pure: of-record uniqueness, task supersession, section payload shape.
- * No Prisma / zod.
+ * Keep plan-of-record uniqueness, task supersession, and section payload rules pure and independent
+ * of Prisma or zod.
  */
 
 export const EVENT_PLAN_DOCUMENT_KINDS = [

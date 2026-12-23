@@ -383,7 +383,7 @@ test("evaluatePreflight still warns (not blocks) on a missing milestone", () => 
   assert.equal(result.ok, true);
   assert.equal(result.meta.milestoneKey, null);
   assert.ok(
-    result.warnings.some((warning) => /no M0–M3 milestone/.test(warning))
+    result.warnings.some((warning) => /no recognized routing milestone/.test(warning))
   );
   assert.equal(result.blockers.length, 0);
 });
@@ -403,6 +403,8 @@ test("buildDispatchPacket includes contract and return format", () => {
   assert.match(md, /Ship a FAQ/);
   assert.match(md, /One issue → one worktree/);
   assert.match(md, /Active-work claim:/);
+  assert.match(md, /`AGENTS\.md`.*`docs\/README\.md`/);
+  assert.doesNotMatch(md, /CODEX-HANDOFF/);
   assert.match(md, /npm run typecheck:ci/);
   assert.doesNotMatch(md, /Claim scope in `docs\/active-work\.md`/);
   assert.doesNotMatch(md, /npx tsc --noEmit/);

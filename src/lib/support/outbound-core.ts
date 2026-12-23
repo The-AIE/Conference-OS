@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure outbound support-desk helpers (#878) — safe for unit tests (no server-only).
- */
+/** Provide outbound support-desk helpers without server-only dependencies. */
 
 import {
   clampInboundText,

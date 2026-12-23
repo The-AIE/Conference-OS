@@ -4,15 +4,15 @@
  */
 
 /**
- * Outbound URL reachability probe (#14).
- * Fail-closed on private hosts (via normalizeOptionalHttpUrl) and SSRF-ish
- * schemes. Prefer HEAD; fall back to GET when HEAD is rejected.
+ * Reject private hosts and unsafe schemes through normalizeOptionalHttpUrl before probing outbound
+ * links. Prefer HEAD and fall back to GET when HEAD is rejected.
  */
 
 import {
   HttpUrlValidationError,
   normalizeOptionalHttpUrl,
 } from '@/lib/url-validation';
+import { configuredPublicOrigin } from '@/lib/speaker-share';
 import type { LinkProbeResult } from './types';
 
 export const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
@@ -117,13 +117,14 @@ async function requestOnce(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const origin = configuredPublicOrigin(process.env.NEXT_PUBLIC_APP_URL);
     const res = await fetchImpl(url, {
       method,
       redirect: 'follow',
       signal: controller.signal,
       headers: {
         // Identify ourselves; some hosts block empty UA.
-        'User-Agent': 'ConferenceOS-LinkCheck/1.0 (+https://demo.conferenceos.io)',
+        'User-Agent': `ConferenceOS-LinkCheck/1.0${origin ? ` (+${origin})` : ''}`,
         Accept: '*/*',
       },
     });

@@ -1,0 +1,2 @@
+# Metadata only. The loader ignores this file and does not parse it.
+*.log

@@ -4,15 +4,9 @@
  */
 
 /**
- * Profanity + hate-speech moderation gate for user-generated free text (#66).
- *
- * Separate concern from prompt-injection (see `@/lib/input-security`):
- *   - input-security → injection / length / control chars (AI + storage safety)
- *   - moderation     → offensive content shown to other people
- *
- * Dependency-light: local wordlist + normalization heuristics (l33t, spacing,
- * punctuation separators). No schema; callers reject or hold flagged content.
- * Does not echo matched terms back to the user.
+ * Moderate user-generated profanity and hate speech separately from prompt-injection, length, and
+ * control-character checks in input-security. Use local normalization heuristics, let callers
+ * reject or hold flagged text, and never echo matched offensive terms to the user.
  */
 
 // ── Public types ────────────────────────────────────────────

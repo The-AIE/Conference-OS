@@ -11,7 +11,7 @@ export interface MessagingTicketType {
   isVendor: boolean;
   isVirtual: boolean;
   roleKind?: TicketRoleKind | string;
-  /** Active registration count from server groupBy (#450). */
+  /** Carry the active registration count computed by the server's grouped query. */
   activeCount?: number;
 }
 
@@ -23,14 +23,14 @@ export interface MessagingSavedSegment {
   compileError: string | null;
 }
 
-/** Sponsor tier option for #178 filters — contactCount from server groupBy. */
+/** Provide sponsor-tier filters with contact counts from the server aggregate. */
 export interface MessagingSponsorTier {
   id: string;
   name: string;
   contactCount: number;
 }
 
-/** Aggregate group counts for UI toggles (#178) without full contact tables. */
+/** Pass aggregate group counts for audience toggles instead of full contact tables. */
 export interface MessagingAudienceGroupCounts {
   attendees: number;
   sponsors: number;
@@ -55,9 +55,9 @@ export interface MessagingBroadcast {
 export interface MessagingClientProps {
   event: { id: string; name: string; slug: string };
   ticketTypes: MessagingTicketType[];
-  /** #178: tier filters for sponsor audience. */
+  /** Provide tier choices for narrowing sponsor audiences. */
   sponsorTiers: MessagingSponsorTier[];
-  /** #178: live totals for recipient-group toggles (server aggregates). */
+  /** Use live server aggregates for recipient-group totals. */
   groupCounts: MessagingAudienceGroupCounts;
   savedSegments: MessagingSavedSegment[];
   broadcasts: MessagingBroadcast[];

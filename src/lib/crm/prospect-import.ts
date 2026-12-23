@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure helpers for #876 prospect CSV import.
- * Column mapper, dry-run planning, collision flags — no Prisma.
- */
+/** Keep CSV column mapping, dry-run planning, and collision detection independent of Prisma. */
 
 import { splitCsvLine } from "@/lib/invite-lists";
 import {
@@ -98,12 +95,8 @@ const DEFAULT_ALIASES: Record<
   lastName: ["last name", "lastname", "last", "surname", "family name"],
   fullName: ["name", "full name", "fullname", "contact name"],
   companyName: ["company", "organization", "org", "company name", "account"],
-  // #1598: "role" is NOT a jobTitle alias — it collided with roleHint's own
-  // "role" alias, and because jobTitle is checked first in this object's
-  // iteration order, a bare "role" column (exactly what the import wizard's
-  // own placeholder recommends) silently mapped to job title instead of the
-  // sponsor/partner/speaker role hint. "title"/"job title"/"jobtitle" are
-  // unambiguous and stay.
+  // Reserve the role column alias for roleHint. Mapping it to jobTitle first would silently turn
+  // sponsor, partner, or speaker hints into job titles; title aliases remain unambiguous.
   jobTitle: ["title", "job title", "jobtitle"],
   phone: ["phone", "mobile", "cell", "telephone"],
   tags: ["tags", "tag", "labels", "label"],
@@ -278,10 +271,8 @@ export function planProspectCsvImport(input: {
   mapping?: ProspectCsvColumnMapping | null;
   existingByEmail: Map<string, ExistingContactForImport>;
   /**
-   * #1598 wizard step 1: a batch-level role hint / tags the organizer picks
-   * once for the whole upload (sponsor/partner/speaker prospect + tags).
-   * Applied only to rows whose own mapped column didn't already supply a
-   * value — a per-row "role" column always wins over the batch default.
+   * Apply upload-wide role and tag defaults only when a row supplies no corresponding value. A mapped
+   * row value always takes precedence.
    */
   defaultRoleHint?: string | null;
   defaultTags?: string[] | null;
@@ -336,10 +327,8 @@ export function planProspectCsvImport(input: {
     if (prospect.roleHints.length === 0 && defaultRoleHints.length > 0) {
       prospect.roleHints = defaultRoleHints;
     }
-    // #1598 review round 1 (Codex, Medium #3): must match defaultRoleHint's
-    // only-when-empty contract exactly — a row with its own tags keeps ONLY
-    // its own tags. Unioning in the batch default here overrode a stated
-    // fallback semantic with an unrequested merge semantic.
+    // Use batch tags only when the row has none. Do not merge defaults into explicit row tags because
+    // these are fallback values.
     if (prospect.tags.length === 0 && defaultTags.length > 0) {
       prospect.tags = defaultTags.slice(0, 20);
     }

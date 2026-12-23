@@ -7,7 +7,7 @@
  * #1248 — organizer approve creates Sponsor + EventSponsor under MEDIA tier.
  * Atomic status claim; concurrent approvals materialize one EventSponsor.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { simulateConcurrentApprovalClaims } from '@/lib/media-partner-application';
 
 const mocks = vi.hoisted(() => ({
@@ -221,3 +221,10 @@ describe('updateMediaPartnerApplicationStatus approve (#1248)', () => {
     expect(mocks.eventSponsorCreate).not.toHaveBeenCalled();
   });
 });
+
+ afterEach(() => vi.unstubAllEnvs());
+ it('approval email links to the configured install origin', async () => {
+   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://events.example.invalid');
+   await updateMediaPartnerApplicationStatus('mpa-1', 'APPROVED');
+   expect(mocks.sendEmail.mock.calls[0][0].html).toContain('https://events.example.invalid/events/');
+ });

@@ -4,10 +4,8 @@
  */
 
 /**
- * #2001 round 2: the schedule builder keeps sessions in client state, so a
- * Link or Unlink in the session modal must update that state. Otherwise
- * closing and reopening the modal without saving shows the old link status.
- * Returns the same object when the session isn't the one that changed.
+ * Update the builder's session state after linking so closing and reopening the modal shows current
+ * ownership. Preserve the original object for sessions that did not change.
  */
 export function withSpeakerAccountLink<
   T extends { id: string; speakerClerkUserId?: string | null },
@@ -16,11 +14,9 @@ export function withSpeakerAccountLink<
 }
 
 /**
- * #2001 round 3: the linked account the session modal shows, read from the
- * builder's session list rather than the modal's own `session` object. A Link
- * or Unlink updates only the list, so the modal's form draft is never
- * re-initialized. Falls back to the modal's session when the list no longer
- * has it; undefined when no session is open.
+ * Read link status from the builder's session list without replacing the modal session that owns
+ * its form draft. Fall back to the modal's saved value when missing from the list, or undefined
+ * when no session is open.
  */
 export function modalSpeakerAccountId(
   sessions: readonly { id: string; speakerClerkUserId?: string | null }[],

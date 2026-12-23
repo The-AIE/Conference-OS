@@ -11,6 +11,8 @@ creating a login or receiving write access._
 
 ## Choose your guide
 
+If this is your first event, follow the [first conference walkthrough](./first-conference.md) from draft setup through a test check-in.
+
 | Role or task                  | Start here                                                    | Typical entry point                    | Access model                                                          |
 | ----------------------------- | ------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------- |
 | Event owner or organizer      | [Organizer guide](./organizer.md)                             | `/organizer/events`                    | Signed-in admin or event member with event-management permission      |
@@ -19,7 +21,7 @@ creating a login or receiving write access._
 | Past attendee or speaker      | [We added you from a past event](./past-event-records.md)     | `/profile`                             | Signed-in account; records link by verified email                     |
 | CFP reviewer                  | [Reviewer guide](./reviewer.md)                               | `/events/<event-slug>/reviewer`        | Event-scoped invitation or signed-in reviewer assignment              |
 | Sponsor                       | [Sponsor guide](./sponsor.md)                                 | Organizer-supplied sponsor portal link | Event-specific sponsor association                                    |
-| Check-in staff                | [Staff guide](./staff.md)                                     | `/checkin`                             | Signed-in `checkin` role or admin                                     |
+| Check-in staff                | [Staff guide](./staff.md)                                     | `/checkin`                             | A signed-in user with the `checkin` role can open the picker without an active assignment; entering an event desk requires an active assignment for that event. Global administrators are exempt from the assignment requirement. |
 | Volunteer                     | [Volunteer guide](./volunteer.md)                             | `/events/<event-slug>/volunteers`      | Public signup; organizer manages assignment                           |
 | Promoter or reporting partner | [Promoter guide](./promoter.md)                               | `/promoter` or private report link     | Signed-in promoter role and/or bearer-token report link               |
 | Agent operator                | [Running your conference with an AI agent](./using-agents.md) | `/api/mcp`                             | Role-filtered MCP principal; writes depend on assigned MCP role       |

@@ -1,10 +1,9 @@
 /**
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
- *
- * Server-side audience resolution for messaging (#450). Never ship the full
- * registration table to the client for filter/sort.
  */
+
+/** Resolve broadcast audiences on the server so clients never receive full registration tables. */
 import 'server-only';
 
 import type { Prisma, RegistrationStatus } from '@prisma/client';
@@ -93,11 +92,9 @@ export async function listTicketTypesWithCounts(
 }
 
 /**
- * Server-side audience counts for the composer preview (#450).
- * Multi-source segment audiences (#178) sum registration + sponsor + volunteer
- * counts. Email-overlap across sources is rare; the send path still dedupes
- * for real delivery. SMS-eligible is always registration-only (sponsors /
- * volunteers have no smsConsent).
+ * Count registration, sponsor, and volunteer audiences on the server for composer previews, leaving
+ * cross-source email deduplication to actual delivery. Count SMS eligibility only for registrations
+ * because sponsor and volunteer records have no smsConsent.
  */
 export async function countBroadcastAudience(
   eventId: string,

@@ -4,12 +4,8 @@
  */
 
 /**
- * Provider-agnostic CRM contact enrichment interface (#1250).
- *
- * A real Clearbit/Apollo/PDL adapter is explicit follow-up scope. Until then
- * the only implementation is a deterministic fixture that never makes a
- * network call and never invents a third-party field shape beyond the
- * generously-nullable columns on CrmContactEnrichment.
+ * Define provider-neutral enrichment with nullable fields for partial results. Network adapters are
+ * not implemented here; the optional fixture is deterministic and performs no network requests.
  */
 
 export type EnrichmentContactInput = {
@@ -87,15 +83,8 @@ export class FixtureEnrichmentProvider implements EnrichmentProvider {
 }
 
 /**
- * Default provider: enrichment disabled. Returns null so `enrichCrmContact`
- * writes no row at all.
- *
- * This is deliberately the default rather than the fixture. The fixture
- * fabricates per-person values — a company, a job title, an industry, and a
- * guessed LinkedIn profile URL — and persisting those for a real human would
- * put invented personal data in front of organizers as though a provider had
- * returned it. Until a real provider is chosen (#1250 follow-up), the honest
- * behaviour is to store nothing.
+ * Disable enrichment by default and store no row when no real provider is configured.
+ * Fixture-generated personal details must never appear to organizers as real provider data.
  */
 export class NoopEnrichmentProvider implements EnrichmentProvider {
   readonly name = "none";

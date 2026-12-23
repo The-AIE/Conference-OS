@@ -30,6 +30,10 @@ Opening a subject detail can combine:
 The event name remains the scope boundary. A relationship in one event must not
 silently expose or modify private work from another event.
 
+When the enrichment provider fails or times out, the panel shows “Enrichment failed. Please try
+again.” Provider error details are not shown. If enrichment is disabled, it shows
+“Enrichment provider not configured”; no enrichment is fetched or written.
+
 ## Find a person or organization
 
 1. Open **Audience → CRM**.
@@ -78,6 +82,20 @@ lawful basis. An imported contact is not marketing consent.
 Collision decisions affect future relationship composition. Do not accept a
 collision merely to remove it from the queue.
 
+If a collision decision is refused, reload the queue and compare the details
+again before accepting, rejecting, or skipping. Collision review covers the
+site organization shown in the queue.
+
+The read-only **Needs repair** count shows stored collisions whose details need
+repair before they can be reviewed. These rows cannot be accepted, rejected,
+or skipped through the normal queue until repaired. The count does not change
+their status, and other collisions remain reviewable.
+
+For repeated refusals or rows needing repair, route the issue to your
+operational support team through **Outreach → Support**, using the appropriate
+queue. Follow [Triage and resolve a support case](#triage-and-resolve-a-support-case)
+to track the investigation and resolution.
+
 ## Add notes, tasks, and tags
 
 1. Open the correct CRM subject detail.
@@ -110,6 +128,22 @@ Open **CRM → Pipeline** for the event's sponsorship portfolio and revenue view
 **Expected result:** the portfolio view shows current stages and next actions;
 the revenue view aggregates the saved event and deal values. A pipeline amount
 is a forecast, not proof of signed contract, payment, or recognized revenue.
+
+## Record an invoice sent outside ConferenceOS
+
+On a sponsor deal page, or an expanded sponsor in the event sponsorship view,
+use **Invoice sent** to record an invoice you have already sent. The date defaults
+to your browser's local calendar date. Choose a date and optionally enter an
+invoice reference, then select **Save invoice tracking**. References allow up to
+120 Unicode code points; leading and trailing whitespace is removed.
+
+Edit either value and save again to correct the record. **Clear invoice tracking**
+clears both values together. Each change is recorded in the sponsor's CRM activity
+history with the organizer, timestamp, and previous/new values.
+
+The pipeline board and portfolio show **Invoiced** when an invoice sent date is
+present and payment is not recorded. Recording or clearing an invoice does not
+change payment status or pipeline stage, send email, or generate an invoice.
 
 ## Create and fulfill a sponsorship
 
@@ -223,6 +257,12 @@ record. Event-private notes and sponsor relationships remain event-scoped.
 appears in relevant CRM support history without converting private content into
 public profile data.
 
+If a reply reports "Email delivery outcome unknown. Check delivery before taking
+manual action.", check the provider's delivery records before any manual follow-up.
+The reply is not recorded as sent without a provider success ID. Repeating the
+same reply with unchanged delivery settings and thread position retains its delivery key;
+the warning does not mean the provider refused the message.
+
 ## Transfer a case between event or sponsor queues
 
 1. Open the case and inspect its current event, queue, sender, organization,
@@ -252,6 +292,12 @@ evidence for triage, not authority to grant sponsor status or benefits.
 
 ## Troubleshoot CRM and support
 
+- **A saved view cannot be created during competing changes:** after bounded
+  retries, the message is "Saved view could not be created because another
+  change was in progress. Try again." Retry the save. The limit remains 25
+  saved views per event and owner. Creation and its audit entry commit together;
+  if the audit cannot be recorded, the view is not saved. The audit excludes the
+  view name, filters, and sorting values.
 - **A person appears twice:** search source roles and use collision review; do
   not delete a legitimate source record to make the UI cleaner.
 - **An import creates no attendees:** expected—CRM prospects are outreach

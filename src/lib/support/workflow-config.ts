@@ -4,15 +4,8 @@
  */
 
 /**
- * Per-queue support workflow configuration (#879).
- *
- * SupportQueue has no JSON settings column yet (schema frozen for this PR).
- * Config is stored as non-secret `EventIntegration` rows:
- *   integrationId = "support-workflows"
- *   config = SupportWorkflowsConfig
- *
- * When the row is missing, `resolveQueueWorkflowConfig` applies the defaults
- * below (and documents them so #878 settings UI can surface the same shape).
+ * Store non-secret per-queue workflow configuration in support-workflows EventIntegration rows
+ * until SupportQueue has a settings column. Apply documented defaults when no row exists.
  */
 
 export const SUPPORT_WORKFLOWS_INTEGRATION_ID = 'support-workflows' as const;
@@ -63,10 +56,7 @@ export type SupportWorkflowQueueConfig = {
    * at the event-defaults level only (not duplicated per queue unless set).
    */
   keywordTriggers?: KeywordTriggerRule[];
-  /**
-   * #893 CSAT: send one-tap satisfaction email when a case is RESOLVED.
-   * Default **false** until an organizer enables it per queue.
-   */
+  /** Send one-tap CSAT after resolution only when an organizer explicitly enables it for the queue. */
   csatEnabled?: boolean;
 };
 
@@ -86,10 +76,7 @@ export type SupportWorkflowsConfig = {
 export const DEFAULT_IDLE_NUDGE_DAYS = 7;
 export const DEFAULT_IDLE_AUTO_CLOSE_DAYS = 14;
 
-/**
- * Default keyword trigger DATA (not hard-coded switch logic).
- * Organizers override via EventIntegration config / future settings UI (#878).
- */
+/** Represent default keyword triggers as configurable data rather than hard-coded branching. */
 export const DEFAULT_KEYWORD_TRIGGERS: readonly KeywordTriggerRule[] = [
   {
     keywords: ['refund'],
@@ -129,11 +116,8 @@ export function priorityRank(p: SupportCasePriorityName): number {
 }
 
 /**
- * #1601 Resolve a new case's INITIAL priority from its queue's
- * `defaultPriority` (SupportQueue.defaultPriority). Null/undefined —
- * no queue-level default configured — falls back to NORMAL. Pure; the
- * DB read lives in queues.ts:getNewCasePriorityForQueue. Never called
- * again after case creation: priority stays organizer-mutable afterward.
+ * Resolve initial priority from the queue default, falling back to NORMAL when absent, and never
+ * reapply it after case creation.
  */
 export function applyQueueDefaultPriority(
   queueDefaultPriority: SupportCasePriorityName | null | undefined
@@ -253,7 +237,7 @@ export type ResolvedQueueWorkflowConfig = {
   idleNudgeDays: number;
   idleAutoCloseDays: number | null;
   keywordTriggers: KeywordTriggerRule[];
-  /** #893 — default false (opt-in per queue). */
+  /** Keep CSAT disabled by default and require per-queue opt-in. */
   csatEnabled: boolean;
 };
 

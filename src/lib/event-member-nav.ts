@@ -4,10 +4,8 @@
  */
 
 /**
- * Client-safe EventMember → organizer-shell nav reachability (#446).
- *
- * Kept free of prisma / Clerk / next/headers so the event workspace shell
- * (a client component) can import it without pulling server-only modules.
+ * Keep event-member navigation decisions client-safe without Prisma, Clerk, or next/headers
+ * imports.
  */
 
 export type EventMemberNavRole = "OWNER" | "ADMIN" | "REVIEWER";

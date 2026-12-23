@@ -24,6 +24,7 @@
  *   npx tsx scripts/backfill-site-integration-settings.ts --apply
  */
 
+import { overriddenByDisposableStamp } from "@/lib/disposable-database-stamp";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   isProductionDatabaseHost,
@@ -64,8 +65,8 @@ export function assertNotProductionDatabase(
 ): boolean {
   if (isForbiddenProductionHost(databaseUrl, force)) {
     console.error(
-      "\n🛑 Refusing backfill: DATABASE_URL points at a protected production host.\n" +
-        "   Point DATABASE_URL at a non-prod branch, or set BACKFILL_FORCE=1\n" +
+      "\n🛑 Refusing backfill: DATABASE_URL is not proven disposable.\n" +
+        "   Use a matching disposable stamp, or set BACKFILL_FORCE=1\n" +
         "   only after an explicit ops decision (key match + backup verified).\n",
     );
     exitFn(1);
@@ -78,19 +79,28 @@ function parseArgs(argv: string[]): { apply: boolean } {
   return { apply: argv.includes("--apply") };
 }
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const { apply } = parseArgs(process.argv.slice(2));
-  if (!assertNotProductionDatabase()) {
-    return;
-  }
-
-  if (!process.env.DATABASE_URL) {
-    console.error("DATABASE_URL is not set.");
-    process.exit(1);
-  }
-
-  const prisma = createPrismaClient();
+  let client: ReturnType<typeof createPrismaClient> | undefined;
   try {
+    if (
+      isForbiddenProductionHost(process.env.DATABASE_URL, process.env.BACKFILL_FORCE) &&
+      !(await overriddenByDisposableStamp(
+        process.env.DATABASE_URL,
+        () => (client ??= createPrismaClient()),
+        console.log,
+      ))
+    ) {
+      assertNotProductionDatabase();
+      return;
+    }
+
+    if (!process.env.DATABASE_URL) {
+      console.error("DATABASE_URL is not set.");
+      process.exit(1);
+    }
+
+    const prisma = client ??= createPrismaClient();
     const existing = await prisma.siteIntegrationSettings.findFirst({
       orderBy: { createdAt: "asc" },
       select: {
@@ -214,7 +224,7 @@ async function main(): Promise<void> {
       ),
     );
   } finally {
-    await prisma.$disconnect();
+    await client?.$disconnect();
   }
 }
 

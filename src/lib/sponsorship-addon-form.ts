@@ -4,9 +4,8 @@
  */
 
 /**
- * Pure add-on form parsing for the organizer sponsorship page (#734).
- * Dollars (form) → integer cents (storage). No Prisma / server-only imports
- * so client components and unit tests can share the same money math.
+ * Parse organizer sponsorship add-on form amounts from dollars to integer cents. Keep the helper
+ * free of Prisma and server-only imports so clients and tests share the same money math.
  */
 
 export type ParsedAddOnInput = {

@@ -12,14 +12,16 @@ import {
   type SpeakerSource,
 } from "../session-speaker-service";
 import { auditLogCreateData, makeDef, type ToolDescriptor } from "./_shared";
+import { presentAuditedWrite } from "./receipt";
+import { safeAuditWrite } from "../services/audited-write";
 
 /**
- * MCP create_speaker and unlink_speaker_from_session (#159): put a person on a
- * session's lineup, or take one off, at the speaker tier. Thin wrappers over
- * src/lib/session-speaker-service.ts; errors start with a stable code
- * (not_found, invalid_input, conflict, internal_error).
+ * Keep create_speaker and unlink_speaker_from_session as speaker-tier wrappers over
+ * src/lib/session-speaker-service.ts. Errors retain stable not_found, invalid_input, conflict, or
+ * internal_error codes.
  */
 
+const SPEAKER_COLUMNS = ["sessionId", "name", "title", "company", "imageUrl", "linkedinUrl", "bio", "displayOrder", "clerkUserId"];
 const FIELD_KEYS = ["name", "title", "company", "imageUrl", "linkedinUrl", "bio"] as const;
 
 function invalid(detail: string): never {
@@ -47,11 +49,9 @@ function scopedEventId(eventId: string | null): string {
 }
 
 function auditWriter(ctx: McpAuthContext, action: string): AuditWriter {
-  return async (tx, entityId, diff) => {
-    await tx.auditLog.create({
-      data: auditLogCreateData(ctx, action, "session_speaker", entityId, diff),
-    });
-  };
+  return (tx, entityId, diff) => safeAuditWrite(() => tx.auditLog.create({
+    data: auditLogCreateData(ctx, action, "session_speaker", entityId, diff),
+  }));
 }
 
 export async function createSpeakerTool(
@@ -81,13 +81,15 @@ export async function createSpeakerTool(
         linkedinUrl: params.linkedinUrl,
         bio: params.bio,
       };
-  return createSessionSpeaker({
+  const result = await createSessionSpeaker({
     eventId: evId,
     sessionId,
     source,
     dryRun,
     audit: auditWriter(ctx, "MCP_CREATE_SESSION_SPEAKER"),
   });
+  // The requested speaker owns the sole audit, even when the primary lineup row was created first.
+  return presentAuditedWrite(result, SPEAKER_COLUMNS);
 }
 
 export async function unlinkSpeakerFromSessionTool(
@@ -98,12 +100,13 @@ export async function unlinkSpeakerFromSessionTool(
   const evId = scopedEventId(eventId);
   const sessionSpeakerId = requiredId(params, "sessionSpeakerId");
   const dryRun = dryRunFlag(params);
-  return deleteSessionSpeaker({
+  const result = await deleteSessionSpeaker({
     eventId: evId,
     sessionSpeakerId,
     dryRun,
     audit: auditWriter(ctx, "MCP_DELETE_SESSION_SPEAKER"),
   });
+  return presentAuditedWrite(result, SPEAKER_COLUMNS);
 }
 
 const EVENT_ID = {
@@ -116,6 +119,7 @@ export const MCP_SESSION_SPEAKER_TOOLS: ToolDescriptor[] = [
   {
     tier: "speaker",
     write: true,
+    auditedErrors: true,
     handler: createSpeakerTool,
     def: makeDef(
       "create_speaker",
@@ -147,6 +151,7 @@ export const MCP_SESSION_SPEAKER_TOOLS: ToolDescriptor[] = [
   {
     tier: "speaker",
     write: true,
+    auditedErrors: true,
     handler: unlinkSpeakerFromSessionTool,
     def: makeDef(
       "unlink_speaker_from_session",

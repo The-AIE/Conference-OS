@@ -4,15 +4,14 @@
  */
 
 /**
- * #442: attendee directory profile — load/update helpers and privacy projection.
- *
- * Privacy-first defaults:
- * - visible = false (not listed)
- * - every fieldVisibility key = false (hidden)
- * - contactPolicy = NOBODY
- * - email/phone are never directory fields and never appear in projections
+ * Default directory profiles to invisible, with every field hidden and contact policy NOBODY. Email
+ * and phone are never directory fields and must never appear in projections.
  */
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
+import type { Prisma } from '@prisma/client';
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
 import { resolveAvatarUrl } from '@/lib/person-avatar';
 
 // ─── Field keys & contact policy ────────────────────────────────────────────
@@ -52,7 +51,7 @@ export const DIRECTORY_CONTACT_POLICY_LABELS: Record<
   string
 > = {
   EVERYONE: 'Anyone in the directory',
-  MUTUAL_ONLY: 'Mutual connections only',
+  MUTUAL_ONLY: 'Existing two-way conversations only',
   NOBODY: 'Nobody (no messages)',
 };
 
@@ -63,7 +62,7 @@ export const DIRECTORY_CONTACT_POLICY_DESCRIPTIONS: Record<
   EVERYONE:
     'Other opted-in attendees may send you a platform-relayed message. Your email and phone stay private.',
   MUTUAL_ONLY:
-    'Only people you have mutually connected with may message you. Conservative until both sides connect.',
+    'Only people with whom you have already exchanged messages in both directions may message you. Connecting alone does not grant messaging access.',
   NOBODY:
     'You appear (if opted in) but no one can start a conversation. Default and most private.',
 };
@@ -146,6 +145,8 @@ export type RegistrationDirectorySource = {
   avatarUrl: string | null;
   xHandle?: string | null;
   linkedinUrl?: string | null;
+  messagesSent?: Array<{ id: string }>;
+  messagesReceived?: Array<{ id: string }>;
 };
 
 export type DirectoryProfileUpdateInput = {
@@ -262,22 +263,16 @@ export type ContactDecision =
   | { allowed: false; reason: string };
 
 /**
- * Decide whether a sender may create a peer message to this recipient.
- * Call before any AttendeeMessage create (#444 and messaging follow-ups).
- *
- * - Non-visible profiles: never contactable via directory
- * - NOBODY: always deny
- * - EVERYONE: allow (caller still must enforce rate limits / blocks)
- * - MUTUAL_ONLY: allow only when `areMutual === true`
- *
- * Email/phone are never consulted or returned.
+ * Evaluate contact policy before creating a peer message: hidden profiles and NOBODY deny access,
+ * EVERYONE allows it, and MUTUAL_ONLY requires a message in each direction. Callers must still enforce rate
+ * limits and blocks; email and phone are neither consulted nor returned.
  */
 export function evaluateContactPolicy(
   profile: {
     visible: boolean;
     contactPolicy: string | DirectoryContactPolicy;
   } | null | undefined,
-  options: { areMutual?: boolean } = {}
+  options: { hasPriorExchange?: boolean } = {}
 ): ContactDecision {
   if (!profile) {
     return { allowed: false, reason: 'No directory profile' };
@@ -302,12 +297,12 @@ export function evaluateContactPolicy(
     return { allowed: true };
   }
   // MUTUAL_ONLY
-  if (options.areMutual === true) {
+  if (options.hasPriorExchange === true) {
     return { allowed: true };
   }
   return {
     allowed: false,
-    reason: 'Recipient only accepts messages from mutual connections',
+    reason: 'This attendee only accepts messages after both of you have sent a message to each other.',
   };
 }
 
@@ -316,7 +311,7 @@ export function canContactDirectoryProfile(
     visible: boolean;
     contactPolicy: string | DirectoryContactPolicy;
   } | null | undefined,
-  options: { areMutual?: boolean } = {}
+  options: { hasPriorExchange?: boolean } = {}
 ): boolean {
   return evaluateContactPolicy(profile, options).allowed;
 }
@@ -355,14 +350,15 @@ export function projectPublicDirectoryCard(
   registration: RegistrationDirectorySource,
   options: {
     oauthAvatarUrl?: string | null;
-    viewerAreMutual?: boolean;
   } = {}
 ): DirectoryPublicCard | null {
   if (!profile.visible) return null;
 
   const vis = parseFieldVisibility(profile.fieldVisibility);
   const contactAllowed = canContactDirectoryProfile(profile, {
-    areMutual: options.viewerAreMutual,
+    hasPriorExchange: Boolean(
+      registration.messagesSent?.length && registration.messagesReceived?.length
+    ),
   });
 
   const fullName =
@@ -372,15 +368,17 @@ export function projectPublicDirectoryCard(
       .join(' ') || null;
 
   const photo =
-    resolveAvatarUrl(profile.photoUrl, registration.avatarUrl) ??
-    nonBlank(options.oauthAvatarUrl);
+    publicDirectoryUrl(profile.photoUrl, 'photoUrl') ??
+    publicDirectoryUrl(registration.avatarUrl, 'photoUrl') ??
+    publicDirectoryUrl(options.oauthAvatarUrl, 'photoUrl');
 
   const socials = {
     xHandle: nonBlank(profile.xHandle) ?? nonBlank(registration.xHandle),
     linkedinUrl:
-      nonBlank(profile.linkedinUrl) ?? nonBlank(registration.linkedinUrl),
-    websiteUrl: nonBlank(profile.websiteUrl),
-    githubUrl: nonBlank(profile.githubUrl),
+      publicDirectoryUrl(profile.linkedinUrl, 'linkedinUrl') ??
+      publicDirectoryUrl(registration.linkedinUrl, 'linkedinUrl'),
+    websiteUrl: publicDirectoryUrl(profile.websiteUrl, 'websiteUrl'),
+    githubUrl: publicDirectoryUrl(profile.githubUrl, 'githubUrl'),
   };
 
   // Prefer DirectoryProfile.id; never emit Registration.id to public clients.
@@ -405,14 +403,40 @@ export function projectPublicDirectoryCard(
   };
 }
 
-/**
- * Directory listing query filter: only opted-in visible profiles for an event.
- * Compose into Prisma `where` for directory browse (#453).
- */
+/** Select at most one qualifying message in each direction for this viewer and event. */
+export function directoryMessageExchangeSelect(
+  eventId: string,
+  viewerRegistrationId?: string | null
+): Prisma.RegistrationSelect {
+  if (!viewerRegistrationId) return {};
+  return {
+    messagesSent: {
+      where: {
+        eventId,
+        toRegistrationId: viewerRegistrationId,
+        status: { in: ['PENDING', 'DELIVERED'] },
+      },
+      select: { id: true },
+      take: 1,
+    },
+    messagesReceived: {
+      where: {
+        eventId,
+        fromRegistrationId: viewerRegistrationId,
+        status: { in: ['PENDING', 'DELIVERED'] },
+      },
+      select: { id: true },
+      take: 1,
+    },
+  };
+}
+
+/** Restrict directory queries to visible, opted-in profiles within the requested event. */
 export function directoryListingWhere(eventId: string) {
   return {
     eventId,
     visible: true,
+    registration: { eventId, status: { in: ACTIVE_ATTENDEE_STATUSES } },
   } as const;
 }
 
@@ -451,6 +475,31 @@ export function toOwnerView(
     jobTitle: registration.jobTitle,
     resolvedPhotoUrl,
   };
+}
+
+type DirectoryUrlField = 'photoUrl' | 'linkedinUrl' | 'websiteUrl' | 'githubUrl';
+
+function normalizeDirectoryUrl(
+  value: string | null | undefined,
+  field: DirectoryUrlField
+): string | null {
+  const url = normalizeOptionalHttpUrl(value, { kind: 'image', maxLength: 500 });
+  if (url && field === 'photoUrl' && !isAllowedUploadThingUrl(url)) {
+    throw new Error('Disallowed directory photo host');
+  }
+  return url;
+}
+
+function publicDirectoryUrl(
+  value: string | null | undefined,
+  field: DirectoryUrlField
+): string | null {
+  try {
+    return normalizeDirectoryUrl(value, field);
+  } catch {
+    // Old stored values must pass the same rules as new profile updates before publication.
+    return null;
+  }
 }
 
 export function sanitizeDirectoryUpdate(
@@ -537,6 +586,16 @@ export function sanitizeDirectoryUpdate(
       }
       if (value && value.length > 500) {
         return { data: {}, error: `${key} is too long` };
+      }
+      if (key !== 'xHandle') {
+        try {
+          value = normalizeDirectoryUrl(value, key);
+        } catch {
+          return {
+            data: {},
+            error: `${key} must be a valid HTTPS URL${key === 'photoUrl' ? ' on an allowed upload host' : ''}.`,
+          };
+        }
       }
       data[key] = value;
     }
@@ -650,7 +709,7 @@ export async function listPublicDirectoryCards(
   db: DirectoryProfileDb,
   options: {
     take?: number;
-    viewerMutualRegistrationIds?: Set<string>;
+    viewerRegistrationId?: string;
   } = {}
 ): Promise<DirectoryPublicCard[]> {
   const rows = await db.directoryProfile.findMany({
@@ -667,6 +726,7 @@ export async function listPublicDirectoryCards(
           avatarUrl: true,
           xHandle: true,
           linkedinUrl: true,
+          ...directoryMessageExchangeSelect(eventId, options.viewerRegistrationId),
         },
       },
     },
@@ -679,11 +739,7 @@ export async function listPublicDirectoryCards(
     if (!row.registration) continue;
     // Defense in depth: never project non-visible even if query drifts.
     if (!row.visible) continue;
-    const card = projectPublicDirectoryCard(row, row.registration, {
-      viewerAreMutual: options.viewerMutualRegistrationIds?.has(
-        row.registrationId
-      ),
-    });
+    const card = projectPublicDirectoryCard(row, row.registration);
     if (card) cards.push(card);
   }
   return cards;

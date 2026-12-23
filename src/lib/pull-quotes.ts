@@ -4,15 +4,8 @@
  */
 
 /**
- * Pull-quote extraction + card URL helpers for the AI recap pipeline (#167).
- *
- * Extraction is pure where possible so unit tests cover the heuristics without
- * Prisma/Anthropic. Server actions call `extractPullQuoteCandidates` after
- * resolving transcript text (paste, or future SessionTranscript from #165).
- *
- * Images are not stored — they render via /api/og/quote-card (same ImageResponse
- * path as speaker share cards #58). Session image catalog (#63) is out of scope
- * for quote typography cards.
+ * Keep pull-quote extraction and card URL helpers independent of Prisma and the AI provider where
+ * possible. Quote-card images render through /api/og/quote-card and are not persisted.
  */
 
 import {
@@ -289,11 +282,8 @@ export function canTransitionPullQuoteStatus(
 export const MAX_PUBLISHED_QUOTES_PER_SESSION = 3;
 
 /**
- * Resolve transcript text for quote extraction.
- *
- * Prefer an explicit paste (organizer review UI). When SessionTranscript lands
- * from #165, callers can pass its body as `pastedText` — this issue does not
- * own the SessionTranscript model.
+ * Prefer organizer-pasted transcript text, then use the optional fallback. Callers may pass a
+ * stored transcript body as pastedText.
  */
 export function resolveTranscriptForExtraction(input: {
   pastedText?: string | null;

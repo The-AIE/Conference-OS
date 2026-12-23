@@ -6,25 +6,15 @@
 
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
-import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { requireEventPermission } from "@/lib/event-permission";
-import { withSerializableRetry } from "@/lib/prisma-retry";
-import { preserveKnownConfigKeys } from "@/lib/integrations/config-fields";
+import { updateEventIntegrationConfig } from "@/lib/integrations/update-event-config";
 import { parseCfpSubmissionTags } from "@/lib/esp/cfp-submission-tags";
 
 const log = createLogger("slug-esp-actions");
 
 /** Same Beehiiv row `syncRegistration` and signup routing write. */
 const CFP_SUBMISSION_TAGS_INTEGRATION_ID = "beehiiv";
-
-/**
- * Excluded from preserve so an empty save deletes the key instead of
- * restoring the previous list from the row we just read.
- */
-const CFP_SUBMISSION_TAGS_OWN_KEYS: ReadonlySet<string> = new Set([
-  "cfpSubmissionTags",
-]);
 
 interface SaveBeehiivCfpSubmissionTagsResult {
   success: boolean;
@@ -34,15 +24,9 @@ interface SaveBeehiivCfpSubmissionTagsResult {
 }
 
 /**
- * Save the Beehiiv tags applied to a new CFP submitter (#2309).
- *
- * `tagsText` is comma-separated. Blank, or a list that parses to nothing,
- * deletes `cfpSubmissionTags` so runtime uses the year default. Sibling
- * keys (`signupRouting`, `fieldMappings`, scalar notes) are preserved
- * from a fresh read inside the serializable transaction.
- *
- * Lives next to `esp/actions.ts` because that barrel is at the 800-line
- * domain split. Callers still import it from `esp/actions.ts`.
+ * Parse comma-separated CFP tags, removing an empty override so runtime falls back to the year
+ * default. Preserve sibling integration keys from a fresh read inside the serializable transaction,
+ * with the public wrapper remaining in esp/actions.ts.
  */
 export async function saveBeehiivCfpSubmissionTagsAction(
   eventSlug: string,
@@ -68,46 +52,10 @@ export async function saveBeehiivCfpSubmissionTagsAction(
 
     const tags = parseCfpSubmissionTags(tagsText.split(","));
 
-    await withSerializableRetry(async (tx) => {
-      const existing = await tx.eventIntegration.findUnique({
-        where: {
-          eventId_integrationId: {
-            eventId: event.id,
-            integrationId: CFP_SUBMISSION_TAGS_INTEGRATION_ID,
-          },
-        },
-        select: { config: true },
-      });
-
-      const preserved = preserveKnownConfigKeys(
-        existing?.config,
-        CFP_SUBMISSION_TAGS_INTEGRATION_ID,
-        CFP_SUBMISSION_TAGS_OWN_KEYS,
-      );
-      const nextConfig: Record<string, unknown> = { ...preserved };
-      if (tags) {
-        nextConfig.cfpSubmissionTags = tags;
-      } else {
-        delete nextConfig.cfpSubmissionTags;
-      }
-
-      return tx.eventIntegration.upsert({
-        where: {
-          eventId_integrationId: {
-            eventId: event.id,
-            integrationId: CFP_SUBMISSION_TAGS_INTEGRATION_ID,
-          },
-        },
-        create: {
-          eventId: event.id,
-          integrationId: CFP_SUBMISSION_TAGS_INTEGRATION_ID,
-          enabled: false,
-          config: nextConfig as unknown as Prisma.InputJsonValue,
-        },
-        update: {
-          config: nextConfig as unknown as Prisma.InputJsonValue,
-        },
-      });
+    await updateEventIntegrationConfig(event.id, {
+      owner: "cfpSubmissionTags",
+      integrationId: CFP_SUBMISSION_TAGS_INTEGRATION_ID,
+      value: tags,
     });
 
     revalidatePath(`/organizer/events/${eventSlug}/esp`);

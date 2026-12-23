@@ -18,11 +18,8 @@ export const metadata: Metadata = {
 };
 
 /**
- * Admin-only Updates panel (#1096).
- *
- * Novice path for pinned customer installs: show running vs blessed
- * version, skew, changelog, and a single Update action that reuses the
- * existing pin-branch + Vercel READY-only alias-swap safety model.
+ * Show the running and blessed versions and reuse the pinned-branch update flow. Swap the
+ * deployment alias only after Vercel reports READY.
  */
 export default async function AdminUpdatesPage() {
   await requireAuthorized("organizer:admin");

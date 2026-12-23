@@ -22,6 +22,7 @@ import {
   moveSessionOnSchedule,
   scheduleAcceptedTalkOnSchedule,
 } from './actions';
+import { applySessionSave } from './apply-session-save';
 import SessionModal from './components/session-modal';
 import { modalSpeakerAccountId, withSpeakerAccountLink } from './speaker-link-state';
 import TrackModal from './components/track-modal';
@@ -84,7 +85,7 @@ interface ScheduleBuilderProps {
   trackPopularity: ScheduleTrackPopularity;
   allSessions: SessionWithRelations[];
   acceptedTalks: AcceptedTalk[];
-  /** #138 session sign-up rosters (loaded server-side). */
+  /** Pass session-signup roster summaries loaded on the server. */
   signupSummaries?: OrganizerSessionSignupSummary[];
 }
 
@@ -217,12 +218,7 @@ export default function ScheduleBuilder({
       CoSpeakersPayload
   ) => {
     try {
-      const updated = await updateSession(event.id, sessionId, data);
-      setSessions((current) =>
-        current.map((s) => (s.id === sessionId ? { ...s, ...updated } : s))
-      );
-      setSessionModal({ open: false, mode: 'create' });
-      toast.success('Session updated successfully');
+      applySessionSave(await updateSession(event.id, sessionId, data), setSessions, () => setSessionModal({ open: false, mode: 'create' }));
     } catch (error) {
       captureClientError({
         code: "ERR_CLI_002",
@@ -256,6 +252,7 @@ export default function ScheduleBuilder({
   const handleTogglePublish = async (sessionId: string) => {
     try {
       const updated = await togglePublishSession(sessionId);
+      if ('refused' in updated) return void toast.error(updated.refused);
       setSessions((current) =>
         current.map((s) =>
           s.id === sessionId ? { ...s, isPublished: updated.isPublished } : s
@@ -333,11 +330,10 @@ export default function ScheduleBuilder({
 
     try {
       const updated = await bulkPublishSessions(selectedIds);
+      if ('refused' in updated) return void toast.error(updated.refused);
       setSessions((current) =>
         current.map((s) =>
-          updated.some((u) => u.id === s.id)
-            ? { ...s, isPublished: true }
-            : s
+          updated.some((u) => u.id === s.id) ? { ...s, isPublished: true } : s
         )
       );
       toast.success(`${selectedIds.length} sessions published`);
@@ -956,17 +952,16 @@ export default function ScheduleBuilder({
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
         onDelete={requestSessionDeletion}
-        // #2001 round 3: the link status reads the session list, and a Link or
-        // Unlink updates only that list. Replacing `sessionModal.session` here
-        // would re-seed the modal's form (useResettableState) and discard unsaved edits.
+        // Update link status only in the builder's session list. Replacing sessionModal.session would
+        // reinitialize the form and discard unsaved edits.
         speakerClerkUserId={modalSpeakerAccountId(sessions, sessionModal.session)}
         onSpeakerAccountLinkChange={(sessionId, clerkUserId) => {
           setSessions((prev) =>
             prev.map((s) => withSpeakerAccountLink(s, sessionId, clerkUserId))
           );
         }}
-        // #2001: the materials editor reads the session list, and adding or
-        // removing a material updates only that list, for the same reason.
+        // Update workshop materials only in the session list so material changes preserve the modal's
+        // unsaved form draft.
         workshopMaterials={modalWorkshopMaterials(sessions, sessionModal.session)}
         onWorkshopMaterialsChange={(sessionId, materials) => {
           setSessions((prev) =>

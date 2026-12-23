@@ -26,6 +26,7 @@ import {
 
 const stored = {
   id: 'reg-1',
+  transferCount: 2,
   email: ' Jane@Example.com ',
   firstName: 'Jane',
   eventId: 'evt-1',
@@ -58,6 +59,7 @@ describe('registration recovery email (#2001)', () => {
         eventName: 'Summit',
         eventSlug: 'summit',
         registrationId: 'reg-1',
+        transferCount: 2,
       })
     );
   });

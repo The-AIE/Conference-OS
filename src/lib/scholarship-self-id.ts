@@ -4,11 +4,9 @@
  */
 
 /**
- * Optional scholarship self-identification + employment fields (#27).
- *
- * Stored as free strings on ScholarshipApplication. Never required; never
- * gate eligibility. Explicit "prefer not to say" is distinct from blank
- * (skipped). Reviewer/organizer detail + aggregate counts only — not public.
+ * Scholarship self-identification and employment fields are optional free strings and never gate
+ * eligibility. Keep an explicit prefer-not-to-say answer distinct from a skipped blank. Show
+ * these only in reviewer/organizer details and aggregate counts, never publicly.
  */
 
 export const PREFER_NOT_TO_SAY = 'prefer_not_to_say';

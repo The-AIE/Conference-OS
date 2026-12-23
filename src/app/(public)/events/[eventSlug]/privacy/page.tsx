@@ -10,10 +10,15 @@ import { getCurrentUser, requireAuth } from '@/lib/auth';
 import { buildSignInUrl } from '@/lib/auth-redirect';
 import { prisma } from '@/lib/db';
 import {
+  BADGE_SCAN_DISCLOSURE_VERSION,
+  buildBadgeScanDisclosureText,
   buildSponsorConsentText,
+  getBadgeScanSharing,
   getSponsorConsentStatus,
   SPONSOR_CONSENT_VERSION,
 } from '@/lib/sponsor-consent';
+import { findOwnRegistrationForConsent } from '@/lib/sponsor-consent-server';
+import { BadgeScanControls } from './badge-scan-controls';
 import { PrivacyControls } from './privacy-controls';
 
 interface PrivacyPageProps {
@@ -44,34 +49,23 @@ export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
   });
   if (!event) notFound();
 
-  const registration = await prisma.registration.findFirst({
-    where: {
-      eventId: event.id,
-      OR: [
-        { clerkUserId: user.id },
-        ...(user.email
-          ? [{ email: { equals: user.email, mode: 'insensitive' as const } }]
-          : []),
-      ],
-    },
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
-      email: true,
-      clerkUserId: true,
-      firstName: true,
-      status: true,
-    },
-  });
+  // Same rule as the actions: only the registration under the signed-in email.
+  const found = await findOwnRegistrationForConsent({ eventId: event.id, user });
+  const registration = found?.registration ?? null;
 
   const consentText = buildSponsorConsentText(event.name);
   const status = registration
     ? await getSponsorConsentStatus(prisma, {
         eventId: event.id,
         attendeeEmail: registration.email,
-        clerkUserId: registration.clerkUserId ?? user.id,
       })
     : { active: false, latest: null, status: 'none' as const };
+  const badgeScan = registration
+    ? await getBadgeScanSharing(prisma, {
+        eventId: event.id,
+        attendeeEmail: registration.email,
+      })
+    : null;
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-12 text-gray-900">
@@ -89,9 +83,10 @@ export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
         Your data &amp; sponsor sharing
       </h1>
       <p className="mt-3 text-gray-600">
-        Manage whether this event may share your registration details with
-        sponsors. Choices are recorded with the exact disclosure text and
-        version for your records.
+        Manage what sponsors receive: your details when a sponsor scans your
+        badge, and whether every sponsor may receive them without a scan.
+        Choices are recorded with the exact disclosure text and version for
+        your records.
       </p>
 
       {!registration ? (
@@ -117,6 +112,16 @@ export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
             </span>
             {registration.firstName ? ` (${registration.firstName})` : ''}.
           </p>
+          {badgeScan && (
+            <BadgeScanControls
+              eventSlug={event.slug}
+              disclosureText={buildBadgeScanDisclosureText(event.name)}
+              disclosureVersion={BADGE_SCAN_DISCLOSURE_VERSION}
+              sharing={badgeScan.sharing}
+              basis={badgeScan.basis}
+              choiceAt={badgeScan.choice?.grantedAt.toISOString() ?? null}
+            />
+          )}
           <PrivacyControls
             eventSlug={event.slug}
             eventName={event.name}

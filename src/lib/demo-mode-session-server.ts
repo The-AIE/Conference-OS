@@ -2,10 +2,13 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import 'server-only';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db';
+import { isPubliclyListedVisibility } from '@/lib/event-access';
 import {
   DEMO_EVENT_SLUG_COOKIE,
   DEMO_SESSION_COOKIE,
@@ -14,19 +17,15 @@ import {
 } from '@/lib/demo-mode';
 
 export type DemoSessionState = {
-  /** True only when cookie is present AND Event.demoMode still enables preview (#1210). */
+  /** Active only when the cookie is present and the database still enables demo preview for its scope. */
   active: boolean;
   eventSlug: string | null;
 };
 
 /**
- * Whether a demo-preview session cookie is still valid against the DB flag.
- *
- * - Cookie with event slug → that event must have `demoMode === true`.
- * - Cookie without slug → at least one event must still have demoMode on.
- *
- * Pure decision inputs come from the DB; never trusts client claims about
- * demoMode. Does not grant access by itself (#387).
+ * Validate demo cookies against the database: a scoped cookie requires that public event's demoMode flag,
+ * while an unscoped cookie requires at least one publicly listed demo event. Client claims never establish the flag
+ * or grant access by themselves.
  */
 export async function isDemoPreviewStillEnabled(
   eventSlug: string | null
@@ -34,12 +33,12 @@ export async function isDemoPreviewStillEnabled(
   if (eventSlug) {
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
-      select: { demoMode: true },
+      select: { demoMode: true, visibility: true },
     });
-    return event?.demoMode === true;
+    return event?.demoMode === true && isPubliclyListedVisibility(event.visibility);
   }
   const anyDemo = await prisma.event.findFirst({
-    where: { demoMode: true },
+    where: { AND: [publicEventListingWhere(), { demoMode: true }] },
     select: { id: true },
   });
   return anyDemo != null;
@@ -60,16 +59,9 @@ export async function clearDemoSessionCookiesServer(): Promise<void> {
 }
 
 /**
- * Read the UI-only demo session cookies on the server, paired with Event.demoMode.
- *
- * Presence of the session cookie is the explicit "demo-preview opt-in" signal
- * used by requireAdminOrDemoEvent together with Event.demoMode (#387). The
- * cookie alone never grants access to non-demo events and never authorizes
- * mutations.
- *
- * #1210: when the cookie is present but demo mode is no longer enabled for
- * the relevant scope, clear the cookies and report inactive so the banner and
- * every other reader of this function agree.
+ * Combine the explicit opt-in cookie with database demoMode state; the cookie alone never grants
+ * non-demo access or authorizes mutations. Clear stale cookies and report inactive when the
+ * relevant demo scope is disabled so all readers agree.
  */
 export async function readDemoSessionCookies(): Promise<DemoSessionState> {
   const store = await cookies();
@@ -96,9 +88,8 @@ export async function readDemoSessionCookies(): Promise<DemoSessionState> {
   }
 
   if (!stillEnabled) {
-    // Stale cookie after demo mode was turned off — invalidate so other
-    // paths (client indicator, middleware bypass chrome) stop treating it
-    // as an active preview (#1210).
+    // Invalidate stale cookies when demo mode is disabled so the banner and other preview readers stop
+    // treating the session as active.
     try {
       store.delete(DEMO_SESSION_COOKIE);
       store.delete(DEMO_EVENT_SLUG_COOKIE);

@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { requirePinnedCommits } from "./lib/pinned-history.mjs";
 import {
   RENAMES,
   applyLedgerRenames,
@@ -140,8 +141,38 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
     assert.deepEqual([...RENAMES], [INTEREST, CONSTRAINTS]);
   });
 
-  it("hashes the pinned-base migration.sql bytes as identical to this branch", () => {
+  it("e2561ac1 already records the current volunteer names, so plain deploy does not replay them (#612)", async (t) => {
+    const upgradeBase = "e2561ac169c1e03dd7847b3ef01175f3fc5f1843";
+    if (!requirePinnedCommits(t, [upgradeBase], { cwd: repoRoot })) return;
+    // Only inspect history reachable from main; no install-branch objects or DB access.
+    execFileSync("git", ["merge-base", "--is-ancestor", upgradeBase, "origin/main"], { cwd: repoRoot });
+    const baseNames = execFileSync("git", ["ls-tree", "--name-only", `${upgradeBase}:prisma/migrations`], {
+      cwd: repoRoot, encoding: "utf8",
+    }).trim().split("\n");
+    const rows = [];
+    for (const pair of [INTEREST, CONSTRAINTS]) {
+      assert.ok(baseNames.includes(pair.to), `${pair.to} must already be applied at the upgrade base`);
+      assert.equal(baseNames.includes(pair.from), false);
+      const path = `prisma/migrations/${pair.to}/migration.sql`;
+      const baseBytes = execFileSync("git", ["show", `${upgradeBase}:${path}`], { cwd: repoRoot });
+      const currentBytes = readFileSync(join(repoRoot, path));
+      assert.deepEqual(currentBytes, baseBytes);
+      const checksum = createHash("sha256").update(baseBytes).digest("hex");
+      assert.equal(checksum, SHA256[pair.from]);
+      rows.push(row(pair.to, pair.to, checksum));
+    }
+    // Prisma identifies pending migrations by directory name. Both current
+    // names are already in this source-derived ledger before any preflight.
+    assert.deepEqual(RENAMES.filter(({ to }) => !rows.some((entry) => entry.migration_name === to)), []);
+    const client = createLedgerClient({ rows });
+    assert.deepEqual(await applyLedgerRenames(client, { log() {} }), []);
+    assert.deepEqual(client.visibleRows(), rows);
+    assert.equal(client.queries.some(({ sql }) => sql.startsWith("UPDATE")), false);
+  });
+
+  it("hashes the pinned-base migration.sql bytes as identical to this branch", (t) => {
     assert.equal(PINNED_BASE_SHA, "76ae7ceb4e800a87f51b80605f06c4e1f99eb413");
+    if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: repoRoot })) return;
     for (const pair of [INTEREST, CONSTRAINTS]) {
       const basePath = `prisma/migrations/${pair.from}/migration.sql`;
       const headPath = `prisma/migrations/${pair.to}/migration.sql`;
@@ -363,7 +394,7 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
     const url = "postgresql://user:s3cret-token@ep-example.neon.tech/neondb?sslmode=require";
     class FakeClient {
       constructor(config) {
-        assert.deepEqual(config.ssl, { rejectUnauthorized: false });
+        assert.deepEqual(config.ssl, { rejectUnauthorized: true });
       }
       async connect() {
         throw new Error("connect failed for password=s3cret-token");
@@ -380,4 +411,91 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
       }
     );
   });
+
+  for (const [code, safeCode] of [
+    ["CERT_REVOKED", "DATABASE_TLS"],
+    ["ERR_TLS_UNKNOWN", "DATABASE_TLS"],
+    ["ERR_SSL_TLSV1_ALERT_UNKNOWN_CA", "DATABASE_TLS"],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "ERR_TLS_CERT_ALTNAME_INVALID"],
+  ]) {
+    it(`preserves the single sanitized connect failure for ${code}`, async () => {
+      const url = new URL("postgresql://database.example/app");
+      url.username = encodeURIComponent("reader@:/%25");
+      url.password = encodeURIComponent("fixture@:/%40");
+      let ended = false;
+      class RefusingClient {
+        async connect() {
+          throw Object.assign(new Error(`${url} private certificate identity`), {
+            code, cert: { raw: "private certificate bytes" },
+            host: url.hostname, detail: "private query value",
+          });
+        }
+        async query() { assert.fail("connect failure must prevent ledger work"); }
+        async end() { ended = true; }
+      }
+      await assert.rejects(
+        connectAndApplyLedgerRenames(url.toString(), { Client: RefusingClient }),
+        error => {
+          const message = `Database maintenance connection failed (tls; ${safeCode}).`;
+          assert.equal(error.message, `Migration ledger rename preflight failed: ${message}`);
+          assert.equal(error.cause.category, "tls");
+          assert.equal(error.cause.code, safeCode);
+          assert.equal(error.cause.message, message);
+          assert.equal(error.cause.cause.category, "tls");
+          assert.equal(error.cause.cause.code, safeCode);
+          assert.equal(error.cause.cause.message, "Database connection tls.");
+          assert.equal(error.cause.cause.cause, undefined);
+          for (const diagnostic of [error, error.cause, error.cause.cause]) {
+            for (const key of ["cert", "host", "detail"]) assert.equal(Object.hasOwn(diagnostic, key), false);
+          }
+          return true;
+        }
+      );
+      assert.equal(ended, true);
+    });
+  }
+
+  for (const failure of ["ledger refusal", "SQL failure", "undefined SQL failure"]) {
+    it(`redacts the outer ${failure} without a connection cause`, async () => {
+      const url = new URL("postgresql://database.example/app");
+      const username = "reader@:/%25", password = "fixture@:/%40";
+      url.username = encodeURIComponent(username); url.password = encodeURIComponent(password);
+      const original = [row("old", INTEREST.from, "one"), row("new", INTEREST.to, "one")];
+      const ledger = createLedgerClient({ rows: original });
+      let ended = false;
+      class FailingClient {
+        async connect() {}
+        async query(sql, params) {
+          if (failure === "undefined SQL failure" && sql.includes("FOR UPDATE")) return Promise.reject();
+          if (failure === "SQL failure" && sql.includes("FOR UPDATE")) {
+            throw Object.assign(new Error(`SQL failed for ${url}; ${username}; ${password}; ${url.username}; ${url.password}`), {
+              code: "23505", detail: "private query value",
+            });
+          }
+          return ledger.query(sql, params);
+        }
+        async end() { ended = true; }
+      }
+      await assert.rejects(
+        connectAndApplyLedgerRenames(url.toString(), { Client: FailingClient }),
+        error => {
+          assert.equal(Object.hasOwn(error, "cause"), false);
+          if (failure === "SQL failure") {
+            assert.equal(error.message, "Migration ledger rename preflight failed: SQL failed for [REDACTED_DATABASE_URL]; [REDACTED]; [REDACTED]; [REDACTED]; [REDACTED]");
+          } else if (failure === "undefined SQL failure") {
+            assert.equal(error.message, "Migration ledger rename preflight failed: undefined");
+          } else {
+            assert.match(error.message, /^Migration ledger rename preflight failed: Refusing to rename/);
+            assert.match(error.message, /both names are already recorded/);
+          }
+          assert.equal(Object.hasOwn(error, "detail"), false);
+          return true;
+        }
+      );
+      assert.equal(ended, true);
+      assert.equal(ledger.transactionOpen(), false);
+      assert.deepEqual(ledger.visibleRows(), original);
+      assert.equal(ledger.queries.at(-1).sql, "ROLLBACK");
+    });
+  }
 });

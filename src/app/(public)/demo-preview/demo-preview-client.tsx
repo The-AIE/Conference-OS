@@ -7,8 +7,8 @@
 import { DemoPreviewContinueButton } from '@/components/demo-discovery';
 
 /**
- * Thin client boundary for the public deep-link interstitial (#1068).
- * Opt-in logic lives in demo-discovery — do not fork cookie-set + navigate.
+ * Keep the public demo interstitial as a thin client boundary. Delegate cookie opt-in and
+ * navigation to demo-discovery so the flows cannot diverge.
  */
 export default function DemoPreviewInterstitialClient({
   eventSlug,

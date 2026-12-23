@@ -13,10 +13,9 @@ import {
 
 const log = createLogger("lib-db");
 
-// Fail fast on TLS gaps (#503), legacy-alias-only env (#229), and
-// Production host leaking into non-Production Vercel envs (#229 / #88).
-// Escape hatches: ALLOW_INSECURE_DATABASE_URL=1,
-// ALLOW_PRODUCTION_DATABASE_URL=1 (never on Preview/Dev).
+// Fail fast on remote TLS gaps, legacy-only database variables, or production targets in
+// non-production Vercel environments. ALLOW_INSECURE_DATABASE_URL and ALLOW_PRODUCTION_DATABASE_URL
+// are explicit operator exceptions; never enable production access on Preview/Dev.
 assertDatabaseUrlSafety();
 
 const globalForPrisma = globalThis as unknown as {
@@ -24,12 +23,9 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 /**
- * Neon + Vercel serverless: each function instance must not open a large
- * Postgres pool. Prefer the Neon **pooled** (`-pooler`) host and cap Prisma
- * at one connection per client when the operator did not set limits.
- *
- * Docs: docs/runbooks/query-indexes.md and docs/DEPLOYMENT.md.
- * Canonical source is unprefixed DATABASE_URL only (issue #229).
+ * Prefer Neon's pooled host and default to one connection per client so serverless instances cannot
+ * exhaust PostgreSQL connections. Read only canonical DATABASE_URL and respect operator limits; see
+ * docs/runbooks/query-indexes.md and docs/DEPLOYMENT.md.
  */
 export function resolvePrismaDatasourceUrl(
   raw: string | undefined = getCanonicalDatabaseUrl()

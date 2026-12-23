@@ -2,12 +2,13 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { loadPublicSpeakerRoster } from '@/lib/public-speaker-roster';
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
- * DB-level take/select budgets for public homepage + event-page overview
- * teasers (#1698). Full listing routes (schedule / speakers directory /
- * sponsors listing) are out of scope. Never materialize an unbounded
- * collection and then `.slice()` it in JS.
+ * Bound public homepage and event overview preview queries at the database. Full directory routes
+ * have separate budgets; do not load an unbounded collection and slice it in JavaScript.
  */
 
 import type { Prisma } from '@prisma/client';
@@ -48,8 +49,6 @@ export const PUBLIC_PREVIEW_BUDGETS = {
   sitewideSponsors: { shown: 500, fetched: 5001 },
   pastSpeakers: { shown: 12, fetched: 13 },
 } as const;
-
-const NON_SPEAKER_SESSION_TYPES = ['BREAK', 'LUNCH', 'NETWORKING'] as const;
 
 export type PreviewPage<T> = {
   items: T[];
@@ -111,10 +110,6 @@ export function slicePreviewPage<T>(
   };
 }
 
-function publicEventVisibilityWhere(): Prisma.EventWhereInput {
-  return { OR: [{ visibility: null }, { visibility: 'PUBLIC' }] };
-}
-
 /** Prisma fragment matching {@link isCommunityPartnerTier}. */
 export function communityPartnerTierWhere(): Prisma.SponsorTierWhereInput {
   return {
@@ -149,15 +144,11 @@ export function paidSponsorsOrderBy(): Prisma.EventSponsorOrderByWithRelationInp
 }
 
 export function upcomingEventsWhere(now: Date): Prisma.EventWhereInput {
-  return {
-    status: 'PUBLISHED',
-    endDate: { gte: now },
-    ...publicEventVisibilityWhere(),
-  };
+  return { AND: [publicEventListingWhere(), { status: 'PUBLISHED', endDate: { gte: now } }] };
 }
 
 export function pastEventsWhere(): Prisma.EventWhereInput {
-  return { status: 'COMPLETED' };
+  return { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] };
 }
 
 export function upcomingEventsKeysetWhere(
@@ -330,11 +321,12 @@ export async function loadSitewideSponsorsPreview(): Promise<{
   truncated: boolean;
 }> {
   const fetched = await prisma.sponsor.findMany({
+    where: { events: { some: { event: { AND: [publicEventListingWhere(), { status: { in: ['PUBLISHED', 'COMPLETED'] } }] } } } },
     select: {
       id: true, companyName: true, logoUrl: true, website: true,
       events: {
         where: {
-          event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, ...publicEventVisibilityWhere() },
+          event: { AND: [publicEventListingWhere(), { status: { in: ['PUBLISHED', 'COMPLETED'] } }] },
         },
         orderBy: [{ event: { startDate: 'desc' } }, { id: 'asc' }],
         take: 1,
@@ -371,7 +363,10 @@ export type PastSpeakerSessionRow = {
   speakerCompany: string | null;
   speakerBlurb: string | null;
   speakerPhoto: string | null;
-  /** #2001: linked account; its UserProfile wins over the snapshot. */
+  /**
+   * When a speaker has one unambiguous linked account, its UserProfile takes precedence over the
+   * stored snapshot.
+   */
   speakerClerkUserId?: string | null;
   event: { slug: string; scheduleStatus?: 'DRAFT' | 'PUBLISHED' | null } | null;
 };
@@ -397,7 +392,7 @@ function pastSpeakerSessionsWhere(
     isPublished: true,
     speakerName,
     speakerPhoto: { not: null },
-    event: { status: 'COMPLETED' },
+    event: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
   };
 }
 
@@ -418,18 +413,9 @@ function slicePastSpeakerPage(
 type LinkedAccountsByName = ReadonlyMap<string, readonly string[]>;
 
 /**
- * #2001 rounds 2 and 3: every account linked under each displayed speaker
- * name, keyed by `strictSpeakerNameKey`, the same key the homepage wall groups
- * names by (homepage-speakers.ts uses this function, not a copy).
- *
- * The homepage queries keep one row per stored name (`distinct:
- * ['speakerName']`), so the rows they return can hide a second account under
- * the same person, including one stored with other case or spacing
- * ("Alex Smith" vs " alex  SMITH"), which a raw `speakerName IN (...)` misses.
- * So this reads every linked (name, account) pair in the tiles' scope
- * (published sessions in completed events, photo or not) and groups in
- * JavaScript. Linked sessions are few: one query, and none when no returned
- * row is linked.
+ * Load every linked account for the normalized names represented by homepage speaker tiles. The
+ * preview query can return only one spelling of a name, so use all published sessions in completed
+ * events to detect same-name account ambiguity.
  */
 async function loadLinkedAccountsByName(
   rows: readonly PastSpeakerSessionRow[]
@@ -445,7 +431,7 @@ async function loadLinkedAccountsByName(
     where: {
       isPublished: true,
       speakerClerkUserId: { not: null },
-      event: { status: 'COMPLETED' },
+      event: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
     },
     select: { speakerName: true, speakerClerkUserId: true },
     distinct: ['speakerName', 'speakerClerkUserId'],
@@ -461,13 +447,8 @@ async function loadLinkedAccountsByName(
 }
 
 /**
- * #2001: a linked speaker's UserProfile photo, title and company win over the
- * snapshot, field by field. Unlinked rows come back as the same objects.
- *
- * The homepage dedupes speakers by name, so a row's own account applies only
- * when it is the one account linked under that name in the database
- * (`loadLinkedAccountsByName`, not just the returned rows). Two accounts under
- * one name show snapshots.
+ * Apply UserProfile fields only when a normalized speaker name maps to one linked account across
+ * the database scope. Preserve snapshots when two accounts share that name.
  */
 async function withLinkedSpeakerProfiles<T extends PastSpeakerSessionRow>(
   rows: T[],
@@ -629,64 +610,13 @@ export type FeaturedSpeakerRow = {
   company: string | null;
 };
 
-/**
- * SQL DISTINCT is byte-exact: "Ada" and " Ada " are two rows. Postgres
- * cannot TRIM/LOWER in DISTINCT without a generated column, so an exact
- * `take: budget` would let a whitespace/case twin consume a slot and drop
- * a real 8th speaker after the post-fetch trim. Factor 2 covers the typical
- * collision (each of `budget` speakers stored twice with different
- * whitespace/case); 40 is a hard ceiling so a larger future budget cannot
- * silently unbounded-fetch.
- */
-const FEATURED_SPEAKER_DEDUP_BUFFER = 2;
-const FEATURED_SPEAKER_FETCH_CEILING = 40;
-
+/** The database owns eligibility, identity deduplication, ordering, and the eight-person bound. */
 export async function loadEventFeaturedSpeakers(input: {
   eventId: string;
   scheduleStatus: ScheduleVisibilityState;
 }): Promise<FeaturedSpeakerRow[]> {
   if (!isSchedulePublished(input.scheduleStatus)) return [];
-  const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched;
-  const sessions = await prisma.session.findMany({
-    where: {
-      eventId: input.eventId,
-      isPublished: true,
-      speakerName: { not: null },
-      sessionType: { notIn: [...NON_SPEAKER_SESSION_TYPES] },
-    },
-    select: {
-      speakerName: true,
-      speakerPhoto: true,
-      speakerTitle: true,
-      speakerCompany: true,
-      sessionType: true,
-    },
-    distinct: ['speakerName'],
-    orderBy: [
-      { sessionType: 'asc' },
-      { speakerName: 'asc' },
-      { startTime: 'asc' },
-      { id: 'asc' },
-    ],
-    take: Math.min(
-      budget * FEATURED_SPEAKER_DEDUP_BUFFER,
-      FEATURED_SPEAKER_FETCH_CEILING
-    ),
-  });
-  const featured = new Map<string, FeaturedSpeakerRow>();
-  for (const session of sessions) {
-    const name = session.speakerName?.trim();
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (featured.has(key)) continue;
-    featured.set(key, {
-      name,
-      photo: session.speakerPhoto,
-      title: session.speakerTitle,
-      company: session.speakerCompany,
-    });
-  }
-  return [...featured.values()].slice(0, budget);
+  return loadPublicSpeakerRoster(input.eventId);
 }
 
 export async function loadEventFeaturedKeynotes(input: {
@@ -739,22 +669,10 @@ function paidEventSponsorWhere(
 }
 
 /**
- * Prisma cannot CASE-order `SponsorTierKind`, so ORGANIZING rows are
- * loaded first (up to the budget) and remaining slots are filled from
- * other kinds. A single `orderBy` on `displayOrder` would drop an
- * ORGANIZING sponsor sitting behind 12 LEVEL rows.
- *
- * Both reads share one RepeatableRead snapshot: concurrent tier
- * reassignment between two bare `findMany` calls can duplicate a
- * sponsor (it appears in both result sets) or drop one (it vanishes
- * from both). RepeatableRead gives both reads one stable snapshot,
- * which is all a read-only transaction needs — no writes occur here,
- * so there's nothing for Serializable's write-conflict detection to
- * protect. Serializable can abort a read-only transaction with a
- * retryable SSI conflict (Postgres SQLSTATE 40001 / Prisma P2034) when
- * unrelated concurrent transactions form a dependency cycle, which
- * would fail the whole public event page for an availability risk
- * this query doesn't need to take on (Codex review, #1698/#1719).
+ * Fetch organizing sponsors first because Prisma cannot CASE-order SponsorTierKind, then fill the
+ * remaining preview budget from other tiers. Run both reads in one RepeatableRead transaction so
+ * concurrent tier changes cannot duplicate or omit a sponsor; Serializable adds retryable
+ * write-conflict risk without benefiting these read-only queries.
  */
 export async function loadEventPaidSponsors(
   eventId: string
@@ -867,11 +785,8 @@ export type SpeakerWallYearRows = {
 };
 
 /**
- * Past speakers for the homepage SPEAKERS wall (#1983), per completed-event
- * year (UTC year of the event start), newest year first. Each year returns
- * every curated name that spoke that year, unordered, so the wall ranks them
- * by the organizer's list before any cut, plus an alphabetical fill bounded by
- * `perYear`. Same public filter as the past-speakers preview.
+ * Load bounded past-speaker rows by completed-event year for the homepage wall. Return all curated
+ * matches before the per-year cut so organizer ranking takes precedence over the alphabetical fill.
  */
 export async function loadSpeakerWallSessions(
   curatedNames: readonly string[],
@@ -885,7 +800,7 @@ export async function loadSpeakerWallSessions(
     ...new Set(curatedNames.filter((name) => name.trim().length > 0)),
   ].slice(0, SPEAKER_WALL_CURATED_NAME_BUDGET);
   const events = await prisma.event.findMany({
-    where: { status: 'COMPLETED' },
+    where: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
     select: { id: true, startDate: true },
     orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
     take: SPEAKER_WALL_EVENT_BUDGET,

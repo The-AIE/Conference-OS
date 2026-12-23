@@ -34,9 +34,8 @@ const CHANNELS: Array<{
 ];
 
 /**
- * Share intents (#247) + personal referral copy (#246).
- * Signed-in users get ?ref=CODE on the shared URL and may earn share_content karma.
- * Anonymous users still share (no ref, no karma).
+ * Include ?ref=CODE in signed-in users' share URLs and allow share_content karma awards. Anonymous
+ * visitors can share without referrals or karma.
  */
 export function ShareButtons({
   eventId,

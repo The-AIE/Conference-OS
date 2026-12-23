@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { AppError } from '@/lib/errors';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { createClerkClient } from "@clerk/backend";
@@ -11,7 +12,7 @@ import { auth } from "@clerk/nextjs/server";
 import { requireAdmin, requireAuth } from "@/lib/auth";
 import { requireAuthorized } from "@/lib/authz";
 import { prisma } from "@/lib/db";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
 import { EULA_VERSION, isEulaAcceptanceSatisfied } from "@/lib/legal/eula";
 import {
@@ -95,12 +96,25 @@ async function checkClerkAdminExists(
 }
 
 /**
- * True when first-run setup is complete: either the DB claim marker exists
- * (#506 atomic gate) or a Clerk user already has role admin (legacy / UI).
+ * Treat either the atomic database claim marker or a legacy Clerk admin as completed setup.
+ * Internal gates call this helper rather than recursively invoking the exported server action.
+ */
+async function adminExistsNow(excludeUserId?: string): Promise<boolean> {
+  if (await hasAdminClaimMarker()) return true;
+  return checkClerkAdminExists(excludeUserId);
+}
+
+/**
+ * Whether an admin already exists. Signed-in callers may ask during first
+ * run (no admin yet). After setup, only an organizer admin may ask.
+ * requireAuth is the straight-line allowlisted gate; assertFirstRunOrAdmin
+ * is the setup policy. Never requireSiteAdmin — no admin exists yet on the
+ * first-run path.
  */
 export async function checkAdminExists(): Promise<boolean> {
-  if (await hasAdminClaimMarker()) return true;
-  return checkClerkAdminExists();
+  await requireAuth();
+  await assertFirstRunOrAdmin();
+  return adminExistsNow();
 }
 
 /**
@@ -110,27 +124,23 @@ export async function checkAdminExists(): Promise<boolean> {
  */
 export async function hasAcceptedCurrentEula(): Promise<boolean> {
   // requireAuth is the straight-line allowlisted gate. The setup policy is
-  // assertFirstRunOrAdmin, shared with getFirstRunStatus: a signed-in caller
-  // while no admin exists, otherwise organizer:admin. That helper is not on
-  // the checker allowlist; listing it would also clear the other setup
-  // baseline rows, which this change does not cover.
+  // assertFirstRunOrAdmin: a signed-in caller while no admin exists,
+  // otherwise organizer:admin. That helper is not on the checker allowlist.
   await requireAuth();
   await assertFirstRunOrAdmin();
   return hasAcceptedEulaVersion(EULA_VERSION);
 }
 
 /**
- * First-run install readiness: security posture half of the install doctor
- * (issue #667). Services reachability remains `npm run bootstrap`; this is
- * the graded hardening report rendered in the setup wizard (same panel as
- * readiness — not a second competing UI).
- *
- * Report-only (no auto-fix). Fail-closed auth (PR #737):
- * - Signed-in caller while first-run setup is open (no admin yet), or
- * - Existing organizer admin via requireAuthorized("organizer:admin").
- * Never returns a partial report to unauthorized callers.
+ * Return a report-only hardening assessment for signed-in callers during first run or authorized
+ * organizer admins after setup. Service reachability remains npm run bootstrap, and unauthorized
+ * callers receive no partial report.
  */
 export async function getSetupHardeningReport(): Promise<HardeningReport> {
+  // requireAuth is the straight-line allowlisted gate. The setup policy is
+  // assertFirstRunOrAdmin: a signed-in caller while no admin exists,
+  // otherwise organizer:admin.
+  await requireAuth();
   await assertFirstRunOrAdmin();
   return runHardeningPass({
     applyFixes: false,
@@ -141,21 +151,15 @@ export async function getSetupHardeningReport(): Promise<HardeningReport> {
 }
 
 /**
- * Shared gate for every first-run wizard read/write that must work BEFORE an
- * admin exists (so the very first user can complete setup) and must still be
- * safe to call AFTER setup completes (so re-opening /setup, or a stray call
- * from a stale tab, never leaks or mutates anything for a non-admin).
- * First-run path mirrors claimAdminRole (signed in + no admin yet). Once an
- * admin exists, only organizer admins may proceed (same spine as
- * /organizer/admin/hardening). Originally written for
- * getSetupHardeningReport (issue #667); reused by the org-identity,
- * event-quick-create, and feature-flag steps added for #28 so all of them
- * share one auth decision instead of five slightly-different copies.
+ * Allow signed-in users through the shared /setup wizard gate only while no admin exists;
+ * afterward, require organizer-admin authorization as on /organizer/admin/hardening. Sharing this
+ * decision across reads and writes prevents stale setup tabs from exposing or mutating protected
+ * state.
  */
 async function assertFirstRunOrAdmin(): Promise<void> {
   const { userId } = await auth();
   if (userId) {
-    const adminExists = await checkAdminExists();
+    const adminExists = await adminExistsNow();
     if (!adminExists) {
       return;
     }
@@ -166,9 +170,8 @@ async function assertFirstRunOrAdmin(): Promise<void> {
 }
 
 /**
- * Aggregate status for the first-run wizard's step machine (#28). Computed
- * fresh on every call — no caching — so two browser tabs / a slow first
- * session never see stale progress.
+ * Recompute wizard progress on every call so concurrent tabs and slow sessions cannot rely on stale
+ * setup state.
  */
 export interface FirstRunStatus {
   step: FirstRunStep;
@@ -179,10 +182,13 @@ export interface FirstRunStatus {
 }
 
 export async function getFirstRunStatus(): Promise<FirstRunStatus> {
+  await requireAuth();
   await assertFirstRunOrAdmin();
 
   const [adminExists, organization, eventCount, firstEvent] = await Promise.all([
-    checkAdminExists(),
+    // The exported checkAdminExists action re-enters this same gate.
+    // The status read uses the internal helper so it does not recurse.
+    adminExistsNow(),
     prisma.organization.findFirst({
       select: { name: true, tagline: true, logoUrl: true },
     }),
@@ -210,7 +216,7 @@ export type SaveFirstRunOrgIdentityInput = {
 
 export type SaveFirstRunOrgIdentityResult =
   | { ok: true }
-  | { ok: false; errors?: OrganizationFieldErrors; message?: string };
+  | { ok: false; errors?: OrganizationFieldErrors; message?: string; code?: "ERR_API_006"; status?: 409 };
 
 /**
  * Step 2 of the first-run wizard: org identity (name, tagline, logo).
@@ -261,8 +267,9 @@ export async function saveFirstRunOrgIdentity(
         });
         await ensureSponsorDealPipeline(tx, created.id);
       }
-    });
+    }, { exhaustion: "typed" });
   } catch (error) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') return { ok: false, code: SERIALIZABLE_CONFLICT.code, status: SERIALIZABLE_CONFLICT.status, message: SERIALIZABLE_CONFLICT.error };
     const code = (error as { code?: string })?.code;
     if (code === "P2021") {
       return {
@@ -420,18 +427,20 @@ export async function saveFirstRunFeatureFlags(
 }
 
 /**
- * First-run admin claim. Authorized when the caller is signed in and no admin
- * exists yet (first-run path — not requireAdmin, which needs an existing
- * admin). Blocks completion until the current EULA is accepted or already
- * recorded for EULA_VERSION.
- *
- * Atomicity (#506): the AdminClaim unique row is the compare-and-set. Only the
- * winner of that insert may write Clerk admin metadata. Concurrent losers
- * receive a clear error without ever becoming admin.
+ * Allow the first signed-in caller to claim admin only after accepting the current EULA or
+ * verifying its existing acceptance. The unique AdminClaim insert selects the sole caller allowed
+ * to update Clerk metadata, preventing concurrent claimants from both becoming admins.
  */
 export async function claimAdminRole(
   input: ClaimAdminRoleInput = {}
 ): Promise<{ success: true } | { success: false; error: string }> {
+  // requireAuth is the straight-line allowlisted gate. assertFirstRunOrAdmin
+  // is not used here: once a claim row exists that helper demands
+  // organizer:admin, which the losing racer is not, so they would never
+  // reach the atomic slot's "already taken" result. The slot is the
+  // one-winner control. Any signed-in caller may attempt the claim; the
+  // unique AdminClaim row refuses the rest before Clerk metadata is written.
+  await requireAuth();
   const { userId } = await auth();
   if (!userId) {
     return { success: false, error: "You must be signed in." };
@@ -465,9 +474,8 @@ export async function claimAdminRole(
     };
   }
 
-  // Defense-in-depth for pre-#506 installs that already have a Clerk admin
-  // but no AdminClaim row. If we just inserted the marker, release it so a
-  // future legitimate re-claim path stays consistent after ops cleanup.
+  // Check for legacy Clerk admins even when no database claim marker exists. Release a newly acquired
+  // marker when another admin is found so later operator cleanup can support a legitimate reclaim.
   const otherClerkAdmin = await checkClerkAdminExists(userId);
   if (otherClerkAdmin) {
     if (slot.outcome === "claimed") {

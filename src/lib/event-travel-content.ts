@@ -4,22 +4,11 @@
  */
 
 /**
- * #9: per-event public Travel page content — pure parse/sanitize helpers.
- *
- * Stored as `EventPageConfig.travelContent` JSON: hotel blocks (rate,
- * booking deadline, booking link) + free-text transit info. Deliberately
- * minimal per the gap research (BACKLOG R-14) — this is a links-and-dates
- * page, not full housing management (room blocks, rooming lists, group
- * inventory holds).
- *
- * Parking is intentionally NOT part of this shape: `Venue.parkingInfo`
- * already exists and the Travel page reuses it directly (see
- * `event-page-config.ts` / the `travel` landing section) rather than
- * duplicating a second parking field that could drift from the venue page.
- *
- * `sanitizeTravelContent` is used on both the read path (defensive parse of
- * whatever JSON is in the DB — must never throw) and the write path
- * (validate/trim/cap organizer-submitted content before it is persisted).
+ * Parse and sanitize EventPageConfig.travelContent JSON for hotel block rates, booking dates and
+ * links, and transit text, reusing Venue.parkingInfo through event-page-config.ts and the travel
+ * section instead of duplicating parking. Apply nonthrowing defensive parsing on reads and trim,
+ * validate, and cap organizer writes; this content does not manage rooming lists or inventory
+ * holds.
  */
 
 export type TravelHotelBlock = {

@@ -8,6 +8,7 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import CheckInApp from './checkin-app';
+import AssignmentControl from './assignment-control';
 
 interface CheckInPageProps {
   params: Promise<{ slug: string }>;
@@ -15,7 +16,7 @@ interface CheckInPageProps {
 
 export default async function CheckInPage({ params }: CheckInPageProps) {
   const { slug } = await params;
-  await requireAdminOrDemoEvent(slug);
+  const access = await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -39,6 +40,7 @@ export default async function CheckInPage({ params }: CheckInPageProps) {
           <h1 className="text-3xl font-bold tracking-tight">Event Check-In</h1>
           <p className="text-gray-400 mt-2">{event.name}</p>
         </div>
+        {!access.readOnly && <AssignmentControl slug={event.slug} />}
         <CheckInApp event={event}/>
       </div>
     </div>

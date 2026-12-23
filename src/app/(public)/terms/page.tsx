@@ -42,10 +42,8 @@ export default async function TermsOfServicePage() {
       docType="TERMS"
       fallbackTitle="Terms of Service"
       legalEntityName={legalEntityName}
-      // Force majeure, assumption-of-risk, and arbitration clauses added
-      // 2026-08-10 — the template's revision date must reflect material
-      // changes, not inherit the shell's older default. Same constant as
-      // TERMS_TEMPLATE_DOCUMENT_UPDATED_AT (#1408).
+      // Use the template revision date shared with TERMS_TEMPLATE_DOCUMENT_UPDATED_AT so material clause
+      // changes are reflected instead of inheriting an older shell default.
       fallbackLastUpdated={TERMS_TEMPLATE_LAST_UPDATED}
       fallback={<TermsTemplateFallback legalEntityName={legalEntityName} />}
     />

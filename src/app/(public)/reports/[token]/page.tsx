@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { format } from 'date-fns';
-import { Printer } from 'lucide-react';
+import PrintReportButton from '@/app/(admin)/organizer/events/[slug]/reports/print/print-report-button';
 
 interface ReportPageProps {
   params: Promise<{
@@ -97,14 +97,7 @@ export default async function ReportPage({ params }: ReportPageProps) {
             <h1 className="text-3xl font-bold text-gray-900">Report</h1>
             <p className="mt-2 text-sm text-gray-600">{report.event.name}</p>
           </div>
-          <button
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-lg bg-nebula-500 px-4 py-2 font-medium text-white hover:bg-nebula-600 transition-colors"
-            aria-label="Print report"
-          >
-            <Printer className="h-4 w-4" />
-            Print
-          </button>
+          <PrintReportButton />
         </div>
       </div>
 

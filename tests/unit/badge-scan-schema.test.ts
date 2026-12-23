@@ -23,7 +23,7 @@ import {
 
 const SCHEMA = readFileSync("prisma/schema.prisma", "utf8");
 const MIGRATION_PATH =
-  "prisma/migrations/20261124153518_badge_scan_and_sponsor_reps/migration.sql";
+  "prisma/migrations/20261223201000_badge_scan_and_sponsor_reps/migration.sql";
 const MIGRATION = readFileSync(MIGRATION_PATH, "utf8");
 const parsed = parsePrismaSchema(SCHEMA);
 

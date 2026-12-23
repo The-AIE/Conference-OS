@@ -7,34 +7,11 @@ import { resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import { normalizeOptionalDate } from '@/lib/optional-date';
 
 /**
- * Public CFP page copy (#1367, #2079).
- *
- * Event.cfpOpen is a flag, not a tense. A closed flag with a future
- * close date means the call has not opened yet — never that it already
- * closed. An open flag does not override an expired deadline, a terminal
- * status, or an event that has already ended: those share
- * resolveCfpEligibility.
- *
- * `now` is injected. Instant comparison against cfpCloseDate (no
- * calendar-day shift). Format the close date in UTC so a date-only
- * midnight-UTC value does not render as the previous local day.
+ * Derive CFP tense from shared eligibility rather than treating cfpOpen as a date: a closed flag
+ * before its future deadline means not yet open, while deadlines and terminal events override an
+ * open flag. Compare injected instants directly and format close dates in UTC to avoid shifting
+ * midnight values into the previous local day.
  */
-
-/**
- * Event has no cfpOpenDate column, so the "check back in October" nudge is
- * copy, not data. It is deliberately an invitation rather than a commitment:
- * we are not promising the call opens that month, only telling an interested
- * speaker when it is worth looking again.
- *
- * Because nothing in the data can retire it, it retires itself. Once the
- * window has passed the clause is dropped rather than left telling visitors
- * to check back in a month that is behind them. CFP_NUDGE_EXPIRES_AT is the
- * instant it stops rendering, and a reminder test fails once real time passes
- * that mark so someone revisits the copy instead of discovering it stale on
- * the live site.
- */
-const CFP_OPEN_MONTH_NUDGE = 'check back in October';
-export const CFP_NUDGE_EXPIRES_AT = new Date('2026-11-01T00:00:00Z');
 
 export type CfpPublicState = 'not-open-yet' | 'open' | 'closed';
 export type CfpPublicTense = 'future' | 'present' | 'past';
@@ -59,14 +36,34 @@ export function formatCfpCloseDate(date: Date): string {
   }).format(date);
 }
 
-export function resolveCfpPublicCopy(input: {
+export type ResolveCfpPublicCopyInput = {
   cfpOpen: boolean;
   cfpCloseDate: Date | string | null | undefined;
   now: Date;
-  /** Omitted status / end date stay eligible-neutral (#2079). */
+  /** Treat omitted status and end date as neutral when resolving eligibility. */
   status?: string | null;
   endDate?: Date | string | null;
-}): CfpPublicCopy {
+};
+
+export type CfpPublicPresentation =
+  | { featureOff: true }
+  | { featureOff: false; copy: CfpPublicCopy };
+
+export function resolveCfpPublicPresentation(
+  input: { showCfp: boolean } & ResolveCfpPublicCopyInput,
+): CfpPublicPresentation {
+  return input.showCfp
+    ? { featureOff: false, copy: resolveCfpPublicCopy(input) }
+    : { featureOff: true };
+}
+
+/** Internal rewrite destinations also cover custom-domain visits. */
+export function cfpPublicRevalidationPaths(slug: string): string[] {
+  const root = `/events/${slug}`;
+  return [root, `${root}/cfp`, `${root}/speak`, `${root}/speakers`];
+}
+
+export function resolveCfpPublicCopy(input: ResolveCfpPublicCopyInput): CfpPublicCopy {
   const closeDate = normalizeOptionalDate(input.cfpCloseDate);
   const closeLabel = closeDate ? formatCfpCloseDate(closeDate) : null;
   const eligibility = resolveCfpEligibility({
@@ -90,15 +87,11 @@ export function resolveCfpPublicCopy(input: {
   }
 
   if (eligibility.reason === 'not-open') {
-    const nudgeStillCurrent = input.now.getTime() < CFP_NUDGE_EXPIRES_AT.getTime();
-
     return {
       state: 'not-open-yet',
       tense: 'future',
       heading: 'CFP Opens Soon',
-      body: nudgeStillCurrent
-        ? `The call for proposals hasn't opened yet — ${CFP_OPEN_MONTH_NUDGE}.`
-        : "The call for proposals hasn't opened yet.",
+      body: "The call for proposals hasn't opened yet.",
       showInterestList: true,
     };
   }
@@ -124,11 +117,9 @@ export type CfpInvitationCopy = {
 };
 
 /**
- * Speakers-page invitation (#2079). Both phrases use one reference instant,
- * lastAccepted = `cfpCloseDate - 1ms`, in the event timezone. "through
- * {month year}" is that instant's calendar month. Selections begin the next
- * civil day after that instant's civil day ("the first of the year" when
- * that day is 1 January). Neither phrase hardcodes a tenant or a year.
+ * Build both invitation phrases from cfpCloseDate minus one millisecond in the event timezone. Use
+ * that civil month for the through-date and the next civil day for selections, without hardcoding a
+ * year or tenant.
  */
 export function buildCfpInvitationCopy(input: {
   eventName: string;
@@ -139,10 +130,6 @@ export function buildCfpInvitationCopy(input: {
 }): CfpInvitationCopy {
   const timeZone = safeTimeZone(input.timezone);
   const closeDate = normalizeOptionalDate(input.cfpCloseDate);
-  const startDate = normalizeOptionalDate(input.startDate);
-  const year = startDate
-    ? new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric' }).format(startDate)
-    : null;
   const collecting = closeDate
     ? `We're collecting speaker submissions through ${throughMonthYear(closeDate, timeZone)}.`
     : "We're collecting speaker submissions now.";
@@ -153,9 +140,7 @@ export function buildCfpInvitationCopy(input: {
   return {
     heading: 'Call for proposals is open',
     body: `We want the best and brightest speakers for ${input.eventName}. ${collecting}${selections} We expect a large number of submissions this year, so please be patient.`,
-    lineup: year
-      ? `The ${year} speaker lineup will be announced after selections.`
-      : 'The speaker lineup will be announced after selections.',
+    lineup: buildSpeakerLineupCopy(input),
     primaryCta: {
       label: 'Submit a talk',
       href: `/events/${input.eventSlug}/cfp`,
@@ -165,6 +150,20 @@ export function buildCfpInvitationCopy(input: {
       href: '/profile',
     },
   };
+}
+
+/** Existing pending-roster prose, independent of an open-CFP invitation. */
+export function buildSpeakerLineupCopy(input: {
+  startDate?: Date | string | null;
+  timezone?: string | null;
+}): string {
+  const startDate = normalizeOptionalDate(input.startDate);
+  const year = startDate
+    ? new Intl.DateTimeFormat('en-US', { timeZone: safeTimeZone(input.timezone), year: 'numeric' }).format(startDate)
+    : null;
+  return year
+    ? `The ${year} speaker lineup will be announced after selections.`
+    : 'The speaker lineup will be announced after selections.';
 }
 
 function safeTimeZone(timeZone: string | null | undefined): string {

@@ -173,6 +173,35 @@ for views per day, popular pages, and referrers.
 _Figure 2 — Readiness and performance signals are operational summaries; each
 must be interpreted in its event and data-source context._
 
+The first-party tracker records page views and campaign/click-ID attribution
+only after the visitor accepts optional tracking. Before acceptance it records
+nothing, including aggregate page counts. Registration receives visitor, UTM,
+and click-ID attribution only when consent is still granted. Declining through
+**Cookie preferences** stops tracking and new registration attribution on the
+next request when the browser saves the choice; historical records remain.
+The `__Host-cos_consent` cookie requests a one-year lifetime, but browser
+privacy controls may shorten it. Safari can limit this script-written cookie
+to seven days. After expiry, the server stops new page-view recording and
+registration attribution until acceptance. The banner asks again on the next
+page load or when Cookie preferences is opened; already-loaded third-party
+scripts may continue until reload. Existing visitor/UTM cookies remain dormant until their own
+expiry, an explicit decline, or a fresh acceptance. Accepting from an undecided or declined state sets the host-only boolean
+`__Host-cos_consent_reset` flag. The next accepted tracking POST mints a fresh
+visitor ID, drops old UTM/referral cookies, and removes the flag. Until then,
+registration ignores stored attribution. Legacy `marketing-consent` and
+local-storage-only choices are ignored and require a new choice.
+Acceptance captures only the current URL: if a visitor leaves the campaign
+landing page before accepting and the next URL has no campaign parameters,
+the original UTMs and click IDs are lost. No landing parameters are retained
+before consent.
+Referral-cookie attribution and referral click counting also require consent.
+`cos_ref` lasts up to 90 days; `cos_ref_counted` deduplicates clicks for up to
+24 hours. Decline expires both along with visitor/UTM cookies. Other tabs reload
+when notified of withdrawal; if both browser notification channels are blocked,
+those tabs need a manual reload to stop already-loaded third-party tags.
+Operational check-in, dashboard, speaker, sponsor, reviewer, promoter, and report
+routes, including event reviewer queues and invitations, do not load optional trackers or show the banner on canonical or custom domains. This follows the rendered route, regardless of URL prefixes or trailing slashes.
+
 Missing provider configuration, blocked tracking, consent choices, and date
 boundaries can make an accurate dashboard incomplete.
 
@@ -232,3 +261,13 @@ operation never occurred when that feature has not yet emitted a unified event.
   consent, and whether the metric comes from server records or a provider.
 - **A shared report returns an error:** verify the complete token, revocation,
   report availability, and event; do not guess or alter the token.
+
+The browser reads `document.cookie`; the server reads the raw Cookie header.
+Both use the same parser.
+Tracking requires every `__Host-cos_consent` value to be exactly `granted`.
+Any exact `denied` wins; encoded, malformed, unknown, or absent choices do not
+grant consent. The cookie uses Secure, Path=/, and no Domain attribute, so
+browsers reject parent-domain or path-scoped copies. The old generic cookie is
+left untouched. If a browser cannot save a choice, its previous saved choice still applies. With no saved choice, Decline
+dismisses the prompt for the mounted page while tracking remains off; Accept
+leaves it open. A failed change of a saved choice also leaves the prompt open.

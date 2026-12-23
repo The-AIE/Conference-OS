@@ -7,6 +7,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import type { execFile as ExecFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +19,8 @@ import { describe, expect, it } from "vitest";
 import {
   assertHarnessDatabaseUrl,
   assertMigrateChildEnv,
+  createDefaultChildProcessRunner,
+  createSetsidPostgresRunner,
   describeWithPostgres,
   harnessPgPoolConfig,
   missingPostgresBinaries,
@@ -26,6 +29,8 @@ import {
   postgresRequired,
   probeLoopbackPort,
   runConcurrentTransactions,
+  waitForPostgresCondition,
+  withPostgresClient,
   startThrowawayPostgres,
   type BinaryLookup,
   type BinaryName,
@@ -1179,6 +1184,65 @@ describe("describeWithPostgres", () => {
     expect(starts).toHaveLength(1);
   });
 
+  it("runs required startup and cleanup without setsid when PostgreSQL binaries exist", async () => {
+    const attempts: Array<{ command: string; args: string[] }> = [];
+    const commands: Array<{
+      command: string;
+      args: string[];
+      timeout: number | undefined;
+    }> = [];
+    const exec = ((
+      command: string,
+      args: string[],
+      options: { timeout?: number },
+      callback: (error: Error | null, stdout: string, stderr: string) => void,
+    ) => {
+      attempts.push({ command, args });
+      if (command === "setsid") {
+        const error = Object.assign(new Error("spawn setsid ENOENT"), { code: "ENOENT" });
+        callback(error, "", "");
+      } else {
+        commands.push({ command, args, timeout: options.timeout });
+        callback(null, "", "");
+      }
+      return undefined;
+    }) as unknown as typeof ExecFile;
+    const recorded = recordingRegistrar();
+
+    describeWithPostgres("portable-required", () => undefined, {
+      lookup: presentLookup,
+      env: { COS_REQUIRE_POSTGRES: "1" },
+      registrar: recorded.api,
+      runChild: createSetsidPostgresRunner(exec),
+      createClient: () => fakePrismaClient(),
+    });
+
+    expect(recorded.suites[0]?.skipped).toBe(false);
+    await recorded.suites[0]?.beforeAll?.();
+    await recorded.suites[0]?.afterAll?.();
+    expect(attempts.filter(({ command }) => command === "setsid")).toEqual([
+      {
+        command: "setsid",
+        args: expect.arrayContaining([join(BIN_DIR, "pg_ctl"), "start"]),
+      },
+    ]);
+    expect(commands).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: join(BIN_DIR, "initdb"), timeout: 60_000 }),
+        expect.objectContaining({
+          command: join(BIN_DIR, "pg_ctl"),
+          args: expect.arrayContaining(["start"]),
+          timeout: 60_000,
+        }),
+        expect.objectContaining({
+          command: join(BIN_DIR, "pg_ctl"),
+          args: expect.arrayContaining(["stop"]),
+          timeout: 30_000,
+        }),
+      ]),
+    );
+  });
+
   it("leaves no directory when beforeAll's startup fails", async () => {
     const runner = scriptedRunner({ failInitdb: true });
     const recorded = recordingRegistrar();
@@ -1191,5 +1255,54 @@ describe("describeWithPostgres", () => {
     await expect(recorded.suites[0]?.beforeAll?.()).rejects.toMatchObject({ phase: "initdb" });
     await recorded.suites[0]?.afterAll?.();
     expect(existsSync(runner.dirs[0])).toBe(false);
+  });
+});
+
+describe("bounded production-worker observation", () => {
+  it("times out a missed SQL observation with its diagnostic and disconnects the worker", async () => {
+    let disconnected = false;
+    const client = { $disconnect: async () => { disconnected = true; } } as unknown as PrismaClient;
+    const db = { newClient: () => client } as ThrowawayPostgres;
+    let probes = 0;
+    await expect(withPostgresClient(db, async () => {
+      await waitForPostgresCondition("assignment write never reached row lock", async () => {
+        probes += 1;
+        return false;
+      }, { timeoutMs: 40, intervalMs: 10 });
+    })).rejects.toThrow("PostgreSQL observation timed out after 40ms: assignment write never reached row lock");
+    expect(disconnected).toBe(true);
+    expect(probes).toBeGreaterThan(0);
+    expect(probes).toBeLessThanOrEqual(5); // Delay, not a tight loop.
+    const stoppedAt = probes;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(probes).toBe(stoppedAt);
+  });
+
+  it("bounds a probe that never settles and aborts all observers", async () => {
+    const controller = new AbortController();
+    const waiters = [1, 2].map(() => waitForPostgresCondition("released lock", async () => false,
+      { timeoutMs: 1_000, signal: controller.signal }));
+    controller.abort();
+    const results = await Promise.allSettled(waiters);
+    expect(results).toEqual([
+      { status: "rejected", reason: new Error("PostgreSQL observation aborted: released lock") },
+      { status: "rejected", reason: new Error("PostgreSQL observation aborted: released lock") },
+    ]);
+    await expect(waitForPostgresCondition("stuck probe", () => new Promise(() => undefined),
+      { timeoutMs: 20 })).rejects.toThrow("PostgreSQL observation timed out after 20ms: stuck probe");
+  });
+
+  it("disconnects each action immediately on success or failure", async () => {
+    const events: string[] = [];
+    let id = 0;
+    const db = { newClient: () => {
+      const worker = ++id;
+      return { $disconnect: async () => { events.push(`disconnect ${worker}`); } };
+    } } as unknown as ThrowawayPostgres;
+    expect(await withPostgresClient(db, async () => "saved")).toBe("saved");
+    expect(events).toEqual(["disconnect 1"]);
+    await expect(withPostgresClient(db, async () => { throw new Error("action failed"); }))
+      .rejects.toThrow("action failed");
+    expect(events).toEqual(["disconnect 1", "disconnect 2"]);
   });
 });

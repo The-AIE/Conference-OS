@@ -5,10 +5,9 @@
  */
 
 /*
- * Shared Clerk UserButton with role-aware custom MenuItems (#307).
- * Used by homepage nav, admin layout, and public event layout so signed-in
- * users get the same Profile / My events / Help / role-portal links
- * everywhere. Partner role is intentionally not included.
+ * Share role-aware account actions across homepage, admin, and event navigation so users find the
+ * same profile, events, help, and role portals everywhere. Partner links are intentionally
+ * excluded.
  */
 
 import { UserButton, useUser } from '@clerk/nextjs';
@@ -53,9 +52,8 @@ function AccountMenuItems() {
 }
 
 /**
- * Drop-in UserButton with the shared account menu.
- * "Manage account" navigates to the embedded full <UserProfile /> on
- * /profile instead of opening Clerk's limited modal popup (#747).
+ * Navigate Manage account to the full embedded UserProfile at /profile so users can access settings
+ * beyond Clerk's popup.
  */
 export function AccountUserButton() {
   return (

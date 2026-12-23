@@ -4,16 +4,10 @@
  */
 
 /**
- * #2283: MCP read and replace-all write for the site-wide footer.
- *
- * Authorization is the handler's first step, before the payload is parsed
- * and before any database read. The router also sets `noEventTarget` on a
- * system-tier tool. System tier alone does not refuse an event-scoped key
- * (`authorizeToolCall` returns ok for tier "system"); the flag and this
- * check both refuse it.
- *
- * The write calls `commitSiteFooterReplacement`, the same function the
- * cookie server action calls after `requireAdmin()`.
+ * Authorize sitewide footer reads and replacements before parsing input or accessing the database,
+ * rejecting event-scoped keys in both the handler and router noEventTarget gate because system tier
+ * alone does not exclude them. Writes share commitSiteFooterReplacement with the cookie server
+ * action after requireAdmin().
  */
 
 import type { Prisma } from "@prisma/client";

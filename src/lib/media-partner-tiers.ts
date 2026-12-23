@@ -4,12 +4,9 @@
  */
 
 /**
- * #1248 media partner program — ensure Logo + Email MEDIA tiers exist per
- * event (organizer-editable thereafter via the normal sponsor-tier UI).
- *
- * Seed is authorized-only (organizer queue / ensure action). Public GET
- * must never create tiers. Idempotent under concurrency via seed marker
- * in benefits JSON + re-read on unique races.
+ * Create organizer-editable Logo and Email MEDIA tiers only through authorized actions, never
+ * public GET requests. Use stable benefits-JSON seed markers and reread unique conflicts to remain
+ * idempotent under concurrency.
  */
 
 import { prisma } from '@/lib/db';

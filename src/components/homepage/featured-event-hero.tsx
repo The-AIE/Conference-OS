@@ -119,9 +119,8 @@ function SecondaryCta({ ctx }: { ctx: HomeRenderContext }): ReactNode {
 }
 
 /**
- * Featured-event HERO (#1973 / #2104): the composed event page's hero.
- * The primary button sits under the countdown. When that button is this
- * event's save-the-date page, the inline block replaces it.
+ * Place the composed event hero's primary button below the countdown. Replace it with the inline
+ * signup when it targets this event's save-the-date page.
  */
 export function renderFeaturedEventHero(
   ctx: HomeRenderContext,
@@ -279,7 +278,7 @@ export function renderFeaturedEventHero(
         <p className="mb-4 text-center text-xs uppercase tracking-widest text-white/55">
           Organizations at {ctx.featured.name}
         </p>
-        <CompanyMarquee items={ctx.attendeeOrganizations} tone="grayscale" />
+        <CompanyMarquee items={ctx.attendeeOrganizations} tone="grayscale" tile={ctx.marqueeTile ?? 'standard'} />
       </section>
     </>
   );

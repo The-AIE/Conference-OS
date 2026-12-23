@@ -4,12 +4,8 @@
  */
 
 /**
- * Stripe test-mode detection for beta checkout (issue #309).
- *
- * Test mode is derived solely from the publishable key prefix (`pk_test_`).
- * There is no separate fake-payment path and no DB flag — once
- * `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` / `STRIPE_SECRET_KEY` are set to
- * Stripe test keys, Checkout runs in test mode automatically.
+ * Derive Stripe test mode solely from the publishable-key pk_test_ prefix. Checkout uses
+ * configured Stripe test keys directly; there is no separate fake-payment path or database flag.
  */
 
 /** Stripe's public testing docs (canonical test cards + behaviours). */

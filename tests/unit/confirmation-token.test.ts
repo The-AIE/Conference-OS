@@ -65,6 +65,18 @@ describe('confirmation capability token', () => {
     ).toBe(false);
   });
 
+  it('binds replacement links to the current transfer count without exposing another credential', () => {
+    const url = buildConfirmationUrl('event-a', 'reg_1', { now: NOW, env: ENV, transferCount: 2 });
+    const token = new URL(url, 'https://example.com').searchParams.get('token')!;
+    expect(verifyConfirmationToken(token, 'event-a', NOW, ENV)).toEqual({ kind: 'confirm', rid: 'reg_1', es: 'event-a', exp: NOW + CONFIRMATION_TOKEN_TTL_MS, tc: 2 });
+    expect(confirmationTokenProvesRegistration(token, 'event-a', 'reg_1', NOW, ENV, 2)).toBe(true);
+    expect(confirmationTokenProvesRegistration(token, 'event-a', 'reg_1', NOW, ENV, 1)).toBe(false);
+    expect(confirmationTokenProvesRegistration(token, 'event-a', 'reg_1', NOW, ENV, 3)).toBe(false);
+    const legacy = issueConfirmationToken('reg_1', 'event-a', NOW, undefined, ENV)!;
+    expect(confirmationTokenProvesRegistration(legacy, 'event-a', 'reg_1', NOW, ENV, null)).toBe(true);
+    expect(confirmationTokenProvesRegistration(legacy, 'event-a', 'reg_1', NOW, ENV, 1)).toBe(false);
+  });
+
   it('buildConfirmationUrl uses token query param, never bare registrationId', () => {
     const url = buildConfirmationUrl('evt', 'reg_abc', { now: NOW, env: ENV });
     expect(url).toContain('/events/evt/confirmation?token=');

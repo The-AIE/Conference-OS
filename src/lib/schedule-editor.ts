@@ -16,6 +16,7 @@ export interface ScheduleSessionSnapshot {
   startTime: string | Date;
   endTime: string | Date;
   speakerName: string | null;
+  speakers?: readonly { name: string }[];
   sessionType: SessionType;
   capacityOverride: number | null;
 }
@@ -87,7 +88,11 @@ export function isSessionWithinEventWindow(
 }
 
 function normalizeSpeakerName(value: string | null | undefined): string {
-  return value?.trim().toLocaleLowerCase('en-US') ?? '';
+  return value?.trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US') ?? '';
+}
+
+function presenterNames(session: ScheduleSessionSnapshot): string[] {
+  return [session.speakerName ?? '', ...(session.speakers ?? []).map(person => person.name)];
 }
 
 function isRoomTypeMismatch(
@@ -104,9 +109,8 @@ function isRoomTypeMismatch(
 }
 
 /**
- * Hard guards for schedule save / drag placement (#390 room, #743 speaker).
- * Room and speaker time overlaps block; capacity / room-type mismatches warn only.
- * `placement.roomId` may be null (unassigned) — speaker overlap is still enforced.
+ * Block room and speaker time overlaps during schedule placement. Treat room capacity and room-type
+ * mismatches as warnings, and enforce speaker conflicts even without a room.
  */
 export function evaluateSchedulePlacement(
   candidate: ScheduleSessionSnapshot,
@@ -146,21 +150,23 @@ export function evaluateSchedulePlacement(
     }
   }
 
-  const speaker = normalizeSpeakerName(candidate.speakerName);
-  if (speaker) {
+  for (const name of presenterNames(candidate)) {
+    const speaker = normalizeSpeakerName(name);
+    if (!speaker) continue;
     const speakerConflict = otherSessions.find(
       (session) =>
-        normalizeSpeakerName(session.speakerName) === speaker &&
+        presenterNames(session).some(other => normalizeSpeakerName(other) === speaker) &&
         hasTimeOverlap(session, placement)
     );
     if (speakerConflict) {
-      const displayName = candidate.speakerName?.trim() || 'This speaker';
+      const displayName = name.trim();
       const conflictTitle = speakerConflict.title?.trim();
       errors.push(
         conflictTitle
           ? `${displayName} is already scheduled for "${conflictTitle}" in this time slot.`
           : `${displayName} is already scheduled in an overlapping slot.`
       );
+      break;
     }
   }
 

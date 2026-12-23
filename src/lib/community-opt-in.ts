@@ -4,14 +4,9 @@
  */
 
 /**
- * #579: registration opt-in for community / Beehiiv community invites.
- *
- * Community invites require **explicit** CommPreference email × community
- * with optedIn=true (fail-closed). A missing row is not consent — unlike
- * canSend, which defaults to opted-in for other categories.
- *
- * Registration captures an unchecked-by-default checkbox. Only a checked
- * box writes the preference row; unchecked leaves no row so the gate skips.
+ * Require an explicit optedIn=true email/community preference for community invitations; unlike
+ * general canSend defaults, a missing row is not consent. Registration starts with an unchecked
+ * checkbox and writes consent only when it is checked.
  */
 
 import { createLogger } from "@/lib/logger";

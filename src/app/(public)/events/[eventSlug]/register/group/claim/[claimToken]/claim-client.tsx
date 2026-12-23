@@ -3,9 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 "use client";
+import { TokenFlowState } from "@/components/token-flow-state";
+import { buildSignInUrl } from "@/lib/auth-redirect";
+import { groupSeatClaimUnavailable } from "@/lib/registrations/group-seat-claim-state";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { claimGroupSeat } from "../../actions";
+import { BadgeScanChoice } from "../../../badge-scan-choice";
 import {
   isQuestionVisible,
   questionAppliesToTicket,
@@ -17,6 +21,7 @@ type SeatData = {
   claimToken: string;
   claimedAt: string | null;
   revokedAt: string | null;
+  registration: { status: string } | null;
   groupOrder: {
     status: string;
     paymentStatus: string;
@@ -38,24 +43,19 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
   const [loading, setLoading] = useState(false);
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
-  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
+  /** Badge scans share by default; checked means "don't share on scans". */
+  const [badgeScanOptOut, setBadgeScanOptOut] = useState(false);
+  /** Keep community invitation consent unchecked until the claimant explicitly opts in. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
-  const unavailable = seat.claimedAt
-    ? "This seat has already been claimed."
-    : seat.revokedAt
-      ? "This claim link was revoked."
-      : seat.groupOrder.status !== "ACTIVE" ||
-          seat.groupOrder.paymentStatus !== "PAID"
-        ? "The group order is awaiting payment."
-        : new Date(seat.groupOrder.claimExpiresAt) <= new Date()
-          ? "This claim link has expired."
-          : null;
+  const unavailable = groupSeatClaimUnavailable(seat);
   if (unavailable)
     return (
-      <main className="mx-auto max-w-xl px-4 py-16 text-gray-900">
-        <h1 className="text-3xl font-bold">Seat unavailable</h1>
-        <p className="mt-3">{unavailable}</p>
-      </main>
+      <TokenFlowState
+        {...unavailable}
+        eventSlug={seat.groupOrder.event.slug}
+        eventName={seat.groupOrder.event.name}
+        signInHref={unavailable.tone === "used" ? buildSignInUrl(`/events/${seat.groupOrder.event.slug}/me`) : undefined}
+      />
     );
   const questions = seat.groupOrder.event.registrationQuestions;
   return (
@@ -76,6 +76,7 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
             email: String(form.get("email")),
             answers,
             sponsorDataSharingConsent,
+            badgeScanOptOut,
             communityInviteConsent,
           });
           setLoading(false);
@@ -217,6 +218,12 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
             event-related outreach. Optional — does not affect my ticket.
           </span>
         </label>
+        <BadgeScanChoice
+          eventName={seat.groupOrder.event.name}
+          eventSlug={seat.groupOrder.event.slug}
+          optOut={badgeScanOptOut}
+          onOptOutChange={setBadgeScanOptOut}
+        />
         <label className="flex items-start gap-2 text-sm text-gray-600">
           <input
             type="checkbox"

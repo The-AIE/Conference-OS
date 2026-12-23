@@ -70,9 +70,8 @@ export async function updateSlackIntegration(
   });
   const suppliedUrl = data.webhookUrl?.trim() ?? '';
 
-  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
-  // Re-saving without a new URL keeps the existing sealed value; opportunistic
-  // upgrade seals legacy plaintext rows when the key is configured.
+  // Seal webhook URLs with AES-256-GCM when SECRETS_ENCRYPTION_KEY is configured. Preserve existing
+  // ciphertext when no replacement is supplied and opportunistically seal legacy plaintext.
   let webhookUrlAtRest: string | null = null;
   if (suppliedUrl) {
     const normalized = normalizeSlackWebhookUrl(suppliedUrl);
@@ -245,9 +244,8 @@ export async function updateDiscordIntegration(
   });
   const suppliedUrl = data.webhookUrl?.trim() ?? '';
 
-  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
-  // Re-saving without a new URL keeps the existing sealed value; opportunistic
-  // upgrade seals legacy plaintext rows when the key is configured.
+  // Seal webhook URLs with AES-256-GCM when SECRETS_ENCRYPTION_KEY is configured. Preserve existing
+  // ciphertext when no replacement is supplied and opportunistically seal legacy plaintext.
   let webhookUrlAtRest: string | null = null;
   if (suppliedUrl) {
     const normalized = normalizeDiscordWebhookUrl(suppliedUrl);
@@ -389,7 +387,10 @@ export async function updateAiAgent(
 ) {
   await requireEventPermission("event:manage", { eventId });
 
-  if (data.supportEmail && isPlaceholderEmail(data.supportEmail)) {
+  const event = data.supportEmail?.trim().toLowerCase().endsWith('.example.invalid')
+    ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
+    : undefined;
+  if (data.supportEmail && isPlaceholderEmail(data.supportEmail, event)) {
     throw new Error(
       'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.'
     );

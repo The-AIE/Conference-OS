@@ -2,20 +2,21 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// See src/app/(public)/page.tsx for why this changed from force-dynamic to ISR —
-// same fix, same reasoning (this route is one of the two Lighthouse CI
-// URLs that failed the performance budget on PR #19). Nothing here is
-// per-request personalized.
+// Use ISR for this public, non-personalized page to reduce rendering work and meet the same
+// performance goals as src/app/(public)/page.tsx.
 export const revalidate = 60;
 
+import { loadEventExplore } from '@/lib/event-explore';
 import { prisma } from '@/lib/db';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
+import { eventPageMarquee, placeSectionConfig } from '@/lib/site-chrome-marks';
 import { notFound } from 'next/navigation';
 import { format } from 'date-fns';
 import { tzDateTime } from '@/lib/format-time';
 import { EventWrapper } from './event-wrapper';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { parseDemoRole, projectEventForDemoRole } from '@/lib/demo-mode';
-import { getCapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
+import { loadEventTicketPresentation } from './ticket-presentation';
 import {
   getEventTypeCapabilities,
   getEventTypePresentation,
@@ -30,6 +31,7 @@ import { ConferenceReviewsSection } from '@/components/conference-reviews-sectio
 import {
   buildEventPageDataAvailability,
   resolveEventPageConfig,
+  resolveSectionEntries,
 } from '@/lib/event-page-config';
 import {
   hasTravelSectionData,
@@ -47,26 +49,18 @@ import {
 } from '@/lib/public-preview-queries';
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
+import { resolveCfpPublicPresentation } from '@/lib/cfp-public-copy';
 import { buildEventMetadata } from '@/lib/event-metadata';
-import {
-  isEventRegistrationClosed,
-  resolvePublicTicketCta,
-} from '@/lib/external-ticket';
 import {
   formatEventFormatLabel,
   shouldShowHeroGetTicketsCta,
 } from '@/lib/event-hero-ctas';
 import { resolveVisualTemplate } from '@/lib/visual-templates';
 import {
-  annotatePublicTicketsWithLadders,
   publicCatalogTicketTypeWhere,
 } from '@/lib/public-tickets';
-import {
-  getTicketInventoryCounts,
-  type TicketInventoryCount,
-} from './register/inventory';
-// #1973: the featured event's landing page renders the organization's
-// composed homepage section plan (same builder, same renderers as `/`).
+// Use the organization's homepage builder and renderers for the featured event's composed landing
+// page.
 import { RENDERERS } from '@/components/homepage-renderers';
 import { resolveComposedHeroCta, shouldRenderComposedFeaturedEvent } from '@/lib/featured-event-composition';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
@@ -129,9 +123,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         ? demoRoleParam[0]
         : null;
 
-  // #246: count referral clicks when landing with ?ref=CODE (deduped lightly).
-  // Only invoke when a ref is present — cookies() would force the whole page
-  // into private no-store and bust public CDN/ISR caching (#399).
+  // Capture referral clicks only when ?ref=CODE is present. Unconditional cookie access would make
+  // ordinary visits private and disable public CDN/ISR caching.
   const refParam = resolvedSearchParams?.ref;
   const hasRef =
     (typeof refParam === 'string' && refParam.trim().length > 0) ||
@@ -145,7 +138,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     include: {
       venue: true,
       pageConfig: true,
-      // #1213: per-section order + visibility (canonical when rows exist).
+      // Use persisted section rows as the authority for order and visibility when they exist.
       pageSections: {
         orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
         select: { sectionKey: true, position: true, isVisible: true },
@@ -159,10 +152,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           },
         },
       },
-      // #322 fix: raw rows (not just a count) so the hero CTA can reuse the
-      // same purchasable-ticket-type gate as /register (see availability.ts /
-      // getRegistrationAvailability) instead of a naive `_count.ticketTypes`
-      // that would count zero-quantity/comped/scholarship/sold-out tiers.
+      // Load ticket rows so the hero can share /register's purchasable-inventory checks. A raw count
+      // would include unavailable, comped, scholarship, or sold-out tiers.
       ticketTypes: {
         where: publicCatalogTicketTypeWhere(),
         select: {
@@ -192,21 +183,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
 
   const now = new Date();
 
-  // #784: single predicate for public ticket CTAs (hero, tickets band).
-  // Resolved before the inventory query below (round-3 review, #322): its
-  // kind only depends on already-loaded `event` fields, and knowing it lets
-  // the inventory query short-circuit for hidden/external events instead of
-  // running two Registration.groupBy aggregates whose result would never be
-  // used for CTA-gating in those cases (a real, if minor, wasted query pair
-  // on any event that still has local ticket-type rows after switching to
-  // external ticketing).
-  const ticketCta = resolvePublicTicketCta({
-    eventSlug,
-    ticketSaleOpen: event.ticketSaleOpen,
-    externalTicketUrl: event.externalTicketUrl,
-    status: event.status,
-    endDate: event.endDate,
-  });
+  const { ticketCta, registrationClosed, loadCapacityAvailability, loadHasPurchasableTicketTypes } =
+    await loadEventTicketPresentation(event, eventSlug, now);
 
   const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
 
@@ -214,32 +192,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // The sticky Demo Mode bar is rendered by the event layout (site-wide).
   const validDemoRole = event.demoMode ? parseDemoRole(demoRole) : null;
 
-  // #322: the /register purchasable-inventory gate (sold out / outside the
-  // sale window never shows "Get Tickets"). Shared by both render paths.
-  const loadHasPurchasableTicketTypes = async (): Promise<boolean> => {
-    const ticketInventory =
-      ticketCta.kind === 'native'
-        ? await getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now)
-        : new Map<string, TicketInventoryCount>();
-    return annotatePublicTicketsWithLadders(
-      event.ticketTypes.map((ticket) => ({
-        ...ticket,
-        remaining: ticketInventory.get(ticket.id)?.remaining ?? ticket.quantity,
-      })),
-      new Map(
-        [...ticketInventory.entries()].map(([id, count]) => [
-          id,
-          { occupied: count.occupied, remaining: count.remaining },
-        ])
-      ),
-      now
-    ).some((ticket) => ticket.purchasable);
-  };
-
-  // #1973: the featured event IS the composed home. With an adopted registry
-  // (explicit rows, not the zero-row default) and no demo projection, render
-  // the plan `/` renders — before the standard page's queries. Metadata,
-  // referral capture, the event layout and EventWrapper are shared.
+  // When the homepage registry is explicitly adopted and no demo projection applies, render its plan
+  // for the featured event before loading standard-page data. Share metadata, referral capture,
+  // layout, and EventWrapper with the normal path.
   const [campaignState, organization] = await Promise.all([
     loadHomepageCampaignState(),
     getOrganization(),
@@ -302,6 +257,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     );
   }
 
+  const siteChrome = loadSiteChrome();
+  const placeMarks = placeSectionConfig(campaignState.eventPlan);
+
   if (
     shouldRenderComposedFeaturedEvent({
       adopted: campaignState.adopted,
@@ -310,7 +268,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       demoRole: validDemoRole,
     })
   ) {
-    // Registration under the standard hero gate (#784/#322), else the owner's pre-sale CTA.
+    // Apply the standard ticket availability gate, then fall back to the configured pre-sale action.
     const showRegister = shouldShowHeroGetTicketsCta({
       ticketCtaKind: ticketCta.kind,
       hasTicketTypes: await loadHasPurchasableTicketTypes(),
@@ -321,6 +279,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       ticketCta,
       heroCtaLabel: event.pageConfig?.heroCtaLabel,
       heroCtaHref: event.pageConfig?.heroCtaHref,
+      eventSlug,
+      nativeOrigins: [origin, new URL(canonical || origin).origin],
     });
     const attendeeOrgsPage = await loadEventAttendeeOrganizationsPage({
       eventId: event.id,
@@ -328,11 +288,18 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     const ctx = await buildHomeRenderContext(campaignState, {
       featuredEventCta,
       onFeaturedEventPage: true,
-      attendeeOrganizations: attendeeOrgsPage.items.map((org) => ({
-        name: org.name,
-        imageUrl: org.logoUrl,
-        kind: 'company' as const,
-      })),
+      attendeeOrganizations: eventPageMarquee(
+        'featured',
+        attendeeOrgsPage.items.map((org) => ({
+          name: org.name,
+          imageUrl: org.logoUrl,
+          kind: 'company' as const,
+        })),
+        placeMarks,
+        siteChrome,
+      ),
+      marqueeTile: siteChrome.marquee.tile,
+      orgMarks: siteChrome.marks,
     });
     return (
       <EventWrapper
@@ -352,6 +319,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     );
   }
 
+  const exploreEnabled = resolveSectionEntries(
+    event.pageSections, event.pageConfig?.sections, event.eventType
+  ).some((entry) => entry.key === 'explore' && entry.visible);
+  const purchasableTickets = loadHasPurchasableTicketTypes();
+  const speakerPreview = loadEventFeaturedSpeakers({ eventId: event.id, scheduleStatus: event.scheduleStatus });
   const [
     localTestimonials,
     crossEventTestimonials,
@@ -364,21 +336,20 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     communityPartnerRows,
     attendeeOrgsPage,
     demoPublishedSessionCount,
+    capacityAvailability,
+    exploreCards,
   ] = await Promise.all([
     loadEventApprovedTestimonials(event.id),
     loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
     loadPublicEventReviewSocialProof(event.id),
-    loadHasPurchasableTicketTypes(),
+    purchasableTickets,
     loadEventFeaturedSessions({
       eventId: event.id,
       startDate: event.startDate,
       endDate: event.endDate,
       scheduleStatus: event.scheduleStatus,
     }),
-    loadEventFeaturedSpeakers({
-      eventId: event.id,
-      scheduleStatus: event.scheduleStatus,
-    }),
+    speakerPreview,
     loadEventFeaturedKeynotes({
       eventId: event.id,
       scheduleStatus: event.scheduleStatus,
@@ -389,35 +360,24 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     validDemoRole
       ? countEventPublishedSessions(event.id)
       : Promise.resolve(0),
+    loadCapacityAvailability(),
+    exploreEnabled ? loadEventExplore({ event, ticketCta, speakers: speakerPreview, showTickets: purchasableTickets.then(
+      (hasTicketTypes) => shouldShowHeroGetTicketsCta({ ticketCtaKind: ticketCta.kind, hasTicketTypes, customHeroCta: false })
+    ) }) : Promise.resolve([]),
   ]);
-  // TODO(#1698 follow-up): wire a load-more control on the attendee-orgs
-  // marquee using attendeeOrgsPage.nextCursor.
+  // TODO: connect an attendee-organization load-more control to attendeeOrgsPage.nextCursor.
 
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
   const typePresentation = getEventTypePresentation(event.eventType);
   const typeCapabilities = getEventTypeCapabilities(event.eventType);
+  const cfpPresentation = resolveCfpPublicPresentation({ ...event, showCfp: typeCapabilities.showCfp, now });
   const hasPublishedVolunteerNeeds = event._count.volunteerNeeds > 0;
-  // #745: one closed predicate for capacity label, ticket CTA, and hero share.
-  const registrationClosed = isEventRegistrationClosed({
-    status: event.status,
-    endDate: event.endDate,
-  });
-  // Always surface capacity copy when closed (including uncapped), so past
-  // events never omit the closed state or fall through to "Registration open".
-  const capacityAvailability =
-    event.totalCapacity || registrationClosed
-      ? getCapacityAvailabilityMessage({
-          capacity: event.totalCapacity,
-          occupied: event._count.registrations,
-          registrationClosed,
-        })
-      : null;
-  // #917 reviews section: APPROVED + isHighlighted EventTestimonial.
+  // Show highlighted testimonials from the approved event testimonial collection.
   const highlightedTestimonials = localTestimonials.filter(
     (t) => t.isHighlighted
   );
-  // #917: per-event sizzle only — no Organization fallback (omit when empty).
+  // Use only this event's sizzle media; omit it when empty rather than inheriting organization media.
   const sizzle = {
     videoUrl: event.sizzleVideoUrl,
     posterUrl: event.sizzlePosterUrl,
@@ -433,24 +393,22 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     scheduleIsPublished &&
     event.tracks.length > 0;
 
-  // Round-3 review (#322): `ticketCta.kind !== 'hidden'` alone let the lower
-  // "Tickets" band render a live-looking CTA for a native event with zero
-  // purchasable ticket types (sold out / outside sale window) — the same
-  // dead-button bug the hero's own gate (shouldShowHeroGetTicketsCta) was
-  // already fixed to avoid. Reuse that gate here too so both surfaces agree:
-  // hidden stays hidden, external always shows, native requires purchasable
-  // inventory. `customHeroCta` is irrelevant to this section (it has no
-  // custom-CTA concept of its own), so pass `false`.
+  // Reuse the hero ticket gate for the lower ticket band so both agree: hidden stays hidden, external
+  // shows, and native requires purchasable inventory. Pass customHeroCta as false because this
+  // section has no custom action.
   const showTicketsBand = shouldShowHeroGetTicketsCta({
     ticketCtaKind: ticketCta.kind,
     hasTicketTypes: hasPurchasableTicketTypes,
     customHeroCta: false,
   });
-  // #9: hotel/transit content; parking reused from Venue.parkingInfo (not duplicated).
+  // Parse hotel and transit content while reusing parking information directly from
+  // Venue.parkingInfo.
   const travelContent = parseTravelContent(event.pageConfig?.travelContent);
   const venueParkingInfo = event.venue?.parkingInfo ?? null;
   const hasTravelInfo = hasTravelSectionData(travelContent, Boolean(venueParkingInfo?.trim()));
+
   const dataAvailability = buildEventPageDataAvailability({
+    hasExploreDestinations: exploreCards.length > 0,
     hasAboutBody: Boolean(event.pageConfig?.aboutBody?.trim()),
     hasFeaturedSessions: scheduleIsPublished && featuredSessions.length > 0,
     hasFeaturedSpeakers: featuredSpeakers.length > 0,
@@ -461,7 +419,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       (sponsorsByTier.length > 0 || communityPartnerRows.length > 0),
     // Show tickets band only when there's a real, purchasable destination.
     ticketSaleOpen: showTicketsBand,
-    cfpOpen: typeCapabilities.showCfp && event.cfpOpen,
+    cfpOpen: !cfpPresentation.featureOff,
     scholarshipOpen: event.scholarshipOpen,
     hasTracks,
     hasSizzleVideo: Boolean(sizzle.videoUrl?.trim()),
@@ -513,6 +471,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           eventId={event.id}
           eventName={event.name}
           resolved={resolved}
+          exploreCards={exploreCards}
           eventType={event.eventType}
           dateRange={dateRange}
           eventFormatLabel={formatEventFormatLabel(event.eventFormat)}
@@ -534,17 +493,21 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
           hasTicketTypes={hasPurchasableTicketTypes}
-          attendeeOrganizations={attendeeOrgsPage.items.map((org) => ({
-            name: org.name,
-            imageUrl: org.logoUrl,
-            kind: 'company' as const,
-          }))}
-          cfpOpen={typeCapabilities.showCfp && event.cfpOpen}
+          attendeeOrganizations={eventPageMarquee(
+            'landing',
+            attendeeOrgsPage.items.map((org) => ({
+              name: org.name,
+              imageUrl: org.logoUrl,
+              kind: 'company' as const,
+            })),
+            placeMarks,
+            siteChrome,
+          )}
+          marqueeTile={siteChrome.marquee.tile}
+          cfpPresentation={cfpPresentation}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}
-          showScheduleCta={
-            typeCapabilities.showScheduleCta && scheduleIsPublished
-          }
+          showScheduleCta={typeCapabilities.showScheduleCta && scheduleIsPublished}
           emphasizeVenue={typeCapabilities.emphasizeVenue}
           scheduleSectionTitle={typeCapabilities.scheduleSectionTitle}
           scheduleCtaLabel={typeCapabilities.scheduleCtaLabel}

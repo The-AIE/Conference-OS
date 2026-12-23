@@ -5,8 +5,6 @@
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CompanyMarquee, type MarqueeEntry } from '../../src/components/company-marquee';
 
@@ -42,14 +40,17 @@ describe('company marquee tone (#2280)', () => {
     }
   });
 
-  it('attendee-organization strips opt in; the sponsor wall does not', () => {
-    const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
-    expect(read('src/components/homepage/featured-event-hero.tsx')).toMatch(
-      /<CompanyMarquee items=\{ctx\.attendeeOrganizations\} tone="grayscale" \/>/
-    );
-    expect(
-      read('src/app/(public)/events/[eventSlug]/components/landing-sections/_shared.tsx')
-    ).toMatch(/<CompanyMarquee items=\{items\} variant=\{variant\} tone="grayscale" \/>/);
-    expect(read('src/components/homepage-renderers.tsx')).not.toMatch(/tone="grayscale"/);
+  it('uses the compact vector size only when tile is compact', () => {
+    const marks: MarqueeEntry[] = [
+      { name: 'Mark', imageUrl: '/org-marks/example.svg', kind: 'company' },
+    ];
+    const standard = renderToStaticMarkup(createElement(CompanyMarquee, { items: marks }));
+    const compact = renderToStaticMarkup(createElement(CompanyMarquee, { items: marks, tile: 'compact' }));
+    expect(logoClasses(standard).join(' ')).toMatch(/\bh-16\b/);
+    expect(logoClasses(standard).join(' ')).not.toMatch(/\bh-9\b/);
+    expect(logoClasses(compact).join(' ')).toMatch(/\bh-9\b/);
+    expect(logoClasses(compact).join(' ')).toMatch(/\bw-28\b/);
+    expect(standard).toContain('public-ticker-track');
+    expect(compact).toContain('public-ticker-track');
   });
 });

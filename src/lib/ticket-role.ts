@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Ticket audience roles (#48). Mirrors Prisma `TicketRoleKind`.
- * Used by organizer ticket forms, broadcast audience UI, and reply-to routing.
- */
+/** Mirror ticket audience roles for organizer forms, broadcast targeting, and reply-to routing. */
 
 export const TICKET_ROLE_KINDS = [
   'ATTENDEE',

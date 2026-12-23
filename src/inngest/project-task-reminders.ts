@@ -4,27 +4,10 @@
  */
 
 /**
- * Production Hub due-date reminders (#972).
- * T-7 / T-1 / overdue nudge for incomplete tasks with an assignee.
- *
- * Cross-vendor review hardening:
- * - Finding 6: the scan is bounded to the actionable due range, ordered
- *   deterministically, and cursors through EVERY page — a backlog of distant
- *   or already-reminded tasks can no longer starve a due task out of a
- *   truncated batch.
- * - Finding 8: eligibility → delivery → lastRemindedAt is a conditional
- *   claim: `updateMany` stamps lastRemindedAt only while status/assignee/
- *   dueAt/prior-reminder state still match what eligibility saw, so
- *   overlapping runs or mid-loop task edits cannot double-send or notify a
- *   stale assignee. A failed send releases the claim (only if untouched).
- * - Finding 9: T-7/T-1 are calendar days in the owning Event's timezone.
- * - #972 round 8 review, HIGH finding: the scan excludes tasks whose parent
- *   Project is ARCHIVED (`ProjectStatus`) or whose parent Event is CANCELLED
- *   or COMPLETED (`EventStatus`). Without this, a task under a dead project
- *   or a finished/cancelled event stayed in the actionable window forever
- *   and could re-email its assignee every ~2 days (the overdue re-notify
- *   cadence) indefinitely, with no way for anyone to make it stop short of
- *   deleting the task itself.
+ * Page deterministically through actionable tasks for T-7, T-1, and overdue reminders using each
+ * event's timezone, excluding archived projects and cancelled or completed events. Claim only
+ * unchanged task and parent state to prevent duplicate or stale-assignee sends, releasing untouched
+ * claims when delivery fails.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -131,12 +114,9 @@ export async function runProjectTaskReminderScan(
     dueAt: { not: null, lte: horizon },
     assigneeClerkId: { not: null },
     status: { not: 'DONE' },
-    // #972 round 8 review, HIGH finding: a task under a dead parent must
-    // never occupy scan capacity or re-notify its assignee, regardless of
-    // its own due/overdue state. `ProjectStatus.ARCHIVED` and
-    // `EventStatus.CANCELLED` / `EventStatus.COMPLETED` are the actual
-    // Prisma enum members (prisma/schema.prisma) — an event that hasn't
-    // happened yet (DRAFT/COMING_SOON/PUBLISHED) still gets reminders.
+    // Exclude archived projects and cancelled or completed events so inactive parents cannot consume
+    // scan capacity or trigger recurring reminders. Future DRAFT, COMING_SOON, and PUBLISHED events
+    // remain eligible.
     project: { status: { not: 'ARCHIVED' } },
     event: { status: { notIn: ['CANCELLED', 'COMPLETED'] } },
   };
@@ -179,21 +159,9 @@ export async function runProjectTaskReminderScan(
         continue;
       }
 
-      // Atomic claim (finding 8): stamp lastRemindedAt only while the task
-      // still matches the state eligibility was computed from. A concurrent
-      // run, completion, reassignment, or due-date change makes count 0.
-      //
-      // #972 round 10 review, MEDIUM finding: the round-8 fix excluded
-      // ARCHIVED projects / CANCELLED|COMPLETED events from the initial scan
-      // `where` above, but this claim step repeated only the task's OWN
-      // fields (status/completedAt/assigneeClerkId/dueAt/lastRemindedAt) —
-      // not the parent project/event lifecycle. A narrow race (project
-      // archived, or event cancelled/completed, in the gap between this
-      // page's read and this claim) could still stamp `lastRemindedAt` and
-      // send for the rest of that page. Repeating the SAME
-      // project/event lifecycle predicates the scan already applies closes
-      // that window: a lifecycle change here makes `count` 0, same as any
-      // other conflicting concurrent edit.
+      // Claim only while both task fields and parent project/event lifecycle still match eligibility.
+      // Concurrent runs, task edits, or lifecycle changes between scan and claim must produce count zero
+      // instead of sending stale reminders.
       const claim = await deps.db.projectTask.updateMany({
         where: {
           id: task.id,
@@ -212,14 +180,9 @@ export async function runProjectTaskReminderScan(
         continue;
       }
 
-      // The notifier call sits OUTSIDE its own try/catch for anything before
-      // the send attempt (member lookup, URL construction) — a thrown error
-      // there must still release the just-written claim (round 2 review,
-      // MEDIUM finding), or an Inngest retry sees the stamped
-      // `lastRemindedAt` and silently skips the task forever. A per-task
-      // catch also keeps one broken task from aborting the rest of the page
-      // (and every later page) since there is no other try/catch around
-      // this loop.
+      // Catch notifier failures, including member lookup and URL construction before its send, so the
+      // claim can be released rather than blocking retries. Keep failures isolated per task so one broken
+      // item cannot abort later pages.
       let notify: { sent: boolean; reason?: string };
       try {
         notify = await deps.notify({
@@ -262,14 +225,9 @@ export async function runProjectTaskReminderScan(
 }
 
 /**
- * Read-only discovery scan for reminder claims left stamped after a process
- * death whose Inngest retry budget is already gone (#1779).
- *
- * Finds rows whose `lastRemindedAt` sits inside `REMINDER_RECLAIM_TTL_MS`,
- * reconstructs the original invocation's `kind` / `idempotencyKey` by treating
- * the stamp itself as that invocation's `now`, and retries `notify()`. Never
- * writes `lastRemindedAt`: the claim is already in place, and restamping would
- * keep the row inside the window forever.
+ * Find claims within REMINDER_RECLAIM_TTL_MS after process death and retry delivery using the
+ * original stamp as the invocation time to reconstruct its kind and idempotency key. Never restamp
+ * lastRemindedAt, which would keep the claim in the recovery window forever.
  */
 export async function runProjectTaskReminderWatchdogScan(
   now: Date,

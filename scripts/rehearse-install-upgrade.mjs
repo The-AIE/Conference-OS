@@ -7,7 +7,8 @@
 /**
  * Rehearse an install upgrade on a Preview deployment (#1090 / #462).
  *
- * Wraps the manual steps from docs/runbooks/ata-upgrade.md §2:
+ * Automates Preview deployment and log checks; docs/runbooks/ata-upgrade.md §2
+ * also requires operator-run migration and application checks:
  *   1. Ensure a Preview branch exists for the install (e.g. ata/<name>)
  *   2. Trigger a Preview deploy on that install's Vercel project
  *   3. Wait for the build and scan logs for the safety signals already defined:
@@ -18,7 +19,7 @@
  *   - Never writes to a pin branch (`ata/release`, `release`, …)
  *   - Never promotes Production
  *   - Refuses to treat a resolved Production protected host as a rehearsal DB
- *   - Preview deploy only; cleanup is still operator-owned (§5 of ata-upgrade.md)
+ *   - Preview deploy only; cleanup is still operator-owned (§3 of ata-upgrade.md)
  *
  * Usage:
  *   node scripts/rehearse-install-upgrade.mjs ata <target-sha>
@@ -415,7 +416,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       `vercel deploy --yes on project ${install.vercelProject} (Preview only)`,
       `wait for READY (≤ ${opts.waitMs}ms)`,
       `scan logs for [database-env-isolation] + [schema] signals`,
-      `operator cleanup: delete Preview deployment + Neon branch clone (ata-upgrade.md §5)`,
+      `operator cleanup: delete Preview deployment + Neon branch clone (ata-upgrade.md §3)`,
     ],
     never: [
       `fast-forward ${install.pinBranch ?? "(pin branch)"}`,
@@ -468,9 +469,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   let deploymentUrl = null;
   try {
     run("git", ["worktree", "add", "--detach", tmp, sha], { timeout: 120_000 });
-    // Bind via link --project in this cwd, then deploy. Do not pass --project
-    // to deploy: Vercel CLI v50.x (fleet unpinned) rejects it as unknown;
-    // -p on deploy is --public, not a project id.
+    // Bind via link --project in this cwd, then deploy in the same cwd.
+    // Keep -p, --public, and --project off deploy argv regardless of the
+    // installed CLI version's aliases.
     run(
       "vercel",
       [
@@ -499,7 +500,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   } catch (err) {
     console.error(`✗ vercel deploy failed: ${err.message ?? err}`);
     console.error(
-      "  If GitHub webhooks are delayed, this CLI path is the documented workaround (ata-upgrade.md §2).",
+      "  If GitHub webhooks are delayed, this CLI path is the documented workaround (ata-upgrade.md §3).",
     );
     return 1;
   } finally {
@@ -550,7 +551,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     printAnalysis(analysis, deploymentUrl);
     console.error(`  branch=${branch} sha=${shortSha(sha)} host=${dbCheck.host ?? "?"}`);
     console.error(
-      "  Cleanup when done: delete the Preview deployment and its Neon branch clone (ata-upgrade.md §5).",
+      "  Cleanup when done: delete the Preview deployment and its Neon branch clone (ata-upgrade.md §3).",
     );
   }
 

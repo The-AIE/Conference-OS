@@ -71,6 +71,10 @@
  * - PRE_GUARD_ALLOWED awaits may precede the guard. Each entry is a
  *   request read that cannot touch application data. Anything else,
  *   including await params and await getCurrentUser(), is a violation.
+ * - The exact, unaliased assertPublicActionRateLimit import from
+ *   src/lib/rate-limit.ts may be the first await only when an existing
+ *   recognized authentication guard is the directly following statement.
+ *   The limiter is not itself an authentication guard.
  * - A local helper that is not in GUARDS does not count, even when its
  *   body calls a real gate (demoWriteRejection, authorize,
  *   authorizeSiteAdmin). Those actions stay in the baseline. Deleting
@@ -110,6 +114,11 @@ export const PRE_GUARD_ALLOWED = Object.freeze([
     why: "Reads the incoming request cookies. No application database.",
   }),
 ]);
+
+const PRE_AUTH_RATE_LIMIT = Object.freeze({
+  name: "assertPublicActionRateLimit",
+  file: "src/lib/rate-limit.ts",
+});
 
 /**
  * Recognized guards. `gate` means this function IS the authorization
@@ -451,7 +460,11 @@ function collectImports(sourceFile) {
       const imported = element.propertyName
         ? element.propertyName.text
         : element.name.text;
-      named.set(element.name.text, { imported, specifier });
+      named.set(element.name.text, {
+        imported,
+        local: element.name.text,
+        specifier,
+      });
     }
   }
   return { named, namespaces };
@@ -560,6 +573,13 @@ function classifyCall(callNode, fn, ctx) {
   }
 
   if (resolved.kind === "import") {
+    if (
+      resolved.local === PRE_AUTH_RATE_LIMIT.name &&
+      resolved.imported === PRE_AUTH_RATE_LIMIT.name &&
+      sameModule(resolved.specifier, ctx.file, PRE_AUTH_RATE_LIMIT.file)
+    ) {
+      return { kind: "pre-auth-rate-limit", text: resolved.imported };
+    }
     const allowed = PRE_GUARD_ALLOWED.find(
       (entry) => entry.name === resolved.imported && entry.module === resolved.specifier
     );
@@ -579,6 +599,43 @@ function classifyCall(callNode, fn, ctx) {
     kind: "other",
     text: guard.name,
   };
+}
+
+function directlyFollowingStatement(firstNode, secondNode, fn) {
+  function statementLocation(node) {
+    let current = node;
+    while (current && current !== fn) {
+      const parent = current.parent;
+      if (parent && ts.isBlock(parent)) {
+        const index = parent.statements.indexOf(current);
+        if (index !== -1) return { parent, index };
+      }
+      current = parent;
+    }
+    return null;
+  }
+
+  const first = statementLocation(firstNode);
+  const second = statementLocation(secondNode);
+  return Boolean(
+    first &&
+      second &&
+      first.parent === second.parent &&
+      second.index === first.index + 1
+  );
+}
+
+function awaitedCallHasCatch(awaitNode) {
+  let current = unwrapExpr(awaitNode.expression);
+  while (
+    current &&
+    ts.isCallExpression(current) &&
+    ts.isPropertyAccessExpression(current.expression)
+  ) {
+    if (current.expression.name.text === "catch") return true;
+    current = unwrapExpr(current.expression.expression);
+  }
+  return false;
 }
 
 function unwrapAwaitedCall(expression) {
@@ -779,7 +836,10 @@ export function guardProblem(fn, ctx) {
   }
   const events = collectEvents(fn);
   let sawGuard = false;
+  let sawAwaitBeforeGuard = false;
   let guardTry = null;
+  let guardEvent = null;
+  let pendingRateLimit = null;
 
   for (const event of events) {
     if (guardTry && catchDoesNotTrap(guardTry) && event.node.getStart() >= guardTry.getEnd()) {
@@ -806,6 +866,27 @@ export function guardProblem(fn, ctx) {
     }
 
     const straight = isStraightLine(event.node, fn);
+    if (pendingRateLimit) {
+      const expression = unwrapAwaitedCall(event.node.expression);
+      const classified = ts.isCallExpression(expression)
+        ? classifyCall(expression, fn, ctx)
+        : { kind: "other", text: "await" };
+      if (
+        !straight ||
+        classified.kind !== "guard" ||
+        !directlyFollowingStatement(pendingRateLimit, event.node, fn)
+      ) {
+        return problem(
+          "unguarded-await",
+          `${PRE_AUTH_RATE_LIMIT.name} must be followed directly by an imported allowlisted guard`
+        );
+      }
+      sawGuard = true;
+      guardTry = tryEnclosingGuard(event.node, fn);
+      guardEvent = event.node;
+      pendingRateLimit = null;
+      continue;
+    }
     if (!straight) {
       if (onFailurePath(event.node, fn)) {
         const failureExpression = unwrapAwaitedCall(event.node.expression);
@@ -834,12 +915,37 @@ export function guardProblem(fn, ctx) {
     }
 
     const classified = classifyCall(expression, fn, ctx);
+    if (classified.kind === "pre-auth-rate-limit") {
+      if (sawGuard) {
+        if (
+          awaitedCallHasCatch(guardEvent) &&
+          directlyFollowingStatement(guardEvent, event.node, fn)
+        ) {
+          return problem(
+            "unguarded-await",
+            `${PRE_AUTH_RATE_LIMIT.name} must precede its directly adjacent authentication guard`
+          );
+        }
+        continue;
+      }
+      if (sawAwaitBeforeGuard) {
+        return problem(
+          "unguarded-await",
+          `${PRE_AUTH_RATE_LIMIT.name} must be the first await before authentication`
+        );
+      }
+      pendingRateLimit = event.node;
+      sawAwaitBeforeGuard = true;
+      continue;
+    }
     if (classified.kind === "guard") {
       sawGuard = true;
       guardTry = tryEnclosingGuard(event.node, fn);
+      guardEvent = event.node;
       continue;
     }
     if (classified.kind === "pre-guard") {
+      sawAwaitBeforeGuard = true;
       continue;
     }
     if (sawGuard) continue;
@@ -863,6 +969,12 @@ export function guardProblem(fn, ctx) {
   }
 
   if (!sawGuard) {
+    if (pendingRateLimit) {
+      return problem(
+        "missing-guard",
+        `${PRE_AUTH_RATE_LIMIT.name} is not followed by an imported allowlisted guard`
+      );
+    }
     return problem("missing-guard", "no straight-line allowlisted guard");
   }
   return null;

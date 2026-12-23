@@ -246,7 +246,7 @@ test("major dependency bump is delegated risk and stays pending when evidence is
   assert.doesNotMatch(result.reason, /authorized by Mark only/);
 });
 
-test("schema and control/secrets surfaces are delegated risk when evidence is missing (D-014)", () => {
+test("schema and control/secrets surfaces are delegated risk when evidence is missing", () => {
   for (const classification of [
     { risk: "schema", schema: true, tierC: false, majorBump: false, ownerGated: true },
     { ...TIER_C, tierCSensitive: true },
@@ -303,7 +303,7 @@ test("accepts fresh exact-head evidence from a configured comment provider", () 
   assert.equal(result.separation, "unenforced");
 });
 
-test("trusted-provider PASS satisfies former owner-required risk when its capabilities cover it (D-014)", () => {
+test("trusted-provider PASS satisfies former owner-required risk when its capabilities cover it", () => {
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
     classification: OWNER_REQUIRED,
@@ -1991,7 +1991,7 @@ test("#2139 independent reviewer App fail result rejects the head", async () => 
   assert.equal(result.status, "failure");
 });
 
-test("#2139 independent reviewer App evidence clears former owner-required risk (D-014)", async () => {
+test("#2139 independent reviewer App evidence clears former owner-required risk", async () => {
   const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -2057,7 +2057,7 @@ test("#2139 stale-head App evidence is not recognized as evidence for this head"
   assert.equal(result.evidenceType, "none");
 });
 
-test("D-014: independent reviewer App clears delegated Tier-C, major bumps, schema and sensitive heads", async () => {
+test("Current policy: independent reviewer App clears delegated Tier-C, major bumps, schema and sensitive heads", async () => {
   const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
   const SCHEMA = { risk: "schema", schema: true, tierC: false, majorBump: false, ownerGated: true };
   for (const classification of [DELEGATED_TIER_C, MAJOR_BUMP, SCHEMA, { ...TIER_C, tierCSensitive: true }]) {

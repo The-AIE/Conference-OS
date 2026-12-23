@@ -127,8 +127,8 @@ export function ChatWidget({ eventSlug, agentName, agentGreeting, agentAvatarUrl
     setLiveStatus(`${agentName} is typing`);
 
     try {
-      // credentials: 'same-origin' so the signed ownership cookie (#508)
-      // is sent/stored with the sessionId and cannot be resumed cross-browser.
+      // Send and store the signed ownership cookie with same-origin requests. A sessionId alone must not
+      // authorize resuming the conversation from another browser.
       const response = await fetch('/api/support/chat', {
         method: 'POST',
         credentials: 'same-origin',

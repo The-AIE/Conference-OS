@@ -4,15 +4,9 @@
  */
 
 /**
- * Shared OrganizationLegalDocument write checks (#2084).
- *
- * `saveLegalDocument` still inlines its own (weaker) checks — the organizer
- * form is intentionally unchanged in this change. MCP calls this function.
- * The action can switch to it later without copying the rules.
- *
- * Publish-time rules are stricter than the organizer form on purpose: a
- * published row hides the template notice and is what TermsAcceptance
- * snapshots. Drafts (isPublished false) may still contain placeholders.
+ * Apply stricter publish checks to MCP legal writes while the organizer action retains its own
+ * validation. Published documents hide template notices and enter TermsAcceptance evidence, whereas
+ * drafts may contain placeholders.
  */
 
 import {

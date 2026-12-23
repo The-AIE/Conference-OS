@@ -4,20 +4,11 @@
  */
 
 /**
- * ──────────────────────────────────────────────────────────────────────────
- * SECURITY BOUNDARY — inbound support email HTML (#877)
- * ──────────────────────────────────────────────────────────────────────────
- * ALL inbound HTML MUST pass through `sanitizeInboundEmailHtml` before:
- *   - persistence in SupportCaseMessage.bodyHtmlSanitized
- *   - any admin / organizer browser render
- *
- * Threat model: untrusted senders can craft HTML with script, event handlers,
- * remote trackers, SVG/math XSS, javascript: URLs, meta-refresh, forms, etc.
- * We allow a small subset of presentation tags and strip everything else.
- * Never render `bodyHtml` raw; never store unsanitized HTML in this field.
- * Attachments are out of band (UploadThing URLs), not embedded as data URIs
- * after sanitize (data: images are discarded).
- * ──────────────────────────────────────────────────────────────────────────
+ * Treat inbound support HTML as an untrusted security boundary: sanitize before both persistence in
+ * bodyHtmlSanitized and every organizer render, and never render or store the raw body. Permit only
+ * a small presentation subset while stripping scripts, handlers, remote trackers, SVG and MathML
+ * XSS, javascript URLs, refreshes, and forms; attachments remain out-of-band UploadThing URLs and
+ * data images are discarded.
  */
 
 import sanitizeHtml from 'sanitize-html';

@@ -26,7 +26,7 @@
  * not use this migrate-deploy set as its default. It treats EVERY install's
  * `neon.production.endpointFingerprint` as production — including
  * `pinBranch: null` — and fails closed on any host that cannot be proven
- * non-production (loopback or a documented preview/nonprod fingerprint).
+ * non-production (local hosts only; stamp-aware callers check the database).
  *
  * The value used is `neon.production.endpointFingerprint`. The guard is
  * offline: it never resolves Neon project ids over the network.
@@ -39,16 +39,17 @@
  * read the same map and must produce the identical default set.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { readFileSync } from "node:fs";
 import { domainToASCII } from "node:url";
 
 /** @type {InstallDatabaseMap} */
-const installMap = JSON.parse(
+const installMap = resolveOperatorIdentifiers(JSON.parse(
   readFileSync(
     new URL("../config/install-database-map.json", import.meta.url),
     "utf8",
   ),
-);
+));
 
 /**
  * @typedef {{
@@ -66,7 +67,7 @@ const installMap = JSON.parse(
 /**
  * True when this install has a controlled production-migrate path.
  * `pinBranch: null` / missing / blank is the demo case: build-time apply
- * remains enabled (#1365).
+ * is refused separately by the all-production set.
  *
  * @param {InstallEntry | undefined} entry
  * @returns {boolean}
@@ -169,7 +170,7 @@ export function deriveProtectedDatabaseHosts(map) {
 }
 
 /**
- * Default protected hosts derived from the committed install map.
+ * Default protected hosts derived from committed topology and private operator identifiers.
  * @type {readonly string[]}
  */
 export const DEFAULT_PROTECTED_DATABASE_HOSTS = Object.freeze(
@@ -322,24 +323,9 @@ export function isLocalDatabaseHost(hostname) {
 }
 
 /**
- * Documented preview / nonprod Neon fingerprints that the env guard may
- * treat as proven-safe (#1470 fail-closed allowlist).
- *
- * Source: docs/DEPLOYMENT.md (conference-os-nonprod and
- * conference-os-demo-staging). Not an allowlist of production hosts.
- *
- * @type {readonly string[]}
- */
-const DOCUMENTED_SAFE_NEON_FINGERPRINTS = Object.freeze([
-  "ep-little-sound-avxpucoh",
-  "ep-autumn-pine-aw2vw5gd",
-]);
-
-/**
  * Every install's production endpoint fingerprint, including
  * `pinBranch: null` demo production (#1470). Distinct from
- * {@link deriveProtectedDatabaseHosts}, which still omits demo so
- * migrate-deploy can apply there (#1365).
+ * {@link deriveProtectedDatabaseHosts}, which omits demo; migrate-deploy separately unions all production hosts.
  *
  * @param {InstallDatabaseMap} map
  * @returns {string[]}
@@ -389,35 +375,14 @@ export function deriveAllProductionEndpointFingerprints(map) {
 }
 
 /**
- * Proven-safe Neon fingerprints: documented preview/nonprod hosts, unioned
- * with any `neon.preview.endpointFingerprint` present in the install map.
- *
+ * Install-map previews do not prove disposability. Kept for resolver compatibility;
+ * callers must use a matching database stamp for non-local destructive operations.
  * @param {InstallDatabaseMap} map
  * @returns {string[]}
  */
 export function deriveSafeDatabaseHostFingerprints(map) {
-  const seen = new Set();
-  const out = [];
-  const add = (raw) => {
-    const marker = raw == null ? "" : String(raw).trim();
-    if (!marker) return;
-    const key = marker.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(marker);
-  };
-
-  for (const fingerprint of DOCUMENTED_SAFE_NEON_FINGERPRINTS) {
-    add(fingerprint);
-  }
-
-  const installs = map?.installs;
-  if (installs && typeof installs === "object") {
-    for (const entry of Object.values(installs)) {
-      add(entry?.neon?.preview?.endpointFingerprint);
-    }
-  }
-  return out;
+  void map;
+  return [];
 }
 
 /**
@@ -429,7 +394,7 @@ export const ALL_PRODUCTION_ENDPOINT_FINGERPRINTS = Object.freeze(
 );
 
 /**
- * Narrow allowlist of proven-non-production Neon fingerprints.
+ * Empty default: only local hosts are proven safe without a database stamp.
  * @type {readonly string[]}
  */
 export const SAFE_DATABASE_HOST_FINGERPRINTS = Object.freeze(
@@ -437,8 +402,8 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS = Object.freeze(
 );
 
 /**
- * True when `host` is loopback or a documented preview/nonprod Neon
- * fingerprint. Hostnames must be
+ * True when `host` is loopback or matches an explicitly injected Neon
+ * fingerprint. The default fingerprint list is empty. Hostnames must be
  * `{fingerprint}[-pooler].{c-N.}?{region}.{aws|azure|gcp}.neon.tech`
  * — the fingerprint label sits directly beneath the Neon cloud zone
  * (optional compute id `c-N`, then region + cloud), not at arbitrary

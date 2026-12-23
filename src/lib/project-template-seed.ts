@@ -3,12 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Idempotent seed of curated Playbook templates (#973).
- * Safe to call from page load / actions — upserts by stable id.
- */
+/** Seed curated playbook templates idempotently with stable IDs. */
 
 import { prisma } from '@/lib/db';
+import { listProjectTemplates } from '@/lib/project-loaders';
 import { ALL_CURATED_PROJECT_TEMPLATES } from '@/lib/project-template-defaults';
 import { Prisma } from '@prisma/client';
 
@@ -62,20 +60,5 @@ export async function ensureAndListProjectTemplates(): Promise<
     seeded = true;
   }
 
-  const rows = await prisma.projectTemplate.findMany({
-    orderBy: [{ name: 'asc' }],
-    select: {
-      id: true,
-      name: true,
-      description: true,
-      itemsJson: true,
-    },
-  });
-
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    itemCount: Array.isArray(row.itemsJson) ? row.itemsJson.length : 0,
-  }));
+  return listProjectTemplates();
 }

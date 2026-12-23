@@ -8,13 +8,9 @@ import { isNextControlFlowError } from "@/lib/api-validation";
 import { errorResponseFromUnknown } from "@/lib/errors";
 
 /**
- * Public liveness probe for monitoring. Must never require auth (#385).
- * Intentionally does not touch the database so deploys stay healthy even
- * when DB connectivity is degraded.
- *
- * The revision header is the build-time `env.CONFERENCEOS_BUILD_REVISION`
- * literal. Direct member access is what the bundler inlines; a runtime env
- * assignment must not be able to restamp a stale `.next`.
+ * Keep the public liveness probe unauthenticated and independent of database health. Read
+ * CONFERENCEOS_BUILD_REVISION through direct env member access so the bundler inlines the build
+ * revision and runtime environment changes cannot restamp a stale .next build.
  */
 function healthHeaders(): Record<string, string> {
   return {

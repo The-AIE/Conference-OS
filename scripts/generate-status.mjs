@@ -12,7 +12,7 @@
  * THIS SCRIPT is the source of truth, not a file it writes. Derived state
  * is not committed: an earlier design pushed docs/STATUS.md to `main` on
  * every run, which branch protection now rejects (GH006), so the committed
- * file went silently stale for two days while docs/CODEX-HANDOFF.md still
+ * file went silently stale for two days while incoming instructions still
  * told agents to trust it (#672). A command that always re-derives beats a
  * file carrying a freshness promise it cannot keep.
  *
@@ -27,11 +27,10 @@
  *   --publish          upsert the report into the `status-report`-labeled
  *                      mirror (always full backlog so the mirror stays complete)
  *   --summary          also append the report to $GITHUB_STEP_SUMMARY
- *   --write            write docs/STATUS.md locally (do not commit)
  */
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync, appendFileSync, unlinkSync } from "node:fs";
+import { appendFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -52,8 +51,11 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const MIRROR_LABEL = "status-report";
 export const MIRROR_TITLE = "ConferenceOS status (auto-generated mirror)";
 
+const defaultGhRunner = (args, options) => execFileSync("gh", args, options);
+let ghRunner = defaultGhRunner;
+
 function gh(args) {
-  return execFileSync("gh", args, {
+  return ghRunner(args, {
     encoding: "utf8",
     cwd: repoRoot,
     maxBuffer: 64 * 1024 * 1024,
@@ -101,21 +103,19 @@ function fetchOpenIssues() {
 
 /**
  * Parse CLI flags for milestone filtering.
- * @returns {{ milestone: string|null, includeLater: boolean, publish: boolean, write: boolean, summary: boolean }}
+ * @returns {{ milestone: string|null, includeLater: boolean, publish: boolean, summary: boolean }}
  */
 export function parseStatusArgs(argv = process.argv.slice(2)) {
   const args = {
     milestone: null,
     includeLater: false,
     publish: false,
-    write: false,
     summary: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--publish") args.publish = true;
-    else if (a === "--write") args.write = true;
     else if (a === "--summary") args.summary = true;
     else if (a === "--include-later") args.includeLater = true;
     else if (a === "--milestone") {
@@ -274,23 +274,22 @@ export function render({
   lines.push("## Start here (any agent, any session)");
   lines.push("");
   lines.push(
-    "1. Read `docs/CODEX-HANDOFF.md` — the operating protocol (worktree " +
-      "isolation, open-PR-body claims, schema/Tier-C gating, DCO)."
+    "1. Read `AGENTS.md` — the repository-wide operating, safety, and contribution rules."
   );
-  lines.push("2. Read `AGENTS.md` — IP posture and repo-wide conventions.");
+  lines.push("2. Read `docs/README.md` — documentation index, precedence, and durable operating records.");
   lines.push(
-    "3. Read `docs/MILESTONES.md` — execution milestones M0–M3. Fleet " +
-      "default is M0 → M1 → M2; skip M3 unless asked."
+    "3. Read `docs/MILESTONES.md` — legacy M0–M3 routing aliases and " +
+      "current release milestones."
   );
   lines.push(
     "4. Before spending model tokens on an issue: " +
       "`node scripts/agent-preflight.mjs --issue <n>` then " +
       "`node scripts/agent-dispatch-packet.mjs --issue <n>` " +
-      "(see `docs/runbooks/agent-efficiency.md`)."
+      "and follow the worktree and claim rules in `AGENTS.md`."
   );
   lines.push(
-    "5. Read `docs/concurrent-agents.md` — the full claim/worktree protocol " +
-      "this status doc's \"In-flight claims\" section reflects."
+    "5. Use the claim/worktree protocol in `AGENTS.md`; this status doc's " +
+      "\"In-flight claims\" section reflects it."
   );
   lines.push(
     "6. Check `docs/design/` for the current schema batch plan(s) before " +
@@ -304,11 +303,11 @@ export function render({
       "but never merges; schema and auth/consent/security-surface Tier-C " +
       "PRs need explicit manual authorization from Claude (delegated); " +
       "secrets- or billing-surface Tier-C PRs still need Mark — see " +
-      "`docs/runbooks/merge-cadence.md`."
+      "`AGENTS.md`."
   );
   lines.push("");
 
-  lines.push("## Execution milestones (M0–M3)");
+  lines.push("## Legacy execution filters (M0–M3)");
   lines.push("");
   lines.push(
     `Open counts (full backlog): **M0** ${milestoneCounts.M0}, **M1** ${milestoneCounts.M1}, **M2** ${milestoneCounts.M2}, **M3** ${milestoneCounts.M3}, **LAUNCH** ${milestoneCounts.LAUNCH}, **GENERAL_RELEASE** ${milestoneCounts.GENERAL_RELEASE}, **HOMEPAGE_1_1** ${milestoneCounts.HOMEPAGE_1_1}, **VENUS** ${milestoneCounts.VENUS}, **EARTH** ${milestoneCounts.EARTH}, **OPEN_SOURCE** ${milestoneCounts.OPEN_SOURCE}, **MERCURY_SHIPPED** ${milestoneCounts.MERCURY_SHIPPED}, unscheduled ${milestoneCounts.unscheduled}, unassigned ${milestoneCounts.unassigned}.`
@@ -472,8 +471,7 @@ function publishMirror(output) {
   // "error" line on every scheduled run, and a log that cries wolf is a log
   // nobody reads.
   try {
-    execFileSync(
-      "gh",
+    ghRunner(
       [
         "label",
         "create",
@@ -524,7 +522,7 @@ function publishMirror(output) {
   }
 }
 
-function main(argv = process.argv.slice(2)) {
+function runMain(argv) {
   let args;
   try {
     args = parseStatusArgs(argv);
@@ -541,12 +539,10 @@ function main(argv = process.argv.slice(2)) {
   --include-later     Include M3 / later in the default view
   --publish           Upsert full-backlog mirror issue (always includes later)
   --summary           Append to $GITHUB_STEP_SUMMARY
-  --write             Write docs/STATUS.md locally (do not commit)
 `);
     process.exit(0);
   }
 
-  const shouldWrite = args.write;
   const shouldPublish = args.publish;
   const shouldSummarize = args.summary;
 
@@ -587,7 +583,8 @@ function main(argv = process.argv.slice(2)) {
     filterNote,
   });
 
-  if (shouldSummarize && process.env.GITHUB_STEP_SUMMARY) {
+  const summaryWritten = shouldSummarize && Boolean(process.env.GITHUB_STEP_SUMMARY);
+  if (summaryWritten) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, output);
   }
 
@@ -595,14 +592,19 @@ function main(argv = process.argv.slice(2)) {
     publishMirror(output);
   }
 
-  if (shouldWrite) {
-    writeFileSync(resolve(repoRoot, "docs/STATUS.md"), output);
-    console.log("Wrote docs/STATUS.md");
-  }
-
   // Default read path: no side-effect flags means print the report.
-  if (!shouldWrite && !shouldPublish && !shouldSummarize) {
+  if (!shouldPublish && !summaryWritten) {
     process.stdout.write(output);
+  }
+}
+
+export function main(argv = process.argv.slice(2), dependencies = {}) {
+  const previousRunner = ghRunner;
+  ghRunner = dependencies.ghRunner ?? defaultGhRunner;
+  try {
+    return runMain(argv);
+  } finally {
+    ghRunner = previousRunner;
   }
 }
 

@@ -5,12 +5,9 @@
  */
 
 /**
- * Organizer editor for the "Convince Your Boss" letter (#1062).
- *
- * Only persuasion copy is editable here. The letter's facts — dates, venue,
- * ticket price, early-bird deadline — come from Event/TicketType at render
- * time, which is why there is no field for them: a price typed here would go
- * stale the moment a tier rolls over.
+ * Edit only persuasion copy for the justification letter. Resolve dates, venue, pricing, and
+ * early-bird deadlines from live Event and TicketType data so factual claims cannot become stale
+ * when ticket tiers change.
  */
 
 import { useState } from 'react';

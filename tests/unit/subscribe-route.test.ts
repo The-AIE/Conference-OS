@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
 process.env.RATE_LIMIT_DISABLED = 'false';
@@ -83,6 +83,8 @@ function makeRequest(body: unknown, origin?: string) {
 
 describe('POST /api/subscribe (#720)', () => {
   beforeEach(() => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
     mocks.upsert.mockReset();
     mocks.findUnique.mockReset();
     mocks.eventIntegrationFindUnique.mockReset();
@@ -403,3 +405,5 @@ describe('POST /api/subscribe (#720)', () => {
     expect(mocks.assertNotBot).toHaveBeenCalled();
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());

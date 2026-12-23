@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,10 +26,13 @@ function publicEventAccessRow(slug = 'event-one') {
   return {
     id: `evt-${slug}`,
     slug,
+    status: 'PUBLISHED',
     visibility: 'PUBLIC' as const,
     accessPasswordHash: null,
   };
 }
+
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 vi.mock('next/og', () => ({
   ImageResponse: class extends Response {
@@ -213,7 +217,8 @@ describe('public session-card data route', () => {
         where: {
           id: 'session-one',
           isPublished: true,
-          speakerName: { not: null },
+          OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
+          sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING'] },
           event: { slug: 'event-one' },
         },
       }),
@@ -282,6 +287,7 @@ describe('public session-card data route', () => {
     mocks.eventFindUnique.mockResolvedValue({
       id: 'evt-private',
       slug: 'private-event',
+      status: 'PUBLISHED',
       visibility: 'PRIVATE',
       accessPasswordHash: '$2a$10$placeholderhashforprivategate',
     });
@@ -299,6 +305,7 @@ describe('speaker share page and metadata', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example/';
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { slug: string } }) => publicEventAccessRow(where.slug));
   });
 
   afterEach(restoreEnv);
@@ -309,6 +316,7 @@ describe('speaker share page and metadata', () => {
       params: Promise.resolve({ eventSlug: 'event-one', speakerId: 'session-one' }),
     })) as ReactElement<Record<string, unknown>>;
 
+    expect(renderToStaticMarkup(result)).toContain('View your session →');
     expect(result.props.cardImageUrl).toBe(
       'https://self-hosted.example/api/og/speaker-card?eventSlug=event-one&sessionId=session-one',
     );
@@ -510,6 +518,7 @@ describe('speaker share middleware exposure', () => {
   it('allows only the exact share surfaces while Clerk is unavailable', async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+    mocks.eventFindUnique.mockResolvedValue(publicEventAccessRow());
     vi.resetModules();
     const [{ default: middleware }, { NextRequest: FreshNextRequest }] = await Promise.all([
       import('../../src/middleware'),

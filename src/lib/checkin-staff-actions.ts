@@ -5,9 +5,8 @@
  */
 
 /**
- * Shared staff check-in server actions for admin organizers and the
- * onsite CHECKIN role kiosk (#5). Auth: requireCheckinOrAdmin — never
- * grants general organizer access by itself.
+ * Share staff check-in actions between organizers and the onsite CHECKIN kiosk under
+ * requireCheckinOrAdmin. This gate grants no general organizer authority.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -40,7 +39,7 @@ export async function searchAttendees(
   eventId: string,
   query: string
 ): Promise<SearchResult[]> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   if (!query.trim()) {
     return [];
@@ -49,7 +48,7 @@ export async function searchAttendees(
   const sanitizedQuery = query.trim().toLowerCase();
 
   try {
-    // Select only kiosk columns — never full Registration rows on search (#449).
+    // Select only kiosk-visible fields so search never returns full registration records.
     const registrations = await prisma.registration.findMany({
       where: {
         eventId,
@@ -98,7 +97,7 @@ export async function checkInAttendee(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   try {
     const result = await reconcileCheckInScan(eventId, {
@@ -122,7 +121,7 @@ export async function undoCheckIn(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   try {
     const registration = await prisma.registration.findFirst({
@@ -158,7 +157,7 @@ export async function undoCheckIn(
 }
 
 export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   try {
     const [total, checkedIn] = await Promise.all([
@@ -195,7 +194,7 @@ export async function lookupByQrCode(
   eventId: string,
   qrCode: string
 ): Promise<SearchResult | null> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   if (!qrCode.trim()) {
     return null;

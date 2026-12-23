@@ -16,9 +16,8 @@ export type IdentityActor = {
   /** Verified primary email only; undefined when the primary is unverified. */
   email: string | undefined;
   /**
-   * Every email the provider marks verified (primary included), trimmed,
-   * lowercased, and de-duplicated (#2001). Unverified addresses never appear.
-   * Used to link records a person created under any of their own addresses.
+   * Normalize every provider-verified email by trimming, lowercasing, and deduplicating, including
+   * the primary address. Exclude unverified addresses so linking uses only proven account ownership.
    */
   verifiedEmails: string[];
   firstName: string | null;
@@ -46,6 +45,8 @@ export interface IdentityProvider {
   readonly name: string;
   isConfigured(): boolean;
   resolveActor(): Promise<IdentityResolution>;
+  /** Authenticate the actual middleware request, outside the App Router headers context. */
+  resolveRequestActor?(request: Request): Promise<IdentityResolution>;
   /**
    * Cheap subject lookup. `string` is a confirmed session, `null` is a
    * confirmed anonymous visitor. Must not convert an infrastructure or
@@ -55,9 +56,10 @@ export interface IdentityProvider {
   getSubject(): Promise<string | null>;
   getActor(): Promise<IdentityActor | null>;
   /**
-   * Ids of the accounts on which this exact address is verified (#2001 PR 2).
-   * Unverified copies never count. Throws when the provider can't answer
-   * completely, so callers fail closed.
+   * Return accounts that verified this exact address, excluding unverified copies. Throw when the
+   * provider cannot answer completely so callers fail closed.
    */
   findUserIdsWithVerifiedEmail(email: string): Promise<string[]>;
+  /** Complete normalized verified mailbox set; absent capability must fail closed. */
+  findVerifiedEmailsForUser?(userId: string): Promise<string[]>;
 }

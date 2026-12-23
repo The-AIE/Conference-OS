@@ -4,11 +4,8 @@
  */
 
 /**
- * Attendee post-registration onboarding checklist (#53).
- *
- * Pure derivation of checklist items from existing registration, profile,
- * session-signup, and event catalog state. No new tables or fields —
- * done/not-done is computed from real data the app already stores.
+ * Derive onboarding completion from stored registration, profile, session-signup, and event catalog
+ * state without separate completion fields.
  */
 
 import { isProfileCompleteEnough } from '@/lib/karma';
@@ -51,7 +48,7 @@ export type OnboardingStateInput = {
     emailVerifiedAt: Date | string | null;
     phoneVerifiedAt: Date | string | null;
     phone: string | null;
-    /** SMS consent required for phone verification to be applicable (#290). */
+    /** Offer phone verification only when the attendee has consented to SMS. */
     smsConsent?: boolean | null;
   };
   /**
@@ -148,7 +145,7 @@ export function buildOnboardingChecklist(
       description: agendaDone
         ? 'You have sessions reserved. Open your personal agenda to see day, time, room, and speakers.'
         : 'Reserve a seat for a workshop or capacity-limited session on the schedule.',
-      // #421: once reserved, deep-link to My Agenda; otherwise start on schedule.
+      // Link reserved attendees to My Agenda and direct those without reservations to the schedule.
       href: agendaDone ? `${base}/me/agenda` : `${base}/schedule`,
       done: agendaDone,
       optional: false,

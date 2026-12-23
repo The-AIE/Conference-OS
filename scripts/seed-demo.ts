@@ -694,20 +694,31 @@ export async function clearDemoEventChildren(
 
 async function resolveDemoVenue(prisma: PrismaClient) {
   const existing = await prisma.venue.findFirst({
-    where: { name: DEMO_VENUE_NAME },
+    where: { name: DEMO_VENUE_NAME, wifiNetwork: "ConferenceOS-Demo",
+      // Require a seed-stamped owner; exclude other events, room references, and layouts.
+      events: { some: { slug: DEMO_EVENT_SLUG, seedBatch: { startsWith: "seed-demo:" } }, every: { slug: DEMO_EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { every: {
+        sessions: { every: { event: { slug: DEMO_EVENT_SLUG } } },
+        tracks: { every: { event: { slug: DEMO_EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
   if (existing) {
     console.log(`   reusing venue: ${existing.name} (${existing.id})`);
-    return existing;
+    return prisma.venue.update({
+      where: { id: existing.id },
+      data: { state: "EX", zip: "00000" },
+      select: { id: true, name: true },
+    });
   }
   const created = await prisma.venue.create({
     data: {
       name: DEMO_VENUE_NAME,
       address: "100 Demo Way",
       city: "Demo City",
-      state: "NC",
-      zip: "27601",
+      state: "EX",
+      zip: "00000",
       country: "US",
       parkingInfo: "Demo parking — fictional venue for ConferenceOS seed data.",
       accessibilityInfo: "Fully accessible demo venue.",

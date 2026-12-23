@@ -4,21 +4,17 @@
  */
 
 /**
- * #1352 SpeakerApplicant backfill: one person row per normalized CFP email,
- * plus sessionId repair for ACCEPTED submissions with an unambiguous
- * same-event title match.
- *
- * Pure planning and the apply loop live here so the CLI script and the
- * unit tests share one implementation. Writes are batched. Dry-run is the
- * default at the CLI.
- *
- * Consent: every newly created SpeakerApplicant gets outreachOptIn=false.
- * This module never sets that flag true and never bulk-exports applicants.
+ * Plan and apply one SpeakerApplicant per normalized CFP email, repairing accepted submission
+ * sessionId only on an unambiguous same-event title match; share the pure plan between CLI and
+ * tests, batch writes, and keep CLI dry-run by default. Every created applicant starts with
+ * outreachOptIn false, which this module never enables, and applicants are never bulk-exported.
  */
 
 export const DEFAULT_BACKFILL_BATCH_SIZE = 200;
 
-/** Status that means the talk was accepted into the program (#1352). */
+/**
+ * CFP status indicating that a talk was accepted into the program.
+ */
 export const CFP_ACCEPTED_STATUS = "ACCEPTED" as const;
 
 /** Stable AuditLog action — the durable, queryable completion receipt. */

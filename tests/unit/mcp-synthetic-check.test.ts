@@ -55,8 +55,8 @@ describe("resolveMcpSyntheticCheckOrigin", () => {
       resolveMcpSyntheticCheckOrigin({
         VERCEL_ENV: "preview",
         VERCEL_URL: "conference-os-git-feat-abc-the-aie.vercel.app",
-        VERCEL_PROJECT_PRODUCTION_URL: "demo.conferenceos.io",
-        NEXT_PUBLIC_APP_URL: "https://demo.conferenceos.io",
+        VERCEL_PROJECT_PRODUCTION_URL: "app.example.invalid",
+        NEXT_PUBLIC_APP_URL: "https://app.example.invalid",
       })
     ).toBe("https://conference-os-git-feat-abc-the-aie.vercel.app");
   });
@@ -81,9 +81,9 @@ describe("resolveMcpSyntheticCheckOrigin", () => {
   it("falls back to VERCEL_PROJECT_PRODUCTION_URL when only that is set", () => {
     expect(
       resolveMcpSyntheticCheckOrigin({
-        VERCEL_PROJECT_PRODUCTION_URL: "demo.conferenceos.io",
+        VERCEL_PROJECT_PRODUCTION_URL: "app.example.invalid",
       })
-    ).toBe("https://demo.conferenceos.io");
+    ).toBe("https://app.example.invalid");
   });
 
   it("falls back to localhost when no host env is available", () => {
@@ -94,7 +94,7 @@ describe("resolveMcpSyntheticCheckOrigin", () => {
 describe("runMcpSyntheticCheck", () => {
   it("targets the Preview deployment host, not project production", async () => {
     const previewHost = "conference-os-git-feat-preview-the-aie.vercel.app";
-    const prodHost = "demo.conferenceos.io";
+    const prodHost = "app.example.invalid";
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(healthyToolsBody()));
 
     await runMcpSyntheticCheck({

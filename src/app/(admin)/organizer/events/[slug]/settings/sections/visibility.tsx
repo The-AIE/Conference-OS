@@ -11,6 +11,8 @@ import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { updateEventVisibility } from '../actions';
 import { toast } from 'sonner';
 
+export const SAVING_ACCESS_HINT = 'Saving will require guests to unlock event pages, downloads, APIs, and share images.';
+
 export type VisibilitySettingsEvent = {
   id: string;
   slug: string;
@@ -93,7 +95,7 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
             <span>
               <span className="block text-sm font-medium text-white">Public</span>
               <span className="mt-1 block text-xs text-gray-400">
-                Shown in event listings and searchable. Default for most events.
+                Published and completed public events can be viewed without an unlock.
               </span>
             </span>
           </label>
@@ -111,8 +113,7 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
             <span>
               <span className="block text-sm font-medium text-white">Private</span>
               <span className="mt-1 block text-xs text-gray-400">
-                Hidden from listings. Anyone with the link can open it unless you
-                add an access password below.
+                Hidden from listings. Event staff can open it. Add a password to let guests unlock access.
               </span>
             </span>
           </label>
@@ -163,25 +164,22 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
                   disabled={isLoading}
                   className="rounded border-gray-600 bg-gray-700 text-blue-600"
                 />
-                Clear access password (private but linkable without a prompt)
+                Clear access password (only event staff will retain access)
               </label>
             )}
 
             <div className="rounded-md border border-amber-600/30 bg-amber-900/20 p-3 text-xs text-amber-100/80">
               {hasPassword && !clearPassword && !password ? (
                 <p>
-                  A password is set. Guests who have not unlocked the event see a
-                  password prompt on public pages.
+                  A password is set. Guests must unlock event pages, downloads, APIs, and share images.
                 </p>
               ) : clearPassword || (!hasPassword && !password) ? (
                 <p>
-                  No password: the event stays unlisted, but anyone with the link can
-                  view it without a prompt.
+                  No password: only event staff can view this private event.
                 </p>
               ) : (
                 <p>
-                  Saving will require this password on public event pages until
-                  guests unlock access.
+                  {SAVING_ACCESS_HINT}
                 </p>
               )}
             </div>

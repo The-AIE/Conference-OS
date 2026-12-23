@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const nav = vi.hoisted(() => ({ pathname: '/', eventSlug: '' }));
 
 vi.mock('next/navigation', () => ({
+  useSelectedLayoutSegments: () => [],
   useParams: () => (nav.eventSlug ? { eventSlug: nav.eventSlug } : {}),
   usePathname: () => nav.pathname,
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),

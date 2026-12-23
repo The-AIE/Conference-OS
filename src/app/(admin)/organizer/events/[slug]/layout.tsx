@@ -15,16 +15,10 @@ interface EventLayoutProps {
 }
 
 /**
- * Event-scoped admin chrome (#274): server layout loads the event name so the
- * sidebar can label the workspace and offer a back path to sitewide Events.
- * Nav tabs remain auto-discovered via organizer/_nav ( #254 / #306 ).
- *
- * Auth (#446): global admin / demoMode (existing) OR EventMember. Pure
- * REVIEWER members are redirected off non-CFP organizer paths to /reviewer.
- * Child pages still use requireAdminOrDemoEvent (admin|demo only) — the shell
- * hides unreachable member nav so tabs never dead-end. Reviewer scoring is
- * the public /reviewer portal (getEventCfpReviewerAccess), not organizer CFP.
- * Mutations stay requireAdmin (or action-specific gates) on server actions.
+ * Load the event label and discovered navigation for an authorized admin, demo, or member
+ * workspace, redirecting review-only members off non-CFP paths. Filter tabs by child-page access
+ * and keep mutation authorization in server actions rather than treating this layout as a write
+ * gate.
  */
 export default async function EventLayout({ children, params }: EventLayoutProps) {
   const { slug } = await params;
@@ -65,10 +59,10 @@ export default async function EventLayout({ children, params }: EventLayoutProps
 
   return (
     <>
-      {/* Demo banner on demoMode event backend pages (#1067).
-          Key off demoMode alone — not access.mode === 'demo' — so admins
-          and EventMembers also see the bar. shouldSuppressSitewideDemoBar
-          already assumes this layout renders DemoRoleSelector here. */}
+      {/*
+       * Show demo status for every visitor to a demoMode event, including admins and event members. The
+       * sitewide indicator relies on this layout owning the event's role selector.
+       */}
       {event?.demoMode === true && (
         <DemoRoleSelector eventSlug={eventSlug} />
       )}

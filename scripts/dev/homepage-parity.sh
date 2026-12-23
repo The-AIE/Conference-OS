@@ -80,32 +80,42 @@ fi
 
 cd "$(git rev-parse --show-toplevel)"
 
+# Disposable harness keys persist through both builds and server starts; never print them.
+SECRETS_ENCRYPTION_KEY=$(openssl rand -base64 32); export SECRETS_ENCRYPTION_KEY
+NEXTAUTH_SECRET=$(openssl rand -base64 32); export NEXTAUTH_SECRET
+
 CURRENT_REF=$(git symbolic-ref --short -q HEAD || git rev-parse HEAD)
 PARENT=${PARENT_REF:-$(git merge-base HEAD origin/main)}
 LANE=$(git rev-parse HEAD)
 
 STASHED=0
+PID= PORT=
+port_open() { node -e 'const net=require("node:net"),s=net.connect({host:"127.0.0.1",port:+process.argv[1]});s.setTimeout(500);s.once("connect",()=>{s.destroy();process.exit(0)});s.once("error",()=>process.exit(1));s.once("timeout",()=>{s.destroy();process.exit(1)})' "$1"; }; stop_server() { local status=0; if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; port_open "$PORT" && { echo "port $PORT still in use after stopping server PID $PID" >&2; status=1; }; PID=; fi; return "$status"; }
 restore() {
+  local status=$?; stop_server || status=1
   git checkout -q "$CURRENT_REF" 2>/dev/null || true
   if [ "${STASHED}" = 1 ]; then
     git stash pop || true
     STASHED=0
-  fi
+  fi; exit "$status"
 }
 trap restore EXIT
 
 snap() {
   git checkout -q "$1"
   env -u DATABASE_URL npm run build
-  env -u DATABASE_URL npx next start -p "$3" &
+  port_open "$3" && { echo "port $3 is already in use" >&2; exit 1; }; env -u DATABASE_URL node node_modules/next/dist/bin/next start -p "$3" &
   PID=$!
+  PORT=$3
   for i in $(seq 1 60); do
-    curl -sf -o /dev/null "http://localhost:$3/" && break
+    kill -0 "$PID" 2>/dev/null && port_open "$3" && break
     sleep 0.5
   done
   code=$(curl -s -o "$2" -w '%{http_code}' "http://localhost:$3/" || true)
   kill "$PID" 2>/dev/null || true
   wait "$PID" 2>/dev/null || true
+  port_open "$PORT" && { echo "port $PORT still in use after stopping server PID $PID" >&2; exit 1; }
+  PID=
   [ "$code" = "200" ] || { echo "HTTP $code for $1"; exit 1; }
   [ -s "$2" ] || { echo "empty snapshot for $1"; exit 1; }
 }

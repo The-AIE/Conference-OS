@@ -4,12 +4,9 @@
  */
 
 /**
- * Public deep-link to a session from speaker surfaces (flip cards, directory,
- * past-speakers grid). Owns the destination so Orbit/Broadside/homepage cannot
- * drift (#833).
- *
- * Matches the long-standing SpeakerCard back-face path: schedule page with a
- * `#session-<id>` hash the board/table honor.
+ * Use one public session deep-link for speaker cards, directories, and past-speaker grids so
+ * layouts cannot drift. Link to the schedule page with the #session-<id> hash honored by its
+ * board and table.
  */
 export function speakerSessionHref(
   eventSlug: string,

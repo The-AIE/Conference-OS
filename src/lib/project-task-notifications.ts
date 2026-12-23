@@ -6,8 +6,8 @@
 import 'server-only';
 
 /**
- * Production Hub task collaboration notifications (#972).
- * Recipients are ALWAYS ACTIVE EventMembers. Never external contacts.
+ * Send Production Hub collaboration notifications only to active event members, never external
+ * contacts.
  */
 
 import { prisma } from '@/lib/db';
@@ -144,34 +144,11 @@ ${
 }
 
 /**
- * Per-trigger-gated Slack/Discord delivery for task assignment / blocked
- * transitions (#1028; resolves the #972 round-3 HIGH scope cut).
- *
- * Routes through the codebase's claimed-delivery ledger
- * (`deliverSlackEvent`/`deliverDiscordEvent` in
- * `src/lib/integrations/{slack,discord}-notifications.ts`), exactly like
- * every other integration send. Those helpers own three things this function
- * must NOT reimplement:
- *
- * 1. **Per-trigger gating.** Delivery happens only when the integration is
- *    `enabled` AND its `triggers` array includes `PRODUCTION_TASK`. An event
- *    that enabled Slack/Discord for, say, registrations does NOT receive task
- *    events — it must opt into the Production tasks trigger explicitly. This
- *    is the exact defect the round-3 review blocked: the earlier draft gated
- *    on the bare `enabled` flag and would have spammed unrelated integrations.
- * 2. **Idempotent ledger.** A `SlackDelivery`/`DiscordDelivery` row keyed on
- *    `@@unique([eventId, idempotencyKey])` dedups duplicate/replayed sends and
- *    reclaims a prior FAILED attempt on genuine retry.
- * 3. **Fail-soft.** The helpers catch internally and never throw, so the
- *    already-committed task mutation can never be turned into a failure.
- *
- * The idempotency key is anchored on the task's post-update `updatedAt` (the
- * same transition-stable anchor the Resend email path uses), NOT wall-clock
- * time: stable across a retried call for the identical transition, distinct on
- * the next write. `PRODUCTION_TASK` `triggers` default to `[]`, so no existing
- * integration begins receiving task events until an operator opts in — and the
- * call sites were disabled entirely before this landed, so trigger-gating from
- * that baseline is purely additive, never a regression.
+ * Send task-assignment and blocked-task notifications only when Slack or Discord is enabled and its
+ * triggers explicitly include PRODUCTION_TASK; enabling unrelated integration events must not opt
+ * into task traffic. Use the shared claimed-delivery ledger to deduplicate and retry failed sends,
+ * anchor keys on the persisted task updatedAt, and keep delivery failure from failing an
+ * already-committed task mutation.
  */
 export async function notifyProjectTaskChat(input: {
   eventId: string;
@@ -265,15 +242,8 @@ export async function notifyTaskAssigned(input: {
   assigneeClerkId: string | null;
   dueAt?: string | null;
   /**
-   * The task row's `updatedAt` from the actual DB write that triggered this
-   * notification (an ISO string) — NOT the current wall-clock time (#972
-   * round 10 review, MEDIUM finding). `Date.now()` here previously made the
-   * idempotency key different on every call, even for two calls describing
-   * the identical transition (same task, same new assignee), defeating the
-   * whole point of an idempotency key: a retried or replayed call for that
-   * SAME transition could send a duplicate email. `updatedAt` is stable for
-   * a given write and changes on every subsequent write, which is exactly
-   * the anchor an idempotency key needs.
+   * Use the task row's persisted updatedAt as the notification idempotency anchor. Date.now() would
+   * produce a different key for every retry of the same transition.
    */
   updatedAt: string;
 }): Promise<void> {
@@ -284,12 +254,9 @@ export async function notifyTaskAssigned(input: {
     kind: 'assigned',
     idempotencyKey: `project-task-assigned-${input.taskId}-${input.assigneeClerkId}-${input.updatedAt}`,
   }).catch(() => undefined);
-  // #1028: Slack/Discord chat fan-out, now per-trigger-gated through the
-  // claimed-delivery ledger (see the doc comment on notifyProjectTaskChat).
-  // Fires independently of whether the assignee email above actually sent
-  // (actor==recipient skip, no member email, Resend unconfigured): the channel
-  // post is gated only on the event opting into the PRODUCTION_TASK trigger.
-  // Best-effort — never blocks the committed mutation.
+  // Deliver Slack and Discord notifications through the claimed-delivery ledger when the event
+  // enables the production-task trigger. Delivery remains best-effort and independent of assignee
+  // email.
   await notifyProjectTaskChat({
     eventId: input.eventId,
     eventName: input.eventName,
@@ -315,10 +282,8 @@ export async function notifyTaskBlocked(input: {
   assigneeClerkId: string | null;
   blockedReason?: string | null;
   /**
-   * Same anchor as {@link notifyTaskAssigned}'s `updatedAt` (#972 round 10
-   * review, MEDIUM finding): the task row's `updatedAt` from the DB write
-   * that made this transition, not `Date.now()` — stable across duplicate/
-   * replayed calls for the identical transition, unlike wall-clock time.
+   * Use the persisted updatedAt transition time as the stable idempotency anchor for blocked-task
+   * notifications.
    */
   updatedAt: string;
 }): Promise<void> {
@@ -337,10 +302,8 @@ export async function notifyTaskBlocked(input: {
     excerpt: input.blockedReason ?? null,
     idempotencyKey: `project-task-blocked-${input.taskId}-${input.updatedAt}`,
   }).catch(() => undefined);
-  // #1028: per-trigger-gated Slack/Discord fan-out on the BLOCKED transition —
-  // see the matching call in notifyTaskAssigned above. Reaches both the task
-  // drawer update path and the board drag-and-drop (moveTaskAction) path,
-  // since both call this helper. Best-effort.
+  // Send trigger-gated Slack and Discord notifications when a task becomes blocked. Delivery is
+  // best-effort from both drawer updates and board moves.
   await notifyProjectTaskChat({
     eventId: input.eventId,
     eventName: input.eventName,
@@ -365,7 +328,7 @@ export async function notifyTaskMentions(input: {
   actorClerkId: string;
   mentionedClerkIds: string[];
   excerpt: string;
-  /** Persisted note id — the idempotency anchor (review finding 11). */
+  /** Use the persisted note ID as the idempotency anchor. */
   noteId: string;
 }): Promise<void> {
   await Promise.all(

@@ -4,52 +4,11 @@
  */
 
 /**
- * Configurable ConferenceOS → Beehiiv field-mapping engine (#80, backlog
- * B39). Lets an organizer decide which extra ConferenceOS fields (ticket
- * type, checked-in status, per-event custom registration question answers)
- * sync outward as Beehiiv subscriber custom fields, instead of the
- * previously hardcoded organization/jobTitle/eventSlug set baked into each
- * ESP provider (src/lib/esp/providers/*.ts, untouched by this file).
- *
- * Deliberately NOT `server-only`: every export here is a pure data
- * transform with no DB/env access, so the same code can drive a live
- * client-side mapping preview (see the field-mapping editor component)
- * without pulling server-only modules into the client bundle.
- *
- * Scope notes (read before extending):
- * - Only outbound ("push") sync is implemented. A `direction` field
- *   (push/pull/both) is part of B39's own design but nothing in this repo
- *   pulls data FROM Beehiiv back into a Registration today — adding that
- *   selector to the UI would advertise a capability that doesn't exist.
- *   Every mapping rule here is push-only; extending to pull is a distinct,
- *   larger change (an inbound sync path) left for a future issue.
- * - Only two transforms are supported: `copy` (stringify the source value
- *   verbatim) and `mapValues` (substitute via an explicit lookup table,
- *   e.g. a SELECT question's raw option string → a cleaner Beehiiv tag).
- *   Multi-field `concat` (also named in B39's "e.g. concat, map values")
- *   is NOT implemented — every rule here has exactly one source field: no
- *   part of this codebase's mapping storage or UI supports selecting more
- *   than one source per row. Left as a documented future extension.
- * - Guardrail (B39's own "only map fields the attendee consented to
- *   share" — B8, the per-channel/per-category opt-in system that guardrail
- *   is really asking for, doesn't exist in this repo yet): the source-field
- *   catalog intentionally excludes email, phone, SMS-consent state, payment
- *   fields, and every other PII field already sent unconditionally by the
- *   provider layer (email/first/last name) or never sent at all — that
- *   part IS structurally enforced (STATIC_SOURCE_FIELDS is a closed list;
- *   there is no code path to map an arbitrary Registration column).
- *   DECIDED (Mark, 2026-08-03 — see issue #989): a custom registration
- *   question's ANSWER is attendee-submitted free text (TEXT/TEXTAREA/
- *   SELECT/etc.), chosen by the organizer to ask but typed by the
- *   attendee, and can contain sensitive content (health/dietary/
- *   accessibility needs, anything). Organizer authorship of the QUESTION
- *   is not attendee consent to disclose the ANSWER to a third party
- *   (Beehiiv). Rather than building B8-style per-question consent
- *   infrastructure, the decision is to keep this permanently restricted
- *   to the static, structured fields below — question answers are simply
- *   never eligible for Beehiiv sync. This is not a temporary placeholder
- *   awaiting a future consent system; it's the final policy. See
- *   CUSTOM_QUESTION_MAPPING_ENABLED below.
+ * Keep field mapping pure and push-only, with one static structured source per rule and only copy
+ * or mapValues transforms; expose neither inbound sync nor multi-field concatenation. Permanently
+ * exclude custom-question answers because organizer authorship does not constitute attendee consent
+ * to disclose potentially sensitive free text, and keep the source catalog closed to arbitrary
+ * registration columns, contact details, SMS consent, and payment fields.
  */
 
 export type FieldMappingTransform = "copy" | "mapValues";
@@ -73,13 +32,9 @@ const MAX_VALUE_LENGTH = 500;
 const TARGET_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
 
 /**
- * Every ESP provider's addContact()/updateContact() (see
- * src/lib/esp/providers/*.ts) unconditionally sends these three Beehiiv
- * custom-field keys under fixed names, spread AFTER the caller-supplied
- * customFields object — so a mapping rule targeting one of these would
- * silently win the "last write" and override the hardcoded value with no
- * visible indication of which source produced the final synced value.
- * Reserved so that footgun can't be configured at all (#80 code review).
+ * Reserve the provider-owned organization, job_title, and event_slug targets. Configurable mappings
+ * must not collide with fixed provider fields and make their final source depend on object spread
+ * order.
  */
 const RESERVED_TARGET_KEYS: ReadonlySet<string> = new Set([
   "organization",
@@ -127,37 +82,11 @@ export interface RegistrationQuestionSummary {
 }
 
 /**
- * Permanently disabled (Mark, 2026-08-03 — issue #989). A custom
- * registration question's ANSWER is attendee-submitted free text the
- * organizer chose to ask but did not write, and can contain sensitive
- * content (health/dietary/accessibility needs, anything). Organizer
- * authorship of the QUESTION is not attendee consent to disclose the
- * ANSWER to a third party (Beehiiv).
- *
- * The decision is to keep this off permanently rather than build B8-style
- * per-question consent infrastructure: only the fixed set of
- * ConferenceOS source fields already vetted as safe (ticket type,
- * checked-in status — see STATIC_SOURCE_FIELDS) may ever be mapped to an
- * organizer-chosen Beehiiv custom field — never free-text question
- * answers. This is not a placeholder awaiting a future flip.
- *
- * The separate "Registration Answers" CSV export
- * (`src/lib/reports/definitions/registration-answers.runner.ts`) DOES
- * still export the raw free-text answers, admin-role-gated with an
- * advisory PII banner — deliberately left as-is (issue #989's resolution):
- * it's an internal, admin-only operational tool organizers rely on for
- * their own event logistics (e.g. seeing dietary/accessibility needs to
- * actually accommodate attendees), not a sync to a third-party platform
- * with no legitimate need to know that content. The two vectors are
- * different in kind, not just degree, so they're held to different bars.
- *
- * Every production call site gates on this flag and passes an empty
- * question list, so only the static fields below (ticket type,
- * checked-in status) are ever offered. The full question-answer plumbing
- * (`buildSourceData`'s answer flattening, `applyFieldMapping`, the
- * editor's per-question rows) stays fully built and unit-tested in case
- * a future, materially different feature needs it — but Beehiiv sync
- * itself will never use it.
+ * Permanently disable Beehiiv mapping of question answers because attendee-submitted text may
+ * contain sensitive needs and organizer authorship is not disclosure consent; production callers
+ * must pass no questions, even though generic plumbing remains testable. The separate
+ * administrator-only Registration Answers CSV supports internal event logistics with a PII advisory
+ * and does not justify third-party synchronization.
  */
 export const CUSTOM_QUESTION_MAPPING_ENABLED = false;
 
@@ -222,19 +151,9 @@ export function buildSourceData(
 }
 
 /**
- * Apply configured mapping rules to one registration's source data,
- * producing the extra Beehiiv custom_fields to sync. Rules are applied in
- * array order; a later rule targeting the same key overwrites an earlier
- * one (documented last-write-wins, matching normal JS object-literal
- * semantics used elsewhere in this codebase). Rules whose source field is
- * absent from `sourceData` (e.g. the question was deleted after the
- * mapping was configured) are silently skipped — fail-safe, never throws.
- * mapValues lookups use `Object.hasOwn` rather than plain `[rawValue]`
- * indexing: an attendee-controlled answer that happens to equal
- * "toString"/"constructor"/etc. would otherwise resolve an INHERITED
- * `Object.prototype` member instead of `undefined`, which is truthy and
- * so bypasses the `?? rawValue` fallback, crashing the next line's
- * `.slice()` call on a non-string (#80 code review, reproduced).
+ * Apply mappings in order with later targets winning, skipping absent source values. Use
+ * Object.hasOwn for value-map lookups so attacker-controlled names such as constructor cannot
+ * resolve inherited prototype members and cause non-string failures.
  */
 export function applyFieldMapping(
   sourceData: Readonly<Record<string, string>>,
@@ -307,32 +226,10 @@ function parseStoredRule(
 }
 
 /**
- * Structural-only RECONSTRUCTION of one candidate rule — everything
- * `parseStoredRule` checks EXCEPT `source` membership in a live,
- * event-specific catalog (which needs a DB read this function's callers
- * don't have). Returns a FRESH object built from only the expected
- * fields (never the original input's identity/extra properties) or
- * `null` if the input isn't rule-shaped.
- *
- * Used where a caller needs to know "is this well-formed
- * FieldMappingRule-shaped data, and if so give me a clean copy" without
- * event context — specifically `src/lib/integrations/config-fields.ts`'s
- * `KNOWN_FOREIGN_CONFIG_KEYS` registry, whose job is exactly "preserve
- * this value if it's genuinely fieldMappings-shaped data, not some
- * other object smuggled in under that key name."
- *
- * Round 6: a bare `Array.isArray()` check let an array of ARBITRARY
- * objects (e.g. one containing a nested secret) through unchanged once
- * the outer array check passed. Round 7: a boolean-returning shape
- * check that then preserved the ORIGINAL input verbatim still let an
- * extra, unrelated property ride along on an otherwise-valid rule (e.g.
- * `{ id, source, target, transform: "copy", settings: {...} }` — every
- * REQUIRED field present and correctly typed, so the boolean check
- * passed, but the object also carried a `settings` key nothing here
- * ever asked for), and let a `valueMap` survive on a `transform: "copy"`
- * rule (which has no legitimate use for one). RECONSTRUCTING a fresh
- * object with only the fields a given transform actually has closes
- * both: nothing not explicitly copied here can ever survive.
+ * Reconstruct only expected fields for the selected transform, rejecting malformed rules without
+ * checking membership in a live event catalog. KNOWN_FOREIGN_CONFIG_KEYS must preserve this clean
+ * copy rather than the original object so extra properties, nested secrets, or a valueMap on a copy
+ * rule cannot survive.
  */
 function reconstructPlausibleRule(raw: unknown): FieldMappingRule | null {
   if (!isPlainObject(raw)) return null;

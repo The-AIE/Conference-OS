@@ -70,8 +70,11 @@ describe('rolled-back claim races do not invalidate public counts (#1832)', () =
   it('does not invalidate when the sponsor comp claim callback cancels then throws', async () => {
     const registrationUpdate = vi.fn().mockResolvedValue({});
     mocks.tx = {
+      event: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'event-1', slug: 'summit' }),
+      },
       sponsorCompTicket: {
-        findUnique: vi.fn().mockResolvedValue({
+        findFirst: vi.fn().mockResolvedValue({
           id: 'comp-1',
           eventId: 'event-1',
           ticketTypeId: 'ticket-1',
@@ -178,8 +181,11 @@ describe('invite and sponsor comp claims refuse duplicates with the explicit mes
   function sponsorCompTx(updateMany = vi.fn()) {
     return {
       $queryRaw: vi.fn(async () => [{ id: 'email-match' }]),
+      event: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'event-1', slug: 'summit' }),
+      },
       sponsorCompTicket: {
-        findUnique: vi.fn().mockResolvedValue({
+        findFirst: vi.fn().mockResolvedValue({
           id: 'comp-1',
           eventId: 'event-1',
           ticketTypeId: 'ticket-1',

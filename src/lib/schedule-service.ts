@@ -3,8 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { resolvePreferredTrack } from "./track-write-service";
+import { prisma } from "@/lib/db";
+import { parseCfpCoPresenters, type CfpCoPresenterData } from "@/lib/cfp-validation";
 import type { Prisma, SessionType } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import {
   buildScheduleChangeEvents,
   durationForTalkFormat,
@@ -58,28 +61,17 @@ const scheduledSessionInclude = {
 async function runSerializable<T>(
   operation: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      return await prisma.$transaction(operation, {
-        isolationLevel: 'Serializable',
-      });
-    } catch (error) {
-      const isWriteConflict =
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'P2034';
-      if (isWriteConflict && attempt === 0) continue;
-      if (isWriteConflict) {
-        throw new ScheduleMutationError(
-          'CONFLICT',
-          'The schedule changed while this edit was saving. Refresh and try again.'
-        );
-      }
-      throw error;
+  try {
+    return await withSerializableRetry(operation);
+  } catch (error) {
+    if (isPrismaSerializationConflict(error)) {
+      throw new ScheduleMutationError(
+        'CONFLICT',
+        'The schedule changed while this edit was saving. Refresh and try again.'
+      );
     }
+    throw error;
   }
-  throw new ScheduleMutationError('CONFLICT', 'The schedule could not be locked.');
 }
 
 async function placementContext(
@@ -111,6 +103,7 @@ async function placementContext(
         startTime: true,
         endTime: true,
         speakerName: true,
+        speakers: { select: { name: true } },
         sessionType: true,
         capacityOverride: true,
       },
@@ -163,10 +156,9 @@ export async function validateSessionRelations(
 }
 
 /**
- * Hard-block room and speaker double-bookings for create/edit session actions
- * (#390 room, #743 speaker). Unassigned sessions (null roomId) still enforce
- * speaker time conflicts; room checks run only when a room is selected.
- * Throws ScheduleMutationError INVALID_PLACEMENT with a clear conflict message.
+ * Block room and speaker double-bookings for session creation and edits. Unassigned sessions
+ * still enforce speaker conflicts; check rooms only when selected. Throw ScheduleMutationError
+ * INVALID_PLACEMENT with the conflict message.
  */
 export async function assertSessionRoomPlacement(input: {
   eventId: string;
@@ -210,6 +202,7 @@ export async function assertSessionRoomPlacement(input: {
         startTime: true,
         endTime: true,
         speakerName: true,
+        speakers: { select: { name: true } },
         sessionType: true,
         capacityOverride: true,
       },
@@ -251,7 +244,7 @@ export async function moveScheduledSession(
   return runSerializable(async (tx) => {
     const current = await tx.session.findFirst({
       where: { id: input.sessionId, eventId: input.eventId },
-      include: scheduledSessionInclude,
+      include: { ...scheduledSessionInclude, speakers: { select: { name: true } } },
     });
     if (!current) {
       throw new ScheduleMutationError('NOT_FOUND', 'Session not found.');
@@ -264,7 +257,7 @@ export async function moveScheduledSession(
       );
     }
 
-    // Room overlaps when assigned; speaker overlaps always (#743).
+    // Check room overlap when a room is assigned and speaker overlap for every placement.
     const guards = input.target.roomId
       ? await (async () => {
           const { room, sessions } = await placementContext(
@@ -290,6 +283,7 @@ export async function moveScheduledSession(
               startTime: true,
               endTime: true,
               speakerName: true,
+              speakers: { select: { name: true } },
               sessionType: true,
               capacityOverride: true,
             },
@@ -427,6 +421,7 @@ export async function scheduleAcceptedTalk(
     const durationMinutes = durationForTalkFormat(submission.talkFormat);
     const endTime = new Date(input.startTime.getTime() + durationMinutes * 60_000);
     const speakerName = `${submission.firstName} ${submission.lastName}`.trim();
+    const proposedCoPresenters = parseCfpCoPresenters(submission.coPresentersJson);
     const sessionType = sessionTypeForTalkFormat(submission.talkFormat);
     const { room, sessions } = await placementContext(
       tx,
@@ -441,6 +436,7 @@ export async function scheduleAcceptedTalk(
         startTime: input.startTime,
         endTime,
         speakerName,
+        speakers: proposedCoPresenters,
         sessionType,
         capacityOverride: null,
       },
@@ -456,17 +452,18 @@ export async function scheduleAcceptedTalk(
     }
 
     const preferredTrack = submission.trackPreference
-      ? await tx.track.findFirst({
-          where: {
-            eventId: input.eventId,
-            name: { equals: submission.trackPreference, mode: 'insensitive' },
-          },
-          select: { id: true },
-        })
+      ? await resolvePreferredTrack(tx, input.eventId, submission.trackPreference)
       : null;
     let speakerPhoto: string | null;
     let speakerLinkedin: string | null;
+    let coPresenters: Array<Omit<CfpCoPresenterData, 'linkedinUrl'> & { linkedinUrl: string | null }>;
     try {
+      coPresenters = proposedCoPresenters.map((person) => ({
+        ...person,
+        linkedinUrl: normalizeOptionalHttpUrl(person.linkedinUrl, {
+          label: 'Co-presenter LinkedIn URL',
+        }),
+      }));
       speakerPhoto = normalizeOptionalHttpUrl(submission.photoUrl, {
         label: 'Speaker photo URL',
         kind: 'image',
@@ -501,6 +498,34 @@ export async function scheduleAcceptedTalk(
         isPublished: false,
       },
     });
+    // #723: a co-presented proposal schedules with its whole lineup. The
+    // submitter's row goes first so public pages keep them as the primary
+    // speaker; a solo proposal writes no rows, as before.
+    if (coPresenters.length > 0) {
+      await tx.sessionSpeaker.createMany({
+        data: [
+          {
+            sessionId: created.id,
+            name: speakerName,
+            title: submission.jobTitle,
+            company: submission.organization,
+            imageUrl: speakerPhoto,
+            linkedinUrl: speakerLinkedin,
+            bio: submission.bio,
+            displayOrder: 0,
+          },
+          ...coPresenters.map((person, index) => ({
+            sessionId: created.id,
+            name: person.name,
+            title: person.jobTitle ?? null,
+            company: person.organization ?? null,
+            linkedinUrl: person.linkedinUrl,
+            displayOrder: index + 1,
+          })),
+        ],
+      });
+    }
+
     const claimed = await tx.cfpSubmission.updateMany({
       where: {
         id: submission.id,
@@ -526,6 +551,7 @@ export async function scheduleAcceptedTalk(
         entityId: created.id,
         diff: {
           cfpSubmissionId: submission.id,
+          coPresenterCount: coPresenters.length,
           roomId: input.roomId,
           startTime: input.startTime.toISOString(),
           endTime: endTime.toISOString(),

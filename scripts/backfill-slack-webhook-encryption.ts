@@ -10,7 +10,7 @@
  * Dual-read already works for mixed rows; this script migrates remaining
  * plaintext so a DB dump never contains live webhook URLs.
  *
- * Usage (non-production DATABASE_URL only unless BACKFILL_FORCE=1):
+ * Usage (loopback or matching stamped DATABASE_URL; otherwise BACKFILL_FORCE=1):
  *
  *   # Dry-run (default): list rows that would be sealed
  *   npx tsx scripts/backfill-slack-webhook-encryption.ts
@@ -30,6 +30,7 @@
  * verifying the key matches production.
  */
 
+import { overriddenByDisposableStamp } from "@/lib/disposable-database-stamp";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   isEncryptedSecret,
@@ -61,8 +62,8 @@ export function assertNotProductionDatabase(
 ): void {
   if (isForbiddenProductionHost(databaseUrl, force)) {
     console.error(
-      '\n🛑 Refusing backfill: DATABASE_URL points at the production Neon host.\n' +
-        '   Point DATABASE_URL at a non-prod branch, or set BACKFILL_FORCE=1\n' +
+      '\n🛑 Refusing backfill: DATABASE_URL is not proven disposable.\n' +
+        '   Use a matching disposable stamp, or set BACKFILL_FORCE=1\n' +
         '   only after an explicit ops decision (key match verified).\n'
     );
     exitFn(1);
@@ -139,21 +140,32 @@ function parseArgs(argv: string[]): { apply: boolean } {
   return { apply: argv.includes('--apply') };
 }
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const { apply } = parseArgs(process.argv.slice(2));
-  assertNotProductionDatabase();
-
-  if (!isSecretsEncryptionConfigured()) {
-    console.error(
-      'SECRETS_ENCRYPTION_KEY is not set or invalid. Generate with:\n' +
-        '  openssl rand -base64 32\n' +
-        'and export it before running this script.'
-    );
-    process.exit(1);
-  }
-
-  const prisma = createPrismaClient();
+  let client: ReturnType<typeof createPrismaClient> | undefined;
   try {
+    if (
+      isForbiddenProductionHost(process.env.DATABASE_URL, process.env.BACKFILL_FORCE) &&
+      !(await overriddenByDisposableStamp(
+        process.env.DATABASE_URL,
+        () => (client ??= createPrismaClient()),
+        console.log,
+      ))
+    ) {
+      assertNotProductionDatabase();
+      return;
+    }
+
+    if (!isSecretsEncryptionConfigured()) {
+      console.error(
+        'SECRETS_ENCRYPTION_KEY is not set or invalid. Generate with:\n' +
+          '  openssl rand -base64 32\n' +
+          'and export it before running this script.'
+      );
+      process.exit(1);
+    }
+
+    const prisma = client ??= createPrismaClient();
     const rows = await prisma.slackIntegration.findMany({
       select: { id: true, eventId: true, webhookUrl: true },
       orderBy: { createdAt: 'asc' },
@@ -191,7 +203,7 @@ async function main(): Promise<void> {
     }
     console.log(`Sealed ${updated} SlackIntegration.webhookUrl row(s).`);
   } finally {
-    await prisma.$disconnect();
+    await client?.$disconnect();
   }
 }
 

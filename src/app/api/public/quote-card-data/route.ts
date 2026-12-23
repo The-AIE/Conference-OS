@@ -6,6 +6,7 @@ import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
+import { requirePublicEventAccess } from '@/lib/public-event-access';
 import { prisma } from '@/lib/db';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 import { isValidPullQuoteId } from '@/lib/pull-quotes';
@@ -19,8 +20,8 @@ const quoteCardQuerySchema = z.object({
 /**
  * GET /api/public/quote-card-data?eventSlug=<slug>&quoteId=<id>
  *
- * Lightweight public endpoint for the edge OG route (/api/og/quote-card).
- * Returns SELECTED or PUBLISHED quotes only — candidates stay private until
+ * Lightweight public endpoint for the OG image route (/api/og/quote-card).
+ * Returns PUBLISHED quotes only — candidates and selected quotes stay private until
  * an organizer promotes them (review-before-publish).
  */
 export async function GET(req: NextRequest) {
@@ -37,11 +38,15 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const access = await requirePublicEventAccess(req, eventSlug);
+    if (!access.ok) return access.response;
+
     const quote = await prisma.sessionPullQuote.findFirst({
       where: {
         id: quoteId,
         event: { slug: eventSlug },
-        status: { in: ['SELECTED', 'PUBLISHED'] },
+        status: 'PUBLISHED',
+        session: { isPublished: true },
       },
       select: {
         id: true,
@@ -72,12 +77,6 @@ export async function GET(req: NextRequest) {
     });
 
     if (!quote) {
-      return errorResponse('ERR_API_002', { message: 'Quote not found' });
-    }
-
-    // Public OG only for published quotes attached to a published session.
-    // SELECTED is allowed for organizer download previews (unlisted URL).
-    if (quote.status === 'PUBLISHED' && !quote.session.isPublished) {
       return errorResponse('ERR_API_002', { message: 'Quote not found' });
     }
 

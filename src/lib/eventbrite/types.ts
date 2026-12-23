@@ -4,13 +4,8 @@
  */
 
 /**
- * EventBrite REST API v3 shapes used by the #1142 bulk attendee loader.
- *
- * These mirror EventBrite's documented public response fields (platform API
- * docs). The loader is built and tested against fixtures of this shape —
- * no live API key is required in CI or agent environments.
- *
- * @see https://www.eventbrite.com/platform/api
+ * Model the Eventbrite REST API v3 fields used by bulk imports, with fixtures allowing CI to run
+ * without live credentials. See https://www.eventbrite.com/platform/api.
  */
 
 export interface EventbritePagination {

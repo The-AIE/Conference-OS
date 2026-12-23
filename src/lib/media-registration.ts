@@ -4,9 +4,8 @@
  */
 
 /**
- * Pure validation + status-lifecycle helpers for #791 media credential
- * applications. Mirrors the scholarship form boundary (zod schema shared by
- * client form and server action) without inventory/affiliate concerns.
+ * Share pure media-credential validation and lifecycle rules between the client form and server
+ * action, without inventory or affiliate concerns.
  */
 
 import { z } from 'zod';
@@ -22,8 +21,8 @@ export const MEDIA_REGISTRATION_STATUSES = [
 export type MediaRegistrationStatus = (typeof MEDIA_REGISTRATION_STATUSES)[number];
 
 /**
- * Allowed transitions. Terminal states (APPROVED, DENIED) cannot move
- * further; conversion to a comped Registration happens on APPROVED (#792).
+ * Treat APPROVED and DENIED as terminal states; approval converts the application to a comped
+ * registration.
  */
 const ALLOWED_TRANSITIONS: Record<
   MediaRegistrationStatus,
@@ -113,8 +112,8 @@ export const mediaRegistrationFormSchema = z.object({
     .max(2000, 'Please keep coverage plans under 2000 characters'),
   datesAttending: trimmedRequired('Dates attending', 2, 500),
   /**
-   * #1248 optional media-partner EventSponsor id for a sponsored
-   * press-credential slot. Empty/omitted = independent #791 flow.
+   * Associate a sponsored press slot with an optional media-partner EventSponsor id. Empty or omitted
+   * values select the independent application flow.
    */
   sponsoringEventSponsorId: z
     .string()
@@ -144,10 +143,8 @@ export type MediaRegistrationDecision = z.infer<
 >;
 
 /**
- * #792: the ticket type a media approval draws from must be a $0, comped
- * type belonging to the same event. Revenue reports exclude by
- * `TicketType.isComped` (not a per-registration flag), so approving against
- * a paid type would silently count as revenue.
+ * Require a zero-price comped ticket type from the same event for media approvals. Revenue reports
+ * exclude by TicketType.isComped, so a paid type would incorrectly contribute revenue.
  */
 export function assertEligibleMediaTicketType(
   ticket: {

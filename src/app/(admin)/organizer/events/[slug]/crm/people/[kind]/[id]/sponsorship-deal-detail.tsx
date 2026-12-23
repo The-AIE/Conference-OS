@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import SponsorInvoiceEditor from "@/components/organizer/sponsor-invoice-editor";
 import Link from "next/link";
 import type { SponsorDealDetailDto } from "@/lib/crm/sponsorship-deal-detail-read";
 
@@ -109,6 +110,8 @@ export default function SponsorshipDealDetail({
             </p>
           ) : null}
         </header>
+
+        <SponsorInvoiceEditor eventId={workspace.event.id} slug={workspace.event.slug} eventSponsorId={workspace.deal.id} invoiceSentDate={workspace.deal.invoiceSentDate} invoiceReference={workspace.deal.invoiceReference} readOnly={workspace.event.readOnly} />
 
         {workspace.providerErrors.length > 0 ? (
           <div

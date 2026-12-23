@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   validateApiKey: vi.fn(),
   checkAccess: vi.fn(),
   requireAdminApi: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   getCurrentUser: vi.fn(),
   revalidatePath: vi.fn(),
   orgFindFirst: vi.fn(),
@@ -35,6 +36,10 @@ vi.mock("@/lib/auth", () => ({
   requireAdminApi: mocks.requireAdminApi,
   getCurrentUser: mocks.getCurrentUser,
 }));
+vi.mock("@/lib/event-permission", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/event-permission")>();
+  return { ...actual, requireSiteAdmin: mocks.requireSiteAdmin };
+});
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("@/lib/logger", () => ({ logError: vi.fn() }));
 vi.mock("@/lib/db", () => {
@@ -309,16 +314,20 @@ describe("revoking sign-ins", () => {
 
 describe("MCP access page actions", () => {
   function signedInAdmin() {
+    mocks.requireSiteAdmin.mockResolvedValue("admin_1");
     mocks.requireAdminApi.mockResolvedValue(null);
     mocks.getCurrentUser.mockResolvedValue({ id: "admin_1" });
     mocks.orgUpdateMany.mockResolvedValue({ count: 1 });
   }
 
   it("refuses non-admins before touching the database", async () => {
-    mocks.requireAdminApi.mockResolvedValue(new Response(null, { status: 403 }));
+    mocks.requireSiteAdmin.mockResolvedValue(null);
     expect(await saveMcpSignInLifetimeAction({ days: 30 })).toEqual({ success: false, error: "Forbidden" });
     expect(await revokeMcpConnectionAction({ id: "key_1" })).toEqual({ success: false, error: "Forbidden" });
     expect(await signOutMcpEverywhereAction({ userId: "user_1" })).toEqual({ success: false, error: "Forbidden" });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledTimes(3);
+    expect(mocks.requireAdminApi).not.toHaveBeenCalled();
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
     expect(mocks.orgUpdateMany).not.toHaveBeenCalled();
     expect(mocks.apiKeyUpdateMany).not.toHaveBeenCalled();
   });
@@ -366,6 +375,7 @@ describe("MCP access page actions", () => {
   });
 
   it("refuses when the signed-in admin cannot be identified for the audit", async () => {
+    mocks.requireSiteAdmin.mockResolvedValue("admin_1");
     mocks.requireAdminApi.mockResolvedValue(null);
     mocks.getCurrentUser.mockResolvedValue(null);
     expect(await saveMcpSignInLifetimeAction({ days: 30 })).toEqual({ success: false, error: "Forbidden" });

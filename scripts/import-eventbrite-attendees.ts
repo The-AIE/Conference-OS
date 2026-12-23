@@ -8,18 +8,18 @@
  *
  * Usage:
  *   # Safe default: dry-run against a fixture (no network, no writes)
- *   npx tsx scripts/import-eventbrite-attendees.ts \
+ *   npm run import:eventbrite -- \
  *     --event example-conf \
  *     --fixture prisma/seed-data/eventbrite-attendees.fixture.json
  *
  *   # Dry-run against live EventBrite (read-only API; still no DB writes)
- *   EVENTBRITE_API_TOKEN=… npx tsx scripts/import-eventbrite-attendees.ts \
+ *   EVENTBRITE_API_TOKEN=… npm run import:eventbrite -- \
  *     --event example-conf \
  *     --eventbrite-event 123456789 \
  *     --dry-run
  *
  *   # Live write (nonprod only; protected hosts refused unless IMPORT_FORCE=1)
- *   EVENTBRITE_API_TOKEN=… npx tsx scripts/import-eventbrite-attendees.ts \
+ *   EVENTBRITE_API_TOKEN=… npm run import:eventbrite -- \
  *     --event example-conf \
  *     --eventbrite-event 123456789 \
  *     --live
@@ -65,7 +65,7 @@ import type { PrismaClient } from "@prisma/client";
 function usage(exitCode = 1): never {
   console.error(`
 Usage:
-  npx tsx scripts/import-eventbrite-attendees.ts --event <slug-or-id> [options]
+  npm run import:eventbrite -- --event <slug-or-id> [options]
 
 Required:
   --event <slug|id>              ConferenceOS Event slug or id

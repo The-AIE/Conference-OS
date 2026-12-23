@@ -5,10 +5,8 @@
  */
 
 /**
- * Server Actions for admin QA walkthrough mode (#1059).
- *
- * Cookie is UI-only (never authorization). Both actions call requireSiteAdmin()
- * themselves so non-admins never reach cookie writes.
+ * Each QA action checks site-admin access before writing its UI-only cookie. The cookie never
+ * grants authorization.
  */
 
 import { createLogger } from "@/lib/logger";

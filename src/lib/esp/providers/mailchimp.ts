@@ -177,10 +177,7 @@ export class MailchimpProvider implements EspProviderInterface {
     );
   }
 
-  /**
-   * Page subscribed member emails for bulk sends (#1248 thank-you).
-   * Bounded by `limit`; never logs addresses. Optional on EspProviderInterface.
-   */
+  /** Page subscribed member emails for bulk sends up to the supplied limit. Never log addresses. */
   async listActiveEmails(opts: { limit: number }): Promise<string[]> {
     const limit = Math.max(1, Math.min(Math.floor(opts.limit) || 1, 1000));
     const listId = this.getListId();

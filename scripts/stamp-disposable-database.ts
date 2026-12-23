@@ -10,6 +10,7 @@
  *   npm run db:stamp-disposable              # stamp (refuses if unsafe)
  *   npm run db:stamp-disposable -- --status  # report, change nothing
  *   npm run db:stamp-disposable -- --remove  # delete the stamp
+ *   npm run db:stamp-disposable -- --existing-data --confirm-target <host>
  *
  * Stamping refuses when:
  * - VERCEL_ENV is "production";
@@ -17,10 +18,10 @@
  *   PROTECTED_DATABASE_HOSTS) or is ambiguous (authority/driver
  *   disagreement, parse error, hostaddr override);
  * - the database already holds events, registrations, ticket orders,
- *   virtual registrations, or CRM contacts. A freshly migrated database
- *   has none.
+ *   virtual registrations, or CRM contacts, unless --existing-data and
+ *   --confirm-target <host> explicitly authorize stamping fixture data.
  *
- * Stamp a database while it is new and empty. Never stamp a database you
+ * Prefer stamping a database while it is new and empty. Never stamp a database you
  * will run production on: a stamp lets the seed delete everything in it.
  */
 
@@ -59,8 +60,8 @@ export type StampCommandIo = {
 };
 
 /**
- * Tables whose rows mean "someone's real data lives here". Seeded rows
- * count too: stamp before seeding, not after.
+ * Tables whose rows block the default stamp path. Seeded rows count too;
+ * stamping them requires the explicit existing-data override.
  */
 export const DATA_TABLES = [
   ["events", "event"],
@@ -81,6 +82,26 @@ export async function countExistingData(
   return found;
 }
 
+function stampFailureDetail(error: unknown, databaseUrl: string): string {
+  if (!(error instanceof Error)) return "Unknown error";
+
+  const message = error.message.trim();
+  if (!message) return "Error";
+
+  const exactRedacted = databaseUrl
+    ? message.split(databaseUrl).join("[REDACTED_DATABASE_URL]")
+    : message;
+  return exactRedacted
+    .replace(
+      /\b((?:postgres(?:ql)?|prisma):\/\/)([^@\s/]+)@/gi,
+      "$1[REDACTED]@",
+    )
+    .replace(
+      /(\b(?:password|pass|pwd|api_?key)\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s;&]+)/gi,
+      "$1[REDACTED]",
+    );
+}
+
 export async function runStampCommand(
   argv: string[],
   env: Record<string, string | undefined>,
@@ -97,9 +118,51 @@ export async function runStampCommand(
   }
 
   const target = disposableStampTarget(databaseUrl, env);
-  const stamp = await readDisposableStamp(client);
+  const existingData = argv.includes("--existing-data");
+  let confirmTarget: string | undefined;
+  let missingConfirmTarget = false;
+  const seen = new Set<string>();
+  let invalidArguments = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    const equalsConfirmation = arg.startsWith("--confirm-target=");
+    const flag = equalsConfirmation ? "--confirm-target" : arg;
+    if (
+      flag === "--existing-data" ||
+      flag === "--confirm-target" ||
+      flag === "--status" ||
+      flag === "--remove"
+    ) {
+      if (seen.has(flag)) invalidArguments = true;
+      seen.add(flag);
+      if (flag === "--confirm-target") {
+        const value = equalsConfirmation ? arg.slice("--confirm-target=".length) : argv[index + 1];
+        if (value === undefined || (!equalsConfirmation && value.startsWith("-"))) {
+          missingConfirmTarget = true;
+        } else {
+          confirmTarget = value;
+          if (value === "") missingConfirmTarget = true;
+          if (!equalsConfirmation) index += 1;
+        }
+      }
+    } else {
+      invalidArguments = true;
+    }
+  }
+  if (
+    invalidArguments ||
+    (status && remove) ||
+    ((existingData || seen.has("--confirm-target")) && (status || remove)) ||
+    (seen.has("--confirm-target") && !existingData)
+  ) {
+    io.error(
+      "Invalid arguments. Use no flags, --status, --remove, or --existing-data --confirm-target <host>.",
+    );
+    return 1;
+  }
 
   if (status) {
+    const stamp = await readDisposableStamp(client);
     if (!stamp) {
       io.log("Not stamped. Seed and purge scripts treat this database as protected unless it is localhost.");
     } else if (target !== null && stamp.target === target) {
@@ -117,9 +180,15 @@ export async function runStampCommand(
   }
 
   if (remove) {
-    const { count } = await client.disposableDatabaseStamp.deleteMany({
-      where: { id: DISPOSABLE_STAMP_ID },
-    });
+    let count: number;
+    try {
+      ({ count } = await client.disposableDatabaseStamp.deleteMany({
+        where: { id: DISPOSABLE_STAMP_ID },
+      }));
+    } catch (error: unknown) {
+      io.error(`Failed to remove disposable database stamp: ${stampFailureDetail(error, databaseUrl)}`);
+      return 1;
+    }
     io.log(
       count > 0
         ? "Stamp removed. A stamp no longer allows seed or purge scripts here; " +
@@ -142,26 +211,51 @@ export async function runStampCommand(
     return 1;
   }
 
-  const existing = await countExistingData(client);
-  if (existing.length > 0) {
-    const summary = existing.map((row) => `${row.count} ${row.label}`).join(", ");
+  const expectedHost = (JSON.parse(target) as [string, ...unknown[]])[0];
+  if (existingData && (missingConfirmTarget || confirmTarget !== expectedHost)) {
     io.error(
-      `Refusing to stamp: this database already holds ${summary}. ` +
-        "Stamp a new, empty database before seeding it. If you are certain this one is disposable, " +
-        "run the script once with SEED_FORCE=1 instead.",
+      `Refusing to stamp: --existing-data requires --confirm-target ${expectedHost} (exact host). Target: ${target}.`,
     );
     return 1;
   }
 
-  const stampedBy = String(env.USER ?? env.USERNAME ?? "").trim() || null;
-  await client.disposableDatabaseStamp.upsert({
-    where: { id: DISPOSABLE_STAMP_ID },
-    create: { id: DISPOSABLE_STAMP_ID, target, stampedBy },
-    update: { target, stampedBy, createdAt: new Date() },
-  });
+  let existing: { label: string; count: number }[];
+  try {
+    existing = await countExistingData(client);
+    if (existing.length > 0 && !existingData) {
+      const summary = existing.map((row) => `${row.count} ${row.label}`).join(", ");
+      io.error(
+        `Refusing to stamp: this database already holds ${summary}. ` +
+          "Stamp a new, empty database before seeding it. If this fixture database is disposable, " +
+          `verify target ${target} and rerun with --existing-data --confirm-target ${expectedHost}. ` +
+          "SEED_FORCE=1 authorizes only one destructive run and does not create a stamp.",
+      );
+      return 1;
+    }
+
+    const operator = String(env.USER ?? env.USERNAME ?? "").trim();
+    const stampedBy = existingData
+      ? `${operator ? `${operator} ` : ""}(existing-data)`
+      : operator || null;
+    await client.disposableDatabaseStamp.upsert({
+      where: { id: DISPOSABLE_STAMP_ID },
+      create: { id: DISPOSABLE_STAMP_ID, target, stampedBy },
+      update: { target, stampedBy, createdAt: new Date() },
+    });
+  } catch (error: unknown) {
+    // A failed count or atomic upsert must never be reported as a successful stamp.
+    io.error(`Failed to stamp disposable database: ${stampFailureDetail(error, databaseUrl)}`);
+    return 1;
+  }
+
+  if (existingData) {
+    io.log(existing.length > 0
+      ? `Existing data: ${existing.map((row) => `${row.count} ${row.label}`).join(", ")}.`
+      : "No rows found in the counted tables.");
+  }
   io.log(
-    "Stamped disposable. Seed and purge scripts may now wipe this database when they connect " +
-      "through this same DATABASE_URL host. Remove it with `npm run db:stamp-disposable -- --remove`.",
+    `Stamped disposable target ${target}. Seed and purge scripts may now wipe this database when they connect ` +
+      "through this same DATABASE_URL target. Remove it with `npm run db:stamp-disposable -- --remove`.",
   );
   return 0;
 }
@@ -174,7 +268,7 @@ if (isMainModule(import.meta.url)) {
       process.exit(code);
     })
     .catch(async (err: unknown) => {
-      console.error(err instanceof Error ? err.message : String(err));
+      console.error(stampFailureDetail(err, process.env.DATABASE_URL ?? ""));
       await client.$disconnect?.();
       process.exit(1);
     });

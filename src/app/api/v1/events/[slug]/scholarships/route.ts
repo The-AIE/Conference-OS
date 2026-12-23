@@ -152,7 +152,7 @@ export async function POST(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
-    // Rate limit before auth/DB work — blocks scripted application spam (#499 / #94).
+    // Rate-limit before authentication or database work to bound scripted application spam.
     const ip = clientIpFromRequest(request);
     const rl = await checkRateLimitPreset("public:v1-scholarships", ip, "publicBurst");
     if (!rl.allowed) {
@@ -196,8 +196,8 @@ export async function POST(
       website,
     } = parsed;
 
-    // Honeypot — bots fill this; humans never see it. Pretend success so bots
-    // don't learn the honeypot rejected them. (#499)
+    // Return a response that mirrors the success envelope for a filled honeypot without creating an
+    // application.
     if (typeof website === "string" && website.length > 0) {
       return apiResponse({ success: true }, { created: true });
     }

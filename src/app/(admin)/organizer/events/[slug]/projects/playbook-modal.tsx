@@ -5,11 +5,8 @@
  */
 
 /**
- * "New from Playbook" modal (#973): pick a template, preview T-offset dates
- * against the event start, confirm create N tasks / M milestones.
- *
- * Preview loads from event handlers only (template change / explicit refresh)
- * so we never setState synchronously inside an effect body.
+ * Preview template-relative dates against the event start before confirming task and milestone
+ * creation. Load previews from user events so effects do not synchronously set state.
  */
 
 import { useEffect, useId, useRef, useState, useTransition } from 'react';

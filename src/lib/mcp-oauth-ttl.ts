@@ -4,30 +4,24 @@
  */
 
 /**
- * MCP OAuth lifetimes, in one place so the token endpoint and the MCP access
- * admin page cannot disagree. No Prisma, safe to import anywhere.
- *
- * There is no refresh token yet, so the access-token lifetime is also how
- * often a connected client has to sign in again. Resolution order (#24): the
- * site setting on Administration → MCP admin access, then
- * MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then the default. The bounds keep a typo
- * from minting zero-length or never-expiring credentials. Long lifetimes are
- * bounded by the per-call access check in mcp-connector-access.ts, which
- * stops a token within a minute of its person losing MCP access.
+ * Resolve MCP access-token lifetime from the site setting, then MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS,
+ * then the default; bounds prevent zero-length or unbounded credentials, and no refresh token
+ * exists. Share this pure logic between the token endpoint and admin page, with per-call checks in
+ * mcp-connector-access.ts enforcing access revocation within a minute.
  */
 
 /** Authorization codes live 10 minutes (OAuth 2.1 guidance: short-lived). */
 export const MCP_OAUTH_CODE_TTL_MS = 10 * 60 * 1000;
 
-/** Default access-token (cos_ key) lifetime: 365 days (#24). */
+/** Default cos_ access tokens to a 365-day lifetime. */
 export const MCP_OAUTH_ACCESS_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
 /** Env override, in hours. Unset, blank or unparseable means the default. */
 export const MCP_OAUTH_ACCESS_TOKEN_TTL_ENV = "MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS";
 export const MCP_OAUTH_ACCESS_TOKEN_TTL_MIN_HOURS = 1;
 /**
- * 365 days (#24). A leaked token is valid this long unless its person loses
- * MCP access or an admin signs them out, so the ceiling is deliberate.
+ * Cap access-token lifetime at 365 days because a leaked token remains valid until expiry unless
+ * account access is revoked or an admin signs the person out.
  */
 export const MCP_OAUTH_ACCESS_TOKEN_TTL_MAX_HOURS = 8760;
 
@@ -55,7 +49,7 @@ export function mcpOAuthAccessTokenTtlMs(): number {
   return resolveAccessTokenTtlMs(process.env[MCP_OAUTH_ACCESS_TOKEN_TTL_ENV]);
 }
 
-/** Bounds of the MCP access page setting as an organizer sees it, in days (#24). */
+/** Express the MCP access page lifetime bounds in days for organizers. */
 export const MCP_SIGN_IN_LIFETIME_MIN_DAYS = 1;
 export const MCP_SIGN_IN_LIFETIME_MAX_DAYS = 365;
 
@@ -73,10 +67,8 @@ export function isValidTtlSettingHours(value: unknown): value is number {
 }
 
 /**
- * Effective lifetime and its source (#24): a valid site setting wins, then a
- * parseable environment value (clamped like resolveAccessTokenTtlMs), then
- * the default. An out-of-range stored setting is ignored, never clamped, so
- * a bad row cannot silently mint year-long tokens.
+ * Prefer a valid site setting; otherwise resolve the environment override and then the default.
+ * Ignore out-of-range stored settings instead of clamping them.
  */
 export function effectiveAccessTokenTtl(
   settingHours: number | null | undefined,

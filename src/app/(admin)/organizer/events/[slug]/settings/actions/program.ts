@@ -5,7 +5,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { requireEventPermission } from "@/lib/event-permission";
+import { createTrackRecord, updateTrackRecord } from "@/lib/track-write-service";
 import { prisma } from "@/lib/db";
+import { cfpPublicRevalidationPaths } from "@/lib/cfp-public-copy";
 import { revalidatePath } from "next/cache";
 
 export async function updateCfpConfig(
@@ -27,6 +29,7 @@ export async function updateCfpConfig(
     },
   });
 
+  for (const path of cfpPublicRevalidationPaths(updated.slug)) revalidatePath(path);
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
 }
@@ -42,12 +45,7 @@ export async function createTrack(
 ) {
   await requireEventPermission("event:manage", { eventId });
 
-  const track = await prisma.track.create({
-    data: {
-      eventId,
-      ...data,
-    },
-  });
+  const { business: { row: track } } = await createTrackRecord(eventId, data);
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -72,13 +70,15 @@ export async function updateTrack(
 ) {
   await requireEventPermission("event:manage", { resource: "track", id: trackId });
 
-  const track = await prisma.track.update({
-    where: { id: trackId },
-    data,
-    include: { event: { select: { slug: true } } },
-  });
-
-  revalidatePath(`/organizer/events/${track.event.slug}/settings`);
+  const result = await updateTrackRecord(trackId, data, { authorize: () => {} });
+  const track = result.row;
+  if (result.changed) {
+    revalidatePath(`/organizer/events/${track.event.slug}/settings`);
+    if (result.renamed) {
+      revalidatePath("/");
+      revalidatePath(`/events/${track.event.slug}`, "layout");
+    }
+  }
   return track;
 }
 
@@ -185,8 +185,3 @@ export async function deleteCustomPolicy(policyId: string) {
   revalidatePath(`/organizer/events/${policy.event.slug}/settings`);
   return policy;
 }
-
-/**
- * @deprecated (#658) ESP binding is deployment-wide on SiteIntegrationSettings.
- * Rejects writes so stale clients cannot mutate deprecated Event columns.
- */

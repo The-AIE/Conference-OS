@@ -29,8 +29,8 @@ interface UpdateSiteEspResult {
 }
 
 /**
- * Persist deployment-wide ESP binding + optional webinar API key on
- * SiteIntegrationSettings (#658). Site-admin only. Never logs secret fields.
+ * Save deployment-wide ESP settings and the optional webinar key only for site admins. Secret
+ * fields must never appear in logs.
  */
 export async function updateSiteEspConfigAction(
   formData: FormData,

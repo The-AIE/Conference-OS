@@ -6,11 +6,9 @@
  */
 
 /*
- * #21: add one hidden section to the end of the homepage, the same way the
- * add_homepage_section MCP tool does. The new row lands hidden, so adding
- * never changes the public page; the organizer places it, shows it, and
- * saves the order in the list above. The action revalidates this page, so
- * the list re-renders with the new row without a client-side refresh.
+ * Append new homepage sections hidden, matching add_homepage_section, so organizers can place and
+ * reveal them without changing the public page immediately. The action revalidates this page to
+ * render the new row without a client refresh.
  */
 
 import { useId, useState, useTransition, type FormEvent } from 'react';

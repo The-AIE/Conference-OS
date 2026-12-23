@@ -24,16 +24,8 @@ import {
   deleteTaskAttachmentAction,
   listTaskCollabAction,
 } from '../task-collab-actions';
-// Reused destructive-action confirmation pattern (round 8 review, HIGH
-// finding): this is the only existing structured confirm dialog component
-// in the codebase (schedule-builder.tsx is its sole other user today); it
-// is a generic, domain-free wrapper around a radix Dialog, so importing it
-// across the projects/schedule feature boundary is reuse, not invention.
-// The alternative already present elsewhere in this codebase — a bare
-// `window.confirm()`, including in the sibling task-drawer.tsx delete-task
-// flow — was considered and rejected here specifically because this
-// finding is accessibility-motivated and ConfirmDialog gives a properly
-// labelled, focus-trapped dialog that `window.confirm()` cannot.
+// Reuse the shared ConfirmDialog for a labeled, focus-trapped destructive-action confirmation
+// rather than introducing another dialog implementation.
 import ConfirmDialog from '../../schedule/components/confirm-dialog';
 import type { TeamMemberOption } from './project-board-manager';
 
@@ -80,31 +72,22 @@ export default function TaskCollabPanel({
   const [systemEvents, setSystemEvents] = useState<SystemEventRow[]>([]);
   const [noteDraft, setNoteDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
-  // Initial-load tracked separately from loaded-empty (review finding 13) so
-  // a slow first request never flashes false "No files / No activity" states.
+  // Track first load separately from an empty result so a slow request cannot flash false no-files or
+  // no-activity messages.
   const [hasLoaded, setHasLoaded] = useState(false);
-  // Round 2 review NIT: `hasLoaded` alone can't distinguish "loaded and
-  // genuinely empty" from "the load itself failed" — both left `notes` /
-  // `attachments` / `systemEvents` at their initial empty arrays, so a load
-  // error rendered a confident "No files yet." / "No activity yet." instead
-  // of surfacing the failure. `loadFailed` is set ONLY by the load path
-  // (never by a note/upload submission failure, which uses the same
-  // `error` state but must not suppress an otherwise-correct empty list).
+  // Track load failure independently from loaded-empty state so errors do not masquerade as empty
+  // lists. Only loading sets this flag; note or upload failures must not hide an otherwise valid
+  // empty result.
   const [loadFailed, setLoadFailed] = useState(false);
   const [isPending, startTransition] = useTransition();
-  // #972 round 8 review, HIGH finding: gates the attachment delete action
-  // behind an explicit confirm step — see `requestConfirmation` /
-  // `resolveConfirmation` in `@/lib/project-collab-core` for the pure
-  // state-machine this drives (no path from a trash-icon click to the
-  // actual delete call skips the confirm dialog).
+  // Route attachment deletion through the shared confirmation state machine so a trash-icon click
+  // cannot directly perform the destructive action.
   const [deleteGate, setDeleteGate] = useState<ConfirmGateState>(CONFIRM_GATE_IDLE);
 
   const memberByClerkId = useMemo(() => buildMemberByClerkId(members), [members]);
 
-  // `pendingRejectionMessage` is the round 8 review MEDIUM-finding fix: a
-  // rejection message the caller JUST set (this render) must survive this
-  // reload's otherwise-unconditional "success cleared the error" behavior.
-  // See `nextCollabErrorState` for the pure logic this delegates to.
+  // Carry a newly set rejection message through reload so generic successful-load handling cannot
+  // erase it. Delegate the precedence rule to nextCollabErrorState.
   const reload = useCallback(
     (pendingRejectionMessage: string | null = null) => {
       startTransition(async () => {
@@ -156,8 +139,8 @@ export default function TaskCollabPanel({
     });
   };
 
-  // The trash-icon click ONLY requests confirmation — it can never reach
-  // `removeAttachment` directly (round 8 review, HIGH finding).
+  // Request confirmation from the trash button; only the confirmation result may call
+  // removeAttachment.
   const requestRemoveAttachment = (attachmentId: string) => {
     setDeleteGate(requestConfirmation(attachmentId));
   };
@@ -204,13 +187,8 @@ export default function TaskCollabPanel({
                   onClick={() => requestRemoveAttachment(a.id)}
                   disabled={isPending}
                   aria-label={`Remove ${a.filename}`}
-                  // WCAG 2.2 target size (round 8 review, HIGH finding): the
-                  // icon stays 14px (h-3.5 w-3.5), but `p-1.5` (6px on every
-                  // side) grows the clickable/touch area to 26x26px, above
-                  // the 24x24 minimum. Matches the established icon-only
-                  // destructive-button pattern already used for this exact
-                  // icon size elsewhere in this codebase (venues/
-                  // booth-layout-section.tsx's per-booth delete button).
+                  // Pad the 14px icon by 6px on each side to provide a 26×26px target above the WCAG 2.2 minimum of
+                  // 24×24px.
                   className="inline-flex shrink-0 rounded-lg p-1.5 text-gray-500 hover:bg-red-900/50 hover:text-red-400 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
@@ -225,17 +203,8 @@ export default function TaskCollabPanel({
               endpoint="projectTaskAttachment"
               input={{ taskId }}
               onClientUploadComplete={(res) => {
-                // Surface server-side post-upload rejections instead of
-                // silently ignoring `{ ok: false }` (review finding 1).
-                //
-                // #972 round 8 review, MEDIUM finding: `reload()`'s success
-                // path unconditionally cleared `error`, so setting it here
-                // and then unconditionally calling `reload()` immediately
-                // wiped the very message just set — the user just saw the
-                // file disappear with no explanation. Passing the message
-                // THROUGH to `reload()` (rather than only setting it here)
-                // lets `nextCollabErrorState` preserve it across the reload
-                // instead of the reload's generic success path clobbering it.
+                // Surface server-side upload rejection and pass its message through reload. Otherwise a successful
+                // refresh could immediately clear the reason the uploaded file disappeared.
                 const rejectionMessage = extractUploadRejectionMessage(res);
                 if (rejectionMessage) setError(rejectionMessage);
                 reload(rejectionMessage);
@@ -289,11 +258,10 @@ export default function TaskCollabPanel({
                 className="rounded-md border border-gray-800 bg-gray-950/40 px-3 py-2 text-xs text-gray-300"
               >
                 <div className="mb-1 flex items-center gap-1.5 text-[10px] text-gray-500">
-                  {/* #972 round 8 review, MEDIUM finding: resolve the note's
-                      authorClerkId to a displayable member the same way the
-                      board resolves a task assignee — via memberByClerkId
-                      built from the same `members` prop, falling back to a
-                      neutral label if the author is no longer a member. */}
+                  {/*
+                   * Resolve note authors through the same member map as task assignees. Use a neutral fallback when
+                   * the author is no longer a member.
+                   */}
                   <span className="font-medium text-gray-400">
                     {resolveMemberDisplay(item.authorClerkId, memberByClerkId) ?? 'Former member'}
                   </span>
@@ -326,9 +294,10 @@ export default function TaskCollabPanel({
         </ul>
       </div>
 
-      {/* #972 round 8 review, HIGH finding: the destructive attachment
-          delete never fires directly from the trash-icon click — it only
-          runs from this dialog's onConfirm, after an explicit confirm. */}
+      {/*
+       * Perform destructive attachment deletion only from this dialog's confirmed action, never directly
+       * from the trash button.
+       */}
       <ConfirmDialog
         open={attachmentPendingDelete !== null}
         title="Remove attachment?"

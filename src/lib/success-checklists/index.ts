@@ -4,10 +4,8 @@
  */
 
 /**
- * Role-based success checklists (#73 / B32) — public API.
- *
- * Pure builders only; load Prisma state in pages (same pattern as #53
- * attendee onboarding). Every item's `done` is derived from real data.
+ * Expose role-based success checklists as pure builders; pages load database state and every
+ * completion flag derives from real data.
  */
 
 export {

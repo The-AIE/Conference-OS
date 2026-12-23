@@ -114,11 +114,22 @@ function assertEveryExportGuarded(
 }
 
 describe('fail-closed authentication (BACKLOG B-1)', () => {
-  afterEach(restoreEnv);
+  afterEach(() => {
+    restoreEnv();
+    vi.doUnmock('@/lib/db');
+  });
 
   test('missing Clerk keys → /admin/* redirects to /setup-required, NEVER demo-admin', async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+    vi.doMock('@/lib/db', () => ({
+      prisma: { groupSeat: { findUnique: vi.fn(async () => null) }, event: { findUnique: vi.fn(async ({ where }: { where: { slug: string } }) =>
+        ['test-event', 'x'].includes(where.slug)
+          ? { id: where.slug, slug: where.slug, status: 'PUBLISHED', visibility: 'PUBLIC', accessPasswordHash: null }
+          : null,
+      ) } },
+    }));
 
     const { middleware, NextRequest } = await freshMiddleware();
 
@@ -494,9 +505,9 @@ describe('portal boundaries (IDOR seeds)', () => {
       join(repoRoot, 'src/app/(public)/speaker/page.tsx'),
       'utf8'
     );
-    expect(speakerSrc).toMatch(/requireRole\('speaker'\)/);
-    expect(speakerSrc).toMatch(/clerkUserId: user\.id/);
-    expect(speakerSrc).toMatch(/prisma\.cfpSubmission\.findMany/);
+    expect(speakerSrc).toMatch(/requirePageActor\('\/speaker'\)/);
+    expect(speakerSrc).toMatch(/loadSpeakerPortalTalks/);
+    expect(speakerSrc).not.toMatch(/claimCfpSubmissionsForCurrentUser/);
   });
 
   // Named EDITOR/LEADER partner-portal roles do not exist; the live gate is
@@ -960,7 +971,7 @@ describe('agent/API writes', () => {
     expect(writeSrc).toMatch(/updateMany\(\{\s*where:\s*\{[^}]*updatedAt:/);
     // The MCP tool must use the same writer, never a parallel upsert.
     const handlersSrc = readFileSync(
-      join(repoRoot, 'src/lib/mcp-tools/handlers.ts'),
+      join(repoRoot, 'src/lib/mcp-tools/handlers/page-config.ts'),
       'utf8'
     );
     expect(handlersSrc).toMatch(/writeEventPageSectionsAtomically\s*\(/);
@@ -1094,9 +1105,9 @@ describe('agent/API writes', () => {
     );
 
     const mcpAcl = readFileSync(join(repoRoot, 'src/lib/mcp-acl.ts'), 'utf8');
-    expect(mcpAcl).toMatch(/actorType:\s*"API_KEY"\s*\|\s*"HUMAN"/);
+    expect(mcpAcl).toMatch(/actorType:\s*"AGENT"\s*\|\s*"HUMAN"/);
     expect(mcpAcl).toMatch(/actorType:\s*"HUMAN"/);
-    expect(mcpAcl).toMatch(/actorType:\s*"API_KEY"/);
+    expect(mcpAcl).toMatch(/actorType:\s*"AGENT"/);
   });
 
   // Positive control: proves the discovery scan actually fails when a

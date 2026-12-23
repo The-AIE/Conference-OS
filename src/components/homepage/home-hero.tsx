@@ -114,9 +114,10 @@ function NextEventStrip({ ctx }: { ctx: HomeRenderContext }) {
       data-home-hero-next-event
       className="relative z-10 border-t border-white/10 bg-[#0B1426]/85"
     >
-      {/* #2297: at lg a fixed grid, not flex-wrap. The wrapping row sat on a
-          width boundary, so the web-font swap moved the countdown and CTA
-          between rows (desktop CLS 0.49). Only the info column reflows now. */}
+      {/*
+       * Use a fixed grid at desktop widths so web-font loading cannot move the countdown and CTA between
+       * rows. Only the information column should reflow.
+       */}
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-4 px-4 py-5 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:px-8">
         <p className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-white/90 lg:justify-start">
           <span className="font-medium text-white">{event.name}</span>
@@ -146,7 +147,10 @@ function NextEventStrip({ ctx }: { ctx: HomeRenderContext }) {
   );
 }
 
-/** #2104: only the primary button this hero paints, never the strip or the secondary. */
+/**
+ * Check only this hero's primary button when deciding whether to show inline save-the-date signup,
+ * leaving the strip and secondary CTA independent.
+ */
 function primaryIsSaveTheDate(ctx: HomeRenderContext, config: HomeHeroConfig): boolean {
   if (!config.primaryCta || !ctx.featured) return false;
   return (
@@ -188,8 +192,8 @@ function HomeHero({
   const poster = config.media?.posterUrl ?? null;
   const video = config.media?.videoUrl ?? null;
   const inline = primaryIsSaveTheDate(ctx, config);
-  // #2292: the poster is the LCP element. Preload it from the document head so
-  // the fetch starts before the browser reaches this <img>.
+  // Preload the poster from the head because it is the LCP element and should begin fetching before
+  // the browser reaches its image tag.
   if (poster) preload(poster, { as: 'image', fetchPriority: 'high' });
 
   return (
@@ -270,7 +274,7 @@ function HomeHero({
   );
 }
 
-/** HOME_HERO renderer (#1983): the root page's hero about the organization. */
+/** Render the root page's organization hero only when its configuration parses successfully. */
 export function renderHomeHero(
   ctx: HomeRenderContext,
   config: Record<string, unknown>,

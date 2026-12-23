@@ -246,6 +246,18 @@ describe("getEventMemberAccess (#446)", () => {
     vi.clearAllMocks();
   });
 
+  it.each(["REVIEWER", "ADMIN", "OWNER"])("invoice lookup authorizes %s without identity-link writes (#564)", async role => {
+    mocks.auth.mockResolvedValue({ userId: "invoice-organizer" });
+    mocks.currentUser.mockResolvedValue(verifiedUser("invoice-organizer", "invoice@example.test"));
+    mocks.findFirst.mockResolvedValue({ id: "membership", role, userId: null, status: "ACTIVE" });
+    const { requireEventMemberAction } = await freshMember();
+    const access = await requireEventMemberAction("event_1", "event:manage", { linkIdentity: false });
+    expect(access !== null).toBe(role !== "REVIEWER");
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
   it("returns global_admin for Clerk admin without DB membership", async () => {
     mocks.auth.mockResolvedValue({ userId: "user_admin" });
     mocks.currentUser.mockResolvedValue(
@@ -1043,4 +1055,14 @@ describe("general upsert/softRemove EventMember (#970 Production Hub team page)"
       softRemoveEventMember({ eventId: "event_1", email: "ghost@example.com" })
     ).resolves.toEqual({ removed: false });
   });
+});
+
+it("private demos never grant member-layout, action-page, or read-action preview access (#528)", async () => {
+  mocks.auth.mockResolvedValue({ userId: null });
+  mocks.eventFindUnique.mockResolvedValue({ id: "private", demoMode: true, visibility: "PRIVATE" });
+  mocks.readDemoSessionCookies.mockResolvedValue({ active: true, eventSlug: "public-demo" });
+  const member = await freshMember();
+  expect(await member.hasDemoPreviewViewAccess("private")).toBe(false);
+  await expect(member.requireEventWorkspaceAccess("private-demo")).rejects.toThrow();
+  await expect(member.requireEventScopedPageAccess("private-demo", "private", "tasks:view", "tasks:manage")).rejects.toThrow();
 });

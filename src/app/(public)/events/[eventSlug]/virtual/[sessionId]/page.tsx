@@ -16,6 +16,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { buildSignInUrl } from '@/lib/auth-redirect';
 import {
   isVirtualLinkOnlyMode,
+  isVirtualSessionPast,
   resolveVirtualLinkOnlyCta,
 } from '@/lib/virtual-link-only';
 
@@ -31,9 +32,9 @@ export async function generateMetadata({ params }: VirtualSessionPageProps) {
 
   const session = await prisma.session.findUnique({
     where: { id: sessionId },
-    include: {
-      event: true,
-      virtualSession: true,
+    select: {
+      title: true, description: true,
+      event: { select: { slug: true, name: true, scheduleStatus: true } },
     },
   });
 
@@ -60,7 +61,10 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
 
   const session = await prisma.session.findUnique({
     where: { id: sessionId },
-    include: {
+    select: {
+      id: true, title: true, description: true, isPublished: true,
+      startTime: true, endTime: true, recordingUrl: true, slidesUrl: true,
+      speakerName: true, speakerPhoto: true, speakerBio: true,
       event: {
         select: {
           id: true,
@@ -73,9 +77,12 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
           status: true,
         },
       },
-      virtualSession: true,
-      track: true,
-      room: true,
+      virtualSession: { select: {
+        id: true, provider: true, status: true, recordingUrl: true,
+        attendeeCount: true, peakConcurrent: true, avgWatchTime: true,
+      } },
+      track: { select: { name: true, color: true } },
+      room: { select: { name: true } },
     },
   });
 
@@ -94,34 +101,42 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
 
   const linkOnly = isVirtualLinkOnlyMode(session.event);
 
-  // Soft explainer for signed-out visitors (#386) — never a bare /sign-in
-  // bounce with no context. Skip in link-only mode: join is on the provider.
+  // Live access requires identity in both layouts; public recordings remain visible.
   const signInUrl = buildSignInUrl(returnPath);
   const signedOutBanner =
-    !user && !linkOnly ? (
+    !user ? (
       <div className="mb-6 rounded-lg border border-nebula-200 bg-nebula-50 px-4 py-3 text-sm text-nebula-900">
-        <p className="font-medium">Virtual access works best when you&apos;re signed in</p>
+        <p className="font-medium">Sign in to join live sessions</p>
         <p className="mt-1 text-nebula-800/90">
-          Registered attendees can join live sessions and keep their place across devices.{' '}
+          A confirmed event registration is required to join live sessions. Event staff can also join.{' '}
           <Link href={signInUrl} className="font-semibold underline underline-offset-2">
             Sign in to continue
           </Link>
-          , or register below as a guest if the host allows it.
+
         </p>
       </div>
     ) : null;
 
+  // Match the legacy client's replay window before crossing the client boundary.
+  const publicLegacyRecording = isVirtualSessionPast({ endTime: session.endTime }) &&
+    session.virtualSession.status !== 'CANCELLED';
   // Serialize dates
   const serializedSession = {
-    ...session,
+    id: session.id,
+    title: session.title,
+    recordingUrl: publicLegacyRecording ? session.recordingUrl : null,
+    event: { name: session.event.name },
     startTime: session.startTime.toISOString(),
     endTime: session.endTime.toISOString(),
-    createdAt: session.createdAt.toISOString(),
     // Guaranteed non-null: the guard above calls notFound() when absent.
     virtualSession: {
-      ...session.virtualSession!,
-      createdAt: session.virtualSession!.createdAt.toISOString(),
-      updatedAt: session.virtualSession!.updatedAt.toISOString(),
+      id: session.virtualSession.id,
+      provider: session.virtualSession.provider,
+      status: session.virtualSession.status,
+      attendeeCount: session.virtualSession.attendeeCount,
+      peakConcurrent: session.virtualSession.peakConcurrent,
+      avgWatchTime: session.virtualSession.avgWatchTime,
+      recordingUrl: publicLegacyRecording ? session.virtualSession.recordingUrl : null,
     },
   };
 
@@ -133,12 +148,7 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
     ? resolveVirtualLinkOnlyCta({
         session: {
           provider: session.virtualSession!.provider,
-          joinUrl: session.virtualSession!.joinUrl,
-          hostUrl: session.virtualSession!.hostUrl,
-          registrationUrl: session.virtualSession!.registrationUrl,
-          streamUrl: session.virtualSession!.streamUrl,
           recordingUrl: session.virtualSession!.recordingUrl,
-          youtubeVideoId: session.virtualSession!.youtubeVideoId,
           status: session.virtualSession!.status,
           startTime: session.startTime,
           endTime: session.endTime,
@@ -247,12 +257,7 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
           <VirtualLinkOnlyClient
             session={{
               provider: session.virtualSession!.provider,
-              joinUrl: session.virtualSession!.joinUrl,
-              hostUrl: session.virtualSession!.hostUrl,
-              registrationUrl: session.virtualSession!.registrationUrl,
-              streamUrl: session.virtualSession!.streamUrl,
-              recordingUrl: session.virtualSession!.recordingUrl,
-              youtubeVideoId: session.virtualSession!.youtubeVideoId,
+              recordingUrl: linkOnlyCta.kind === 'recording' ? linkOnlyCta.href : null,
               status: session.virtualSession!.status,
               startTime: session.startTime.toISOString(),
               endTime: session.endTime.toISOString(),
@@ -264,6 +269,8 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
               status: session.event.status,
             }}
             initialCta={linkOnlyCta}
+            eventSlug={eventSlug}
+            sessionId={session.id}
           />
         ) : (
           <VirtualSessionClient session={serializedSession} eventSlug={eventSlug} />

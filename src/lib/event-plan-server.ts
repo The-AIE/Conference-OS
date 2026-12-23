@@ -4,8 +4,8 @@
  */
 
 /**
- * Server-only EventPlan load/materialize (#1363).
- * Auth is the caller's job — this module never opens a default-allow path.
+ * Load and materialize event plans only on the server. Callers must authorize access before
+ * invoking this module.
  */
 
 import 'server-only';

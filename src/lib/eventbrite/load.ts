@@ -147,9 +147,8 @@ export interface RegistrationWriteInput {
   ticketTypeId: string;
   attendee: NormalizedEventbriteAttendee;
   /**
-   * Clerk user id for the registration (#1144 ephemeral create-or-link).
-   * Required for live writes — Registration.clerkUserId is non-null in
-   * Production; never leave undefined/null on a live create path.
+   * Supply a Clerk user ID resolved through create-or-link before live writes.
+   * Registration.clerkUserId is required and must never be null or undefined on creation.
    */
   clerkUserId: string;
   questionIdsByLabel: Map<string, string>;

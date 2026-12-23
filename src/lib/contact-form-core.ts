@@ -4,15 +4,13 @@
  */
 
 /**
- * Pure helpers for the public contact form (#1123).
- *
- * Categories drive event-scoped support queue routing and tag the best-effort
- * organizer notification. Persistence itself lives in support/form-intake.
+ * Use contact categories to route event-scoped support queues and label best-effort organizer
+ * notifications. Keep persistence in support/form-intake.
  */
 
 import { escapeHtml } from '@/lib/safe-html';
 
-/** Exact labels from issue #1123. */
+/** Share the public contact form's supported category labels. */
 export const CONTACT_CATEGORIES = [
   'General',
   'Sponsor',

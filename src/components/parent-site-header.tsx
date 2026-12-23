@@ -4,9 +4,8 @@
  */
 
 /**
- * The one parent bar (#1983). Slots are the tenant fields documented in
- * `parent-site-chrome.ts`: URL, name, logo, and the rows passed in as
- * `desktopEntries`. There is no second bar and no compile-time menu.
+ * Render one parent bar from the tenant URL, name, logo, and desktopEntries described by
+ * parent-site-chrome.ts. Keep menus driven by those fields rather than compile-time entries.
  */
 
 import type { ReactNode } from 'react';
@@ -23,6 +22,7 @@ export function ParentSiteBar({
   focusClassName,
   desktopEntries,
   utilities,
+  directoryLink = { label: 'Events', href: '/' },
 }: {
   parentSiteUrl: string;
   parentSiteName: string;
@@ -35,6 +35,8 @@ export function ParentSiteBar({
   focusClassName: string;
   desktopEntries: ReactNode;
   utilities: ReactNode;
+  /** Null hides the directory link. Omitted keeps the product Events link. */
+  directoryLink?: { label: string; href: string } | null;
 }) {
   return (
     <div className="border-b border-slate-200 bg-white" data-parent-bar="" data-testid="parent-site-bar">
@@ -60,13 +62,15 @@ export function ParentSiteBar({
           className="ml-auto hidden min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] xl:block [&::-webkit-scrollbar]:hidden"
         >
           <div className="flex w-max min-w-full items-center justify-end gap-0.5">
-            <Link
-              href="/"
-              aria-current={eventsLinkCurrent ? 'page' : undefined}
-              className={linkClassName(eventsLinkActive)}
-            >
-              Events
-            </Link>
+            {directoryLink ? (
+              <Link
+                href={directoryLink.href}
+                aria-current={eventsLinkCurrent ? 'page' : undefined}
+                className={linkClassName(eventsLinkActive)}
+              >
+                {directoryLink.label}
+              </Link>
+            ) : null}
             {desktopEntries}
           </div>
         </nav>

@@ -5,15 +5,9 @@
 import "server-only";
 
 /**
- * Deployment-wide SiteIntegrationSettings singleton (#658).
- *
- * Migrates Event.espProvider / espListId / espEnabled / webinarApiKey into
- * one site-level row. Event columns remain on the schema (deprecated) until
- * a later PR drops them; runtime prefers the site row when present.
- *
- * Backfill is idempotent and never silently picks among divergent
- * per-event configs. webinarApiKey is sealed at rest via
- * sealSiteWebinarApiKey — never log the opened value.
+ * Manage the deployment-wide SiteIntegrationSettings singleton while retaining deprecated event ESP
+ * columns for compatibility and preferring the site row when present. Backfill idempotently only
+ * when event configurations agree, seal webinarApiKey at rest, and never log its opened value.
  */
 
 import type { EspProvider, Prisma, PrismaClient } from "@prisma/client";
@@ -273,18 +267,10 @@ async function findSiteEspBindingRow(
 }
 
 /**
- * ESP binding for runtime (sync, newsletter). Prefer the site row when
- * present. Falls back to the optional event-shaped binding so existing
- * deployments keep working until an admin visits the site ESP settings
- * page and the singleton gets seeded there (or via the operator backfill
- * script) — this never seeds itself.
- *
- * Deliberately does NOT call `ensureSiteIntegrationSettings`: that
- * function can scan every `Event` row and INSERT the singleton, which is
- * safe from admin surfaces but not from hot/unauthenticated runtime paths
- * (ESP sync, the public `/api/subscribe` route) — see #658 code review.
- *
- * Never opens or returns webinarApiKey.
+ * Prefer the site ESP binding and fall back to the legacy event-shaped binding until an
+ * administrator or backfill seeds the singleton, but never seed it from sync or the public
+ * subscribe hot path because ensureSiteIntegrationSettings may scan all events and insert. This
+ * runtime accessor must never open or return webinarApiKey.
  */
 export async function resolveEspBinding(options?: {
   /** Legacy Event ESP columns used only as dual-read fallback. */
@@ -393,9 +379,9 @@ export async function openSiteWebinarApiKeyForServer(
 }
 
 /**
- * Deployment-wide paid-ad channel toggles (#1219).
- * Settings row authoritative; absent row → all channels enabled (env fallback).
- * Never returns credentials or raw account ids.
+ * Resolve deployment-wide paid-ad channel toggles from the authoritative settings row. If the
+ * row is absent, enable all channels for environment fallback. Never return credentials or raw
+ * account IDs.
  */
 export async function resolveAdsChannelToggles(
   db: DbClient = prisma,

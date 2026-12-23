@@ -5,10 +5,11 @@
  */
 
 /**
- * Production Hub Playbook (#973): create a project + milestones + tasks
- * from a ProjectTemplate in one transaction, anchored to the event start.
+ * Create a template-based project, milestones, and tasks in one transaction with dates anchored to
+ * the event start.
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -74,17 +75,16 @@ export async function createProjectFromPlaybookAction(
   input: CreateFromPlaybookInput
 ): Promise<ActionResult<{ id: string; taskCount: number; milestoneCount: number }>> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, slug: true, name: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
     const actorId = access.clerkUserId;
 
@@ -344,22 +344,14 @@ export async function createProjectFromPlaybookAction(
       },
     };
   } catch (error) {
-    log.error('createProjectFromPlaybookAction failed:', error);
-    return {
-      success: false,
-      error: 'Failed to create from Playbook',
-    };
+    log.error('createProjectFromPlaybookAction failed:', undefined, boundedErrorFields(error));
+    return { success: false, error: 'Failed to create from Playbook' };
   }
 }
 
 /**
- * Save-as-template from an existing project (#1443, reverse direction).
- *
- * Derives portable T-offset template items from a project's current tasks +
- * milestones (relative to the event start date), validates them through the
- * same {@link parseProjectTemplateItems} guard the create path uses, and
- * persists a new `ProjectTemplate` that then appears in the New-from-Playbook
- * picker. Undated tasks are skipped and reported — never guessed.
+ * Derive portable date offsets from current tasks and milestones and validate them with the same
+ * parser used by template creation. Skip and report undated tasks rather than guessing their dates.
  */
 export async function saveProjectAsTemplateAction(
   slug: string,
@@ -376,18 +368,17 @@ export async function saveProjectAsTemplateAction(
   }>
 > {
   try {
+    // Template write is an organizer action; same gate as create-from-Playbook.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    // Template write is an organizer action; same gate as create-from-Playbook.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
     const actorId = access.clerkUserId;
 
@@ -478,7 +469,7 @@ export async function saveProjectAsTemplateAction(
       },
     };
   } catch (error) {
-    log.error('saveProjectAsTemplateAction failed:', error);
+    log.error('saveProjectAsTemplateAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to save project as template' };
   }
 }
@@ -514,17 +505,16 @@ export async function previewPlaybookAction(
   }>
 > {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:view');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    const access = await requireEventMemberAction(event.id, 'tasks:view');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
 
     const template = await prisma.projectTemplate.findUnique({
@@ -588,7 +578,7 @@ export async function previewPlaybookAction(
       },
     };
   } catch (error) {
-    log.error('previewPlaybookAction failed:', error);
+    log.error('previewPlaybookAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Preview failed',
@@ -596,7 +586,7 @@ export async function previewPlaybookAction(
   }
 }
 
-// ─── Re-anchoring (#973 AC: explicit user choice, no silent moves) ─────────
+// Require an explicit shift-or-keep choice before re-anchoring generated dates.
 
 export type ReanchorPreviewData = {
   eventStartDate: string;
@@ -838,7 +828,7 @@ export async function previewPlaybookReanchorAction(
       data: toPreviewData(computed.proposal),
     };
   } catch (error) {
-    log.error('previewPlaybookReanchorAction failed:', error);
+    log.error('previewPlaybookReanchorAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Re-anchor preview failed' };
   }
 }
@@ -951,7 +941,7 @@ export async function applyPlaybookReanchorAction(
       // event start. A legacy organizer-plan project's fixed anchor is not
       // the event start, and saying so would persist a false audit record.
       const anchorLabel = reanchorEventStart instanceof Date ? 'event start' : 'Playbook anchor';
-      const recorded = await recordActivity(
+      await recordActivity(
         {
           eventId: event.id,
           name: ACTIVITY_EVENT_NAMES.projectReanchored,
@@ -974,11 +964,9 @@ export async function applyPlaybookReanchorAction(
           actorType: 'HUMAN',
           actorId,
         },
-        tx
+        tx,
+        { transactional: true }
       );
-      if (!recorded.ok) {
-        throw new Error(recorded.error);
-      }
 
       return {
         kind: 'ok' as const,
@@ -1005,7 +993,7 @@ export async function applyPlaybookReanchorAction(
       },
     };
   } catch (error) {
-    log.error('applyPlaybookReanchorAction failed:', error);
+    log.error('applyPlaybookReanchorAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to re-anchor Playbook dates' };
   }
 }

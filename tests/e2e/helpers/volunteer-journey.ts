@@ -75,6 +75,7 @@ async function createEvent(prisma: JourneyPrisma, label: string) {
       endDate: new Date('2027-06-03T22:00:00.000Z'),
       timezone: 'America/New_York',
       visibility: 'PUBLIC',
+      status: 'PUBLISHED',
       demoMode: false,
     },
     select: { id: true, slug: true, name: true },
@@ -299,7 +300,7 @@ export async function runOwnerVolunteerInterestJourney(
     expect(benefits.find((benefit) => benefit.id === 'general-conference-pass')?.enabled).toBe(true);
     expect(benefits.filter((benefit) => benefit.enabled)).toHaveLength(1);
 
-    await clearBrowserSession(page.context());
+    await clearBrowserSession(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/events/${event.slug}/volunteers`);
     const interest = page.getByRole('region', { name: 'Offer general interest' });

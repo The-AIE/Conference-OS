@@ -4,16 +4,11 @@
  */
 
 /**
- * Session agenda reminders (#422 / #1047) — pure helpers + event name constants.
- *
- * Scheduling / cancel side-effects live in session-reminders-dispatch.ts
- * (Inngest + Prisma) so unit tests can import this module without a DB.
- *
- * CommPreference: reminders map to event_updates on each channel (email,
- * sms, push). Opt-outs are enforced at send time in the Inngest function.
- * SMS additionally requires Registration.smsConsent === true (TCPA) —
- * session signup alone never implies SMS consent. Provider unconfigured →
- * log + skip (never throw for config).
+ * Keep session-reminder construction pure; scheduling and cancellation live in
+ * session-reminders-dispatch.ts. Reminders use event_updates preferences on email, SMS, and
+ * push, enforced by the Inngest worker at send time. TCPA additionally requires
+ * Registration.smsConsent === true; session signup alone never implies SMS consent. Log and skip
+ * unconfigured providers without throwing.
  */
 
 /** Inngest event: schedule (or re-schedule) a session reminder. */
@@ -223,10 +218,8 @@ export function buildReminderEmailBodies(input: {
 }
 
 /**
- * Build a web-push payload for the session reminder (#74 B33 — push is a
- * first-class channel alongside email/SMS in B8's preference matrix). The
- * caller is responsible for the actual send + CommPreference check
- * (`sendPushToEmail` in push-subscriptions.ts already enforces the latter).
+ * Build a Web Push reminder payload; the caller performs delivery through the preference-enforcing
+ * push service.
  */
 export function buildReminderPushPayload(input: {
   sessionTitle: string;
@@ -257,9 +250,8 @@ export function buildReminderPushPayload(input: {
 }
 
 /**
- * Build a short SMS body for the session reminder (#1047).
- * Keeps the payload under ~320 chars so a single GSM segment is typical;
- * hard-caps at 480 to match morning-brief SMS hygiene.
+ * Build the session-reminder SMS body with a target below roughly 320 characters and a hard cap
+ * of 480, matching morning-brief SMS hygiene.
  */
 export function buildReminderSmsBody(input: {
   sessionTitle: string;

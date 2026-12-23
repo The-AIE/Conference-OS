@@ -4,15 +4,9 @@
  */
 
 /*
- * Event Details form validation — pure helpers only (no DB).
- *
- * Client-safe pre-check for /organizer/events/[slug]/settings Event Details
- * before updateEventDetails runs (#1209). Server still validates with
- * normalizeOptionalHttpUrl; this module exists so a multi-MB data: banner
- * never hits Next's ~1MB server-action body limit.
- *
- * URL shape rules match the server action: absolute http(s) only — no
- * site-relative paths (unlike Organization / event logo branding).
+ * Validate Event Details URLs on the client before submission so oversized data URIs cannot hit the
+ * Server Action body limit before server validation. Match normalizeOptionalHttpUrl by accepting
+ * absolute HTTP(S) URLs only, without site-relative paths.
  */
 
 import {
@@ -31,9 +25,8 @@ export type EventDetailsUrlInput = Partial<Record<EventDetailsUrlField, string>>
 export type EventDetailsFieldErrors = Partial<Record<EventDetailsUrlField, string>>;
 
 /**
- * URL columns posted by the Event Details section. Banner is the field the
- * owner screenshotted in #1209 (inlined base64); website/linkedin share the
- * same transport limit if someone pastes a huge value.
+ * Apply transport-size limits to banner, website, and LinkedIn URLs before submitting Event
+ * Details.
  */
 export const EVENT_DETAILS_URL_FIELDS: readonly UrlFieldSpec<EventDetailsUrlField>[] = [
   { key: 'bannerUrl', label: 'Banner URL', allowSiteRelativePath: false },

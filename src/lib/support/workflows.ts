@@ -5,9 +5,7 @@
 
 import 'server-only';
 
-/**
- * Support workflow orchestration used by Inngest functions (#879).
- */
+/** Orchestrate support workflows from Inngest functions. */
 
 import type { SupportCasePriority } from '@prisma/client';
 import { prisma } from '@/lib/db';
@@ -200,7 +198,7 @@ export async function processSupportCaseInbound(
     results.autoAck = { sent: false, reason: 'not_new_case' };
   }
 
-  // #890: email assignee on new inbound (not new-case channel alerts)
+  // Email the assigned organizer on new inbound activity separately from new-case channel alerts.
   if (supportCase.assigneeClerkId) {
     const { notifyAssigneeOfInbound } = await import(
       '@/lib/support/case-notifications'

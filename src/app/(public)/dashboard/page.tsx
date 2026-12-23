@@ -6,9 +6,8 @@ import { redirect } from "next/navigation";
 import { requirePageActor } from "@/lib/auth";
 import { resolvePostSignInPath } from "@/lib/authz";
 
-// Role-aware post-login landing (#420). One actor resolution reads
-// publicMetadata.role — never sessionClaims, and never a second
-// best-effort lookup after the gate (#1964).
+// Resolve the post-login destination from the actor's publicMetadata.role once. Do not use
+// sessionClaims or a second best-effort identity lookup after the gate.
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {

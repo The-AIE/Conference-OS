@@ -13,7 +13,7 @@ Related:
 | #10 | Public status page + external uptime monitor (product surface) |
 | #90 | Neon PITR + restore drill (data recovery; not load) |
 | `docs/testing-strategy.md` | Places load under `tests/load/**` with k6 |
-| `docs/FEATURE-BACKLOG.md` B29 | 10k-attendee scale acceptance bar |
+| [`docs/runbooks/scale-acceptance-gate.md`](./scale-acceptance-gate.md) | Scale acceptance criteria and release gate |
 
 ---
 
@@ -250,3 +250,5 @@ Full steps live in [uptime-status.md §4](./uptime-status.md). Minimum:
 | Public branded status page | #10 | See uptime-status.md |
 | PITR + restore drill | #90 | Out of scope |
 | Deep organizer health dashboard | F-42 / backlog | Out of scope |
+
+Before local production build/start commands, configure the [required server keys](../testing-strategy.md#local-production-servers-534).

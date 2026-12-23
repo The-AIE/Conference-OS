@@ -4,13 +4,9 @@
  */
 
 /**
- * Community Partners (#320) — free sponsor tier + scholarship-quota partner orgs.
- *
- * No new schema:
- * - Logo / public listing: EventSponsor on a free SponsorTier (price === 0,
- *   name "Community Partner").
- * - Free-pass quota: AffiliateOrganization (ScholarshipApplication.affiliateOrganizationId).
- * - Cross-link: structured marker line in notes on both records.
+ * Represent community partners with a free Community Partner sponsor tier for public branding and
+ * an AffiliateOrganization for scholarship quotas. Cross-link the records using structured note
+ * markers.
  */
 
 import { z } from 'zod';
@@ -21,16 +17,9 @@ export const COMMUNITY_PARTNER_TIER_NAME = 'Community Partner';
 const COMMUNITY_PARTNER_MARKER = 'cos:communityPartner';
 
 /**
- * Partner kinds (#836).
- *
- * A partner is a free (price 0) LEVEL tier whose name identifies the kind.
- * Media partners joined community partners here, and the pair is modelled as
- * a registry rather than a second bespoke constant + predicate + query — a
- * third kind should be one entry below, not another copy of this file's
- * machinery.
- *
- * Still no schema: the tier name remains the discriminator, exactly as
- * #320 established for community partners.
+ * Identify free LEVEL partner tiers through a shared name registry so another partner kind requires
+ * one entry rather than duplicated predicates and queries. Dedicated MEDIA tiers are recognized by
+ * the resolver separately.
  */
 export const PARTNER_KINDS = ['media', 'community'] as const;
 export type PartnerKind = (typeof PARTNER_KINDS)[number];
@@ -71,7 +60,7 @@ export type CommunityPartnerTierLike = {
 export function partnerKindForTier(
   tier: CommunityPartnerTierLike
 ): PartnerKind | null {
-  // #1248: MEDIA-kind tiers are always media partners (Logo / Email program).
+  // Treat MEDIA tiers as media partners for the logo and email program.
   if (tier.kind === 'MEDIA') return 'media';
   if (tier.price !== 0) return null;
   if (tier.kind != null && tier.kind !== 'LEVEL') return null;

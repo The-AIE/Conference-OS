@@ -18,7 +18,7 @@ import {
 interface VirtualManager {
   event: VirtualManagerEvent;
   beehiivStatus: BeehiivWebinarUiStatus;
-  /** #786: event-level link-only (default on). */
+  /** Event-level link-only setting; enabled by default. */
   linkOnly: boolean;
 }
 

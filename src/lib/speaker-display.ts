@@ -6,15 +6,10 @@
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 
 /**
- * The person's own details win (#2001 PR 2).
- *
- * Public speaker surfaces read an imported snapshot (Session.speaker*,
- * SessionSpeaker, CFP fields). When that speaker is linked to an account with
- * a UserProfile, each non-empty, valid profile field replaces the snapshot
- * field; everything else falls back to the snapshot. Pure: no database.
- *
- * The display name is not overridden: UserProfile has no name column, and the
- * surfaces group and key speakers by the snapshot name.
+ * Overlay each non-empty valid linked UserProfile field on the imported Session, SessionSpeaker, or
+ * CFP snapshot and fall back field-by-field when absent, without database access. Never replace the
+ * display name because UserProfile has no name and public grouping remains keyed by the snapshot
+ * identity.
  */
 
 export type SpeakerDisplay = {
@@ -104,6 +99,25 @@ export function resolveSpeakerDisplay(
   };
 }
 
+/** Public event snapshots own each populated field; only absent fields use the linked account. */
+export function resolvePublicSpeakerDisplay(snapshot: SpeakerDisplay, profile: LinkedSpeakerProfile | null): SpeakerDisplay {
+  const fallback = resolveSpeakerDisplay(speakerSnapshot({}), profile);
+  return Object.fromEntries(Object.entries(snapshot).map(([field, value]) => [
+    field, text(value) ?? fallback[field as keyof SpeakerDisplay],
+  ])) as SpeakerDisplay;
+}
+
+/** Earliest nonblank owned snapshot field across the person's ordered appearances. */
+export function firstPublicSpeakerSnapshot(snapshots: readonly SpeakerDisplay[]): SpeakerDisplay {
+  const result = speakerSnapshot({});
+  for (const snapshot of snapshots) {
+    for (const field of Object.keys(result) as Array<keyof SpeakerDisplay>) {
+      result[field] ??= text(snapshot[field]);
+    }
+  }
+  return result;
+}
+
 /** The profile behind a linked speaker, or null when unlinked or absent. */
 export function linkedSpeakerProfile(
   profiles: LinkedSpeakerProfiles | undefined,
@@ -112,15 +126,28 @@ export function linkedSpeakerProfile(
   return clerkUserId ? (profiles?.get(clerkUserId) ?? null) : null;
 }
 
-/** Strict speaker name key: trimmed, whitespace collapsed, lowercased. */
+// Explicit Latin case pairs keep identity grouping independent of JS/SQL locale or Unicode versions.
+// Other code points remain distinct; in particular accents are never stripped for grouping.
+export const SPEAKER_KEY_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ";
+export const SPEAKER_KEY_LOWER = "abcdefghijklmnopqrstuvwxyzàáâãäåæçèéêëìíîïðñòóôõöøùúûüýþ";
+export const SPEAKER_WHITESPACE = " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
+/** Trim, collapse ECMAScript whitespace, and fold only the explicit shared case pairs. */
+export function publicSpeakerNameKey(name: string | null | undefined): string {
+  return (name ?? "").trim().replace(/[A-ZÀ-ÖØ-Þ]/g, (char) =>
+    SPEAKER_KEY_LOWER[SPEAKER_KEY_UPPER.indexOf(char)]!,
+  ).split(/\s+/u).filter(Boolean).join(" ");
+}
+
+/** Strict account-link name key: trimmed, whitespace collapsed, Unicode lowercased. */
 export function strictSpeakerNameKey(name: string | null | undefined): string {
   return (name ?? "").trim().toLowerCase().split(/\s+/u).filter(Boolean).join(" ");
 }
 
 /**
- * The one account a group of speaker records may show (#2001): every linked
- * record in the group points to it. Null when nothing is linked, or when the
- * group links two different accounts — then the group shows snapshots only.
+ * Return the one account referenced by every linked record in a speaker group. Return null when
+ * nothing is linked or links point to different accounts, in which case the group must show
+ * stored snapshots only.
  */
 export function soleLinkedAccount(
   clerkUserIds: Iterable<string | null | undefined>,

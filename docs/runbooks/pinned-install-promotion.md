@@ -25,8 +25,10 @@ branch have zero effect on an install until someone advances its pin branch.
 
 ## Sample row (not a live inventory)
 
-A real install's project, pin branch, and origin come from the committed
-install map (`config/install-database-map.json`). The example file is a
+An install's topology and pin branch come from the committed
+install map (`config/install-database-map.json`). Infrastructure slots resolve
+from private `CONFERENCEOS_DATABASE_IDENTIFIERS`; configure the public origin
+with `NEXT_PUBLIC_APP_URL`. The example file is a
 fictional template for forks. The example pinned entry uses
 `vercelProject` `example-install`, `slug` `pinned`, `pinBranch`
 `pinned/release`, and `branchPrefix` `pinned/`.
@@ -210,7 +212,8 @@ completed a newer promotion).
    `commandForIgnoringBuildStep`, not a command stored here. **Or** give
    Preview a throwaway database distinct from the install production
    database. Add the install production host to
-   `config/protected-database-hosts.json` / `PROTECTED_DATABASE_HOSTS`.
+   the install topology with a private endpoint slot; `PROTECTED_DATABASE_HOSTS`
+   can only add extra hosts.
    Preview/branch builds refuse to apply migrations against any protected
    host (#1097), but they should not be pointed at that host at all.
 

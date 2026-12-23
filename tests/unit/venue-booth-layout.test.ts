@@ -74,9 +74,9 @@ describe('normalizeOptionalFloorPlanUrl', () => {
   it('accepts same-origin public asset paths', () => {
     expect(
       normalizeOptionalFloorPlanUrl(
-        '/venues/raleigh-convention-center/ballroom-level.webp'
+        '/venues/orbital-assembly-hall/loft.svg'
       )
-    ).toBe('/venues/raleigh-convention-center/ballroom-level.webp');
+    ).toBe('/venues/orbital-assembly-hall/loft.svg');
   });
 
   it('clears empty values', () => {
@@ -96,7 +96,7 @@ describe('planVenueBoothInstantiation', () => {
     const plan = planVenueBoothInstantiation({
       selectedVenueBoothIds: ['vb-1', 'vb-2'],
       venueBooths: templates,
-      floorPlanUrl: '/venues/raleigh-convention-center/main-level.webp',
+      floorPlanUrl: '/venues/orbital-assembly-hall/plaza.svg',
       existingEventBoothNumbers: [],
     });
 
@@ -107,14 +107,14 @@ describe('planVenueBoothInstantiation', () => {
         boothNumber: 'A-1',
         sizeLabel: '10x10',
         geometry: { x: 1, y: 2, w: 3, h: 4 },
-        mapUrl: '/venues/raleigh-convention-center/main-level.webp',
+        mapUrl: '/venues/orbital-assembly-hall/plaza.svg',
         sourceVenueBoothId: 'vb-1',
       },
       {
         boothNumber: 'A-2',
         sizeLabel: '10x12',
         geometry: { x: 10, y: 2, w: 4, h: 4 },
-        mapUrl: '/venues/raleigh-convention-center/main-level.webp',
+        mapUrl: '/venues/orbital-assembly-hall/plaza.svg',
         sourceVenueBoothId: 'vb-2',
       },
     ]);

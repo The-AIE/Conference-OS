@@ -4,15 +4,9 @@
  */
 
 /**
- * Honest public availability / scarcity messaging for event cards and
- * registration surfaces (#269). Pure helpers — no I/O.
- *
- * Rules:
- * - Never advertise "0 registered" (no social proof when empty).
- * - Never show "N of N remaining" when capacity is effectively unlimited
- *   or still plentiful — that signals low demand and invents no urgency.
- * - Surface remaining count only when supply is meaningfully limited.
- * - Sold out vs plenty available are explicit, non-alarmist states.
+ * Format honest public availability messages without I/O. Show exact scarcity only when capacity is
+ * meaningfully limited, never advertise zero registrations, and use explicit sold-out, closed, and
+ * available states.
  */
 
 /** Absolute remaining-spot ceiling for showing scarcity copy. */
@@ -29,7 +23,7 @@ export type CapacityAvailabilityState =
   | "limited"
   | "open"
   | "uncapped"
-  /** Event ended / registration closed (#745) — never "Registration open". */
+  /** A closed or ended event must never display Registration open. */
   | "closed";
 
 export type CapacityAvailabilityMessage = {
@@ -89,9 +83,8 @@ export function getCapacityAvailabilityMessage(input: {
   capacity: number | null | undefined;
   occupied: number;
   /**
-   * #745: event ended or registration closed. Callers should derive this from
-   * the shared predicate (`isEventRegistrationClosed`) so hero labels, share
-   * buttons, and register CTAs stay consistent.
+   * Callers should derive this flag with isEventRegistrationClosed so hero labels, sharing controls,
+   * and registration actions agree.
    */
   registrationClosed?: boolean;
 }): CapacityAvailabilityMessage {
@@ -220,9 +213,8 @@ export function formatTicketRemainingLabel(input: {
 }
 
 /**
- * Default-private publication boundary for exact per-tier inventory (#1832).
- * Keep this separate from the scarcity formatter so callers cannot mistake a
- * real count for permission to disclose it.
+ * Require an explicit publication setting before exposing exact ticket inventory. A real remaining
+ * count alone does not make it public.
  */
 export function formatPublishedTicketRemainingLabel(input: {
   publishRemainingCount: boolean;

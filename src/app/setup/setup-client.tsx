@@ -90,7 +90,7 @@ export default function SetupClient() {
   const [orgTagline, setOrgTagline] = useState("");
   const [orgLogoUrl, setOrgLogoUrl] = useState("");
 
-  // Step 1: admin claim (unchanged from the pre-#28 single-step flow)
+  // Track EULA acceptance and hardening results for the first admin-claim step.
   const [eulaAccepted, setEulaAccepted] = useState(false);
   const [alreadyAcceptedEula, setAlreadyAcceptedEula] = useState(false);
   const [hardening, setHardening] = useState<HardeningReport | null>(null);

@@ -116,5 +116,3 @@ export async function verifyAndSetCustomDomain(
   revalidatePath('/sitemap.xml');
   return { success: true, customDomain: domain };
 }
-
-// ─── EMBEDS (#137) ─────────────────────────────────────────

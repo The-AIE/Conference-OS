@@ -33,8 +33,8 @@ dates, timezone, event type, format, and whether a venue already exists.
    short, stable slug; changing it later changes the public route.
 4. Add the description, start date, and end date.
 5. Choose the event type and **In person**, **Virtual**, or **Hybrid** format.
-6. Keep the status at **Draft** while setup is incomplete. Use **Coming Soon**
-   only when the public preview is intentional.
+6. Keep the status at **Draft** while setup is incomplete. **Coming Soon**
+   also stays closed to anonymous visitors; publish to open public pages.
 7. Select an existing venue if appropriate, then create the event.
 8. Confirm that the workspace header shows the correct event before continuing.
 
@@ -59,6 +59,16 @@ not have to be changed together.
 Do not use **Published** as a substitute for completing the readiness work.
 Publishing changes public visibility; it does not validate prices, inventory,
 policy content, links, provider configuration, or schedule quality.
+
+Event content requires publication/completion plus public visibility or an unlock; staff also have access. Otherwise missing/unpublished/passwordless-private events and unmapped domains return empty, non-cacheable 404s. Shipped assets stay public; password forms omit branding and trackers.
+
+Exact capabilities retain service checks in all statuses; neighbors stay locked. Capability documents omit chrome/trackers and reload on entry/exit. Tokenless group registration retains the full shell; **View Schedule** restores it after group management. Signed-in karma links use registration IDs, never bearers; confirmation checks ownership.
+
+**Group-order links lack expiry, revocation and order-state admission checks; seat-claim expiry is separate. Reports lack expiry/revocation checks and expiresAt.** Media-resource, directory-connect and embed tokens lack expiry checks.
+
+Unsubscribe/webhook checks are separate. Unpublished events deny registration, volunteering, save-the-date/notify and demo pages despite unlocks. Media, media-partner and scholarship application IDs/delivery flags are not capabilities.
+
+Rotation invalidates unlocks. Enabled password limiting allows 10 attempts/event/address/15 minutes, using shared DB buckets in production and memory locally/tests/previews. Outside development, set EVENT_ACCESS_SECRET, NEXTAUTH_SECRET or CLERK_SECRET_KEY.
 
 ## Receive registration and CFP emails
 
@@ -113,6 +123,41 @@ policies._
 order. Hiding a section removes its landing-page presentation; it does not
 delete the underlying records.
 
+The **Explore the event** section is a tour of published content: the schedule,
+speakers, sponsors, venue, FAQ, and available registration. It appears only when
+at least three destinations have content. Default conference pages place it after
+the speaker section. Existing saved layouts keep Explore hidden until you enable
+it in **Public page**; use the same visibility and reorder controls as other
+sections. An adopted organization homepage plan keeps its own sections.
+External Explore ticket cards say “Registration open. View ticket options.” without
+inferring native prices or availability; native cards say “Browse available tickets
+and register for this event.” Ticket bands retain their supplied body and event-type label.
+New or changed primary CTA links require HTTPS or a site path. Existing safe HTTP
+links remain readable and can be kept during unrelated edits.
+
+Featured speakers use a horizontal scroller outside Broadside; Broadside keeps
+its editorial list. Swipe with touch or a trackpad, use Previous/Next, or focus
+the scroller and use Left/Right arrow keys (reversed in right-to-left layouts).
+The decorative bar shows the scroll position. Tab reaches each speaker link and
+brings it into view; clicking a card does not reposition it before the click.
+Paging follows the motion preference below.
+
+Company marquees use one row below 16 usable entries and two counter-scrolling
+rows at 16 or more. People without a photo do not count toward that threshold.
+Pause scrolling stops both rows until Resume scrolling is selected; leaving a
+hovered row does not cancel an explicit pause. Failed portraits disappear and
+failed company logos show the company name in every copy, without changing row
+assignment or loop timing. With reduced motion, the marquee becomes one static,
+wrapping list with every entry shown once and no pause control.
+
+The interaction contract is:
+
+| Setting | Behavior |
+| --- | --- |
+| Reduced-motion paging | instant |
+| Two-row minimum usable entries | 16 |
+| Reduced-motion marquee | static |
+
 ## Configure header and footer navigation
 
 Use **Operations → Navigation** when the event needs links beyond the standard
@@ -128,7 +173,27 @@ generated public navigation.
 Navigation changes where visitors can click; they do not publish a draft
 schedule, open registration, or make a private organizer route public.
 
+The bundled `config/examples/site-chrome.example.json` uses ConferenceOS marks,
+fictional partner logos and reserved example links. Its organization `marks`
+map starts empty. Replace its destinations
+with your event URLs when configuring a real installation.
+
 ## Manage the shared venue, room, and booth-layout library
+
+The main seed uses fictional Example Hall; AI Space Jam uses its own
+Mission Assembly Hall in Example City. The original Orbital SVG maps and
+16-row booth inventory are illustrations, not real venue plans. The optional
+`scripts/seed-orbital-booths.ts --event-slug=<slug>` command previews inventory
+changes; `--apply` writes them after the script checks the database and venue.
+For the main seed, use `--event-slug=example-conf-2027 --venue-name="Example Hall"`. Imports use separate
+**CSV Comet Plaza** and **CSV Starlight Loft** layouts and preserve the main seed's
+sample booths. Plaza is floor 1 (display order 0), and Loft is floor 2 (display order 1). Their layouts are named **Illustrative Comet Plaza** and **Illustrative Starlight Loft**. Legacy CSV layout names are reused and renamed only after collision checks. An older bootstrap sharing those names requires manual reconciliation. Space Jam creates its own event booth inventory during its seed.
+Use venue-approved plans and inventory for a real event. The community Triangle
+map's orange diamond is an illustrative **Regional hub**, offset from town markers so their click targets remain clear.
+
+Space Jam refreshes legacy venues only with seed-stamped ownership and no operator references. A matching name, Wi-Fi network, or set of room names does not prove ownership; unreferenced lookalikes remain unchanged while the seed creates and reuses a separate fictional venue.
+
+AI Space Jam and Orbital Summit display reserved fictional `.example.invalid` contacts and sponsor links, and accept them when saving their demo records. This exception requires demo mode, the matching event slug, and server-owned seed provenance. Ordinary events continue to reject and hide placeholder contacts. Configure real contacts before using an event for a live conference.
 
 Use **Venues** in the sitewide organizer navigation for reusable physical
 locations that can support multiple events.
@@ -209,6 +274,11 @@ recipient, provider mode, and result before confirming them.
 ConferenceOS supplies a publishing surface, not legal advice. Do not describe
 placeholder or unfinished policy controls as complete.
 
+The built-in privacy and cookie templates describe consent-gated first-party
+tracking. Published organization overrides take precedence over these templates;
+review and republish any override that still describes local-storage-only
+consent, pre-consent tracking, or anonymous-only analytics.
+
 ## Add tracking, domains, embeds, and integrations safely
 
 - **Tracking & Pixels** stores approved measurement identifiers and custom
@@ -254,3 +324,31 @@ Before announcing the event:
   assignment, and certificate state; a saved field alone cannot complete DNS.
 - **A setting is missing:** confirm the account's event permission and whether
   the feature is applicable to this event type or enabled installation.
+
+Private events are excluded from site-wide speaker directories, homepage event
+and sponsor lists, speaker previews, testimonials, and demo discovery. Selecting
+a private event as the homepage feature does not publish it there, on About, or
+in the shared featured-event navigation. Private events cannot be opened as
+anonymous demo previews. Public quote
+cards require a published quote and session; selected quotes are not public
+previews. Draft recap summaries are withheld from attendee page data.
+
+Site-wide discovery requires both public visibility (including legacy blank
+visibility) and a Published or Completed status. Draft, Coming Soon, Cancelled,
+and private events do not contribute event details, speakers, testimonials,
+sponsor logos, or featured-event content. Sponsors with no eligible event are
+also omitted. Site-wide legal pages use the featured event's refund date only
+when that event meets the same rule; otherwise they use the generic deadline.
+The organizer's quote-card preview and download controls appear only after both
+the quote and its session are published. Password-protected cards require an
+unlocked browser; an unlocked request forwards only that event's access cookie.
+
+The Orbital Summit sample uses the fictional Lanternwake Orbital Habitat and original room and deck names. Demo and Orbital Summit refreshes reuse a venue only when no other event references it directly or through room sessions or tracks, and it has no booth layouts; otherwise they attach a separate fictional fixture.
+
+When organization identity, campaign phases, or event details cannot be saved after concurrent edits exhaust the automatic retries, the form shows “Request conflicts with current resource state”. Reload the current settings and retry your edit. Validation and campaign stale-snapshot messages still identify those separate outcomes.
+
+Sponsorship management and sponsor portal mutations preserve specific service rejections for assigned tiers or booths, an existing booth assignment, booth size allowances, booths reserved for another level, a booth just taken, unavailable or sold-out add-ons, purchased add-ons, sold-out tiers, an existing event sponsor, and the per-booth offer limit. These messages identify the relevant public booth number, level, company, count or allowance where applicable. A retired booth returns “Booth is retired and read-only”. Explicitly public typed validation and authorization errors retain their public copy.
+
+Sponsorship transaction conflicts (including exhausted retries) and conflicting add-on purchases or sponsor primary-contact writes return “Request conflicts with current resource state” (`ERR_API_006`, status 409). Refresh and retry. Other recognized database failures return fixed registry messages (“Database connection failed”, “Record not found”, or “Database query failed”). Unexpected or private errors and untyped service rejections return “Something went wrong”; raw exception text is never shown.
+
+Deleting an add-on that sponsors have purchased remains blocked. The organizer sees the purchase count, for example: “Cannot delete: 2 sponsor(s) have purchased this add-on.”

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
 import { requireCheckinAdminOrDemoSession } from '@/lib/auth';
@@ -14,13 +16,15 @@ export const metadata = {
 };
 
 /**
- * CHECKIN-role event picker (#5). Admins may also use this kiosk entry.
- * Does not open the general organizer workspace.
- * Demo Mode staff preview lands here as the staff home (#1116).
+ * Provide a check-in event picker for CHECKIN staff, administrators, and demo staff previews
+ * without opening the general organizer workspace.
  */
-export default async function CheckinIndexPage() {
+export default async function CheckinIndexPage({ searchParams }: { searchParams?: Promise<{ notAssigned?: string }> } = {}) {
   const access = await requireCheckinAdminOrDemoSession('/checkin');
   const demoOnly = access.mode === 'demo';
+  if ((await searchParams)?.notAssigned === '1') {
+    return <main className="p-8"><h1>Not assigned to this event</h1><p>Ask an organizer to assign your user ID to this event.</p><Link href="/checkin">All events</Link></main>;
+  }
 
   // Upcoming + recent events only — kiosk should not dump the full catalog.
   // Demo preview lists demoMode events regardless of the narrow window so
@@ -31,7 +35,7 @@ export default async function CheckinIndexPage() {
 
   const events = await prisma.event.findMany({
     where: demoOnly
-      ? { demoMode: true, status: { in: ['PUBLISHED', 'COMING_SOON'] } }
+      ? { AND: [publicEventListingWhere(), { demoMode: true, status: { in: ['PUBLISHED', 'COMING_SOON'] } }] }
       : {
           OR: [
             { startDate: { gte: windowStart, lte: windowEnd } },

@@ -4,13 +4,8 @@
  */
 
 /**
- * Production Hub (#970/#971) form validation — zod schemas + parse functions for
- * the Project/ProjectTask/ProjectMilestone forms. Split out of `project-task-core.ts` (a
- * fourth cross-vendor review round measured zod adding ~64KB gzip to the
- * client bundle once that module, which the board/list UI also imports for
- * pure display logic, pulled in a zod-based parser too). This module is
- * intended for server-only use (`src/app/.../projects/actions.ts`) — never
- * import it from a Client Component.
+ * Keep Production Hub Zod schemas and form parsers in this server-only module so client board code
+ * can import project-task-core.ts without bundling Zod.
  */
 
 import { z } from "zod";
@@ -195,7 +190,7 @@ export function parseTaskInput(
   };
 }
 
-// ─── #971 Milestone forms ──────────────────────────────────────────────────
+// Validate Production Hub milestone forms.
 
 const milestoneFormSchema = z.object({
   name: z.string().trim().min(1, "Milestone name is required").max(160),

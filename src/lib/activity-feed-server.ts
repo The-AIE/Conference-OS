@@ -22,12 +22,9 @@ import {
 } from '@/lib/list-pagination';
 
 /**
- * Keyset page of organizer activity for one event (#790).
- *
- * Reads `DomainEvent` rows scoped to the conference. Categories the organizer
- * has hidden are excluded at query time so pagination stays correct at scale.
- * Names that do not map to a feed category (heartbeat, link checks, …) never
- * enter the result set.
+ * Keyset-page event-scoped DomainEvent activity, filtering hidden categories and non-feed event
+ * names in the query. Query-time filtering keeps pagination correct without loading unrelated
+ * infrastructure events.
  */
 export async function getActivityFeedPage(options: {
   eventId: string;

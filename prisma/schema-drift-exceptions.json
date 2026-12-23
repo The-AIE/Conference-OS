@@ -2,7 +2,7 @@
   {
     "migration": "20260807120000_registration_clerk_userid_nullable",
     "statementHash": "3e8f60e1a98cff31f74a6535a0fe65b2588e6521f2af5c4c6cba1da942e74d09",
-    "approvedBy": "Mark Hinkle",
+    "approvedBy": "ConferenceOS migration maintainers",
     "approvedAt": "2026-08-08",
     "issue": "#1142",
     "reason": "EventBrite-imported attendees never had a Clerk account; loader creates Registration rows with clerkUserId=NULL and links on first sign-in. Safe: no existing row is affected by relaxing the constraint, only newly-inserted imported rows use the NULL state."
@@ -10,7 +10,7 @@
   {
     "migration": "20260809180000_room_capacity_optional_1251",
     "statementHash": "b19642a837b25d608b7272005cc26a91cc1a486ef99a7d4ef4db91d4ebd7dfe5",
-    "approvedBy": "Mark Hinkle",
+    "approvedBy": "ConferenceOS migration maintainers",
     "approvedAt": "2026-08-09",
     "issue": "#1251",
     "reason": "Room.capacity must be optional so organizers can save rooms without a known seat count. DROP NOT NULL only relaxes the constraint; existing numeric rows are unchanged. Null means unlimited/unknown (same semantic as Session.capacityOverride), not zero."
@@ -18,7 +18,7 @@
   {
     "migration": "20260815230000_org_partner_contact_updated_at_drop_default",
     "statementHash": "81f05e531c930d97090514a834af2e79e088cfaee5c8771eb367f0e98726d92a",
-    "approvedBy": "Mark Hinkle",
+    "approvedBy": "ConferenceOS migration maintainers",
     "approvedAt": "2026-08-15",
     "issue": "#1221",
     "reason": "OrgPartnerContact.updatedAt was created WITH DEFAULT CURRENT_TIMESTAMP in already-applied 20260815220000; Prisma @updatedAt requires no DB default. DROP DEFAULT is constraint-only (no row rewrite). Append-only follow-up so applied nonprod and fresh installs converge without rewriting applied history."
@@ -26,15 +26,15 @@
   {
     "migration": "20260807120000_registration_clerk_userid_nullable",
     "statementHash": "e22bc224f01b34039d6a89d0499cd59061f4518259d39da394561d7970cd53ca",
-    "approvedBy": "Mark Hinkle",
+    "approvedBy": "ConferenceOS migration maintainers",
     "approvedAt": "2026-09-02",
     "issue": "#1142",
-    "reason": "Same clerkUserId DROP NOT NULL relaxation already approved 2026-08-08 (see the prior entry above), but bundled here with 7 unrelated safe ADD COLUMN clauses (eventbriteAttendeeId, eventbriteBarcode, eventbriteOrderId, firstTouchClickIds, isMediaCredential, lastTouchClickIds, registrationSource) into one combined ALTER TABLE statement. This is an artifact of running `prisma migrate diff --to-schema` against the canonical production database (conference-os-vercel / quiet-dust-32833531) after it fell far behind on migrations: the diff tool coalesces all pending column/constraint changes to the same table into a single statement, producing a new hash even though the underlying constraint change is identical to the already-approved one. Confirmed via schema-diff-guard.mjs's inspectSchemaDiff() against the actual rehearsal-branch (rehearsal-v1.0.0) diff output that this is the ONLY rejected statement blocking the v1.0.0 migration catch-up on this install."
+    "reason": "Same clerkUserId DROP NOT NULL relaxation already approved 2026-08-08 (see the prior entry above), but bundled here with 7 unrelated safe ADD COLUMN clauses (eventbriteAttendeeId, eventbriteBarcode, eventbriteOrderId, firstTouchClickIds, isMediaCredential, lastTouchClickIds, registrationSource) into one combined ALTER TABLE statement. This is an artifact of generating a migration diff after multiple pending migrations accumulated: the diff tool coalesces all pending column/constraint changes to the same table into a single statement, producing a new hash even though the underlying constraint change is identical to the already-approved one. Inspection of the rehearsal migration diff confirmed that this is the only rejected statement blocking the migration catch-up."
   },
   {
     "migration": "20260905210000_homepage_section_type_text_compat",
     "statementHash": "6ef3bfabc651e1e19465b517dc2a467f0bca7cc64c1e88a2e5b35e2b36cf9baf",
-    "approvedBy": "Mark Hinkle",
+    "approvedBy": "ConferenceOS migration maintainers",
     "approvedAt": "2026-09-05",
     "issue": "#1845",
     "reason": "Copy each existing HomepageSectionType enum label into the new open-ended typeText column before it becomes required. The top-level WHERE limits the update to rows not yet backfilled; no row is deleted and each value is preserved as text."
@@ -42,7 +42,7 @@
   {
     "migration": "20260905210000_homepage_section_type_text_compat",
     "statementHash": "38ea0db80628d1def025dc875e6ada01244674177ffebc31f693a5143ee5fe1d",
-    "approvedBy": "Mark Hinkle",
+    "approvedBy": "ConferenceOS migration maintainers",
     "approvedAt": "2026-09-05",
     "issue": "#1845",
     "reason": "Make typeText required only after the preceding guarded backfill has populated every existing row. New application writes always supply this string-backed field."
@@ -50,7 +50,7 @@
   {
     "migration": "20260905210000_homepage_section_type_text_compat",
     "statementHash": "115f76318686b261cec7e415413c4f9c8eb1a9e9278e4d7b74bb52c4810d440c",
-    "approvedBy": "Mark Hinkle",
+    "approvedBy": "ConferenceOS migration maintainers",
     "approvedAt": "2026-09-05",
     "issue": "#1845",
     "reason": "Retain the already-applied enum column without requiring generated-client writes to populate it. HERO is inert compatibility storage; application reads and writes use typeText."
@@ -58,9 +58,9 @@
   {
     "migration": "20260905210000_homepage_section_type_text_compat",
     "statementHash": "e454c70b97e09edad458f5aeb3fcf8e7c8b1faa5dda6bb9673f6cac061dbfeb4",
-    "approvedBy": "Mark Hinkle",
+    "approvedBy": "ConferenceOS migration maintainers",
     "approvedAt": "2026-09-05",
     "issue": "#1845",
-    "reason": "Exact nonproduction live-drift statement emitted by the conference-os-vercel preview at 325a59b5. It adds the new required typeText column after the committed compatibility migration backfills it and gives the retained enum column an inert HERO default; it contains no DROP, RENAME, enum alteration, or row deletion."
+    "reason": "Exact nonproduction live-drift statement emitted by a preview deployment at 325a59b5. It adds the new required typeText column after the committed compatibility migration backfills it and gives the retained enum column an inert HERO default; it contains no DROP, RENAME, enum alteration, or row deletion."
   }
 ]

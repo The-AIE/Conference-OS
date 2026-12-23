@@ -24,13 +24,9 @@ interface MediaPageProps {
 }
 
 /**
- * Organizer/admin only — no demo-mode carve-out (#791 round 2, BLOCKER).
- * This queue exposes applicant email + narrative PII (#95 spirit); the
- * previous `requireAdminOrDemoEvent(slug)` gate admits any visitor holding
- * a client-writable demo-mode session cookie whenever `Event.demoMode` is
- * true, which would leak that PII the moment a real event with real
- * applicants is later flipped into demo mode. Mutations already used
- * `requireAdmin` (see actions.ts) — this page now matches that gate exactly.
+ * Require platform-admin access before reading applicant email and narrative personal data. The
+ * phase-1 requireEventPermission ignores the action and event reference and delegates to
+ * requireAdmin, so event organizers and demo preview do not satisfy this gate.
  */
 export default async function MediaRegistrationsPage({
   params,
@@ -65,18 +61,13 @@ export default async function MediaRegistrationsPage({
     notFound();
   }
 
-  // Validate against the known enum instead of casting a raw query-string
-  // value straight into the Prisma where clause — an unrecognized `?status=`
-  // used to reach Prisma directly and 500 (#791 round 2 MEDIUM finding).
+  // Validate status against the enum before building Prisma filters so unrecognized query strings
+  // cannot cause a database error.
   const statusFilter =
     status && isMediaRegistrationStatus(status) ? status : 'ALL';
-  // `status` was validated this way already; `sort` wasn't (Devin review
-  // finding) — the Prisma query below independently falls back to
-  // `createdAt` for an unknown sort *field*, but the raw string still
-  // reached the client's `<select value={currentFilters.sort}>`, so an
-  // arbitrary `?sort=bogus` rendered a controlled select with no matching
-  // option. Validate against the exact set the client's `<option>` values
-  // offer (media-client.tsx) before it ever reaches the client.
+  // Validate sort against the exact media-client.tsx option values before passing it to the
+  // controlled select. Prisma independently falls back to createdAt for unknown fields, but that
+  // fallback cannot prevent an unmatched client option.
   const MEDIA_SORT_OPTIONS = new Set([
     'createdAt_desc',
     'createdAt_asc',
@@ -89,12 +80,8 @@ export default async function MediaRegistrationsPage({
   const pageSize = 20;
   const requestedPage = Math.max(1, parseInt(page || '1', 10) || 1);
 
-  // Free-text search (name/email/outlet/role) has moved to a client-side,
-  // POST-based server action (`searchMediaRegistrations` in actions.ts) so
-  // an applicant's email address searched by an organizer never lands in
-  // this page's URL / browser history / request telemetry (#791 round 2
-  // HIGH finding). This server render only ever answers the unfiltered
-  // (by search) status/sort/page combination.
+  // Keep free-text applicant search in a POST server action so emails never enter page URLs, history,
+  // or request telemetry. Server rendering handles only status, sort, and page filters.
   const where: Prisma.MediaRegistrationWhereInput = { eventId: event.id };
 
   if (statusFilter !== 'ALL') {
@@ -103,8 +90,8 @@ export default async function MediaRegistrationsPage({
 
   const totalCount = await prisma.mediaRegistration.count({ where });
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-  // Clamp instead of silently returning an empty page with no signal for an
-  // out-of-range `?page=` (#791 round 2 MEDIUM finding).
+  // Clamp an out-of-range page to the last available page instead of presenting an unexplained empty
+  // result.
   const pageNum = Math.min(requestedPage, totalPages);
 
   const [sortField, sortDir] = sortBy.split('_');
@@ -127,11 +114,7 @@ export default async function MediaRegistrationsPage({
     take: pageSize,
   });
 
-  // Status-count tiles: 4 counts sharing the same `eventId` scan. Grouping
-  // them into one `groupBy` (plus the separate unfiltered totalApplications,
-  // which is really just the sum) trades 4 round-trips for 1 — a low-risk
-  // consolidation (#791 round 2 MEDIUM finding); the full search-performance
-  // rework (trigram/GIN index) is deferred, see DONE-REPORT.md.
+  // Compute all status tiles with one event-scoped groupBy query to avoid four separate round trips.
   const statusCounts = await prisma.mediaRegistration.groupBy({
     by: ['status'],
     where: { eventId: event.id },
@@ -144,8 +127,8 @@ export default async function MediaRegistrationsPage({
     0
   );
 
-  // #792: only $0 / isComped ticket types are valid approval pools.
-  // Remaining uses the same occupied-inventory count as ticketing.
+  // Allow approval tickets only from zero-price comped types. Compute availability with the shared
+  // occupied-inventory count.
   const ticketTypeRows = await prisma.ticketType.findMany({
     where: { eventId: event.id, isComped: true, price: 0 },
     select: { id: true, name: true, quantity: true },

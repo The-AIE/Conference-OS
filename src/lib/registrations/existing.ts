@@ -4,11 +4,10 @@
  */
 
 /**
- * #2001 PR 3: duplicate guard for every path that adds a Registration.
- *
- * No DB unique constraint backs this yet (that needs a data audit and a
- * migration). Callers pass their inventory transaction client so the check
- * and the create share one SERIALIZABLE transaction.
+ * No database unique constraint enforces event/email uniqueness, so a standalone duplicate check
+ * cannot prevent concurrent registrations. Every creation path must run this guard and create
+ * through the same transaction client under SERIALIZABLE isolation so duplicate creations cannot
+ * both commit.
  */
 
 import { RegistrationStatus, type Prisma } from '@prisma/client';

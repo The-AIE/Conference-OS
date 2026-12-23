@@ -2,12 +2,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
- * #1983: server-only read of recent public event identities for the header.
- * Kept for event names during soft navigation, not automatic archive links.
- * Kept apart from `public-header-nav.ts` so the client shell never pulls
- * Prisma into the browser bundle.
+ * Load parent-site and featured-event navigation on the server. Keep Prisma out of the client-safe
+ * helpers in public-header-nav.ts.
  */
 
 import type { Prisma } from '@prisma/client';
@@ -26,11 +26,12 @@ export function pastEventsNavWhere(
   featuredEventId: string | null
 ): Prisma.EventWhereInput {
   return {
-    status: { in: ['PUBLISHED', 'COMPLETED'] },
-    eventType: 'CONFERENCE',
-    endDate: { lt: now },
-    OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
-    ...(featuredEventId ? { id: { not: featuredEventId } } : {}),
+    AND: [publicEventListingWhere(), {
+      status: { in: ['PUBLISHED', 'COMPLETED'] },
+      eventType: 'CONFERENCE',
+      endDate: { lt: now },
+      ...(featuredEventId ? { id: { not: featuredEventId } } : {}),
+    }],
   };
 }
 

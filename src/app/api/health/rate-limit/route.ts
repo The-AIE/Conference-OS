@@ -14,22 +14,9 @@ import {
 } from "@/lib/rate-limit";
 
 /**
- * Readiness probe for the rate limiter backend (#1257).
- *
- * `/api/health` is deliberately DB-free, so a broken limiter store stayed
- * invisible while every fail-closed endpoint returned 429 for three days.
- * This probe exercises the real limiter path against a synthetic bucket and
- * reports whether the decision came from the store or from the failure path.
- *
- * Returns 503 when the backend is erroring so an uptime monitor pages on it.
- * Public and auth-free (same contract as /api/health); it leaks nothing beyond
- * which backend is selected and whether it is working.
- *
- * The probe itself must never become a load source: each check is a write, so
- * results are cached briefly and concurrent callers share one in-flight check
- * (single flight). A flood therefore costs one upsert per TTL, not per request
- * — and during an outage it costs one logged error per TTL rather than one per
- * request (#1257 review).
+ * Exercise the real limiter store with a synthetic bucket and return 503 on backend failure,
+ * exposing only its selected backend and health because /api/health is database-free. Brief caching
+ * and a shared in-flight check bound both writes and outage logs to one per TTL.
  */
 export const dynamic = "force-dynamic";
 

@@ -4,23 +4,12 @@
  */
 
 /**
- * Disposable-database stamps (#45).
- *
- * Seed and purge scripts delete data, so they refuse any database the
- * strict host guard cannot prove is non-production. Instead of listing
- * "safe" hosts in code, an operator stamps a fresh, empty database with
- * `npm run db:stamp-disposable`. The stamp is one row recording the
- * connection target the database was stamped through.
- *
- * A stamp only counts when:
- * - the current DATABASE_URL is not a known production host and is not
- *   ambiguous (the relaxed host guard: protected set including
- *   PROTECTED_DATABASE_HOSTS, authority/driver disagreement, parse
- *   errors, unknown hostaddr), and
- * - the stamp's target equals the current URL's target.
- *
- * A stamp can never unlock a protected host, and a stamp copied to another
- * database (restore, Neon branch) names the old target and does not match.
+ * Allow destructive seed and purge scripts to recognize a fresh disposable database only when
+ * its stamp matches the current connection target and the relaxed host guard finds no protected
+ * host, authority/driver disagreement, parse error, or unknown hostaddr. Seed/purge otherwise
+ * refuse any target the strict host guard cannot prove non-production; a matching stamp uses the
+ * relaxed guard. A stamp cannot override PROTECTED_DATABASE_HOSTS or survive copying to a
+ * different target, and operators create it with npm run db:stamp-disposable.
  */
 
 import { parse as parsePgConnectionString } from "pg-connection-string";

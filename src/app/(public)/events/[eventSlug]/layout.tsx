@@ -5,8 +5,6 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { redirect } from 'next/navigation';
-import Script from 'next/script';
 import { prisma } from '@/lib/db';
 import { THEME_FONTS } from '@/lib/theme';
 import { getOrganization } from '@/lib/organization';
@@ -21,25 +19,27 @@ import {
 } from '@/components/demo-discovery';
 import {
   AnalyticsSnippets,
-  siteAnalyticsEnv,
+  publicAnalyticsInputForEvent,
 } from '@/components/analytics/site-analytics';
+import { ConsentGatedMarkup } from '@/components/analytics/consent-gated-snippets';
 import { EventPublicFooter } from '@/components/event-public-footer';
-import { getEventFooterOverride } from '@/lib/nav-items-query';
+import { ParentSiteFooter } from '@/components/parent-site-footer';
+import { getEventFooterOverride, getSiteFooterOverride } from '@/lib/nav-items-query';
+import { resolveSiteFooterLegalLinks } from '@/lib/site-footer-legal';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
+import { resolveChromeIcons } from '@/lib/site-chrome-config';
+import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import { logWarn } from '@/lib/logger';
 import {
   CSP_NONCE_HEADER,
   sanitizeAndNonceCustomHeadScripts,
 } from '@/lib/security-headers';
-import { isPrivateVisibility } from '@/lib/event-access';
-import {
-  isEventAccessPath,
-  resolveEventAccessGate,
-} from '@/lib/event-access-server';
+import { isPrivateVisibility, isPubliclyListedVisibility } from '@/lib/event-access';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
 import { withLegacySiteIcon } from '@/lib/site-favicon';
-import { safeLinkedinPartnerId } from '@/lib/analytics-ids';
 import { buildPublicAnalyticsPlan } from '@/lib/analytics-tags';
+import { splitCustomHeadByConsent } from '@/lib/tracker-hosts';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
@@ -47,12 +47,8 @@ interface EventPublicLayoutProps {
 }
 
 /**
- * Private events are never indexable (#116).
- *
- * Explicitly set icons (#843). Preserve per-event icons: root layout injects
- * Organization.faviconUrl into metadata.icons, and Next only applies leaf
- * `icon.tsx` when no ancestor set icons — so without this override every
- * event tab shows the site mark.
+ * Prevent indexing of private events. Explicitly set event icons because ancestor Organization
+ * icons otherwise override the leaf icon route.
  */
 export async function generateMetadata({
   params,
@@ -60,13 +56,19 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }): Promise<Metadata> {
   const { eventSlug } = await params;
+  if ((await headers()).get('x-event-shell') === 'minimal') return { robots: { index: false, follow: false }, icons: {} };
   // Validate the slug for every brand before any lookup.
   const eventIcons = buildEventSegmentIcons(eventSlug);
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { visibility: true },
   });
-  const icons = withLegacySiteIcon(eventIcons);
+  const chrome = loadSiteChrome();
+  let icons = withLegacySiteIcon(eventIcons);
+  if (chrome.icons) {
+    const bundle = resolveChromeIcons(await getCachedOrgRootBranding(), chrome);
+    if (bundle) icons = bundle.icons;
+  }
   if (isPrivateVisibility(event?.visibility)) {
     return { robots: { index: false, follow: false }, icons };
   }
@@ -78,6 +80,7 @@ export default async function EventPublicLayout({
   params,
 }: EventPublicLayoutProps) {
   const { eventSlug } = await params;
+  if ((await headers()).get('x-event-shell') === 'minimal') return <>{children}</>;
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
@@ -106,10 +109,8 @@ export default async function EventPublicLayout({
   });
 
   if (!event) {
-    // #322 round-1 fix: the parent (public)/layout.tsx no longer wraps event
-    // routes in <main> (see comment there) — this layout owns that landmark
-    // for every event-route response, including this early-exit path (e.g.
-    // an unknown slug that page.tsx will resolve via notFound()).
+    // This layout owns the event route's main landmark, including early exits for unknown slugs. The
+    // parent public layout leaves event content unwrapped.
     return (
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         {children}
@@ -118,47 +119,37 @@ export default async function EventPublicLayout({
   }
 
   const visualTemplate = resolveVisualTemplate(event.features);
-  // #1232: null → hardcoded flat links; array → organizer footer columns.
-  const footerNav = await getEventFooterOverride(event.id);
+  const chrome = loadSiteChrome();
+  // Use organizer footer columns when present; null selects the default flat links.
+  const footerNav = chrome.footer.useOnEventPages ? null : await getEventFooterOverride(event.id);
+  const siteFooter = chrome.footer.useOnEventPages
+    ? await Promise.all([
+        getSiteFooterOverride(),
+        resolveSiteFooterLegalLinks(chrome.footer.variant),
+        getCachedOrgRootBranding(),
+      ])
+    : null;
 
-  // #116: PRIVATE + password → gate all public event pages behind unlock cookie.
-  const onAccessPath = await isEventAccessPath(eventSlug);
-  const gate = await resolveEventAccessGate({
-    visibility: event.visibility,
-    accessPasswordHash: event.accessPasswordHash,
-    eventSlug,
-    isAccessPath: onAccessPath,
-  });
-  if (!gate.allowed) {
-    redirect(`/events/${eventSlug}/access`);
-  }
-
-  // #387: default public view stays a clean attendee experience. Full Demo
-  // Mode chrome (role selector + organizer deep links) only after explicit
-  // opt-in via the UI-only demo session cookie (set from /?demo discovery
-  // or the compact Explore banner below).
-  const demoSession = event.demoMode
+  // Show the full demo role bar only after explicit opt-in through the UI-only cookie. Ordinary
+  // public visits retain the attendee view and a compact opt-in notice.
+  const demoEnabled = event.demoMode === true && isPubliclyListedVisibility(event.visibility);
+  const demoSession = demoEnabled
     ? await readDemoSessionCookies()
     : { active: false, eventSlug: null as string | null };
-  const showFullDemoBar = event.demoMode === true && demoSession.active;
+  const showFullDemoBar = demoEnabled && demoSession.active;
 
-  // #1451: resolve the event → organization → fallback identity cascade so an
-  // org-level brand reaches public event pages even when the Event row itself
-  // sets nothing. `resolveEventThemeCss` wraps the single resolver (#1049); the
-  // layout never reads raw Event theme columns for styling any more.
+  // Resolve event, organization, and fallback branding through resolveEventThemeCss so events inherit
+  // unset values. Do not bypass that cascade with raw Event theme columns.
   const organization = await getOrganization();
   const { css: themeCss, fontKey } = resolveEventThemeCss(organization, event);
   const font = THEME_FONTS[fontKey] ?? null;
-  // LinkedIn stays event-only. GA4 / Meta: only ids the site layer did not configure.
-  const li = safeLinkedinPartnerId(event.linkedinPartnerId);
-  const eventAnalytics = buildPublicAnalyticsPlan({
-    ...siteAnalyticsEnv(),
-    eventGaMeasurementId: event.gaMeasurementId,
-    eventMetaPixelId: event.metaPixelId,
-  });
-  // Middleware-issued CSP nonce (#505) so analytics next/script tags match
-  // script-src 'nonce-…' (Next also stamps its own boot scripts from the
-  // request CSP header).
+  // GA4 / Meta / LinkedIn: only vendors this install enabled, and only ids
+  // the site layer did not already configure. LinkedIn stays on the event plan.
+  const eventAnalytics = buildPublicAnalyticsPlan(
+    publicAnalyticsInputForEvent(event),
+  );
+  // Apply the middleware CSP nonce to analytics script tags so they satisfy script-src. Next.js also
+  // uses the request CSP header for its boot scripts.
   const nonce = (await headers()).get(CSP_NONCE_HEADER) ?? undefined;
   // Always sanitize: pre-fix DB rows may contain arbitrary HTML, and a
   // missing nonce must not passthrough untrusted markup (the previous
@@ -179,12 +170,9 @@ export default async function EventPublicLayout({
     }
     customHeadHtml = safe.length > 0 ? safe : null;
   }
-
-  // Broadside prefers a serif display face when no organizer font is in effect.
-  // #1451: keyed off the RESOLVED font, so an org-level font (inherited by an
-  // event that sets none) suppresses the Lora substitution just as an
-  // event-level font does — the resolver's cascade wins over the template
-  // default. `geist` is the product fallback (launchpad preset), i.e. "unset".
+  const customHeadParts = splitCustomHeadByConsent(customHeadHtml ?? "");
+  // Use Lora for Broadside only when the resolved font is the product fallback, geist. An inherited
+  // organization font takes precedence just as an event-specific font does.
   const broadsideNeedsLora =
     visualTemplate === 'broadside' && fontKey === 'geist';
   const loraCss =
@@ -192,6 +180,7 @@ export default async function EventPublicLayout({
 
   return (
     <div
+      className="min-w-0 wrap-anywhere"
       data-event-theme=""
       data-visual-template={visualTemplateDataAttr(visualTemplate)}
     >
@@ -204,64 +193,66 @@ export default async function EventPublicLayout({
       {themeCss && <style dangerouslySetInnerHTML={{ __html: themeCss }} />}
 
       <AnalyticsSnippets snippets={eventAnalytics.event} nonce={nonce} />
-
-      {/* LinkedIn Insight Tag */}
-      {li && (
-        <Script id="linkedin-insight" strategy="afterInteractive" nonce={nonce}>
-          {`_linkedin_partner_id = '${li}';
-window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
-window._linkedin_data_partner_ids.push(_linkedin_partner_id);
-(function(l){if(!l){window.lintrk=function(a,b){window.lintrk.q.push([a,b])};
-window.lintrk.q=[]}var s=document.getElementsByTagName('script')[0];
-var b=document.createElement('script');b.type='text/javascript';b.async=true;
-b.src='https://snap.licdn.com/li.lms-analytics/insight.min.js';
-s.parentNode.insertBefore(b,s)})(window.lintrk);`}
-        </Script>
-      )}
-
       {/* Custom snippets for other platforms (admin-provided). Only
           allowlisted <script src> hosts are rendered and nonce-stamped.
           Inline bodies, on*= handlers, javascript: URLs, and unknown hosts
-          are dropped — including content saved before this sanitizer. */}
-      {customHeadHtml && (
+          are dropped — including content saved before this sanitizer.
+          Tracker hosts in that allowlist wait for consent. */}
+      {customHeadParts.immediate ? (
         <div
           suppressHydrationWarning
-          dangerouslySetInnerHTML={{ __html: customHeadHtml }}
+          dangerouslySetInnerHTML={{ __html: customHeadParts.immediate }}
         />
-      )}
+      ) : null}
+      {customHeadParts.gated ? (
+        <ConsentGatedMarkup html={customHeadParts.gated} />
+      ) : null}
 
-      {/* Demo chrome: full bar only after explicit opt-in; otherwise a
-          compact non-organizer notice on demoMode events (#387). */}
+      {/*
+       * Show full demo controls only after explicit opt-in; otherwise show the compact notice for demo
+       * events.
+       */}
       {showFullDemoBar ? (
         <DemoRoleSelector eventSlug={eventSlug} />
-      ) : event.demoMode === true ? (
+      ) : demoEnabled ? (
         <DemoOptInBanner eventSlug={eventSlug} />
       ) : null}
 
-      {/* #322 round-1 fix: <main> now lives here (not in the parent
-          (public)/layout.tsx) and wraps only the page content, so
-          EventPublicFooter below is a true sibling of <main> and keeps its
-          implicit `contentinfo` landmark instead of being nested inside
-          `main`. */}
+      {/*
+       * Wrap only page content in main so EventPublicFooter remains its sibling and keeps the implicit
+       * contentinfo landmark.
+       */}
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         {children}
       </main>
 
-      {/* #322: site-wide event footer on every public event page (socials,
-          branding, standard links). Replaces the minimal public-layout
-          footer for event routes (see (public)/layout.tsx). */}
-      <EventPublicFooter
-        eventSlug={eventSlug}
-        eventName={event.name}
-        logoUrl={event.pageConfig?.logoUrl || event.logoUrl}
-        social={{
-          xHandle: event.xHandle,
-          linkedinUrl: event.linkedinUrl,
-          websiteUrl: event.websiteUrl,
-        }}
-        visualTemplate={visualTemplate}
-        footerNav={footerNav}
-      />
+      {/*
+       * Render the configured site or event footer on every public event page. The parent public layout
+       * omits its own footer for these routes.
+       */}
+      {siteFooter ? (
+        <ParentSiteFooter
+          isBroadside={visualTemplate === 'broadside'}
+          columns={siteFooter[0]}
+          legalLinks={siteFooter[1]}
+          blurb={siteFooter[2].blurb}
+          regionLine={siteFooter[2].location ?? null}
+          chrome={chrome}
+        />
+      ) : (
+        <EventPublicFooter
+          eventSlug={eventSlug}
+          eventName={event.name}
+          logoUrl={event.pageConfig?.logoUrl || event.logoUrl}
+          social={{
+            xHandle: event.xHandle,
+            linkedinUrl: event.linkedinUrl,
+            websiteUrl: event.websiteUrl,
+          }}
+          visualTemplate={visualTemplate}
+          footerNav={footerNav}
+        />
+      )}
     </div>
   );
 }

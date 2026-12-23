@@ -11,73 +11,45 @@ import type {
 import {
   applyFieldMapping,
   buildSourceData,
-  buildSourceFieldCatalog,
-  CUSTOM_QUESTION_MAPPING_ENABLED,
+  STATIC_SOURCE_FIELDS,
   parseStoredFieldMappings,
 } from "@/lib/esp/field-mapping";
 import {
   reconstructSignupRoutingConfig,
   registrationSignupFlowTags,
 } from "@/lib/esp/signup-routing";
-import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 import {
   resolveEspBinding,
   type SiteEspBinding,
 } from "@/lib/site-integration-settings";
 
-/** Only Beehiiv has a configurable field-mapping engine today (#80). */
+/** Configurable field mapping applies only to Beehiiv. */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
 
 /**
- * Compute the extra Beehiiv custom fields for one registration from its
- * event's configured field mappings (#80). Returns `undefined` — not `{}`
- * — when the event has no mappings configured, so callers can leave
- * `AddContactParams.customFields`/`UpdateContactParams.customFields`
- * unset exactly as before this feature existed (zero behavior change for
- * every event that hasn't opted in).
+ * Resolve extra Beehiiv fields from event mappings. Return undefined when none apply so callers
+ * leave customFields unset for events that have not opted in.
  */
-async function resolveMappedCustomFields(
+function resolveMappedCustomFields(
   config: unknown,
   registration: {
-    eventId: string;
     ticketType: { name: string };
     checkInAt: Date | null;
-    answers: readonly { questionId: string; value: unknown }[];
   },
-): Promise<Record<string, string> | undefined> {
+): Record<string, string> | undefined {
   const rawMappings = (config as Record<string, unknown> | null)
     ?.fieldMappings;
   if (!Array.isArray(rawMappings) || rawMappings.length === 0) {
     return undefined;
   }
 
-  // `active: true` matches the admin editor's own catalog exactly (#80
-  // code review) — without this filter, deactivating a question hides its
-  // mapping row from the organizer's editor (parseStoredFieldMappings
-  // there drops it) while this runtime path kept treating the stored rule
-  // as valid and continued syncing its old answers, an invisible-to-the-
-  // organizer behavior mismatch between "looks removed" and "still syncs."
-  const questions = await prisma.registrationQuestion.findMany({
-    where: { eventId: registration.eventId, active: true },
-    select: { id: true, label: true },
-  });
-  // Permanently disabled (issue #989) — see
-  // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
-  const catalog = buildSourceFieldCatalog(
-    CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
-  );
-  const allowedSourceKeys = new Set(catalog.map((f) => f.key));
+  // This runtime supports only static sources; question-answer disclosure is not supported.
+  const allowedSourceKeys = new Set(STATIC_SOURCE_FIELDS.map((f) => f.key));
 
   const mappings = parseStoredFieldMappings(rawMappings, allowedSourceKeys);
   if (mappings.length === 0) return undefined;
 
-  const sourceData = buildSourceData({
-    ...registration,
-    answers: registration.answers.map((answer) => ({
-      ...answer,
-      value: openRegistrationAnswerValue(answer.value),
-    })),
-  });
+  const sourceData = buildSourceData({ ...registration, answers: [] });
   const customFields = applyFieldMapping(sourceData, mappings);
   return Object.keys(customFields).length > 0 ? customFields : undefined;
 }
@@ -120,17 +92,8 @@ export async function syncRegistration(
         jobTitle: true,
         espSynced: true,
         checkInAt: true,
-        answers: {
-          select: { questionId: true, value: true },
-        },
         event: {
-          select: {
-            id: true,
-            slug: true,
-            espProvider: true,
-            espListId: true,
-            espEnabled: true,
-          },
+          select: { id: true, slug: true, espProvider: true, espListId: true, espEnabled: true },
         },
         ticketType: {
           select: {
@@ -147,8 +110,8 @@ export async function syncRegistration(
       };
     }
 
-    // bulkSyncEvent pre-resolves once for the event and threads the binding
-    // in so an N-registration bulk sync does not re-resolve N times (#1253).
+    // Reuse the binding resolved once by bulkSyncEvent instead of resolving it again for every
+    // registration.
     const espBinding =
       preResolvedBinding ??
       (await resolveEspBinding({
@@ -164,7 +127,7 @@ export async function syncRegistration(
       espProvider: espBinding.espProvider,
     };
 
-    // Site-wide ESP binding (#658); event columns are dual-read fallback only.
+    // Use the resolved site-wide ESP binding; event columns serve only as fallback configuration.
     if (
       !espBinding.espEnabled ||
       !espBinding.espProvider ||
@@ -188,13 +151,8 @@ export async function syncRegistration(
       };
     }
 
-    // Configurable field-mapping (#80) and optional registration
-    // signup-flow tags (#79) are both Beehiiv-specific and both live under
-    // the SAME EventIntegration row (integrationId "beehiiv", different
-    // keys of the same `config` JSON blob) — fetch it ONCE and derive both
-    // from that single read instead of two separate queries against the
-    // identical row. Gated behind BEEHIIV so Kit/Mailchimp syncs never pay
-    // for a query that can only ever return undefined/empty for them.
+    // Read Beehiiv field mappings and signup routing from their shared EventIntegration row once. Skip
+    // this provider-specific query entirely for Kit and Mailchimp.
     let mappedCustomFields: Record<string, string> | undefined;
     let registrationFlowTags: string[] = [];
     if (espBinding.espProvider === "BEEHIIV") {
@@ -208,22 +166,16 @@ export async function syncRegistration(
         select: { config: true },
       });
 
-      mappedCustomFields = await resolveMappedCustomFields(
+      mappedCustomFields = resolveMappedCustomFields(
         integration?.config,
         {
-          eventId: registration.event.id,
           ticketType: registration.ticketType,
           checkInAt: registration.checkInAt,
-          answers: registration.answers,
         },
       );
 
-      // #79: fail-open on the PARSING step only — missing/malformed
-      // routing config never blocks ESP sync or registration. The fetch
-      // above is unguarded (matches #80's pre-existing behavior of
-      // propagating a DB read failure to fail the whole sync); parsing an
-      // already-successfully-fetched JSON blob is not expected to throw,
-      // but this keeps the same defensive posture #79 shipped with.
+      // Ignore missing or malformed routing configuration during parsing so optional tags do not block
+      // sync. Database lookup failures above still fail the sync and are not covered by this fallback.
       try {
         const routing = reconstructSignupRoutingConfig(
           (integration?.config as Record<string, unknown> | null)?.signupRouting,
@@ -271,10 +223,8 @@ export async function syncRegistration(
         throw new Error(`Failed to apply tag: ${errorMessage}`);
       }
 
-      // Push configured field mappings to the existing contact too (#80).
-      // Previously this branch never wrote custom fields at all, so an
-      // already-synced repeat attendee/speaker would never receive any
-      // mapped data — only brand-new contacts would, via addContact below.
+      // Update mapped custom fields for existing contacts as well as newly added contacts so repeat
+      // attendees receive current mapped data.
       if (mappedCustomFields) {
         try {
           await provider.updateContact({
@@ -353,7 +303,7 @@ export async function syncRegistration(
 
 export async function bulkSyncEvent(eventSlug: string): Promise<BulkSyncResult> {
   try {
-    // Get event and resolve site-wide ESP configuration (#658)
+    // Load the event before resolving its effective site-wide ESP configuration.
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: {
@@ -418,7 +368,7 @@ export async function bulkSyncEvent(eventSlug: string): Promise<BulkSyncResult> 
       errors: [],
     };
 
-    // Sync each registration (reuse the binding resolved above — #1253)
+    // Reuse the resolved ESP binding for every registration in the batch.
     for (const registration of registrations) {
       const syncResult = await syncRegistration(registration.id, espBinding);
       if (syncResult.success) {

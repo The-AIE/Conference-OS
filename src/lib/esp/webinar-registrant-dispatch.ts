@@ -4,8 +4,8 @@
  */
 
 /**
- * Fire-and-forget Inngest dispatch for Beehiiv webinar registrant sync (#469).
- * Never throws — registration/UX paths stay green when Inngest is down.
+ * Dispatch webinar synchronization through Inngest without throwing into registration flows. An
+ * unavailable dispatcher must not invalidate registration.
  */
 
 import { createLogger } from "@/lib/logger";

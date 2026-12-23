@@ -363,14 +363,13 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
   test('anonymous matrix: protected routes fail closed; public event allows', async ({
     page,
-    context,
   }, testInfo) => {
     test.skip(
       testInfo.project.name !== 'desktop-chrome',
       'Authz matrix runs once on desktop-chrome'
     );
 
-    await clearBrowserSession(context);
+    await clearBrowserSession(page);
     await setupAuthzClerkTestingToken(page);
 
     // Prefer fixture slug; fall back to seeded public event when DB fixtures
@@ -401,7 +400,6 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
   ] as const) {
     test(`${PERSONA_LABEL[persona]} matrix`, async ({
       page,
-      context,
     }, testInfo) => {
       test.skip(
         testInfo.project.name !== 'desktop-chrome',
@@ -437,7 +435,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         test.skip(!partnerInvite, 'Partner invite fixture was not created');
       }
 
-      await clearBrowserSession(context);
+      await clearBrowserSession(page);
       await setupAuthzClerkTestingToken(page);
       await signInWithClerkUser(page, users[persona]!, '/');
 
@@ -456,7 +454,6 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
   test('partner-invite session reaches only its own onboarding wizard (#1358 M4)', async ({
     page,
-    context,
   }, testInfo) => {
     test.skip(
       testInfo.project.name !== 'desktop-chrome',
@@ -490,7 +487,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       test.skip(!partnerUser, 'Partner Clerk persona was not created');
     }
 
-    await clearBrowserSession(context);
+    await clearBrowserSession(page);
     await setupAuthzClerkTestingToken(page);
     await signInWithClerkUser(page, partnerUser!, '/');
 
@@ -532,7 +529,6 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
   test('cross-event: EventMember of A denied privileged routes on B (#690)', async ({
     page,
-    context,
   }, testInfo) => {
     test.skip(
       testInfo.project.name !== 'desktop-chrome',
@@ -596,7 +592,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     ];
 
     for (const { key, privileged } of denialPersonas) {
-      await clearBrowserSession(context);
+      await clearBrowserSession(page);
       await signInWithClerkUser(page, users[key]!, '/');
       for (const routeKey of privileged) {
         const outcome = await classifyRouteOutcome(page, foreign[routeKey]);
@@ -618,7 +614,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     }
 
     // Site admin (global Clerk admin) may manage any event — control row.
-    await clearBrowserSession(context);
+    await clearBrowserSession(page);
     await signInWithClerkUser(page, users.global_admin!, '/');
     for (const routeKey of [
       'event_dashboard',
@@ -636,7 +632,6 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
   test('CRM sponsorship workspace remains keyboard-safe across responsive viewports (#1697)', async ({
     page,
-    context,
   }, testInfo) => {
     test.skip(
       testInfo.project.name !== 'desktop-chrome',
@@ -661,7 +656,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       test.skip(!users.global_admin, 'global admin user missing');
     }
 
-    await clearBrowserSession(context);
+    await clearBrowserSession(page);
     await setupAuthzClerkTestingToken(page);
     await signInWithClerkUser(page, users.global_admin!, '/');
 
@@ -751,7 +746,6 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
 
   test('nav links rendered for a role are reachable ( #554 regression )', async ({
     page,
-    context,
   }, testInfo) => {
     test.skip(
       testInfo.project.name !== 'desktop-chrome',
@@ -786,7 +780,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     const slug = fixture!.slug;
 
     // ── Global admin: every organizer event-nav link must not dead-end ──
-    await clearBrowserSession(context);
+    await clearBrowserSession(page);
     await setupAuthzClerkTestingToken(page);
     await signInWithClerkUser(
       page,
@@ -831,7 +825,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     // ── EventMember REVIEWER: if layout ever admits them onto a CFP shell,
     // nav must not advertise pages that 403. Reviewer nav stays empty; their
     // bounded workflow remains the public /reviewer portal.
-    await clearBrowserSession(context);
+    await clearBrowserSession(page);
     await signInWithClerkUser(page, users.event_reviewer!, '/');
 
     // Force a CFP organizer URL — layout may admit REVIEWER; page may 403.
@@ -856,7 +850,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     }
 
     // ── EventMember ADMIN: only event-scoped guarded pages are advertised ──
-    await clearBrowserSession(context);
+    await clearBrowserSession(page);
     await signInWithClerkUser(page, users.event_admin!, '/');
     await page.goto(`/organizer/events/${slug}/projects`, {
       waitUntil: 'domcontentloaded',

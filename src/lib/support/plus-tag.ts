@@ -4,13 +4,10 @@
  */
 
 /**
- * Parse `sponsors+<event-slug>@<receiving-domain>` recipient aliases (#1745).
- * These are operator-facing routing addresses, not customer-facing mailboxes.
- *
- * The full address is required: local-part `sponsors+<slug>` AND a domain
- * we actually receive on (same domains as SupportQueue.inboundAddress /
- * SUPPORT_INBOUND_DOMAIN). Callers must pass only To / received_for
- * delivery targets, never attacker-controlled CC.
+ * Parse sponsor routing aliases only when the full recipient is sponsors+<event-slug> at a domain
+ * this installation actually receives through queue inbound addresses or SUPPORT_INBOUND_DOMAIN.
+ * Callers may inspect only To or received_for delivery targets, never attacker-controlled Cc,
+ * because these aliases are operator routing addresses rather than public mailboxes.
  */
 
 import {

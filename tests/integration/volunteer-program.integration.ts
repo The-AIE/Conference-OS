@@ -592,13 +592,35 @@ async function main(): Promise<void> {
     );
     assert.equal(required.ok, true);
 
+    const profilesBeforeUnchecked = await proof.volunteerProfile.count({ where: { eventId } });
+    const acceptancesBeforeUnchecked = await proof.volunteerWaiverAcceptance.count({
+      where: { eventId },
+    });
+    const grantsBeforeUnchecked = await proof.volunteerBenefitGrant.count({
+      where: { profile: { eventId } },
+    });
     const unchecked = await service.submitVolunteerApplication(
       eventId,
       form({ email: "needs-waiver@example.com", name: "Needs Waiver" }),
       { now },
     );
     assertFailure(unchecked, "waiver_unchecked");
-    assert.equal("waiver" in unchecked, false);
+    assert.equal(unchecked.message, "Accept the current waiver and type your name.");
+    assert.deepEqual(unchecked.waiver, { version: 1, text: firstText });
+    assert.deepEqual(Object.keys(unchecked).sort(), ["code", "message", "ok", "waiver"]);
+    assert.deepEqual(Object.keys(unchecked.waiver ?? {}).sort(), ["text", "version"]);
+    assert.equal(
+      await proof.volunteerProfile.count({ where: { eventId } }),
+      profilesBeforeUnchecked,
+    );
+    assert.equal(
+      await proof.volunteerWaiverAcceptance.count({ where: { eventId } }),
+      acceptancesBeforeUnchecked,
+    );
+    assert.equal(
+      await proof.volunteerBenefitGrant.count({ where: { profile: { eventId } } }),
+      grantsBeforeUnchecked,
+    );
     const stale = await service.submitVolunteerApplication(
       eventId,
       form({

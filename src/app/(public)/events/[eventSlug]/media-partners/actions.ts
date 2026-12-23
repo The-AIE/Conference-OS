@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { publicAppUrl } from '@/lib/public-app-url';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { assertNotDemoEventBySlug, assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
@@ -40,8 +41,8 @@ import {
 const log = createLogger('media-partner-application');
 
 /**
- * Public media partner application (#1248).
- * Rate-limited, honeypot + bot gate, no email in logs (PII #95).
+ * Accept public media partner applications behind rate limiting, a honeypot, and bot checks. Keep
+ * applicant email out of logs.
  */
 // server-action-guard: public — public page /events/[eventSlug]/media-partners/apply creates the caller's own application after assertPublicActionRateLimit('public:media-partner-application-submit') and assertNotBot
 export async function submitMediaPartnerApplication(
@@ -71,9 +72,8 @@ export async function submitMediaPartnerApplication(
     return { success: true };
   }
 
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Return demo mutation failures in the action-result shape so Next.js does not mask their useful
+  // message as a generic server error.
   try {
     await assertNotDemoEventBySlug(eventSlug);
   } catch (error) {
@@ -202,7 +202,7 @@ export async function submitMediaPartnerApplication(
       emailSent: emailResult.success,
     };
   } catch (error) {
-    // Do not log request body or email — PII (#95).
+    // Keep request bodies and applicant email out of error logs to avoid exposing personal data.
     log.error('Error submitting media partner application');
     if (error instanceof z.ZodError) {
       return {
@@ -463,7 +463,7 @@ async function decideMediaPartnerApplication(
   const safeEvent = escapeHtml(application.event.name);
   const safeOrg = escapeHtml(application.orgName);
   const pageUrl = application.event.slug
-    ? `https://conferenceos.app/events/${application.event.slug}/sponsors/${eventSponsorId}`
+    ? publicAppUrl(`/events/${application.event.slug}/sponsors/${eventSponsorId}`)
     : '';
 
   const emailResult = await sendEmail({

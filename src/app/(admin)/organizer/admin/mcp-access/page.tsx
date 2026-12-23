@@ -19,10 +19,8 @@ export const metadata = {
 };
 
 /**
- * MCP access (issue #59 / B17). The per-person `publicMetadata.mcpAdmin`
- * toggle lives in Site Admin → Users & roles, which lists everyone with
- * access (this page used to show only the 200 most recently created
- * accounts). This page keeps the client connection instructions.
+ * Keep connection instructions here and manage each person's publicMetadata.mcpAdmin flag in Site
+ * Admin → Users & roles. That directory lists everyone with access.
  */
 export default async function McpAccessAdminPage() {
   await requireAuthorized("organizer:admin");

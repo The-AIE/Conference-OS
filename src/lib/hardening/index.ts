@@ -4,11 +4,8 @@
  */
 
 /**
- * Site hardening public API (issue #667).
- *
- * Security counterpart to `npm run bootstrap` (services doctor):
- * this module answers "is this install secure?" with graded checks,
- * optional self-owned auto-fixes, and operator remediation.
+ * Expose graded security checks, permitted automatic fixes, and operator remediation alongside the
+ * service-readiness bootstrap checks.
  */
 
 export {

@@ -27,10 +27,8 @@ export const metadata: Metadata = {
 export default async function OrganizationSettingsPage() {
   await requireSiteAdmin();
 
-  // getOrganization degrades to null when the table is absent (P2021) or a
-  // column is missing (P2022), so this page classifies the absence and
-  // explains a pending migration instead of throwing a 500 — or showing an
-  // empty writable form over a live row (#1820).
+  // getOrganization returns null for missing tables or columns. Classify that absence so a pending
+  // migration shows guidance instead of an empty writable form over an existing row.
   const organization = await getOrganization();
 
   let events: EventOption[] = [];

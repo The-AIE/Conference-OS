@@ -721,3 +721,60 @@ describe("empty listed inputs fail closed (#2235)", () => {
     assert.match(opted.logs.join("\n"), /PASS/);
   });
 });
+describe("installation archiveKind declaration", () => {
+  const sourced = [{ company: "Seed Speaker Co", bio: "A sourced biography from a real event archive." }];
+
+  function declare(dir, manifestRel, kind) {
+    const manifestPath = path.join(dir, manifestRel);
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    if (kind === undefined) delete manifest.archiveKind;
+    else manifest.archiveKind = kind;
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+  }
+
+  it("defaults to sample rules and rejects residue when archiveKind is absent", () => {
+    const { dir, manifestRel } = makeDigestTree(sourced);
+    updateRealContentManifestDigests({ root: dir, log: () => {} });
+    declare(dir, manifestRel, undefined);
+    const result = runSensor(dir);
+    assert.equal(result.code, 1);
+    assert.match(result.errors.join("\n"), /sample residue/);
+  });
+
+  it("accepts residue strings when the installation declares a sourced-real archive", () => {
+    const { dir, manifestRel } = makeDigestTree(sourced);
+    updateRealContentManifestDigests({ root: dir, log: () => {} });
+    declare(dir, manifestRel, "sourced-real");
+    const result = runSensor(dir);
+    assert.equal(result.code, 0, result.errors.join("\n"));
+    assert.match(result.logs.join("\n"), /declared sourced-real archive/);
+  });
+
+  it("keeps the digest lock for a declared sourced-real archive", () => {
+    const { dir, manifestRel, archivePath } = makeDigestTree(sourced);
+    updateRealContentManifestDigests({ root: dir, log: () => {} });
+    declare(dir, manifestRel, "sourced-real");
+    writeFileSync(archivePath, JSON.stringify([...sourced, { company: "Changed" }], null, 2) + "\n");
+    const result = runSensor(dir);
+    assert.equal(result.code, 1);
+    assert.match(result.errors.join("\n"), /digest does not match/);
+  });
+
+  it("keeps structural checks for a declared sourced-real archive", () => {
+    const { dir, manifestRel, archivePath } = makeDigestTree(sourced);
+    updateRealContentManifestDigests({ root: dir, log: () => {} });
+    declare(dir, manifestRel, "sourced-real");
+    rmSync(archivePath);
+    const result = runSensor(dir);
+    assert.equal(result.code, 1);
+  });
+
+  it("fails closed on an unknown archiveKind", () => {
+    const { dir, manifestRel } = makeDigestTree(sourced);
+    updateRealContentManifestDigests({ root: dir, log: () => {} });
+    declare(dir, manifestRel, "sourced");
+    const result = runSensor(dir);
+    assert.equal(result.code, 1);
+    assert.match(result.errors.join("\n"), /malformed/);
+  });
+});

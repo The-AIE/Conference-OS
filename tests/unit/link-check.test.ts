@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildOutboundLinkInventory } from '@/lib/link-check/inventory';
 import {
   liveCheckHttpUrlOnSave,
@@ -184,5 +184,21 @@ describe('HTTP probe + on-save live check (#14)', () => {
     });
     expect(result.ok).toBe(true);
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('link checker contact identity', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ['https://install.example/', 'ConferenceOS-LinkCheck/1.0 (+https://install.example)'],
+    ['', 'ConferenceOS-LinkCheck/1.0'],
+    ['https://install.example/path', 'ConferenceOS-LinkCheck/1.0'],
+  ])('uses only the configured public origin (%s)', async (origin, expected) => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', origin);
+    vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'fallback.example');
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
+    expect((await probeHttpUrl('https://target.example', { fetchImpl })).ok).toBe(true);
+    expect(new Headers(fetchImpl.mock.calls[0][1]?.headers).get('User-Agent')).toBe(expected);
   });
 });

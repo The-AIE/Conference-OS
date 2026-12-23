@@ -4,15 +4,10 @@
  */
 
 /**
- * Lightweight Meetup.com ↔ ConferenceOS member link (#279).
- *
- * Storage: Clerk `privateMetadata.meetupLink` — **no Prisma schema**.
- * Consent: never expose a Meetup profile without an explicit user basis
- * (user-provided profile URL and/or displayConsent).
- *
- * Matching: email (Pro GraphQL memberships) or explicit Meetup profile URL.
- * Attendance → karma: `meetup_member` (one-time) + `meetup_attendance`
- * (idempotent per Meetup event id / synthetic slot).
+ * Store Meetup links in Clerk privateMetadata.meetupLink, matching Pro membership emails or
+ * explicit profile URLs, and expose profiles only with an explicit user basis or display consent.
+ * Award meetup_member once and meetup_attendance idempotently per Meetup event id or synthetic
+ * slot.
  */
 
 import { createClerkClient } from "@clerk/backend";
@@ -39,11 +34,9 @@ const log = createLogger("meetup-member-link");
 const MEETUP_LINK_META_KEY = "meetupLink" as const;
 
 /**
- * Karma activity keys for Meetup (seeded in DEFAULT_KARMA_ACTIVITIES).
- * Re-exported for existing callers of this module - the canonical
- * definition moved to meetup-shared.ts (#1066 review fix) so a client
- * component needing just the key string doesn't pull in this file's
- * server-only imports (prisma, @clerk/backend, @/lib/auth).
+ * Re-export canonical Meetup karma keys from meetup-shared.ts for existing callers. Client
+ * components needing only these keys must import that shared module to avoid Prisma,
+ * @clerk/backend, and @/lib/auth server dependencies.
  */
 export { MEETUP_ATTENDANCE_KARMA_KEY, MEETUP_MEMBER_KARMA_KEY };
 
@@ -356,10 +349,8 @@ export async function refreshMeetupLinkState(
   }
 
   if (!isMeetupProConfigured(options.env)) {
-    // Offline / Pro unconfigured: keep a user-supplied profile URL for
-    // display only. Never assert membership and never invent attendance —
-    // karma must not be awardable from self-reported member ids (adversarial
-    // residual after #825).
+    // When Meetup Pro is unavailable, retain a user-supplied profile URL for display only. Never infer
+    // membership or attendance, because self-reported member ids must not earn karma.
     if (next.memberId && next.linkBasis === "user_provided") {
       next.profileUrl =
         next.profileUrl ?? meetupMemberProfileUrl(next.memberId);
@@ -443,11 +434,9 @@ export async function refreshMeetupLinkState(
 }
 
 /**
- * Award meetup_member (one-time) + meetup_attendance (per event id) from state.
- * Idempotent via karma one-time rules and ledger metadata.meetupEventId.
- *
- * **No awards when Meetup Pro is unconfigured** — self-reported profile URLs
- * must not mint karma (adversarial residual after #825).
+ * Award meetup_member once and meetup_attendance per event id, using one-time rules and ledger
+ * metadata.meetupEventId for idempotency. Award nothing when Meetup Pro is unconfigured so
+ * self-reported URLs cannot mint karma.
  */
 export async function awardMeetupKarmaForState(
   clerkUserId: string,

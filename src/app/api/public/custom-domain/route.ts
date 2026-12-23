@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { isNextControlFlowError, parseQuery } from "@/lib/api-validation";
 import {
@@ -11,6 +11,7 @@ import {
   normalizeCustomDomain,
   normalizeHostHeader,
 } from "@/lib/custom-domain-core";
+import { requirePublicEventAccess } from '@/lib/public-event-access';
 import { prisma } from "@/lib/db";
 import { errorResponseFromUnknown } from "@/lib/errors";
 
@@ -21,11 +22,12 @@ const customDomainQuerySchema = z.object({
 export const dynamic = "force-dynamic";
 
 /**
- * Resolve a custom Host header to an event slug for middleware rewrites (#3).
- * Public, cacheable briefly; returns 404 when no mapping exists.
+ * Resolve a custom Host header to an event slug for middleware rewrites for authorized callers through a
+ * non-cacheable lookup. Return 404 when no mapping exists.
  */
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   try {
+    const unavailable = new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
     const parsed = parseQuery(customDomainQuerySchema, request);
     if (parsed instanceof Response) return parsed;
     const hostParam =
@@ -35,20 +37,12 @@ export async function GET(request: Request) {
     const host = normalizeHostHeader(hostParam);
 
     if (!host || isPlatformHost(host)) {
-      return NextResponse.json(
-        { slug: null, host },
-        {
-          status: 404,
-          headers: {
-            "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
-          },
-        },
-      );
+      return unavailable;
     }
 
     const domain = normalizeCustomDomain(host);
     if (!domain) {
-      return NextResponse.json({ slug: null, host }, { status: 404 });
+      return unavailable;
     }
 
     const event = await prisma.event.findUnique({
@@ -57,22 +51,16 @@ export async function GET(request: Request) {
     });
 
     if (!event) {
-      return NextResponse.json(
-        { slug: null, host: domain },
-        {
-          status: 404,
-          headers: {
-            "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
-          },
-        },
-      );
+      return unavailable;
     }
 
+    const access = await requirePublicEventAccess(request, event.slug);
+    if (!access.ok) return access.response.status === 404 ? unavailable : access.response;
     return NextResponse.json(
       { slug: event.slug, host: domain, status: event.status },
       {
         headers: {
-          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+          "Cache-Control": "private, no-store",
         },
       },
     );

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -194,6 +196,7 @@ describe('public ticket remaining counter (#1832)', () => {
       select: {
         id: true,
         featuredEvent: {
+          where: publicEventListingWhere(),
           select: {
             id: true,
             status: true,

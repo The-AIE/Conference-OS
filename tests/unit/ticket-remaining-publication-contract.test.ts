@@ -65,7 +65,7 @@ describe('ticket remaining publication contract (#1832)', () => {
       ['src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts', 3],
       ['src/lib/eventbrite/write.ts', 1],
       ['src/app/api/v1/events/[slug]/route.ts', 1],
-      ['src/lib/mcp-tools/handlers.ts', 1],
+      ['src/lib/mcp-tools/handlers/events.ts', 1],
     ] as const;
 
     for (const [path, minimumCalls] of requiredInvocations) {
@@ -111,7 +111,8 @@ describe('ticket remaining publication contract (#1832)', () => {
       registrations.indexOf('export async function sendInvoiceWithStripe'),
     );
 
-    expect(action).toContain("data: { status: 'CONFIRMED'");
+    expect(action).toContain("return markInvoicePaidInTransaction(tx, invoiceId, eventId)");
+    expect(source("src/lib/payments/ticket-invoice.ts")).toContain("data: { status: 'CONFIRMED'");
     expect(action).toMatch(
       /const result = await runInventoryTransaction\([\s\S]*?\}\);\s*if \(!result\.alreadyPaid\) invalidatePublicTicketRemainingCounts\(\);/,
     );

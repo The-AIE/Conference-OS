@@ -130,7 +130,7 @@ stack that still full-table-scans or sends broadcasts inline is a false positive
 | Server-side pagination on list views | **#450** | 10k-row client payloads break schedule, directory, and admin lists under load |
 | Durable job queue for fan-out + heavy work | **#451** | Broadcast and bulk email/SMS cannot meet §2.2 without chunked, resumable workers |
 
-Parent EPIC: **#70**. Backlog text: **B29** in `docs/FEATURE-BACKLOG.md`.
+Track changes to this gate through a focused repository issue.
 
 Order of operations for agents:
 

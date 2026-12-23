@@ -44,14 +44,14 @@ export default async function EventAccessPage({
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
-      name: true,
+      status: true,
       slug: true,
       visibility: true,
       accessPasswordHash: true,
     },
   });
 
-  if (!event) {
+  if (!event || !['PUBLISHED', 'COMPLETED'].includes(event.status)) {
     notFound();
   }
 
@@ -76,8 +76,7 @@ export default async function EventAccessPage({
       <div className="w-full max-w-md rounded-xl border border-white/10 bg-space-800 p-8 shadow-lg">
         <h1 className="text-2xl font-bold text-white">Private event</h1>
         <p className="mt-2 text-sm text-gray-400">
-          <span className="font-medium text-gray-200">{event.name}</span> is
-          invite-only. Enter the access password shared with you to continue.
+          Enter the access password shared with you to continue.
         </p>
         <div className="mt-6">
           <EventAccessForm eventSlug={event.slug} nextPath={nextPath} />

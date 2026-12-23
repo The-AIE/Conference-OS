@@ -19,9 +19,8 @@ interface ConfirmDialogProps {
   /** Override the dismiss button label (default: Cancel). */
   cancelLabel?: string;
   /**
-   * Optional second affirmative action for two-choice decisions (e.g. keep
-   * schedule vs clear schedule on event date change — #1193). When set with
-   * onSecondary, renders between Cancel and the primary Confirm button.
+   * Offer an optional second affirmative choice between Cancel and Confirm when onSecondary is
+   * provided, such as keeping versus clearing a schedule.
    */
   secondaryLabel?: string;
   onSecondary?: () => void;

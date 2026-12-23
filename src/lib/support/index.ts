@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Support-desk library (#877 inbound + #878 UI helpers + #879 workflows).
- * Cases are SupportCase (never "ticket").
- */
+/** Export the support-desk inbound, UI-helper, and workflow library under SupportCase terminology. */
 
 export {
   DEFAULT_SUPPORT_QUEUES,

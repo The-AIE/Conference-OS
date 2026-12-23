@@ -1,6 +1,6 @@
 # Research: What Users Love & Hate About Event Platforms
 
-Generated 2026-07-17 (research agent; G2, Capterra, TrustRadius, Trustpilot, PissedConsumer, BBB, comparison blogs). Covers Cvent, Bizzabo, Hopin/RingCentral, Whova, Swapcard, Sched, Eventbrite, Luma, Sessionize, pretalx, EventMobi. Product principles extracted into `../BACKLOG.md` ("Category positioning"). Caveat: G2/Capterra skew positive; Trustpilot/PissedConsumer skew to billing disputes; several comparison posts are competitor-authored — used for quoted user reviews, not verdicts.
+Generated 2026-07-17 (research agent; G2, Capterra, TrustRadius, Trustpilot, PissedConsumer, BBB, comparison blogs). Covers Cvent, Bizzabo, Hopin/RingCentral, Whova, Swapcard, Sched, Eventbrite, Luma, Sessionize, pretalx, EventMobi. This file preserves the historical product-principle analysis; current planning and status live in GitHub issues and milestones. Caveat: G2/Capterra skew positive; Trustpilot/PissedConsumer skew to billing disputes; several comparison posts are competitor-authored — used for quoted user reviews, not verdicts.
 
 ## Top hates (→ design implication)
 

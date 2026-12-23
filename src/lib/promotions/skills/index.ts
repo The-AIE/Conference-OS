@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Promotion skills library (#437) — prebuilt playbooks that produce
- * coordinated, channel-ready asset packs from event data.
- */
+/** Export the promotion skills that build coordinated channel-ready asset packs from event data. */
 
 export type {
   TargetingSuggestion,

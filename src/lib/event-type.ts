@@ -15,6 +15,7 @@ export const EVENT_TYPE_SECTION_KEYS = [
   'about',
   'schedule',
   'speakers',
+  'explore',
   'sponsors',
   'tickets',
   'cfp',
@@ -30,18 +31,9 @@ export const EVENT_TYPE_SECTION_KEYS = [
 export type EventTypeSectionKey = (typeof EVENT_TYPE_SECTION_KEYS)[number];
 
 /**
- * Event type vs format (#117)
- *
- * - `eventType` = purpose/template (conference, dinner, cohort, …)
- * - `eventFormat` = delivery modality (IN_PERSON / VIRTUAL / HYBRID)
- *
- * They compose: a VIRTUAL type is still free to use any format, and a
- * CONFERENCE can be IN_PERSON or HYBRID. Type drives feature defaults and
- * light presentation; format drives venue/virtual plumbing.
- *
- * When `eventType === VIRTUAL`, treat virtual delivery as first-class: default
- * format on create is VIRTUAL, and virtual surfaces are preferred even if the
- * organizer leaves format as IN_PERSON (see `eventPrefersVirtual`).
+ * Event type controls purpose, feature defaults, and presentation, while format controls in-person,
+ * virtual, or hybrid delivery. They compose independently, but VIRTUAL type defaults to virtual
+ * format and prefers virtual surfaces even if format remains IN_PERSON.
  */
 
 export const EVENT_TYPES = [
@@ -60,9 +52,8 @@ export type EventTypeMeta = {
   value: EventTypeKey;
   label: string;
   /**
-   * Short description of what this type is for (catalog / API consumers).
-   * On-screen form help uses FieldHelp (`event-settings.eventType`) instead
-   * of always-on copy under the picker (#723).
+   * Describe the type for catalogs and API consumers. Form help comes from FieldHelp's
+   * event-settings.eventType entry.
    */
   helpText: string;
   /** Public/organizer badge color classes (dark UI). */
@@ -174,9 +165,8 @@ export function getEventTypeBadgeClassName(
 }
 
 /**
- * Capability + presentation defaults driven by eventType (#117).
- * Pure data — no I/O. Used by public page section defaults, public CTAs,
- * and organizer nav filtering/terminology.
+ * Define pure event-type capabilities shared by public section defaults, action labels, and
+ * organizer navigation.
  */
 export type EventTypeCapabilities = {
   /** Public landing: show multi-track section when tracks have data. */
@@ -219,6 +209,7 @@ const CONFERENCE_SECTION_VISIBILITY: Record<EventTypeSectionKey, boolean> = {
   about: true,
   schedule: true,
   speakers: true,
+  explore: true,
   sponsors: true,
   tickets: true,
   cfp: true,
@@ -310,6 +301,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       tickets: 'Registrations',
     },
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -361,6 +353,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       tickets: 'RSVPs',
     },
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -413,6 +406,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       'about',
       'schedule',
       'speakers',
+      'explore',
       'tickets',
       'cfp',
       'sponsors',
@@ -444,6 +438,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       tickets: 'RSVPs',
     },
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -494,6 +489,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       tickets: 'Enrollment',
     },
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -541,6 +537,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
     hideOrganizerNavSegments: ['cfp'],
     organizerNavLabels: {},
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -556,10 +553,8 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       recap: true,
       travel: true,
     },
-    // Venue is surfaced via emphasizeVenue on the public page. #9: hotel
-    // blocks + transit info now have a real home (Travel section) — a
-    // destination retreat is exactly the type that needs it most, so it
-    // leads right after the venue-forward hero/about block.
+    // Place Travel immediately after the venue-focused hero and about sections for destination events.
+    // Hotel and transit information is central to planning these visits.
     defaultSectionOrder: [
       'hero',
       'about',

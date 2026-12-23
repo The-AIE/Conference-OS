@@ -43,17 +43,9 @@ export type {
 } from '@/lib/organization-form';
 
 /**
- * Read the singleton.
- *
- * Returns null when the row is absent, when the table itself does not exist
- * (Prisma P2021), or when a selected column is missing (Prisma P2022 schema
- * drift). The Organization migration may not be applied yet, and a fresh
- * install — or a deployment whose DB is behind the code — has to render rather
- * than 500 — the same decision made in src/lib/homepage-data.ts.
- *
- * Callers that offer a writable "create" form must not treat null as "no row":
- * use classifyMissingOrganization() to distinguish a genuinely empty table
- * from a live row a full-column read can't satisfy (see #1820).
+ * Read the organization singleton and return null for a genuinely missing row or migration drift so
+ * public rendering can continue. Callers that offer creation must classify null separately to avoid
+ * presenting a create form over an unreadable existing row.
  */
 export async function getOrganization(): Promise<Organization | null> {
   try {
@@ -75,11 +67,9 @@ export async function getOrganization(): Promise<Organization | null> {
 export type OrganizationAbsenceReason = 'no-row' | 'schema-mismatch';
 
 /**
- * Only meaningful after getOrganization() has returned null. Distinguishes a
- * genuinely empty Organization table from a live row that a full-column read
- * can't satisfy (P2021 table missing, or P2022 schema drift) — callers that
- * offer a writable "create" form need this so they don't render it over data
- * that already exists (see #1820).
+ * After getOrganization returns null, distinguish an empty table from a live row hidden by a
+ * missing table or column migration. Writable callers must never treat schema drift as permission
+ * to create a duplicate singleton.
  */
 export async function classifyMissingOrganization(): Promise<OrganizationAbsenceReason> {
   try {
@@ -93,18 +83,9 @@ export async function classifyMissingOrganization(): Promise<OrganizationAbsence
 }
 
 /**
- * Admin-side accessor: create a default row on first visit so the settings
- * form always has something to edit. Unlike getOrganization this does not
- * swallow P2021 — an organizer opening the settings page needs to know the
- * migration has not been applied, rather than silently editing nothing.
- *
- * Organization is a singleton with no DB-level uniqueness constraint of its
- * own, so this find-then-create is wrapped in withSerializableRetry (#994)
- * — the same guard applied to every other Organization writer in this
- * codebase (saveOrganization, saveFirstRunOrgIdentity) — even though this
- * particular accessor currently has no production caller. It is exported,
- * so a future caller inherits the guard automatically instead of silently
- * reintroducing the race.
+ * Create the default organization row for admin settings, but surface missing migrations rather
+ * than swallowing them. Use Serializable retry around the unconstrained singleton find-then-create
+ * so concurrent callers cannot create duplicates.
  */
 export async function getOrCreateOrganization(): Promise<Organization> {
   return withSerializableRetry(async (tx) => {

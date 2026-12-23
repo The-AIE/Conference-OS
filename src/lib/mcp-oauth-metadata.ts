@@ -4,10 +4,8 @@
  */
 
 /**
- * Pure MCP OAuth discovery metadata builders (#1190).
- *
- * Kept free of Prisma / server-only so resource-server auth (mcp-auth)
- * can attach WWW-Authenticate challenges without loading the DB client.
+ * Keep OAuth discovery metadata free of Prisma and server-only imports so mcp-auth can attach
+ * WWW-Authenticate challenges without loading the database client.
  */
 
 import { resolvePublicAppOrigin } from "./public-app-url";

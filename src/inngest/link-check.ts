@@ -12,8 +12,8 @@ import { runNotFoundSpikeCheck } from '@/lib/not-found-reporting';
 const jobLog = createLogger('inngest-link-check');
 
 /**
- * Weekly outbound URL sweep (#14). Sunday 14:00 UTC keeps weekend email
- * blasts from colliding with the crawl while still catching rot before Monday.
+ * Sweep outbound links on Sundays at 14:00 UTC to avoid weekend email blasts while catching broken
+ * links before Monday.
  */
 export const outboundLinkCheckWeekly = inngest.createFunction(
   { id: 'outbound-link-check-weekly', triggers: { cron: '0 14 * * 0' } },
@@ -40,8 +40,8 @@ export const outboundLinkCheckWeekly = inngest.createFunction(
 );
 
 /**
- * Hourly 404 spike detector (#15). Surfaces blast-link breakage on
- * /organizer/health within ~1 hour.
+ * Check hourly for 404 spikes so broken campaign links appear on /organizer/health within about an
+ * hour.
  */
 export const notFoundSpikeHourly = inngest.createFunction(
   { id: 'not-found-spike-hourly', triggers: { cron: '15 * * * *' } },

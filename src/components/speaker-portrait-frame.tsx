@@ -10,9 +10,8 @@ import { cn } from "@/lib/utils";
 import { personInitials } from "@/lib/person-avatar";
 
 /**
- * Rectangular painted-portrait frame for Space Jam-quality speaker surfaces
- * (#918). Circles hide the trading-card art the brief pipeline produces;
- * this frame lets the painting bleed to the edges.
+ * Use a rectangular frame so the speaker artwork reaches the edges instead of being cropped into a
+ * circle.
  */
 export function SpeakerPortraitFrame({
   name,
@@ -76,7 +75,10 @@ export function SpeakerPortraitFrame({
   );
 }
 
-/** Shared name-plate overlay used by trading-card speaker surfaces. */
+/**
+ * Shared name-plate overlay used by trading-card speaker surfaces. The rectangular frame preserves
+ * artwork that circular crops would hide.
+ */
 export function SpeakerTradingCardFace({
   name,
   photo,

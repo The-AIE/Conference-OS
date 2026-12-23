@@ -5,7 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { getCurrentUser } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { resolveReport } from "@/lib/reports/resolve";
 import {
   REPORT_PREVIEW_LIMIT,
@@ -38,8 +38,9 @@ export async function previewReportAction(
   columns?: string[],
   filters?: Record<string, string>
 ): Promise<PreviewResponse> {
-  const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
+  // Same JSON denial as generateReportAction / sendReportAction in actions.ts.
+  const adminId = await requireEventPermission("event:manage", { eventSlug: slug }).catch(() => null);
+  if (!adminId) {
     return { success: false, error: "Unauthorized" };
   }
 

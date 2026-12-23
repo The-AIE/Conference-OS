@@ -4,6 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
+import { UNPAID_ORDER_HOLD_NOTICE } from "@/lib/ticketing/inventory-policy";
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
@@ -69,6 +70,7 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
           <p className="mt-2 text-sm text-gray-400">
             Manage ticket types, pricing, and inventory for this event.
           </p>
+          <p className="mt-2 text-sm text-gray-400">{UNPAID_ORDER_HOLD_NOTICE}</p>
         </header>
         <TicketingNav slug={slug} active="tickets" />
         <TicketTypesManagerClient

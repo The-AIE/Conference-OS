@@ -57,6 +57,11 @@ vi.mock('@/lib/stripe', () => ({ getStripe: vi.fn() }));
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: async (operation: (tx: unknown) => Promise<unknown>) => operation({
+      registration: { findUnique: mocks.registrationFindUnique, update: mocks.registrationUpdate },
+      groupSeat: { findUnique: async () => null },
+      auditLog: { create: mocks.auditLogCreate },
+    }),
     scholarshipApplication: {
       findUnique: mocks.applicationFindUnique,
       update: mocks.applicationUpdate,

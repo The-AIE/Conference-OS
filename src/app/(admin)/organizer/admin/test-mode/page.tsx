@@ -21,14 +21,9 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for admin-only Test Mode (#742).
- *
- * `requireSiteAdmin()` — not `requireAuthorized()` — on purpose: this page must
- * stay reachable to the real admin even while Test Mode is active. Test
- * Mode never overrides the admin check this gate delegates to, or
- * `getCurrentUser`, only the dedicated `getCurrentUserOrTestIdentity()` used by the four wired form
- * actions (registration, CFP, sponsor dashboard, volunteer signup) — see
- * `src/lib/test-mode-server.ts`'s module docstring.
+ * Use requireSiteAdmin so the real administrator retains access while Test Mode is active. Only
+ * getCurrentUserOrTestIdentity supplies the form-action override described in
+ * src/lib/test-mode-server.ts; the normal admin and current-user checks remain authoritative.
  */
 export default async function AdminTestModePage() {
   const clerkUserId = await requireSiteAdmin();

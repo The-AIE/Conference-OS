@@ -155,13 +155,22 @@ const HEALTH_PAGE = `${HEALTH}/page.tsx`;
 const EVENTS_NEW_ACTIONS = `${EVENTS_NEW}/actions.ts`;
 
 /**
- * Exports that never called `requireAdmin()`. The checker does not follow
- * their local helpers, so they stay in the guard baseline. A skip is not a
- * pass: each name must still be a baseline entry, and its body must not
- * contain a ported guard.
+ * Exports the checker cannot see a guard on, so they stay in the baseline.
+ * A skip is not a pass: each name must still be a baseline entry, and its
+ * body must not contain a ported guard. #388 emptied this map. Putting a
+ * resolved export back here to dodge the ported check fails the membership
+ * assertion below, because those names are no longer baseline entries.
  */
-const UNPORTED_EXPORTS: Record<string, readonly string[]> = {
-  [BUGS_ACTIONS]: ['submitBugReportAction', 'getQaPageFeedbackAction'],
+const UNPORTED_EXPORTS: Record<string, readonly string[]> = {};
+
+/**
+ * Intentionally public actions. They are not site-admin ports and they
+ * must not stay on the baseline. The checker, not this list, decides
+ * whether the public marker is valid. A listed name the checker still
+ * flags is a violation.
+ */
+const PUBLIC_EXPORTS: Record<string, readonly string[]> = {
+  [BUGS_ACTIONS]: ['submitBugReportAction'],
 };
 
 function refGuard(source: string): GuardRecord {
@@ -171,21 +180,11 @@ function refGuard(source: string): GuardRecord {
 
 const GUARD_OVERRIDES: Record<string, Record<string, GuardRecord>> = {
   [VENUES_ACTIONS]: {
-    updateRoom: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'room'\s*,\s*id:\s*input\.id\s*\}\s*\)`,
-    ),
-    deleteRoom: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'room'\s*,\s*id:\s*roomId\s*\}\s*\)`,
-    ),
-    updateVenueBoothAction: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*input\.id\s*\}\s*\)`,
-    ),
-    deleteVenueBoothAction: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*boothId\s*\}\s*\)`,
-    ),
-    setVenueBoothArchivedAction: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*boothId\s*\}\s*\)`,
-    ),
+    updateRoom: SITE,
+    deleteRoom: SITE,
+    updateVenueBoothAction: SITE,
+    deleteVenueBoothAction: SITE,
+    setVenueBoothArchivedAction: SITE,
   },
   [REVIEWS_ACTIONS]: {
     createEventTestimonial: refGuard(
@@ -315,12 +314,27 @@ function unguardedExports(source: string, rel: string): string[] {
     throw new Error(`${rel} has no exported functions — cannot evaluate the guard`);
   }
   const skip = new Set(UNPORTED_EXPORTS[rel] ?? []);
+  const publicNames = new Set(PUBLIC_EXPORTS[rel] ?? []);
   const checked = fns.filter((fn) => !skip.has(fn.name));
   if (checked.length === 0) {
     throw new Error(`${rel} has no ported exports — cannot evaluate the guard`);
   }
   const violations: string[] = [];
   for (const fn of checked) {
+    if (publicNames.has(fn.name)) {
+      const result = analyzeSource(rel, source);
+      if (result.fatal.length > 0) {
+        violations.push(
+          `${fn.name}: cannot evaluate public marker (${result.fatal.map((item) => item.code).join(',')})`,
+        );
+        continue;
+      }
+      const problem = result.violations.find((item) => item.function === fn.name);
+      if (problem) {
+        violations.push(`${fn.name}: listed public but checker reports ${problem.code}`);
+      }
+      continue;
+    }
     const record = guardFor(rel, fn.name);
     if (!record.body.test(fn.body)) {
       violations.push(`${fn.name}: missing ${record.body}`);
@@ -408,7 +422,6 @@ describe('authz part 5 guard position (#375)', () => {
 
   test('unported exports stay on the baseline and are not claimed as site-admin', () => {
     const entries = Object.entries(UNPORTED_EXPORTS);
-    expect(entries.length).toBeGreaterThan(0);
     for (const [rel, names] of entries) {
       const bodies = exportedFunctionBodies(read(rel));
       expect(names.length).toBeGreaterThan(0);
@@ -422,6 +435,11 @@ describe('authz part 5 guard position (#375)', () => {
         REQUIRE_ADMIN_CALL.lastIndex = 0;
       }
     }
+    // #388 resolved the last two bug-report baseline rows. They must not
+    // be listed as unported, and they must not still be baseline entries.
+    expect(UNPORTED_EXPORTS[BUGS_ACTIONS]).toBeUndefined();
+    expect(BASELINE_KEYS.has(`${BUGS_ACTIONS}\0getQaPageFeedbackAction`)).toBe(false);
+    expect(BASELINE_KEYS.has(`${BUGS_ACTIONS}\0submitBugReportAction`)).toBe(false);
   });
 
   test('every ported export is guarded before its first await', () => {

@@ -4,10 +4,8 @@
  */
 
 /**
- * User-facing labels for the organizer Session attendance screen (#1214).
- *
- * Maps enum/API values to plain language for non-technical organizers.
- * Values stay as stored; only display strings change.
+ * Map stored attendance enums to plain organizer-facing labels without changing the underlying
+ * values.
  */
 
 /** Attendance evidence kinds used on the record/correct forms. */
@@ -27,7 +25,7 @@ const ATTENDANCE_TYPE_LABELS: Record<AttendanceTypeValue, string> = {
   MANUAL: 'Manual entry (lost badge, device issue, etc.)',
 };
 
-/** Exception kinds from detectors (#520). */
+/** Expose the attendance exception kinds emitted by detectors. */
 export const EXCEPTION_KIND_VALUES = [
   'OVERLAP',
   'DUPLICATE',

@@ -4,9 +4,8 @@
  */
 
 /**
- * Pure helpers for #787 WebinarJam registrant CSV → VirtualRegistration.
- * Free of Prisma so unit tests need no database. Reuses CSV splitting from
- * invite-lists (same quoted-field rules as organizer invite import).
+ * Parse WebinarJam registrant CSV into VirtualRegistration inputs without Prisma, reusing the
+ * quoted-field rules from organizer invite imports.
  */
 
 import { splitCsvLine } from '@/lib/invite-lists';

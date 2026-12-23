@@ -32,8 +32,8 @@ export type OrganizerSuccessInput = {
   checkInCount: number;
   eventReviewCount: number;
   /**
-   * Organization-scoped legal documents (#1131). Omitted or empty means the
-   * organizer has never published overrides — the item stays incomplete.
+   * Keep the organizer legal-document checklist incomplete when organization overrides are missing or
+   * empty.
    */
   legalDocuments?: readonly LegalDocumentStateInput[];
 };

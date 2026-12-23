@@ -17,10 +17,9 @@ interface Props {
 }
 
 /**
- * #1598 Merge/Collision Resolution screen. Same email, materially different
- * name/company on either side — never auto-merged. Every row here needs one
- * of exactly three explicit human decisions: same person (merge the link),
- * different person (keep separate), or skip for now (defer, recorded).
+ * Require an explicit same-person decision to merge the link, different-person decision to keep
+ * records separate, or skip to record a deferral for same-email collisions with materially different
+ * identity details. Never merge these records automatically.
  */
 export default async function CrmCollisionsPage({ params }: Props) {
   const { slug } = await params;
@@ -58,6 +57,13 @@ export default async function CrmCollisionsPage({ params }: Props) {
 
         {result.success ? (
           <>
+            {result.needsRepair > 0 ? (
+              <p role="status" className="mb-4 text-sm text-amber-200">
+                Needs repair: {result.needsRepair}. These stored collisions cannot be reviewed until their data is repaired.
+                {' '}They are excluded from the active queue and its limit; this count does not change their status.
+              </p>
+            ) : null}
+            {result.warning ? <p role="alert" className="mb-4 text-sm text-amber-200">{result.warning}</p> : null}
             {result.truncated ? (
               <div
                 role="alert"

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   requireAdminApi: vi.fn(),
   requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   getCurrentUser: vi.fn(),
   eventFindUnique: vi.fn(),
   auditCreate: vi.fn(),
@@ -34,6 +35,12 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/event-permission", () => ({
   requireEventPermission: (action: string, ref: unknown) => {
     mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  // users/actions.ts hoists requireSiteAdmin() before authorizeSiteAdmin().
+  // Same promise requireAdmin returns, so a denial still stops the write.
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
     return mocks.requireAdmin();
   },
 }));
@@ -119,6 +126,10 @@ describe("one shared event-team write path", () => {
       eventId: "evt_example",
     });
     expect(users.success).toBe(true);
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledTimes(1);
+    expect(mocks.requireSiteAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.addEventTeamMember.mock.invocationCallOrder[1]!,
+    );
     expect(mocks.addEventTeamMember).toHaveBeenCalledTimes(2);
     expect(mocks.addEventTeamMember.mock.calls[0][0]).toMatchObject({
       eventId: "evt_example",
@@ -142,6 +153,10 @@ describe("one shared event-team write path", () => {
       confirmed: true,
     });
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledTimes(1);
+    expect(mocks.requireSiteAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.removeEventTeamMember.mock.invocationCallOrder[1]!,
+    );
     expect(mocks.removeEventTeamMember).toHaveBeenCalledTimes(2);
     for (const [params] of mocks.removeEventTeamMember.mock.calls) {
       expect(params).toMatchObject({ eventId: "evt_example", email: "todd@example.com" });

@@ -4,10 +4,9 @@
  */
 
 /**
- * Tokenized press-kit helpers for #793. Access is a per-registrant
- * `MediaRegistration.accessToken` (plain unique cuid, matching GroupOrder /
- * TicketInvoice). The public page is a benefit of APPROVED + un-revoked;
- * every other token state is indistinguishable not-found.
+ * Use each MediaRegistration.accessToken as the press-kit credential, matching the plain unique
+ * cuid pattern of GroupOrder and TicketInvoice. Grant access only to APPROVED, unrevoked
+ * applications and return indistinguishable not-found responses for other token states.
  */
 
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';

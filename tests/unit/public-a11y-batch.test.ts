@@ -14,6 +14,7 @@ const navMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({
+  useSelectedLayoutSegments: () => [],
   useParams: () => ({ eventSlug: navMocks.eventSlug }),
   usePathname: () => navMocks.pathname,
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),

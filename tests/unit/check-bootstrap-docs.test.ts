@@ -133,6 +133,20 @@ describe("findBootstrapDocDrift", () => {
     expect(isDriftFree(drift)).toBe(false);
   });
 
+  it.each([
+    ['# STRIPE_INVOICE_DUE_DATE_HOLDS="false"', true],
+    ['STRIPE_INVOICE_DUE_DATE_HOLDS="false"', false],
+  ])("requires a parseable assignment for a tracked feature: %s", (source, missing) => {
+    const key = "STRIPE_INVOICE_DUE_DATE_HOLDS";
+    const drift = findBootstrapDocDrift({
+      catalog: [{ key, level: "feature" }],
+      envKeys: parseEnvExampleKeys(source),
+      runbookText: "",
+    });
+    expect(drift.missingFromEnvExample).toEqual(missing ? [key] : []);
+    expect(isDriftFree(drift)).toBe(!missing);
+  });
+
   it("detects a registered .env.example key missing from the catalog", () => {
     const drift = findBootstrapDocDrift({
       catalog,
@@ -173,4 +187,21 @@ describe("findBootstrapDocDrift", () => {
     expect(report).not.toMatch(/NEW_CATALOG_KEY\s*=/);
     expect(report).not.toMatch(/sk_live_|sk_test_|whsec_|password|secret_value/i);
   });
+});
+
+it('recognizes the exact optional and production-secret catalog levels (#534)', () => {
+  expect(parseBootstrapCatalog(`
+    { key: 'NEXTAUTH_SECRET', level: 'optional' },
+    { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-secrets' },
+    { key: 'UNKNOWN_LEVEL_KEY', level: 'arbitrary' },
+  `)).toEqual([
+    { key: 'NEXTAUTH_SECRET', level: 'optional' },
+    { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-secrets' },
+  ]);
+});
+it('still rejects missing production-secret documentation (#534)', () => {
+  const input = { catalog: [{ key: 'SECRETS_ENCRYPTION_KEY', level: 'required-secrets' }],
+    envKeys: [{ key: 'SECRETS_ENCRYPTION_KEY', unregistered: false }], runbookText: '' };
+  expect(findBootstrapDocDrift(input).missingFromRunbook).toEqual(['SECRETS_ENCRYPTION_KEY']);
+  expect(isDriftFree(findBootstrapDocDrift({ ...input, runbookText: 'SECRETS_ENCRYPTION_KEY' }))).toBe(true);
 });

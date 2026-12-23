@@ -22,9 +22,8 @@ type State = {
 };
 
 /**
- * Client error boundary (#516). Logs ERR_CLI_001 with context and shows a
- * recoverable UI. Wrap interactive subtrees; the root layout uses
- * AppErrorBoundary around children.
+ * Log ERR_CLI_001 with context and show recoverable UI for failed interactive subtrees. The root
+ * layout wraps its children with this boundary.
  */
 export class AppErrorBoundary extends Component<Props, State> {
   state: State = { error: null };

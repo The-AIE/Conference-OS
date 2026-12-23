@@ -6,22 +6,12 @@
 import 'server-only';
 
 /**
- * #1745 Cross-event Sponsors-inbox routing (new-mail only).
- *
- * Thread-match is checked by the inbound pipeline BEFORE this module runs
- * and always wins. This file is the ordered list of new-mail tiers:
- *
- *   1. `sponsors+<event-slug>@<receiving-domain>` recipient
- *   2. Sender → exactly one open sponsorship deal
- *   3. Exact SupportQueue.inboundAddress (generic inbox alias)
- *   4. QueueRoutingRule TO_ADDRESS across events
- *   5. Organization.sponsorshipInboxEventId
- *   6. Exactly one eligible current/upcoming Event
- *   7. Fail closed (caller holds as UnroutedInboundEmail)
- *
- * Generic inboundAddress / TO_ADDRESS matches must never beat a plus-tag
- * alias or a unique-open-deal match. The previous sole-default-event
- * shortcut is intentionally NOT a catch-all.
+ * For new sponsor mail, let existing thread evidence win first, then route in order by sponsors
+ * plus-address, exactly one open sponsorship deal for the sender, exact queue inbound address,
+ * cross-event TO_ADDRESS rule, organization sponsorship event, or exactly one eligible current or
+ * upcoming event. Generic aliases and rules must never outrank plus-address or unique-deal
+ * evidence, the former sole-default shortcut is not a catch-all, and unresolved mail is held
+ * fail-closed as UnroutedInboundEmail.
  */
 
 import type { Prisma } from '@prisma/client';
@@ -294,10 +284,7 @@ export const SPONSORS_LOCKED_ROUTE_VIAS: ReadonlySet<NewMailRouteVia> = new Set(
   'single_current_upcoming',
 ]);
 
-/**
- * Subject-line event-name matching is a UI *suggestion* only (#1745).
- * Never used to route automatically.
- */
+/** Use subject-line event-name matches only as UI suggestions, never as automatic routing evidence. */
 export function suggestEventIdFromSubject(
   subject: string | null | undefined,
   events: ReadonlyArray<{ id: string; name: string }>,

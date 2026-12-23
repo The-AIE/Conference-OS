@@ -70,7 +70,7 @@ describe('resolveBroadcastFrom', () => {
 
   it('uses the code default address when nothing is configured', () => {
     expect(resolveBroadcastFrom('Example Conf')).toBe(
-      '"Example Conf" <noreply@conferenceos.app>'
+      '"Example Conf" <noreply@example.invalid>'
     );
   });
 

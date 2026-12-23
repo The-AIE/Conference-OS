@@ -20,14 +20,14 @@ export async function updateBranding(
     themeDarkBg: string | null;
     themeFont: string | null;
     themeButtonStyle: string | null;
-    /** #661: Orbit | Broadside — stored on Event.features.visual_template. */
+    /** Persist Orbit or Broadside in Event.features.visual_template. */
     visualTemplate?: 'orbit' | 'broadside';
   }
 ) {
   await requireEventPermission("event:manage", { eventId });
 
-  // Logo may be a site-relative path (seeded /events/.../logo.svg) or HTTPS CDN.
-  // Favicon is derived from logoUrl at request time (#746) — no separate field.
+  // Accept a site-relative logo path or HTTPS CDN URL. Derive the favicon from logoUrl at request
+  // time instead of maintaining a separate field.
   const logoParsed = (() => {
     const raw = data.logoUrl?.trim() ?? '';
     if (!raw) return null;

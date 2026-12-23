@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { activePendingInventorySql } from "@/lib/ticketing/inventory-sql";
 import {
   Prisma,
   type PrismaClient,
@@ -34,12 +35,12 @@ export interface RegistrationListRow {
   amountPaidCents: number | null;
   createdAt: Date;
   checkInAt: Date | null;
-  /** #290: null when never verified */
+  /** Use null when the registration email has never been verified. */
   emailVerifiedAt: Date | null;
   phoneVerifiedAt: Date | null;
   phone: string | null;
   smsConsent: boolean | null;
-  /** #792: true when this row was created by media-credential approval. */
+  /** Mark registrations created by approved media credentials. */
   isMediaCredential: boolean;
 }
 
@@ -379,10 +380,6 @@ export async function getDiscountCodePageWithClient(
     ? Prisma.sql`AND dc.code ILIKE ${`%${query.search}%`}`
     : Prisma.empty;
   const orderBy = discountCodeOrder(query);
-  // Mirrors inventory-core's compatibility window for pre-expiry-column
-  // PENDING registrations without relying on mutable ticket pricing.
-  const legacyHoldCutoff = new Date(now.getTime() - 45 * 60 * 1000);
-
   const rawRows = await client.$queryRaw<DiscountCodeRawRow[]>(Prisma.sql`
     WITH "CompletedRegistrationUsage" AS (
       SELECT
@@ -444,14 +441,7 @@ export async function getDiscountCodePageWithClient(
       FROM "Registration" r
       WHERE r."eventId" = ${eventId}
         AND r."discountCodeId" IS NOT NULL
-        AND r.status::text = 'PENDING'
-        AND (
-          r."inventoryExpiresAt" > ${now}
-          OR (
-            r."inventoryExpiresAt" IS NULL
-            AND r."createdAt" > ${legacyHoldCutoff}
-          )
-        )
+        AND ${activePendingInventorySql(now)}
       GROUP BY r."discountCodeId"
     )
     SELECT

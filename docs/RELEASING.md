@@ -44,6 +44,20 @@ promote, hotfix, freeze, and rollback — **but must not rotate `NEON_API_KEY`**
 > Treat a change to that setting as release-infrastructure work requiring its
 > own issue, review, and corresponding runbook update.
 
+## Release source after public launch
+
+From public launch onward, the owner cuts releases from this repository: tags are created on public `main`, and `.github/workflows/release.yml` (which runs on `v*` tag pushes) publishes them.
+
+Downstream deployments pin to a release tag of this repository.
+
+The earlier private release branch is frozen read-only once this repository is the sole release source for every production install.
+
+`dev.conferenceos.io` already deploys from this repository's `release` branch (see `docs/DEPLOYMENT.md`). Retargeting `events.allthingsai.org` and archiving the earlier private repositories remain owner actions, tracked in #379. Changing a Vercel project's Git connection or Production Branch is an owner action in Vercel, not performed or enforced by this repository.
+
+The migration apply source is separate from the Vercel setting. `controlledApplyBranch` in `config/install-database-map.json` selects the payload branch for `production-migrate`. For `conference-os-vercel` the value is `release`. For `conference-os-ata` the value is `ata/release`. Before the earlier private repositories are archived, the owner decides whether the ATA value changes and records the decision in `docs/DEPLOYMENT.md`.
+
+Tags and downstream-setting changes are made by the repository owner; no contributor PR creates a tag.
+
 ## Versioning
 
 Semver. `0.x` through beta, **`1.0` at GA** (after the launch-blockers — prod
@@ -54,6 +68,8 @@ Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
 - Minor bump per milestone (`0.2` Venus, …); patch bump per hotfix.
 
 ## Cut a release (normal path)
+
+Until every production install uses this repository as its release source (see Release source after public launch), these steps describe the current production pin for installs already connected to this repository.
 
 1. Pick a reviewed, green `main` commit (`SHA`) whose exact integration Preview
    is READY and whose affected journeys have been exercised.

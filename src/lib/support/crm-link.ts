@@ -6,14 +6,10 @@
 import 'server-only';
 
 /**
- * CRM auto-link for inbound support cases (#877):
- * fromEmail → CrmContact (org natural key) → prefer event-scoped
- * CrmContactLink → attach SupportCase.subjectKind + subjectId.
- *
- * Does not create contacts (read-only linkage). Preference order when
- * multiple links exist for the event:
- *   EVENT_SPONSOR → SPONSOR_CONTACT → REGISTRATION → SPEAKER →
- *   PARTNER → VENDOR → VOLUNTEER → any other.
+ * Auto-link inbound support mail by normalized fromEmail to the organization CrmContact, preferring
+ * an event-scoped link in the order EventSponsor, SponsorContact, Registration, Speaker, Partner,
+ * Vendor, Volunteer, then other. This path is read-only linkage and must never create a CRM
+ * contact.
  */
 
 import type { CrmSubjectKind } from '@prisma/client';

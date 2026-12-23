@@ -4,11 +4,9 @@
  */
 
 /**
- * Clerk Backend API adapter for #1222 partner onboarding.
- *
- * Application invitations (new users) and sign-in tokens (existing users)
- * are the credentials. This module is the only new Clerk SDK import for
- * the feature — product code talks to these functions, not @clerk/*.
+ * Keep partner-onboarding Clerk calls behind this adapter. Use application invitations for new
+ * users and sign-in tokens for existing users rather than importing Clerk SDKs throughout product
+ * code.
  */
 
 import { createClerkClient } from "@clerk/backend";
@@ -45,7 +43,7 @@ export type PartnerClerkInvitations = {
     expiresInSeconds: number;
   }): Promise<ClerkSignInTokenResult>;
   revokeSignInToken(tokenId: string): Promise<void>;
-  ensureSponsorRole(userId: string, extraPublicMetadata?: Record<string, string>): Promise<void>;
+  ensureSponsorRole(userId: string, binding: { inviteId: string; sponsorId: string }, extraPublicMetadata?: Record<string, string>): Promise<void>;
 };
 
 function isClerkSecretConfigured(
@@ -112,7 +110,7 @@ export function createClerkInvitations(
       }
     },
 
-    async ensureSponsorRole(userId, extraPublicMetadata) {
+    async ensureSponsorRole(userId, binding, extraPublicMetadata) {
       const clerk = client(env);
       const user = await clerk.users.getUser(userId);
       const existing =
@@ -123,8 +121,10 @@ export function createClerkInvitations(
       await clerk.users.updateUser(userId, {
         publicMetadata: {
           ...existing,
-          role: keepAdmin ? "admin" : "sponsor",
           ...extraPublicMetadata,
+          role: keepAdmin ? "admin" : "sponsor",
+          partnerOnboardingInviteId: binding.inviteId,
+          partnerOnboardingSponsorId: binding.sponsorId,
         },
       });
     },

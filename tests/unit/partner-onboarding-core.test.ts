@@ -193,10 +193,10 @@ describe("partner-onboarding-core (#1222)", () => {
   describe("M5 no token leakage", () => {
     it("strips __clerk_ticket from the post-redeem URL", () => {
       const dirty =
-        "https://demo.conferenceos.io/partner-onboarding/redeem?invite=inv_1&__clerk_ticket=sekrit";
+        "https://app.example.invalid/partner-onboarding/redeem?invite=inv_1&__clerk_ticket=sekrit";
       expect(urlContainsClerkTicket(dirty)).toBe(true);
       expect(stripClerkTicketFromUrl(dirty)).toBe(
-        "https://demo.conferenceos.io/partner-onboarding/redeem?invite=inv_1"
+        "https://app.example.invalid/partner-onboarding/redeem?invite=inv_1"
       );
       expect(postRedeemRedirectPath("inv_1")).toBe("/sponsor/onboarding/inv_1");
       expect(urlContainsClerkTicket(postRedeemRedirectPath("inv_1"))).toBe(false);

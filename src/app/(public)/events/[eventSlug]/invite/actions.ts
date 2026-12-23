@@ -46,8 +46,8 @@ export async function claimInviteRegistrationAction(input: {
   ticketTypeId: string;
   answers?: RegistrationAnswerInput;
   /**
-   * Optional community / Beehiiv community invite opt-in (#579).
-   * Unchecked by default — only true writes CommPreference email×community.
+   * Optional community invitation consent defaults to unchecked. Only explicit true records the
+   * email-by-community CommPreference.
    */
   communityInviteConsent?: boolean;
 }): Promise<
@@ -68,7 +68,7 @@ export async function claimInviteRegistrationAction(input: {
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #963: additive bot classification, checked before any DB read/write.
+  // Classify bots before reading or writing invitation data.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -166,7 +166,7 @@ export async function claimInviteRegistrationAction(input: {
       );
       if (!validation.ok) throw new Error(`CLAIM:${validation.error}`);
 
-      // #2001: already registered on this email → clear error, no second row.
+      // Reject an existing active registration for this email rather than creating another row.
       await assertNoActiveRegistration(eventId, email, tx);
 
       // Invite redemption creates a free CONFIRMED registration (organizer
@@ -228,7 +228,8 @@ export async function claimInviteRegistrationAction(input: {
       };
     });
 
-    // #579: community invite opt-in after successful claim; never fails reg.
+    // Capture community consent after the claim succeeds; a preference failure must not invalidate
+    // registration.
     await captureCommunityOptInAfterRegistration({
       attendeeEmail: email,
       communityInviteConsent: input.communityInviteConsent === true,
@@ -257,7 +258,8 @@ export async function claimInviteRegistrationAction(input: {
       return { error: error.message };
     }
     if (error instanceof AlreadyRegisteredError) {
-      // #2001: plain message plus the recovery email to the stored address.
+      // Return the duplicate-registration response with ownership-aware detail and send recovery guidance
+      // only to the stored email address.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
       const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
       return { error: message, code };

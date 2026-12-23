@@ -74,20 +74,20 @@ describe("secrets-encryption-key-guard (#637)", () => {
     assert.equal(decoded.reason, "wrong_length");
   });
 
-  it("escape hatch ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 allows missing key in production", () => {
+  it("escape hatch cannot bypass a production key requirement (#534)", () => {
     const env = {
       VERCEL_ENV: "production",
       ALLOW_MISSING_SECRETS_ENCRYPTION_KEY: "1",
     };
-    assert.equal(validateSecretsEncryptionKey(env), null);
-    assert.doesNotThrow(() => assertSecretsEncryptionKey(env));
+    assert.match(validateSecretsEncryptionKey(env), /SECRETS_ENCRYPTION_KEY/);
+    assert.throws(() => assertSecretsEncryptionKey(env), /SECRETS_ENCRYPTION_KEY/);
   });
 
-  it("NODE_ENV=production alone does NOT trigger assert when key missing", () => {
+  it("NODE_ENV=production alone requires an encryption key (#534)", () => {
     const env = { NODE_ENV: "production" };
-    assert.equal(isProductionSecretsEnvironment(env), false);
-    assert.equal(validateSecretsEncryptionKey(env), null);
-    assert.doesNotThrow(() => assertSecretsEncryptionKey(env));
+    assert.equal(isProductionSecretsEnvironment(env), true);
+    assert.match(validateSecretsEncryptionKey(env), /SECRETS_ENCRYPTION_KEY/);
+    assert.throws(() => assertSecretsEncryptionKey(env), /SECRETS_ENCRYPTION_KEY/);
   });
 
   it("NEXT_PUBLIC_APP_ENV=production also triggers", () => {
@@ -134,4 +134,17 @@ describe("secrets-encryption-key-guard (#637)", () => {
     assert.equal(validateSecretsEncryptionKey(env), null);
     assert.equal(decodeSecretsEncryptionKeyBytes(key).ok, true);
   });
+});
+
+
+it('preserves exact Vercel non-production environments without weakening production (#534)', () => {
+  for (const VERCEL_ENV of ['preview', 'development']) {
+    const env = { NODE_ENV: 'production', VERCEL_ENV };
+    assert.equal(isProductionSecretsEnvironment(env), false);
+    assert.equal(validateSecretsEncryptionKey(env), null);
+    assert.match(validateSecretsEncryptionKey({ ...env, NEXT_PUBLIC_APP_ENV: 'production' }), /SECRETS_ENCRYPTION_KEY/);
+  }
+  for (const VERCEL_ENV of [undefined, '', 'unknown', 'production']) {
+    assert.match(validateSecretsEncryptionKey({ NODE_ENV: 'production', VERCEL_ENV }), /SECRETS_ENCRYPTION_KEY/);
+  }
 });

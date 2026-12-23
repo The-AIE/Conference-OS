@@ -17,7 +17,7 @@ export function VirtualModeSection({
 
   return (
     <>
-      {/* #786: Link-only mode (event default, product default ON) */}
+      {/* Link-only mode is enabled by default for the event. */}
       <div
         className={`rounded-lg border p-6 ${
           linkOnly

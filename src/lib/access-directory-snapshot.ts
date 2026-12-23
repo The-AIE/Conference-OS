@@ -4,32 +4,11 @@
  */
 
 /**
- * The display snapshot behind Site Admin → Users & roles, with a HARD age
- * bound.
- *
- * Why not `unstable_cache`: once its revalidate window passes, Next serves
- * the old value and refreshes in the background, and a refresh that throws is
- * swallowed. A failing identity provider could then keep an old "complete"
- * scan on screen with no warning, for as long as it kept failing (#2015
- * review, P1-B).
- *
- * This store is a per-instance memo with explicit age checks:
- * - A snapshot no older than `maxAgeMs` is served as is.
- * - An older one is never served silently: `read()` awaits a fresh scan.
- * - If that scan throws, the last snapshot comes back as `stale`, with its
- *   `scannedAt` and the error, so the page can say so.
- * - A scan that succeeds is still checked against its START time once it
- *   returns. If more than `maxAgeMs` passed, accounts read early may have
- *   changed before it finished, so it comes back as `stale` (reason
- *   `scan-too-slow`) and is never remembered as fresh (#2015 review, round 2).
- * - `invalidate()` (every write, and Rescan accounts) makes the next read scan
- *   again. A scan already running when the write happened is never remembered
- *   as fresh, because it may predate the write.
- *
- * The bound holds per server instance: each instance that serves the page
- * rescans once its snapshot is older than `maxAgeMs`.
- *
- * Pure: no Clerk, Prisma, or Next imports, and the clock is injectable.
+ * Bound snapshot age per instance using the scan's start time, awaiting a refresh when expired and
+ * explicitly returning stale data on failure or an overlong scan. Invalidation prevents a stored
+ * snapshot from an older generation from being reused as fresh. A read already awaiting a scan can
+ * still return that scan as `kind: "fresh"` if invalidation happens while it waits; later reads will
+ * rescan instead of treating that stored result as fresh.
  */
 
 import type { SiteAccessScanResult } from "./access-directory";

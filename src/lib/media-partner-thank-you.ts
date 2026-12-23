@@ -4,20 +4,10 @@
  */
 
 /**
- * #1248 post-event thank-you email listing accepted media partners.
- *
- * Targets:
- *   (a) Registration rows for the event (attendees)
- *   (b) That event's own mailing list, resolved per-event via
- *       resolveEspBinding (event ESP preferred when configured; site
- *       dual-read as fallback) — never a hardcoded env list id alone.
- *
- * Delivery uses Resend `sendEmail` (same transport as organizer broadcasts).
- * ESP binding is resolved through `resolveEspBinding` + `getEspProvider`,
- * and list members are enumerated through the ESP provider when supported.
- * Communication preferences (`getOptedOutEmails` / event_updates) are
- * respected. Bulk send is bounded, per-recipient idempotent, and truthful
- * about failures.
+ * Send media-partner thank-you emails to event registrations and the event mailing list resolved
+ * through resolveEspBinding and getEspProvider, preferring event ESP configuration with site
+ * fallback. Deliver through Resend sendEmail with event_updates opt-outs respected, bounded bulk
+ * work, per-recipient idempotency, and explicit failure reporting.
  */
 
 import { createHash } from 'node:crypto';

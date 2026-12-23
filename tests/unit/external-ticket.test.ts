@@ -10,8 +10,10 @@ import {
   nativePaidCheckoutBlockedReason,
   nativeRegisterPath,
   normalizeExternalTicketUrl,
+  publicCtaHrefError,
   publicTicketCtaLabel,
   readExternalTicketUrl,
+  readPublicCtaHref,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
 import { HttpUrlValidationError } from '@/lib/url-validation';
@@ -46,6 +48,34 @@ describe('normalizeExternalTicketUrl', () => {
     expect(() => normalizeExternalTicketUrl('javascript:alert(1)')).toThrow(
       HttpUrlValidationError
     );
+  });
+});
+
+describe('primary CTA public read contract', () => {
+  it.each([
+    ['legacy backslash', 'http://partner.example/\\signup', null],
+    ['legacy private host', 'http://localhost/signup', null],
+    ['http', 'http://tickets.example.org/event', 'http://tickets.example.org/event'],
+    ['https', 'https://tickets.example.org/event', 'https://tickets.example.org/event'],
+    ['site-relative', '/events/demo/register', '/events/demo/register'],
+    ['malformed', 'not a URL', null],
+    ['unsafe scheme', 'javascript:alert(1)', null],
+  ])('handles %s values consistently', (_case, value, expected) => {
+    expect(readPublicCtaHref(value)).toBe(expected);
+  });
+});
+
+describe('primary CTA organizer editor contract', () => {
+  it.each([
+    ['http', 'http://tickets.example.org/event', true],
+    ['https', 'https://tickets.example.org/event', false],
+    ['site-relative', '/events/demo/register', false],
+    ['malformed', 'not a URL', true],
+    ['unsafe scheme', 'javascript:alert(1)', true],
+  ])('enforces HTTPS-or-site-relative for %s', (_case, value, hasError) => {
+    const error = publicCtaHrefError(value);
+    expect(Boolean(error)).toBe(hasError);
+    if (hasError) expect(error).toMatch(/HTTPS|https:\/\//i);
   });
 });
 
@@ -298,4 +328,9 @@ describe('native paid checkout gate', () => {
     expect(readExternalTicketUrl('http://bad.example')).toBeNull();
     expect(nativePaidCheckoutBlockedReason('http://bad.example')).not.toBeNull();
   });
+});
+
+it("allows an unchanged legacy CTA in the editor but rejects changed insecure values", () => {
+  expect(publicCtaHrefError("http://partner.example/signup", "http://partner.example/signup")).toBeUndefined();
+  expect(publicCtaHrefError("http://other.example/signup", "http://partner.example/signup")).toMatch(/HTTPS/);
 });

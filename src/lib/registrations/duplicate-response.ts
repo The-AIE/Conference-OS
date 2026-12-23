@@ -4,18 +4,10 @@
  */
 
 /**
- * #2001: what a public caller sees when their registration hits an existing
- * active one.
- *
- * Owner decision (Mark Hinkle, 2026-09-12): say it plainly and email the
- * ticket. Everyone, signed in or not, gets the explicit "already registered"
- * message and code, and the registrant's stored address gets the throttled
- * recovery email. That means anyone can learn from a public form whether an
- * email is registered for an event; this is an accepted risk. The email only
- * ever goes to the stored address.
- *
- * `verifiedOwner` stays separate because claiming unowned rows still requires
- * a signed-in caller whose verified email matches.
+ * Return the explicit already-registered message to signed-in and anonymous callers and send
+ * throttled recovery mail only to the registration's stored address, accepting that the public form
+ * reveals whether an email is registered for an event. Keep verifiedOwner separate because claiming
+ * unowned rows still requires a signed-in account with a matching verified email.
  */
 
 import type { VerifiedEmailSource } from '@/lib/identity/verified-emails';

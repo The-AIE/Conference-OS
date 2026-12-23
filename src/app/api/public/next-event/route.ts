@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import { NextResponse } from 'next/server';
 import { isNextControlFlowError } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
@@ -26,10 +28,8 @@ export interface NextEventPayload {
 }
 
 /**
- * Tickets when the public ticket CTA resolves (#784: hidden / native
- * /register / external), otherwise the owner's configured hero CTA from the
- * event page (e.g. a save-the-date page before sales open). The bar never
- * needs inventory detail: /register itself explains sold-out states.
+ * Prefer the resolved public ticket CTA, otherwise use the event's configured hero CTA. Leave
+ * inventory details to /register so the countdown bar also works before sales open.
  */
 function resolveBarCta(event: {
   slug: string;
@@ -71,12 +71,7 @@ function resolveBarCta(event: {
 export async function GET() {
   try {
     const event = await prisma.event.findFirst({
-      where: {
-        status: 'PUBLISHED',
-        startDate: { gte: new Date() },
-        // #116: private events are unlisted (countdown bar is public marketing).
-        OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
-      },
+      where: { AND: [publicEventListingWhere(), { status: 'PUBLISHED', startDate: { gte: new Date() } }] },
       orderBy: { startDate: 'asc' },
       select: {
         name: true,

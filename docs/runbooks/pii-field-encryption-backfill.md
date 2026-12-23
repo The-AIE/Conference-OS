@@ -25,7 +25,7 @@ cells **in place**, with:
 | Key required | Unset/invalid `SECRETS_ENCRYPTION_KEY` → exit 1 |
 | Batched | Cursor pages (default 50); progress per batch |
 | Verify mode | `--verify` opens sealed values under expected AAD |
-| Prod host | Refuses production Neon host unless `BACKFILL_FORCE=1` |
+| Target guard | Accepts loopback or a matching disposable stamp; protected or unstamped remote targets require `BACKFILL_FORCE=1` |
 
 ### Columns covered (wired only)
 
@@ -93,6 +93,9 @@ export DATABASE_URL='postgresql://…'   # target or Neon branch
 export SECRETS_ENCRYPTION_KEY='…'      # must match app
 
 npx tsx scripts/backfill-field-encryption.ts
+
+# Protected or unstamped remote target, after explicit ops approval
+BACKFILL_FORCE=1 npx tsx scripts/backfill-field-encryption.ts
 ```
 
 Optional smaller pages:
@@ -122,7 +125,9 @@ Only after dry-run review and backup:
 npx tsx scripts/backfill-field-encryption.ts --apply
 ```
 
-A production Neon host from the install map (`neon.production.endpointFingerprint`) is refused unless:
+Loopback targets are accepted. A non-protected remote target must carry a
+matching disposable stamp; any protected or unstamped remote target is refused
+unless this single-run override is passed:
 
 ```bash
 BACKFILL_FORCE=1 npx tsx scripts/backfill-field-encryption.ts --apply
@@ -135,6 +140,9 @@ production and the backup is confirmed.
 
 ```bash
 npx tsx scripts/backfill-field-encryption.ts --verify
+
+# Protected or unstamped remote target, after explicit ops approval
+BACKFILL_FORCE=1 npx tsx scripts/backfill-field-encryption.ts --verify
 ```
 
 Expect `verifyFail=0` and `ok` counts matching previously sealed + newly sealed

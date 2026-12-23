@@ -4,15 +4,8 @@
  */
 
 /**
- * Push a new CFP submitter onto the deployment Beehiiv publication and
- * tag them (#2309).
- *
- * Never throws. The CFP action schedules this with `after()` so the
- * Beehiiv round trips cannot delay the response. Replays must not call it.
- *
- * Existing subscribers are tagged with `applyTag` (POST one tag). Do not
- * `updateContact({ tags })`: Beehiiv's subscription PATCH replaces the
- * tag array and would drop tags the person already has.
+ * Schedule new CFP subscriber pushes through after() without throwing into submission or running on
+ * request replay. Add tags with applyTag because updateContact's tag array replaces existing tags.
  */
 
 import { createLogger } from "@/lib/logger";

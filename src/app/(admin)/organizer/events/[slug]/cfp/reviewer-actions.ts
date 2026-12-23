@@ -91,6 +91,10 @@ export async function addCfpReviewer(
   emailSent?: boolean;
   emailSkipped?: boolean;
 }> {
+  const adminId = await requireEventPermission('event:manage', { eventId }).catch(() => null);
+  if (!adminId) {
+    return { success: false, error: 'Unauthorized' };
+  }
   try {
     const event = await resolveEventForAdmin(slug, eventId);
     if ('error' in event) {
@@ -184,8 +188,8 @@ export async function addCfpReviewer(
       emailSkipped = true;
     }
 
-    // Dual-model bridge (#446): keep EventMember REVIEWER in sync so route
-    // guards and authorizeEventMember see the same invite.
+    // Synchronize EventMember REVIEWER assignments so route guards and authorizeEventMember recognize
+    // the same invitation.
     try {
       await upsertEventMemberReviewer({
         eventId: event.id,
@@ -220,6 +224,10 @@ export async function removeCfpReviewer(
   eventId: string,
   reviewerId: string
 ): Promise<{ success: boolean; error?: string }> {
+  const adminId = await requireEventPermission('event:manage', { eventId }).catch(() => null);
+  if (!adminId) {
+    return { success: false, error: 'Unauthorized' };
+  }
   try {
     const event = await resolveEventForAdmin(slug, eventId);
     if ('error' in event) {

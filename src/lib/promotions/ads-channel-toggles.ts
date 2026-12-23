@@ -4,14 +4,9 @@
  */
 
 /**
- * Pure helpers for deployment-wide paid-ad channel toggles (#1219).
- *
- * Precedence mirrors SiteIntegrationSettings ESP dual-read:
- * - Settings row present → row booleans are authoritative.
- * - Settings row absent → treat every channel as enabled (env / OAuth
- *   connection remains the only gate, same as pre-toggle behaviour).
- *
- * These helpers never touch credentials or account ids.
+ * Resolve deployment-wide paid-ad channel toggles without touching credentials or account IDs. A
+ * stored settings row is authoritative; when absent, preserve the prior behavior by treating
+ * channels as enabled while connection state remains a separate gate.
  */
 
 import type { AdChannelId } from './channels/types';

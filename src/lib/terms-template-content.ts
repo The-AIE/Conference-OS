@@ -4,13 +4,9 @@
  */
 
 /**
- * Single source for the in-repo Terms of Service template.
- *
- * The public page (`TermsTemplateFallback`) and the stored acceptance
- * snapshot (`TERMS_OF_SERVICE_TEMPLATE_TEXT`) both render from
- * `TERMS_TEMPLATE_SECTIONS`. Acceptance rows must store a permanent copy of
- * exactly what the registrant agreed to — not a live reference to the source
- * page (#20, #1408).
+ * Keep the public TermsTemplateFallback and stored TERMS_OF_SERVICE_TEMPLATE_TEXT on the same
+ * TERMS_TEMPLATE_SECTIONS source. Acceptance rows store a permanent copy of exactly what the
+ * registrant agreed to, never a live reference to the public page.
  */
 
 /** Calendar date shown as "Last updated" on the public template fallback. */

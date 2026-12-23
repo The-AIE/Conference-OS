@@ -21,6 +21,7 @@ vi.mock('@clerk/nextjs/server', () => ({
 import {
   clerkIdentityProvider,
   findUserIdsWithVerifiedEmail,
+  findVerifiedEmailsForUser,
   selectUserIdsWithVerifiedEmail,
   VERIFIED_EMAIL_LOOKUP_MAX_PAGES,
   VERIFIED_EMAIL_LOOKUP_PAGE_SIZE,
@@ -28,6 +29,7 @@ import {
 } from '@/lib/identity/clerk';
 import {
   findUserIdsWithVerifiedEmail as findThroughProvider,
+  findVerifiedEmailsForUser as findAddressesThroughProvider,
   setIdentityProviderForTests,
 } from '@/lib/identity/provider';
 import type { IdentityProvider } from '@/lib/identity/types';
@@ -134,6 +136,20 @@ describe('selectUserIdsWithVerifiedEmail (#2001 PR 2)', () => {
   });
 });
 
+it('returns only verified mailboxes of the exact account and fails closed when unavailable', async () => {
+  mocks.getUserList.mockResolvedValue({ data: [user('user_subject', address(' Ada@Example.com '), address('other@example.com'), address('unverified@example.com', 'unverified'))] });
+  await expect(findAddressesThroughProvider('user_subject')).resolves.toEqual(['ada@example.com', 'other@example.com']);
+  expect(mocks.getUserList).toHaveBeenCalledWith({ userId: ['user_subject'], limit: 1 });
+  for (const data of [[], [user('user_neighbor', address('ada@example.com'))]]) {
+    mocks.getUserList.mockResolvedValue({ data });
+    await expect(findVerifiedEmailsForUser('user_subject')).rejects.toThrow('Verified account addresses unavailable');
+  }
+  mocks.getUserList.mockRejectedValue(new Error('provider unavailable'));
+  await expect(findVerifiedEmailsForUser('user_subject')).rejects.toThrow('provider unavailable');
+  setIdentityProviderForTests({ ...clerkIdentityProvider, findVerifiedEmailsForUser: undefined });
+  expect(() => findAddressesThroughProvider('user_subject')).toThrow('Verified account addresses unavailable');
+});
+
 describe('findUserIdsWithVerifiedEmail: Clerk adapter (#2001 PR 2)', () => {
   it('asks Clerk for the normalized address and returns only verified owners', async () => {
     users.push(
@@ -179,6 +195,7 @@ describe('findUserIdsWithVerifiedEmail: Clerk adapter (#2001 PR 2)', () => {
     await expect(findUserIdsWithVerifiedEmail('ada@example.com')).rejects.toThrow(
       /not configured/,
     );
+    await expect(findVerifiedEmailsForUser('user_subject')).rejects.toThrow('Verified account addresses unavailable');
     expect(mocks.getUserList).not.toHaveBeenCalled();
   });
 

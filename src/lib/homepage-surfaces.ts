@@ -4,16 +4,8 @@
  */
 
 /**
- * Home and featured-event surfaces (#1983).
- *
- * One organization's HomepageSection rows feed two public pages: the site
- * root and the featured event's page (#1973). A row whose key starts with
- * `home-` belongs to the root only. While at least one such row is in the
- * effective plan, the root renders only those rows and the featured event
- * page renders only the others. With none, both pages render the same plan
- * exactly as before, so installs that never add a `home-` row are unchanged.
- *
- * Pure: no I/O, no React, safe for tests and any caller.
+ * Split explicit home- rows onto the site root and other rows onto the featured event page. When no
+ * home- rows exist, both surfaces use the same plan.
  */
 
 export const HOME_SURFACE_KEY_PREFIX = 'home-';

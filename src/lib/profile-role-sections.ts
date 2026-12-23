@@ -4,15 +4,9 @@
  */
 
 /**
- * Role-aware profile page sections (#280).
- *
- * Pure config — no React, no Prisma — so unit tests can assert which portal
- * links and always-on sections appear for each Clerk `publicMetadata.role`
- * without mounting the page. Role-specific portals are linked out; they are
- * not re-implemented on /profile.
- *
- * Everyone always gets identity + about (editable UserProfile fields) + a
- * registrations/tickets summary. Role extras are additive.
+ * Define role-aware profile sections without React or Prisma. Everyone receives identity, about,
+ * and registration summaries; role-specific portal links are additive and remain separate from
+ * /profile.
  */
 
 export type ProfileSectionId =

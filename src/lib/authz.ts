@@ -4,15 +4,9 @@
  */
 
 /**
- * Central role → permission spine (#419) and post-sign-in role homes (#420).
- *
- * Authorization is data-driven: {@link PERMISSION_MATRIX} lists every action
- * each {@link UserRole} may perform. {@link authorize} is fail-closed —
- * unknown role, unknown action, or missing matrix entry → denied.
- *
- * Existing requireAdmin / requireRole call sites are not mass-migrated; new
- * code should prefer authorize() (and requireAuthorized when a page/action
- * needs the Clerk gate + redirect). A few read-only pages use this as POC.
+ * Define role permissions and post-sign-in homes centrally, denying unknown roles, actions, or
+ * missing matrix entries. Prefer authorize and requireAuthorized for new permission checks while
+ * existing guards retain their behavior.
  */
 
 import { redirect } from "next/navigation";
@@ -56,16 +50,15 @@ export const AUTH_ACTIONS = [
   "checkin:kiosk",
   /** Attendee home / profile hub. */
   "attendee:home",
-  /** Event-scoped: score CFP submissions (not approve). #446 */
+  /** Allow event-scoped CFP scoring without approval authority. */
   "cfp:review",
-  /** Event-scoped: accept/decline/waitlist CFP (admin/owner only). #446 */
+  /** Restrict event-scoped CFP acceptance, rejection, and waitlisting to admins or owners. */
   "cfp:approve",
-  /** Event-scoped: full organizer event workspace (not pure REVIEWER). #446 */
+  /** Authorize the full event organizer workspace, excluding review-only members. */
   "event:manage",
-  /** Event-scoped: view the Production Hub project/task board. #970 */
+  /** Allow viewing the event's production project and task board. */
   "tasks:view",
-  /** Event-scoped: create/edit/move/assign Production Hub tasks + manage
-   *  team members (OWNER/ADMIN only, same as event:manage). #970 */
+  /** Restrict task mutations and team management to event OWNER/ADMIN roles, matching event:manage. */
   "tasks:manage",
 ] as const;
 
@@ -73,7 +66,7 @@ export type AuthzAction = (typeof AUTH_ACTIONS)[number];
 
 const AUTH_ACTION_SET: ReadonlySet<string> = new Set(AUTH_ACTIONS);
 
-/** Optional resource context reserved for future multi-tenant scoping (#4). */
+/** Reserve optional resource context for future tenant-scoped authorization. */
 export type AuthzResource =
   | string
   | { type: string; id?: string; eventId?: string }
@@ -110,7 +103,7 @@ const USER_ROLES: readonly UserRole[] = [
   "checkin",
 ];
 
-// ─── Event-scoped membership roles (#446) ──────────────────────────────────
+// Define event-membership roles separately from site-wide roles.
 
 /**
  * EventMember.role values. Mirrors Prisma `EventMemberRole` without importing
@@ -208,10 +201,8 @@ export function authorize(
 }
 
 /**
- * Fail-closed event-membership authorization (#446).
- *
- * Uses the same action catalog as {@link authorize} so there is one ACL
- * vocabulary. Unknown EventMember role or action → denied.
+ * Reuse the central action catalog for event-membership authorization. Deny unknown membership
+ * roles or actions.
  */
 export function authorizeEventMember(
   role: string | null | undefined,
@@ -251,14 +242,11 @@ export async function requireAuthorized(
   return userId;
 }
 
-// ─── Post-sign-in role homes (#420) ────────────────────────────────────────
+// Map signed-in roles to their default landing pages.
 
 /**
- * Default landing path after sign-in for each role.
- *
- * Attendee home is `/profile` (registrations + onboarding entry points to
- * event-scoped `/events/[slug]/me` from #53). Unrecognized / missing role
- * falls back to the attendee default.
+ * Send attendees to /profile for registrations and event onboarding, with event-scoped homes under
+ * /events/[slug]/me. Unknown or missing roles use the attendee default.
  */
 export const ROLE_HOME_PATHS: Readonly<Record<UserRole, string>> = {
   admin: "/organizer",

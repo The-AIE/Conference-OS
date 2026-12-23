@@ -81,12 +81,12 @@ const BATCH_A = "seed-fixture:20260826T000000Z:aaaaaaaa";
 const BATCH_B = "seed-fixture:20260826T000000Z:bbbbbbbb";
 
 const PROD_URL =
-  "postgresql://user:pass@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://user:pass@ep-example-prod-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
-  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://user:pass@localhost/neondb?sslmode=require";
 // #45: an operator's own dev branch, on no list; only a stamp opens it.
 const UNLISTED_DEV_URL =
-  "postgresql://user:pass@ep-quiet-river-a1b2c3d4-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://user:pass@ep-example-dev-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 /** Wrap a mock client so it carries a DisposableDatabaseStamp row. */
 function withStamp(client: PurgeClient, target: string | null): PurgeClient {
@@ -1221,7 +1221,7 @@ describe("CLI main() — named event, production guard, partitioned dry run", ()
       db: withStamp(
         client,
         // the target PROD_URL would have if production were not excluded
-        JSON.stringify(["ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech", 5432, "neondb", []])
+        JSON.stringify([`ep-example-prod-pooler.us-east-1.aws.neon.tech`, 5432, "neondb", []])
       ),
       argv: ["--apply", "--event", "clean-prod-2"],
       env: { DATABASE_URL: PROD_URL },

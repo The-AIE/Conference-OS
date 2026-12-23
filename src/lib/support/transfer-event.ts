@@ -6,19 +6,11 @@
 import 'server-only';
 
 /**
- * #1745 Cross-event SupportCase transfer.
- *
- * Atomic: eventId + queueId + destination number change together inside one
- * transaction, with retry on the destination [eventId, number] unique
- * constraint (same allocator as inbound create).
- *
- * CRM revalidation (explicit tested rules):
- *   - Clear subjectKind / subjectKindKey / subjectId. Do not auto-remap to a
- *     same-named sponsor in the destination event (silent wrong-deal risk).
- *   - Leave CrmDeliverable.eventId untouched. Deliverables stay on the source
- *     event; only caseId continues to point at the (now cross-event) case.
- *     This is a deliberate asymmetry — CrmDeliverable.eventId is required and
- *     event-scoped independently of SupportCase.eventId.
+ * Transfer eventId, queueId, and destination case number atomically, retrying destination
+ * event-number uniqueness conflicts with the same allocator used for inbound creation. Clear all
+ * CRM subject identifiers rather than guessing a same-named destination sponsor, but deliberately
+ * leave required independently event-scoped CrmDeliverable.eventId on the source event while its
+ * caseId continues to reference the transferred case.
  */
 
 import { prisma } from '@/lib/db';

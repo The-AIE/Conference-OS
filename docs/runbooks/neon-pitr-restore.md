@@ -73,8 +73,8 @@ node scripts/neon-restore-drill.mjs
 
 What it does:
 
-1. Creates branch `pitr-drill-<UTC>` on **nonprod** from `main@<now−5m>`.
-2. Waits until `current_state=ready`.
+1. Creates branch `pitr-drill-<UTC>` on **nonprod** from the named parent (default `main`).
+2. Waits until ready, restores that child from `<parent>@<now−5m>`, then waits until ready again.
 3. Fetches a connection string; runs `SELECT 1` if `psql` is installed.
 4. Deletes the drill branch (pass `--keep` to inspect).
 
@@ -137,10 +137,14 @@ inspection** before rewriting production.
 # Disposable child of production at a point in time (does NOT change main)
 # NEON_PROJECT_ID = canonical neon.production.projectId from the runtime map.
 # Do not pass an example- sentinel. The drill and these commands refuse it.
+INSPECT_BRANCH="recover-inspect-$(date -u +%Y%m%dT%H%MZ)"
 neonctl branches create \
   --project-id "$NEON_PROJECT_ID" \
-  --name recover-inspect-$(date -u +%Y%m%dT%H%MZ) \
-  --parent "main@2026-07-20T18:00:00Z"
+  --name "$INSPECT_BRANCH" \
+  --parent main
+# Wait for the child to become ready, then restore only that child.
+neonctl branches restore "$INSPECT_BRANCH" "main@2026-07-20T18:00:00Z" \
+  --project-id "$NEON_PROJECT_ID"
 
 neonctl connection-string recover-inspect-… \
   --project-id "$NEON_PROJECT_ID" \

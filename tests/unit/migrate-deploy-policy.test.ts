@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+
 import { describe, expect, it, vi } from "vitest";
 import {
   evaluateMigrateDeploy,
@@ -14,22 +15,23 @@ import {
   unidentifiedProductionDatabaseWarning,
 } from "../../scripts/migrate-deploy-policy.mjs";
 
+
 /** Canonical shared Mercury production (docs/DEPLOYMENT.md). */
 const CANONICAL_PROD_URL =
-  "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@ep-example-prod-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 /** conference-os-demo Production-scoped Neon fingerprint. */
-const DEMO_PROD_HOST = "ep-divine-mud-aub01pjx";
+const DEMO_PROD_HOST = `ep-example-demo`;
 const DEMO_PROD_URL =
-  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@ep-example-demo-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 const OTHER_NONPROD_URL =
-  "postgresql://u:p@ep-bold-base-avsfy12a-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@ep-example-dev-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 /** ATA install production (second default protected-host marker). */
-const ATA_PROD_HOST = "ep-misty-poetry-awxezivj";
+const ATA_PROD_HOST = `ep-example-pinned`;
 const ATA_PROD_URL =
-  "postgresql://u:p@ep-misty-poetry-awxezivj-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@ep-example-pinned-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 /** Empty env so process.env.DATABASE_URL cannot leak into pure unit tests. */
 const EMPTY_ENV = {};
@@ -60,10 +62,10 @@ describe("migrate deploy policy (#678 / #1290)", () => {
   });
 
   it("never runs migrate deploy against the canonical production database host (#1290 / #1365)", () => {
-    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe(`ep-example-prod`);
     expect(
       isCanonicalProductionDatabaseHost(
-        "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech",
+        `ep-example-prod-pooler.us-east-1.aws.neon.tech`,
       ),
     ).toBe(true);
 
@@ -284,7 +286,7 @@ describe("migrate deploy policy (#678 / #1290)", () => {
     });
     expect(msg).toContain("#1365");
     expect(msg).not.toContain("production-migrate");
-    expect(msg).toContain("ep-bold-base-avsfy12a");
+    expect(msg).toContain(`ep-example-dev`);
   });
 
   // The binding invariant (#1365): identity, not VERCEL_ENV, decides. A

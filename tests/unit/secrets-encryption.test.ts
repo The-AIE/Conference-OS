@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import {
   SECRETS_ENCRYPTION_PREFIX,
@@ -16,6 +16,7 @@ import {
   openSecret,
   sealSecret,
   secretsEqual,
+  resolveSecretsEncryptionKey,
 } from '@/lib/secrets-encryption';
 
 const PLAIN_WEBHOOK =
@@ -42,6 +43,20 @@ describe('secrets-encryption', () => {
     }
   });
 
+  it('seals caller ciphertext as literal input without decrypting it (#534)', () => {
+    setTestKey();
+    const stolen = encryptSecret('private original', SECRET_AAD.SLACK_WEBHOOK_URL);
+    const written = sealSecret(stolen, SECRET_AAD.SLACK_WEBHOOK_URL);
+    expect(openSecret(written, SECRET_AAD.SLACK_WEBHOOK_URL)).toBe(stolen);
+    expect(openSecret(sealSecret('enc:v1:AAAA', 'other'), 'other')).toBe('enc:v1:AAAA');
+  });
+  it('explicitly re-seals trusted stored ciphertext under new AAD (#534)', () => {
+    setTestKey();
+    const stored = encryptSecret('private value', 'old-field');
+    const resealed = encryptSecret(decryptSecret(stored, 'old-field'), 'new-field');
+    expect(openSecret(resealed, 'new-field')).toBe('private value');
+    expect(() => openSecret(resealed, 'old-field')).toThrow();
+  });
   it('reports configured only when a valid 32-byte key is set', () => {
     expect(isSecretsEncryptionConfigured()).toBe(false);
     setTestKey();
@@ -144,4 +159,44 @@ describe('secrets-encryption', () => {
   it('throws when encrypting without a key', () => {
     expect(() => encryptSecret('secret')).toThrow(/not set/);
   });
+});
+describe('sealSecret key resolution (#534)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it('resolves a configured key once per write', () => {
+    const raw = randomBytes(32).toString('base64');
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', raw);
+    const from = vi.spyOn(Buffer, 'from');
+    let sealed: string;
+    try {
+      sealed = sealSecret('private value');
+      expect(from.mock.calls.filter(args => args[0] === raw)).toHaveLength(1);
+    } finally { from.mockRestore(); }
+    expect(openSecret(sealed!)).toBe('private value');
+  });
+  it.each(['preview', 'development'])('rejects malformed keys consistently in Vercel %s', deployment => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', deployment);
+    vi.stubEnv('NEXT_PUBLIC_APP_ENV', '');
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', 'short');
+    expect(() => sealSecret('literal input')).toThrow(SecretsEncryptionError);
+  });
+  it('throws a typed missing-key error in self-hosted production', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', '');
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', '');
+    expect(() => sealSecret('private value')).toThrow(SecretsEncryptionError);
+    expect(() => sealSecret('private value')).toThrow('SECRETS_ENCRYPTION_KEY is not set; cannot encrypt integration secrets');
+  });
+  it('rejects a malformed production key even if permissive base64 decoding would accept it', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', '');
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64') + '!');
+    expect(() => sealSecret('private value')).toThrow(SecretsEncryptionError);
+  });
+});
+it.each(['preview', 'development', 'production'])('rejects non-base64 key characters in %s (#534)', deployment => {
+  vi.stubEnv('VERCEL_ENV', deployment);
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64') + '!');
+  try { expect(() => resolveSecretsEncryptionKey()).toThrow(SecretsEncryptionError); }
+  finally { vi.unstubAllEnvs(); }
 });

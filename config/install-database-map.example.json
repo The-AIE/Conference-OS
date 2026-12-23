@@ -1,6 +1,6 @@
 {
   "_example": true,
-  "_comment": "FICTIONAL. This file is the open-source sample and template for forks, not a live install. Neon project ids and endpoint fingerprints use the example- / ep-example- sentinels and must not be copied into a real map. A real deployment commits its own config/install-database-map.json: that committed file is the only source of the install map in every context (Vercel build and runtime, CI, production-migrate, operator scripts, local dev). No environment variable can replace it; PROTECTED_DATABASE_HOSTS may only add hosts. The install keys match .github/workflows/production-migrate.yml choice options; renaming a key without that workflow fails assertCommittedWorkflowInstallChoices. The pinned entry's vercelProject is example-install; its key stays conference-os-ata until the workflow choice is renamed. pinBranch and branchPrefix are neutral.",
+  "_comment": "FICTIONAL sample map for validation and documentation. Runtime uses the committed install topology with private CONFERENCEOS_DATABASE_IDENTIFIERS; never commit live IDs. Missing private identifiers refuse operations.",
   "neonOrgId": "org-example-00000000",
   "defaultDatabaseName": "neondb",
   "installs": {

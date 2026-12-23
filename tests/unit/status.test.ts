@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   aggregateOverallStatus,
   classifyHeartbeat,
@@ -22,6 +22,12 @@ import {
   type StatusEnv,
 } from "@/lib/status";
 
+import { isResendConfigured } from "@/lib/resend";
+import { resendConfigCases } from "../fixtures/resend-config";
+import { statusCommitCases, vercelCommit } from "../fixtures/status-commit";
+
+afterEach(() => vi.unstubAllEnvs());
+
 const fullyConfiguredEnv: StatusEnv = {
   DATABASE_URL: "postgres://local/test",
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_x",
@@ -29,12 +35,13 @@ const fullyConfiguredEnv: StatusEnv = {
   STRIPE_SECRET_KEY: "sk_test_x",
   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_x",
   RESEND_API_KEY: "re_test",
+  RESEND_FROM_EMAIL: "support@example-mail.org",
   TWILIO_ACCOUNT_SID: "ACtest",
   TWILIO_AUTH_TOKEN: "token",
   TWILIO_PHONE_NUMBER: "+15555550100",
   INNGEST_EVENT_KEY: "event_key",
   INNGEST_SIGNING_KEY: "sign_key",
-  VERCEL_GIT_COMMIT_SHA: "abcdef0123456789",
+  VERCEL_GIT_COMMIT_SHA: vercelCommit,
 };
 
 function component(
@@ -49,6 +56,18 @@ function component(
 }
 
 describe("config helpers", () => {
+  it.each(resendConfigCases)("agrees with delivery for %s", (_label, key, sender, expected) => {
+    // Opposite ambient configuration must not override the explicit status bag.
+    vi.stubEnv("RESEND_API_KEY", expected ? undefined : "test-key");
+    vi.stubEnv("RESEND_FROM_EMAIL", expected ? undefined : "a@example-mail.org");
+    const configured = isResendEnvConfigured({ RESEND_API_KEY: key, RESEND_FROM_EMAIL: sender });
+    expect(configured).toBe(expected);
+    vi.stubEnv("RESEND_API_KEY", key);
+    vi.stubEnv("RESEND_FROM_EMAIL", sender);
+    expect(isResendConfigured()).toBe(expected);
+    expect(configured).toBe(isResendConfigured());
+  });
+
   it("detects Clerk / Stripe / Resend / Twilio / Inngest configuration", () => {
     expect(isClerkConfigured(fullyConfiguredEnv)).toBe(true);
     expect(isStripeConfigured(fullyConfiguredEnv)).toBe(true);
@@ -78,14 +97,14 @@ describe("config helpers", () => {
 describe("resolveDeploymentSnapshot (#1125)", () => {
   it("prefers short SHA version and surfaces full SHA, env, and ref", () => {
     const env: StatusEnv = {
-      VERCEL_GIT_COMMIT_SHA: "abcdef0123456789deadbeef",
+      VERCEL_GIT_COMMIT_SHA: vercelCommit,
       VERCEL_ENV: "production",
       VERCEL_GIT_COMMIT_REF: "release",
       npm_package_version: "0.1.19",
     };
     expect(resolveDeploymentSnapshot(env)).toEqual({
       version: "abcdef0",
-      commitSha: "abcdef0123456789deadbeef",
+      commitSha: vercelCommit,
       environment: "production",
       gitRef: "release",
     });
@@ -109,6 +128,21 @@ describe("resolveDeploymentSnapshot (#1125)", () => {
       environment: "local",
       gitRef: null,
     });
+  });
+});
+
+describe("shared status commit identity (#612)", () => {
+  it.each(statusCommitCases)("resolves $label consistently", async ({ env, commitSha, version }) => {
+    expect(resolveStatusVersion(env)).toBe(version);
+    expect(resolveDeploymentSnapshot(env)).toEqual({
+      version, commitSha, environment: "local", gitRef: null,
+    });
+    const report = await collectSystemStatus({
+      env,
+      pingDatabase: async () => {},
+      loadLatestHeartbeat: async () => null,
+    });
+    expect(report).toMatchObject({ version, commitSha });
   });
 });
 

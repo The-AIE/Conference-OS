@@ -4,5 +4,6 @@
   "typecheck": "npm run typecheck:ci",
   "lint": "NODE_OPTIONS=--max-old-space-size=6144 npx eslint .",
   "test": "npm test",
+  "docs": "npm run docs:check",
   "build": "npm run build"
 }

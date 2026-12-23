@@ -43,6 +43,7 @@ import {
 } from '@/lib/event-page-config';
 import { getEventTypeLabel } from '@/lib/event-type';
 import { getReadableTextColor } from '@/lib/theme';
+import { publicCtaHrefError } from '@/lib/external-ticket';
 import { urlFieldError } from '@/lib/url-field-guard';
 import {
   reorderEventPageSections,
@@ -57,9 +58,9 @@ import { EventImageUploadButton } from './event-image-upload';
 interface PublicPageSectionProps {
   event: Event;
   pageConfig: EventPageConfig | null;
-  /** #1213: EventPageSection rows when present (canonical order/visibility). */
+  /** Use EventPageSection rows as canonical order and visibility when present. */
   pageSections?: EventPageSectionDto[];
-  /** #322: curated orgs for the public hero marquee. */
+  /** Supply curated organization logos for the public hero marquee. */
   attendeeOrganizations?: AttendeeOrganizationDto[];
 }
 
@@ -201,9 +202,8 @@ export default function PublicPageSection({
 }: PublicPageSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [sectionsPending, setSectionsPending] = useState(false);
-  // #1267: OCC token for EventPageConfig.updatedAt — advanced after every
-  // successful sections write so a stale full-form save cannot clobber a
-  // newer reorder (and vice versa across tabs once the server re-checks).
+  // Advance the EventPageConfig.updatedAt concurrency token after each successful section write.
+  // Full-form saves and reorders must reject stale state across tabs.
   const [configUpdatedAt, setConfigUpdatedAt] = useState<string | null>(() =>
     toConfigUpdatedAtIso(pageConfig?.updatedAt)
   );
@@ -229,21 +229,22 @@ export default function PublicPageSection({
   const [heroImageUrl, setHeroImageUrl] = useState(
     pageConfig?.heroImageUrl ?? event.bannerUrl ?? ''
   );
-  // #1182: optional hero BACKGROUND video + poster (EventPageConfig columns).
+  // Keep optional hero background video and poster state in EventPageConfig.
   const [heroVideoUrl, setHeroVideoUrl] = useState(
     pageConfig?.heroVideoUrl ?? ''
   );
   const [heroPosterUrl, setHeroPosterUrl] = useState(
     pageConfig?.heroPosterUrl ?? ''
   );
-  // #661: Event.themeAccentColor is canonical; pageConfig.accentColor is legacy.
+  // Prefer canonical Event.themeAccentColor, retaining pageConfig.accentColor only as a legacy
+  // fallback.
   const [accentColor, setAccentColor] = useState(
     event.themeAccentColor ??
       pageConfig?.accentColor ??
       event.themePrimaryColor ??
       ''
   );
-  // #917: per-event sizzle reel (Event columns, not EventPageConfig).
+  // Keep sizzle video and poster values on Event rather than EventPageConfig.
   const [sizzleVideoUrl, setSizzleVideoUrl] = useState(
     event.sizzleVideoUrl ?? ''
   );
@@ -398,9 +399,8 @@ export default function PublicPageSection({
       toast.error('Accent color must be a hex value like #ef8b39');
       return;
     }
-    // #1209: shared client-safe URL guard — data:/over-length must not leave
-    // the browser (Next server-action body limit). Server still validates.
-    // Cover every URL column this form posts (logo, hero image, CTA href).
+    // Validate every submitted URL field in the browser to reject data URLs or oversized values before
+    // Next's body limit is reached. Server validation remains authoritative.
     const logoError = urlFieldError(logoUrl, {
       label: 'Public page logo URL',
       allowSiteRelativePath: false,
@@ -418,15 +418,12 @@ export default function PublicPageSection({
       return;
     }
     // CTA accepts site-relative paths (`/events/…/register`) as well as https.
-    const ctaError = urlFieldError(heroCtaHref, {
-      label: 'Primary CTA link',
-      allowSiteRelativePath: true,
-    });
+    const ctaError = publicCtaHrefError(heroCtaHref, pageConfig?.heroCtaHref);
     if (ctaError) {
       toast.error(ctaError);
       return;
     }
-    // #917: sizzle media — site-relative seeded paths or https.
+    // Permit a site-relative path or HTTPS URL for sizzle media.
     const sizzleVideoError = urlFieldError(sizzleVideoUrl, {
       label: 'Sizzle reel URL',
       allowSiteRelativePath: true,
@@ -443,7 +440,7 @@ export default function PublicPageSection({
       toast.error(sizzlePosterError);
       return;
     }
-    // #1182: hero background video + poster — site-relative seeded paths or https.
+    // Permit a site-relative path or HTTPS URL for hero video and poster media.
     const heroVideoError = urlFieldError(heroVideoUrl, {
       label: 'Hero background video URL',
       allowSiteRelativePath: true,
@@ -460,7 +457,8 @@ export default function PublicPageSection({
       toast.error(heroPosterError);
       return;
     }
-    // #1267: do not start a full-form save while section mutations are in flight.
+    // Prevent full-form saves while a section mutation is in flight so local writes cannot race each
+    // other.
     if (!beginMutation()) return;
     setIsLoading(true);
     try {
@@ -523,7 +521,7 @@ export default function PublicPageSection({
         </a>
       </div>
 
-      {/* Sections order + visibility (#1213) */}
+      {/* Edit canonical section order and visibility together. */}
       <div>
         <div className="mb-3 flex items-center justify-between gap-3">
           <div>
@@ -710,7 +708,7 @@ export default function PublicPageSection({
         </div>
       </div>
 
-      {/* #322: attendee-organization marquee under the hero */}
+      {/* Configure the curated organization marquee displayed below the hero. */}
       <AttendeeOrganizationsSection
         eventId={event.id}
         initialOrgs={attendeeOrganizations}
@@ -743,7 +741,7 @@ export default function PublicPageSection({
         </p>
       </div>
 
-      {/* #917: Sizzle reel (Event.sizzleVideoUrl / sizzlePosterUrl) */}
+      {/* Edit sizzle media stored in Event.sizzleVideoUrl and sizzlePosterUrl. */}
       <div className="space-y-4">
         <div>
           <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-400">
@@ -874,7 +872,7 @@ export default function PublicPageSection({
             Upload a PNG, JPG, or WebP (max 8MB), or paste an image URL.
           </p>
         </div>
-        {/* #1182: optional hero BACKGROUND video (autoplay muted loop) + poster */}
+        {/* Configure optional muted looping hero video with its still poster fallback. */}
         <div>
           <label
             htmlFor="public-hero-video-url"

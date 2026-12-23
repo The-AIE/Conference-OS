@@ -91,7 +91,7 @@ export default async function RecapPage({
       sessionType: true,
       recordingUrl: true,
       slidesUrl: true,
-      // #166 — only published recaps surface publicly
+      // Expose only published recap summaries on the public page.
       recapSummary: true,
       recapPublished: true,
       reviews: {
@@ -107,7 +107,7 @@ export default async function RecapPage({
           isHighlighted: true,
         },
       },
-      // #167: only organizer-published pull quotes surface on the recap.
+      // Restrict recap pull quotes to organizer-published rows.
       pullQuotes: {
         where: { status: 'PUBLISHED' },
         orderBy: [{ displayOrder: 'asc' }, { publishedAt: 'asc' }],
@@ -140,6 +140,7 @@ export default async function RecapPage({
 
   const sessionsForClient = filteredSessions.map((s) => ({
     ...s,
+    recapSummary: s.recapPublished ? s.recapSummary : null,
     pullQuotes: s.pullQuotes.map((q) => ({
       id: q.id,
       quoteText: q.quoteText,

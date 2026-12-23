@@ -4,11 +4,8 @@
  */
 
 /**
- * Declarative hardening check registry (issue #667).
- *
- * Each check wraps an existing pure validator — definitions live in the guard
- * modules, not here. This file only registers severity, self-fixability, and
- * remediation text so setup / admin / CLI / build share one surface.
+ * Register severity and remediation around existing pure validators rather than duplicating their
+ * logic. Setup, administration, CLI, and build checks share this registry.
  */
 
 import {
@@ -28,7 +25,6 @@ import {
   validateClerkProductionKeys,
 } from "@/lib/clerk-production-keys";
 import {
-  decodeSecretsEncryptionKeyBytes,
   isProductionSecretsEnvironment,
   validateSecretsEncryptionKey,
 } from "@/lib/secrets-encryption-key-guard";
@@ -347,10 +343,8 @@ function isProductionDatabaseBindingContext(ctx: HardeningContext): boolean {
 }
 
 /**
- * Assert the resolved DATABASE_URL host matches the declared
- * EXPECTED_DATABASE_HOST (issue #1374 / #1384). Does not read the
- * protected-host list — declaration is independent of database-env-isolation.
- * Semantics match scripts/hardening-pass.mjs evaluateProductionDatabaseBinding.
+ * Compare the resolved database host with EXPECTED_DATABASE_HOST independently of the
+ * protected-host isolation list. Match scripts/hardening-pass.mjs production-binding semantics.
  */
 function checkProductionDatabaseBinding(
   ctx: HardeningContext,
@@ -435,7 +429,6 @@ function checkSecretsEncryptionKey(
         "Generate: openssl rand -base64 32",
         "Set SECRETS_ENCRYPTION_KEY in the Production environment scope only (and any other true production deploys).",
         "Redeploy Production.",
-        "Do not leave ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 on a real production deploy.",
       ],
       console: "Vercel → Project → Settings → Environment Variables (Production)",
       permission: "Project Developer or higher",
@@ -453,39 +446,10 @@ function checkSecretsEncryptionKey(
     );
   }
 
-  const missingKeyOverride = envFlag(
-    ctx.env,
-    "ALLOW_MISSING_SECRETS_ENCRYPTION_KEY",
-  );
-  if (missingKeyOverride) {
-    const decoded = decodeSecretsEncryptionKeyBytes(
-      ctx.env.SECRETS_ENCRYPTION_KEY,
-    );
-    if (!decoded.ok) {
-      return baseResult(
-        meta,
-        "warn",
-        "ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 is set and SECRETS_ENCRYPTION_KEY is missing or invalid — production hard-assert suppressed.",
-      );
-    }
-  }
-
   // forceProduction for CLI: overwrite VERCEL_ENV so pure guards do not no-op
   // when the real bag is preview/dev (see envForProductionGate).
   const error = validateSecretsEncryptionKey(envForProductionGate(ctx));
   if (!error) {
-    // The key is valid *right now*, but a live break-glass flag means a
-    // future bad rotation would fail silently instead of hard-asserting.
-    // A stale escape hatch is itself the risk — warn even though nothing
-    // is broken yet.
-    if (missingKeyOverride) {
-      return baseResult(
-        meta,
-        "warn",
-        "SECRETS_ENCRYPTION_KEY is currently valid, but ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 " +
-          "is still set — remove it so a future bad rotation fails closed instead of silently.",
-      );
-    }
     return baseResult(
       meta,
       "pass",
@@ -627,7 +591,7 @@ function checkSecurityHeaders(
     );
   }
 
-  // Dual CSP from next.config is forbidden (#505).
+  // Reject CSP headers from next.config because middleware owns the nonce-based policy.
   if (keys.has("Content-Security-Policy")) {
     return baseResult(
       meta,

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
 import type { Prisma } from '@prisma/client';
 
 const db = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ import {
   createRegistrationInInventoryTransaction,
   getTicketInventoryCounts,
   inventoryReservationExpiresAt,
+  isInventorySerializationFailure,
   occupyingInventoryWhere,
   runInventoryTransaction,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
@@ -45,6 +47,7 @@ type InventoryRow = {
   firstName?: string;
   lastName?: string;
   email?: string;
+  ticketOrderId?: string;
 };
 
 function matchesWhere(
@@ -52,6 +55,7 @@ function matchesWhere(
   where: Record<string, unknown>,
 ): boolean {
   return Object.entries(where).every(([key, predicate]) => {
+    if (key === 'NOT') return !matchesWhere(record, predicate as Record<string, unknown>);
     if (key === 'OR' && Array.isArray(predicate)) {
       return predicate.some((clause) =>
         matchesWhere(record, clause as Record<string, unknown>),
@@ -109,6 +113,7 @@ function inventoryRow(
     id,
     eventId: 'event-1',
     ticketTypeId: 'general',
+    ticketOrderId: 'invoice-order',
     status: 'PENDING',
     inventoryExpiresAt: null,
     createdAt: new Date('2026-07-19T03:00:00.000Z'),
@@ -297,8 +302,11 @@ describe('ticket inventory timing', () => {
       where: {
         eventId: 'event-1',
         status: 'PENDING',
+        NOT: { ticketOrderId: null, groupSeat: null },
+        AND: [{ NOT: { ticketOrder: { stripeInvoiceId: { not: null }, invoice: { status: 'OUTSTANDING' } } } }, { OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }],
         OR: [
           { inventoryExpiresAt: { lte: now } },
+          { createdAt: { lte: new Date('2026-07-19T03:00:00.000Z') } },
           {
             inventoryExpiresAt: null,
             createdAt: { lte: legacyCutoff },
@@ -409,7 +417,9 @@ describe('derived inventory counts', () => {
             ticketTypeId: { in: ['general', 'vip'] },
             status: 'PENDING',
             OR: [
-              { inventoryExpiresAt: { gt: now } },
+              { ticketOrder: { stripeInvoiceId: { not: null }, invoice: { status: 'OUTSTANDING' } } },
+              { createdAt: { gt: new Date(0) }, inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL },
+              { inventoryExpiresAt: { gt: now }, createdAt: { gt: new Date('2026-07-19T03:00:00.000Z') } },
               {
                 inventoryExpiresAt: null,
                 createdAt: { gt: new Date('2026-07-19T03:15:00.000Z') },
@@ -436,6 +446,26 @@ describe('derived inventory counts', () => {
 });
 
 describe('serializable reservations', () => {
+  it.each([true, false])('inventory keeps four attempts and shared bounded backoff (exhaust=%s)', async exhaust => {
+    const conflict = { code: '40001' };
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    db.transaction.mockRejectedValue(conflict);
+    if (!exhaust) db.transaction.mockRejectedValueOnce(conflict).mockImplementationOnce(async run => run({}));
+    try {
+      const result = runInventoryTransaction(async () => 'committed');
+      if (exhaust) await expect(result).rejects.toBe(conflict);
+      else await expect(result).resolves.toBe('committed');
+      expect(db.transaction).toHaveBeenCalledTimes(exhaust ? 4 : 2);
+      const delays = timer.mock.calls.map(call => call[1]);
+      expect(delays).toHaveLength(exhaust ? 3 : 1);
+      delays.forEach((delay, i) => {
+        expect(delay).toBeGreaterThanOrEqual(25 * (i + 1));
+        expect(delay).toBeLessThanOrEqual(25 * (i + 1) + 25);
+      });
+      if (exhaust) expect(db.revalidateTag).not.toHaveBeenCalled();
+    } finally { timer.mockRestore(); }
+  });
+
   it('does not invalidate when a transaction callback rejects and rolls back', async () => {
     const rollback = new Error('race loser');
     db.transaction.mockImplementationOnce(
@@ -448,6 +478,39 @@ describe('serializable reservations', () => {
       }),
     ).rejects.toBe(rollback);
     expect(db.revalidateTag).not.toHaveBeenCalled();
+  });
+
+  it('retries a Prisma 7 driver write conflict with SERIALIZABLE isolation', async () => {
+    const transactionClient = { marker: 'tx' };
+    const conflict = Object.assign(new Error('TransactionWriteConflict'), {
+      name: 'DriverAdapterError',
+    });
+    db.transaction
+      .mockRejectedValueOnce(conflict)
+      .mockImplementationOnce(
+        async (operation: (tx: unknown) => Promise<unknown>) =>
+          operation(transactionClient)
+      );
+
+    await expect(runInventoryTransaction(async (tx) => tx)).resolves.toBe(
+      transactionClient
+    );
+    expect(db.transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a discount cap rejection as a serialization conflict', () => {
+    const cap = new Error('This discount code has reached its usage limit');
+    cap.name = 'DiscountNotUsableError';
+    expect(isInventorySerializationFailure(cap)).toBe(false);
+    expect(isInventorySerializationFailure(new Error('connection reset'))).toBe(
+      false
+    );
+    expect(
+      isInventorySerializationFailure({
+        name: 'DriverAdapterError',
+        message: 'TransactionWriteConflict',
+      })
+    ).toBe(true);
   });
 
   it('retries a PostgreSQL serialization conflict with SERIALIZABLE isolation', async () => {
@@ -779,5 +842,79 @@ describe('serializable reservations', () => {
       orderBy: { tierOrder: 'asc' },
     });
     expectDeniedRegistrationPersist(create, updateMany, pendingAda.email);
+  });
+});
+
+
+describe('standalone sale windows (#523)', () => {
+  const now = new Date('2026-11-30T12:00:00.000Z');
+  const before = new Date(now.getTime() - 1);
+  const after = new Date(now.getTime() + 1);
+
+  it.each([
+    ['not started', after, null],
+    ['ended', null, before],
+    ['inverted', after, before],
+  ])('rejects a %s window with SALES_CLOSED before creating a hold', async (_, saleStartsAt, saleEndsAt) => {
+    const { tx, create } = createTx({ ticket: generalTicket({ saleStartsAt, saleEndsAt }) });
+    await expect(createRegistrationInInventoryTransaction(tx, {
+      clock: () => now, now, requireTicketSalesOpen: true, data: pendingAda,
+    })).rejects.toMatchObject({
+      code: 'SALES_CLOSED',
+      message: 'Ticket sales are not open for this ticket type',
+    });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['unbounded', null, null],
+    ['start only', before, null],
+    ['end only', null, after],
+    ['zero-length at now', now, now],
+  ])('creates a hold for an eligible %s window', async (_, saleStartsAt, saleEndsAt) => {
+    const { tx, create } = createTx({ ticket: generalTicket({ saleStartsAt, saleEndsAt }) });
+    await createRegistrationInInventoryTransaction(tx, {
+      clock: () => now, now, requireTicketSalesOpen: true, data: pendingAda,
+    });
+    expect(create).toHaveBeenCalledWith({ data: {
+      ...pendingAda, inventoryExpiresAt: inventoryReservationExpiresAt(now),
+    } });
+  });
+
+  it.each([false, undefined])('preserves non-public creation when requireTicketSalesOpen is %s', async (requireTicketSalesOpen) => {
+    const { tx, create } = createTx({ ticket: generalTicket({
+      saleStartsAt: after, saleEndsAt: before, event: { ticketSaleOpen: false },
+    }) });
+    await createRegistrationInInventoryTransaction(tx, {
+      clock: () => now, now, requireTicketSalesOpen, data: { ...pendingAda, status: 'CONFIRMED' },
+    });
+    expect(create).toHaveBeenCalledWith({ data: {
+      ...pendingAda, status: 'CONFIRMED', inventoryExpiresAt: null,
+    } });
+  });
+});
+
+
+describe("bounded pending holds (#524)", () => {
+  it("releases legacy long invoice and group holds at one hour, retains fresh and paid seats, and is idempotent", async () => {
+    const now = new Date("2026-07-19T04:00:00.000Z");
+    const deadline = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const rows = [
+      inventoryRow("invoice", { inventoryExpiresAt: deadline }),
+      inventoryRow("group", { inventoryExpiresAt: deadline }),
+      inventoryRow("fresh", { createdAt: new Date(now.getTime() - 60 * 60 * 1000 + 1), inventoryExpiresAt: deadline }),
+      ...["CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"].map(status => inventoryRow(status, { status, inventoryExpiresAt: deadline })),
+    ];
+    db.updateMany.mockImplementation(async ({ where, data }) => {
+      let count = 0;
+      for (const row of rows) {
+        if (matchesWhere(row, where)) { Object.assign(row, data); count++; }
+      }
+      return { count };
+    });
+    expect(rows.filter(row => matchesWhere(row, occupyingInventoryWhere({}, now))).map(row => row.id)).toEqual(["fresh", "CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"]);
+    await expect(cleanupExpiredPendingRegistrations({}, now)).resolves.toBe(2);
+    await expect(cleanupExpiredPendingRegistrations({}, now)).resolves.toBe(0);
+    expect(rows.map(row => row.status)).toEqual(["CANCELLED", "CANCELLED", "PENDING", "CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"]);
   });
 });

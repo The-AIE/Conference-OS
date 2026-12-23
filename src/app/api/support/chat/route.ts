@@ -206,7 +206,7 @@ export async function POST(request: NextRequest) {
 
     const agentName = event.agentName || "Conference Assistant";
 
-    // Guardrail: durable per-IP spend-bearing AI limit (#688).
+    // Use a durable per-IP limit to bound spending on AI chat calls.
     const rl = await checkRateLimit({
       bucket: `public:support-chat:${event.id}`,
       key: clientIpFromRequest(request),
@@ -227,8 +227,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // #951: LLM-backed — real $ cost per bot-driven call. Additive to the
-    // durable per-IP rate limit above, checked before any DB/agent work.
+    // Classify bots after the event lookup and rate limiting, before session lookup, chat writes,
+    // or agent calls because every LLM call incurs a cost.
     const bot = await assertNotBot();
     if (!bot.ok) {
       return errorResponse("ERR_AUTH_002", {
@@ -245,9 +245,8 @@ export async function POST(request: NextRequest) {
       SUPPORT_CHAT_OWNERSHIP_COOKIE
     )?.value;
 
-    // Resolve or create the chat session first (so we can log flagged attempts).
-    // Ownership: resume requires a valid signed ownership cookie for sessionId
-    // in addition to the eventId match (#508).
+    // Resolve the chat before logging flagged attempts. Resuming a session requires both an eventId
+    // match and a valid signed ownership cookie for that sessionId.
     let supportChat: { id: string } | null = null;
     let isNewChat = false;
     let ownershipToken: string | null = null;

@@ -96,8 +96,8 @@ const CONFIG_SCHEMAS = {
     '{ eventSlug: /^[a-z0-9_-]{1,200}$/ (trimmed and lowercased); limit: integer 1..100 }',
     parseSessionLibraryConfig,
   ),
-  // #1983: each type's accepted shape lives beside its parser, so the lanes
-  // that grow these configs never edit this registry.
+  // Keep accepted configuration shapes beside their parsers so extending a section does not require
+  // duplicating its schema here.
   HOME_HERO: schema(HOME_HERO_ACCEPTED_SHAPE, parseHomeHeroConfig),
   TRACK_RECORD: schema(TRACK_RECORD_ACCEPTED_SHAPE, parseTrackRecordConfig),
   NEXT_UP: schema(NEXT_UP_ACCEPTED_SHAPE, parseNextUpConfig),

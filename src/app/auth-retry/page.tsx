@@ -2,13 +2,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Static page for a transient Clerk API failure that survived a genuine
-// retry (#920) — deliberately distinct from /unauthorized. A visitor here
-// is NOT confirmed to lack access; Clerk's backend API just could not be
-// reached in time. Telling them "unauthorized" would be actively
-// misleading (a legitimate admin would think they lost access they still
-// have). No Prisma, no shadcn/ui — must always render regardless of build
-// state, same constraint as /unauthorized and /setup-required.
+// Render a retry page when Clerk remains unreachable after retrying, because a backend outage does
+// not establish that the visitor lacks access. Avoid Prisma and shadcn dependencies so this page
+// remains available like /unauthorized and /setup-required.
 import Link from "next/link";
 import { normalizeReturnPath } from "@/lib/auth-redirect";
 

@@ -5,6 +5,8 @@
 import { authorizeToolCall, canUseSiteContentTool, describeMcpAcl, isContentOnlyPrincipal, isDeniedMcpTool, MCP_READ_ONLY_ACL, principalHasScopes, type McpAccessMode, type McpAuthContext, type McpPermission, type McpToolAcl } from "./mcp-acl";
 import { str, audit, type McpInputSchema, type McpToolDefinition } from "./mcp-tools/_shared";
 import { BY_NAME, MCP_TOOLS, toolsForPrincipal } from "./mcp-tools/registry";
+import { serializeWriteResult } from "./mcp-tools/receipt";
+import { mcpTransportError } from "./mcp-tools/errors";
 
 export type { McpInputSchema } from "./mcp-tools/_shared";
 export type { McpToolDefinition } from "./mcp-tools/_shared";
@@ -191,8 +193,7 @@ export async function handleMcpRequest(
   }
 
   if (method === "tools/list") {
-    // Only advertise tools this principal can actually call (role tier, plus
-    // site content tools it holds the scope for, #21).
+    // Advertise only tools allowed by the principal's role tier or an authorized site-content scope.
     return {
       jsonrpc: "2.0",
       id,
@@ -221,14 +222,13 @@ export async function handleMcpRequest(
       };
     }
 
-    // Site content tools (#21): a system-wide principal holding the tool's
-    // scope calls them as organization-wide event-tier tools. Everyone else
-    // meets the tool's own tier, exactly as before.
+    // Treat site-content tools as organization-wide event-tier operations for system-wide principals
+    // holding the required scope. Other principals must meet the tool's declared tier.
     const asSiteContent =
       tool.tier === "system" && canUseSiteContentTool(ctx, tool.siteContentScope);
 
-    // Content-only Clerk principals never reach system-tier tools (#59),
-    // except a site content tool they hold the scope for.
+    // Reject system-tier tools for content-only Clerk principals unless an authorized site-content
+    // scope permits the call.
     if (isContentOnlyPrincipal(ctx) && tool.tier === "system" && !asSiteContent) {
       return {
         jsonrpc: "2.0",
@@ -284,14 +284,13 @@ export async function handleMcpRequest(
       return {
         jsonrpc: "2.0",
         id,
-        result: { content: [{ type: "text", text: JSON.stringify(result) }] },
+        result: { content: [{ type: "text", text: JSON.stringify(serializeWriteResult(result, toolName)) }] },
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Internal error";
       return {
         jsonrpc: "2.0",
         id,
-        error: { code: -32000, message },
+        error: mcpTransportError(err, toolName, tool.auditedErrors === true),
       };
     }
   }

@@ -709,6 +709,7 @@ model Registration {
   /// #119: target of BadgeToken's (registrationId, eventId) foreign key, so a
   /// badge token can't name another event's registration.
   @@unique([id, eventId])
+  @@index([clerkUserId])
 }
 
 model RegistrationQuestion {
@@ -741,6 +742,7 @@ model RegistrationAnswer {
   registration   Registration         @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   questionId     String
   question       RegistrationQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  /// @pii
   value          Json
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
@@ -839,6 +841,7 @@ model GroupSeat {
   updatedAt      DateTime      @updatedAt
 
   @@index([groupOrderId, claimedAt, revokedAt])
+  @@index([inviteEmail])
 }
 
 enum GroupOrderStatus {
@@ -1040,6 +1043,7 @@ model SpeakerApplicant {
   outreachOptIn Boolean  @default(false)
   /// nurture | invited_meetup | invited_agentday | do_not_contact
   disposition   String?
+  /// @pii
   notes         String?
   firstSeenAt   DateTime
   lastSeenAt    DateTime
@@ -1072,6 +1076,11 @@ model CfpSubmission {
   slidesUrl       String?
   videoUrl        String?
   speakerNotes    String?
+  /// #723: co-presenters the submitter named: a serialized, ordered JSON array of
+  /// { name, jobTitle?, organization?, linkedinUrl? } (see cfp-co-presenters.ts).
+  /// Display identity only, no contact details; null for a solo proposal. Text
+  /// rather than Json so data-subject erasure clears it like speakerNotes.
+  coPresentersJson String?
   travelNeeds     Boolean       @default(false)
   travelDetails   String?
   avNeeds         String?
@@ -1089,6 +1098,7 @@ model CfpSubmission {
   updatedAt       DateTime      @updatedAt
 
   @@index([applicantId])
+  @@index([clerkUserId])
 }
 
 /// #739 append-only organizer note captured at the submission's current stage.
@@ -1099,8 +1109,10 @@ model CfpSubmissionNote {
   submissionId  String
   submission    CfpSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
   authorClerkId String
+  /// @pii
   authorName    String
   stage         CfpStatus
+  /// @pii
   body          String
   createdAt     DateTime      @default(now())
 
@@ -1209,6 +1221,8 @@ model SpeakerComm {
   scheduledFor    DateTime?
   triggeredBy     String?
   createdAt       DateTime        @default(now())
+
+  @@index([cfpSubmissionId])
 }
 
 enum SpeakerCommType {
@@ -1605,6 +1619,7 @@ model Sponsor {
   /// #1364: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch     String?
   createdAt     DateTime       @default(now())
+  @@index([clerkUserId])
 }
 
 model EventSponsor {
@@ -1622,6 +1637,8 @@ model EventSponsor {
   customBenefits  Json?
   contractUrl     String?
   paid            Boolean                @default(false)
+  invoiceSentDate DateTime? @db.Date
+  invoiceReference String?
   stripePaymentId String?
   notes           String?
   // #83 B42 local CRM sponsor pipeline. Null = derive from `paid` (true → PAID,
@@ -1693,6 +1710,7 @@ model PromoterReport {
   event         Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
   promoterName  String
   promoterEmail String
+  /// @pii
   reportData    Json
   reportType    PromoterReportType
   periodStart   DateTime?
@@ -1719,6 +1737,7 @@ model SupportChat {
   event        Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
   sessionId    String           @unique @default(cuid())
   visitorEmail String?
+  /// @pii
   visitorName  String?
   messages     SupportMessage[]
   escalated    Boolean          @default(false)
@@ -1737,6 +1756,7 @@ model SupportMessage {
   chatId    String
   chat      SupportChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
   role      MessageRole
+  /// @pii
   content   String
   createdAt DateTime    @default(now())
 }
@@ -1828,6 +1848,7 @@ model VirtualRegistration {
 
   /// #578: one registrant per session+email (auto-enroll + Beehiiv reconcile concurrency).
   @@unique([virtualSessionId, email])
+  @@index([registrationId])
 }
 
 enum VirtualSessionStatus {
@@ -1844,7 +1865,9 @@ model SessionReview {
   sessionId      String
   session        Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   rating         Int
+  /// @pii
   comment        String?
+  /// @pii
   attendeeName   String?
   status         ReviewStatus @default(PENDING)
   isHighlighted  Boolean      @default(false)
@@ -1856,6 +1879,8 @@ model SessionReview {
   // signed-in user per session). Logged in BACKLOG decisions 2026-07-17.
   clerkUserId    String?
   createdAt      DateTime     @default(now())
+  @@index([registrationId])
+  @@index([clerkUserId])
 }
 
 enum ReviewStatus {
@@ -1876,9 +1901,14 @@ model AuditLog {
   action     String
   entityType String
   entityId   String
+  /// @pii
   diff       Json?
+  /// @pii
   ip         String?
   createdAt  DateTime  @default(now())
+
+  @@index([actorId])
+  @@index([entityId])
 }
 
 enum ActorType {
@@ -1908,6 +1938,7 @@ model DomainEvent {
   id           String    @id @default(cuid())
   eventId      String? // conference scope, nullable for global
   name         String // schedule.item_added, profile.updated, session.time_changed, sms.inbound_received...
+  /// @pii
   payload      Json
   actorType    ActorType
   actorId      String?
@@ -1922,6 +1953,7 @@ model DomainEvent {
   /// Postgres narrow to the event's rows (and that sort order) before
   /// evaluating the rest, instead of scanning every DomainEvent row.
   @@index([eventId, createdAt])
+  @@index([actorId])
 }
 
 model WebhookSubscription {
@@ -2083,6 +2115,7 @@ model UserProfile {
   state       String?
   workplace   String?
   jobTitle    String?
+  /// @pii
   bio         String?
   xHandle     String?
   linkedinUrl String?
@@ -2127,8 +2160,11 @@ model Broadcast {
   event          Event                @relation(fields: [eventId], references: [id], onDelete: Cascade)
   channel        BroadcastChannel     @default(EMAIL)
   subject        String?
+  /// @pii
   body           String
+  /// @pii
   smsBody        String?
+  /// @pii
   audience       Json
   audienceLabel  String
   recipientCount Int                  @default(0)
@@ -2159,6 +2195,7 @@ model BroadcastRecipient {
   createdAt      DateTime         @default(now())
 
   @@unique([broadcastId, registrationId, channel])
+  @@index([registrationId])
   @@index([broadcastId])
   // #449 B29: fan-out / status rollups during send and retries.
   @@index([broadcastId, status])
@@ -2284,6 +2321,7 @@ model VolunteerSignup {
 
   @@index([eventId])
   @@index([needId])
+  @@index([clerkUserId])
 }
 
 enum VolunteerSignupStatus {
@@ -2494,6 +2532,7 @@ model SessionSignup {
   // #449 B29: personal agenda / "my signups" by registration.
   @@index([registrationId, sessionId])
   @@index([registrationId, status])
+  @@index([clerkUserId])
 }
 
 enum SessionSignupStatus {
@@ -2537,10 +2576,14 @@ model EventTestimonial {
   id            String       @id @default(cuid())
   eventId       String
   event         Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// @pii
   authorName    String
+  /// @pii
   authorRole    String? // "Attendee" | "Sponsor" | "Speaker" | "Partner"
+  /// @pii
   authorTitle   String? // job title / company
   avatarUrl     String?
+  /// @pii
   quote         String // the testimonial / review text
   rating        Int? // 1-5, rendered with Event.reviewIcon
   mediaUrl      String? // UGC clip (video/image) url
@@ -2713,7 +2756,9 @@ model EventReview {
   event          Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
   rating         Int // overall conference rating, 1-5
   npsScore       Int? // optional 0-10 "would you recommend"
+  /// @pii
   comment        String?
+  /// @pii
   attendeeName   String?
   status         ReviewStatus @default(PENDING)
   isHighlighted  Boolean      @default(false)
@@ -2724,6 +2769,8 @@ model EventReview {
 
   @@index([eventId])
   @@index([eventId, status])
+  @@index([registrationId])
+  @@index([clerkUserId])
 }
 
 /// #48: audience class for a ticket type, used to route reply-to addresses
@@ -2827,6 +2874,7 @@ model EulaAcceptance {
   createdAt         DateTime @default(now())
 
   @@index([version])
+  @@index([acceptedByClerkId])
 }
 
 /// #140: GDPR/CCPA data-subject request (export or erasure/anonymization) with
@@ -2835,6 +2883,7 @@ model EulaAcceptance {
 /// "EXPORT" | "ERASURE"; `status` = PENDING|PROCESSING|COMPLETED|FAILED.
 /// Additive; no FK so a request survives event cleanup for audit purposes.
 model DataSubjectRequest {
+  activeErasureKey    String?   @unique // keyed subject claim, cleared on terminal status
   id                 String    @id @default(cuid())
   eventId            String? // optional scope; erasure may span the org
   type               String
@@ -2951,10 +3000,13 @@ model BugReport {
   id              String   @id @default(cuid())
   eventId         String?
   title           String
+  /// @pii
   description     String
   pageUrl         String?
+  /// @pii
   pageContext     Json? // viewport, user agent, route, console snippet, etc.
   screenshotUrl   String?
+  /// @pii
   reporterName    String?
   reporterEmail   String?
   reporterClerkId String?
@@ -2967,6 +3019,7 @@ model BugReport {
 
   @@index([status])
   @@index([eventId])
+  @@index([reporterClerkId])
 }
 
 /// #246/#247: a tracked share/referral link that earns karma. `code` is the
@@ -3009,6 +3062,7 @@ model AttendeeConsent {
   @@index([attendeeEmail])
   @@index([eventId])
   @@index([purpose])
+  @@index([clerkUserId])
 }
 
 /// #50: per-channel/per-category messaging opt-in preference (CAN-SPAM/TCPA).
@@ -3162,6 +3216,7 @@ model DirectoryProfile {
   /// Per-field visibility. Keys: name, photo, company, title, bio, interests, socials.
   fieldVisibility Json                   @default("{}")
   contactPolicy   DirectoryContactPolicy @default(NOBODY)
+  /// @pii
   bio             String?
   interests       String[]               @default([])
   photoUrl        String?
@@ -3192,6 +3247,7 @@ model AttendeeMessage {
   fromRegistration   Registration          @relation("AttendeeMessageFrom", fields: [fromRegistrationId], references: [id], onDelete: Cascade)
   toRegistrationId   String
   toRegistration     Registration          @relation("AttendeeMessageTo", fields: [toRegistrationId], references: [id], onDelete: Cascade)
+  /// @pii
   body               String
   status             AttendeeMessageStatus @default(PENDING)
   /// Optional link to the message being replied to (pairs stay attributable).
@@ -3462,6 +3518,7 @@ model CrmContactEnrichment {
   /// Optional 0–1 confidence from the provider.
   confidence  Float?
   /// Escape hatch for provider-specific fields that do not map cleanly.
+  /// @pii
   raw         Json?
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
@@ -3544,6 +3601,7 @@ model CrmNote {
   /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
   subjectKindKey   String?
   subjectId        String
+  /// @pii
   body             String
   createdByClerkId String?
   createdAt        DateTime       @default(now())
@@ -3563,6 +3621,7 @@ model CrmTask {
   /// Kernel P1 string companion. Null = not yet backfilled; fall back to enum.
   subjectKindKey   String?
   subjectId        String
+  /// @pii
   title            String
   dueAt            DateTime?
   completedAt      DateTime?
@@ -3619,7 +3678,9 @@ model CrmActivity {
   subjectKindKey String?
   subjectId    String
   kind         String // note_added | task_created | task_completed | stage_changed | tag_added | tag_removed | manual
+  /// @pii
   summary      String
+  /// @pii
   payload      Json?
   actorClerkId String?
   createdAt    DateTime       @default(now())
@@ -4144,6 +4205,7 @@ model CeProgramRole {
 
   @@unique([programId, role, email])
   @@index([programId])
+  @@index([clerkUserId])
 }
 
 /// #519 (consumed by #524): optional registration-time CE discovery —
@@ -4161,6 +4223,7 @@ model CeParticipantProfile {
   profession      String?
   jurisdiction    String?
   requestedBodies CreditBodyKind[] @default([])
+  /// @pii
   licenseIdsJson  Json?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
@@ -4406,8 +4469,10 @@ model SupportCaseMessage {
   fromEmail         String
   toEmails          String[]                     @default([])
   subject           String?
+  /// @pii
   bodyText          String?
   /// Sanitized HTML only — see src/lib/support/sanitize.ts security boundary.
+  /// @pii
   bodyHtmlSanitized String?
   /// [{filename, contentType, url, sizeBytes, resendAttachmentId?}].
   attachmentsJson   Json?
@@ -4474,6 +4539,7 @@ model SupportCaseNote {
   caseId            String
   case              SupportCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
   authorClerkId     String
+  /// @pii
   bodyMarkdown      String
   /// Clerk user ids @mentioned in the note body (for notification fan-out).
   mentionedClerkIds String[]    @default([])
@@ -4539,9 +4605,11 @@ model UnroutedInboundEmail {
   id             String    @id @default(cuid())
   fromEmail      String
   toEmail        String
+  /// @pii
   subject        String
   /// RFC 5322 Message-ID, unique so webhook replays stay idempotent.
   messageId      String    @unique
+  /// @pii
   rawPayload     Json
   reason         String
   createdAt      DateTime  @default(now())
@@ -5213,7 +5281,9 @@ model TermsAcceptance {
   /// legal purposes; this row is the permanent record.
   contentSnapshot   String
   documentUpdatedAt DateTime // OrganizationLegalDocument.updatedAt at accept time, for audit trail
+  /// @pii
   ip                String?
+  /// @pii
   userAgent         String?
   stripeSessionId   String?
   acceptedAt        DateTime     @default(now())
@@ -5623,6 +5693,7 @@ model PartnerOnboardingInvite {
   @@index([sponsorId, status])
   @@index([eventSponsorId])
   @@index([status, expiresAt])
+  @@index([clerkUserId])
 }
 
 
@@ -5630,9 +5701,9 @@ model PartnerOnboardingInvite {
 ///
 /// `src/app/(public)/page.tsx` fixed both WHICH sections render and in WHAT
 /// ORDER, in source. Every new marketing block meant editing that one file,
-/// for every tenant — the same shape of mistake as the era when the page
-/// literally WAS allthingsai.org, with names and stats compiled in as string
-/// literals. A row per section moves that decision into the database.
+/// for every tenant — the same shape of mistake as when the homepage was
+/// hard-coded to a single tenant site, with names and stats compiled into
+/// string literals. A row per section moves that decision into the database.
 ///
 /// Absence stays a first-class state: no row means no section, and a section
 /// whose content is empty renders nothing rather than an empty shell.
@@ -5769,4 +5840,18 @@ model DisposableDatabaseStamp {
   target    String
   stampedBy String?
   createdAt DateTime @default(now())
+}
+
+// Current check-in grant; identity is never changed by assignment/revocation.
+model EventCheckinAssignment {
+  id        String   @id @default(cuid())
+  eventId   String
+  userId    String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  createdBy String
+  revokedAt DateTime?
+  revokedBy String?
+
+  @@unique([eventId, userId])
 }

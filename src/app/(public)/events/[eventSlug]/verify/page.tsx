@@ -11,8 +11,8 @@ import { buildSignInUrl } from "@/lib/auth-redirect";
 export const dynamic = "force-dynamic";
 
 /**
- * Bare verify entry. Forwards `?token=` to the email verify page; otherwise
- * a friendly helper (never a bare /sign-in bounce) (#384, #386).
+ * Forward ?token= to email verification, otherwise show a recovery helper instead of a bare
+ * /sign-in bounce.
  */
 export default async function VerifyIndexPage({
   params,

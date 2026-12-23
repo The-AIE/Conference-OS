@@ -4,8 +4,8 @@
  */
 
 /**
- * Human and agent-readable hardening report formatters (issue #667).
- * Never embelishes with secret values — reports only use check messages.
+ * Format hardening reports for people and agents using check messages only. Never include secret
+ * values.
  */
 
 import type { HardeningReport, HardeningStatus } from "./types";

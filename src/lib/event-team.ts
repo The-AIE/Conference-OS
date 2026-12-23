@@ -4,16 +4,9 @@
  */
 
 /**
- * Shared event-team writes.
- *
- * The event Team page (`/organizer/events/[slug]/projects/team`, #970) and
- * Site Admin → Users & roles both call these functions, so validation, the
- * (eventId, normalized email) upsert, and the activity entry cannot drift
- * between the two surfaces. Authorization is the caller's job: both callers
- * require a site admin before calling.
- *
- * Adding works whether or not the person has an account yet — access
- * resolves when they sign in with that email (getEventMemberAccess).
+ * Share validation, normalized-email membership upserts, and activity recording between event-team
+ * and site-admin screens, whose callers must enforce administrator access. Members may be added
+ * before account creation and obtain access after signing in with that email.
  */
 
 import { prisma } from "@/lib/db";

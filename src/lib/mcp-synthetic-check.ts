@@ -4,14 +4,9 @@
  */
 
 /**
- * Authenticated synthetic probe for POST /api/mcp (#1265).
- *
- * POSTs JSON-RPC `tools/list` with a dedicated cos_… service key so a total
- * MCP outage (auth, rate-limit fail-closed regressions, empty tool registry)
- * surfaces within minutes via the Inngest cron wrapper.
- *
- * Env-gated: when MCP_SYNTHETIC_CHECK_API_KEY is unset the check is a clean
- * no-op (same posture as Sentry without SENTRY_DSN). Never logs the key.
+ * Probe POST /api/mcp with JSON-RPC tools/list and a dedicated cos_ service key so authentication,
+ * rate-limit, and registry outages surface through the Inngest cron. Skip cleanly when
+ * MCP_SYNTHETIC_CHECK_API_KEY is unset and never log the key.
  */
 
 import { configuredPublicOrigin } from "@/lib/speaker-share";

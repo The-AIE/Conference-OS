@@ -4,18 +4,10 @@
  */
 
 /**
- * #448 CFP external-reviewer magic-link invites.
- *
- * Invite tokens and post-claim session cookies use the repo's HMAC-signed
- * pattern (createHmac sha256 + base64url body.sig, timingSafeEqual verify),
- * same shape as LinkedIn/Meta OAuth state and preference tokens — not a
- * guessable row id. Single-use is enforced server-side via inviteTokenJti
- * on CfpReviewer (cleared on claim / remove).
- *
- * Auth choice (B13 + product): claim may complete without a Clerk account
- * by minting a scoped session cookie (event + reviewer only). Optional
- * Clerk sign-in with matching verified email still auto-links clerkUserId
- * for score accountability when the reviewer has (or creates) an account.
+ * Sign reviewer invites and scoped session cookies with HMAC-SHA256 and timing-safe verification,
+ * clearing inviteTokenJti on claim or removal to enforce single use. Permit account-free claims
+ * within the event/reviewer scope, while matching verified Clerk email can link an account for
+ * score accountability.
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';

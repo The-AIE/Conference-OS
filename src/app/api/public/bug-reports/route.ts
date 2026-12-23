@@ -56,8 +56,6 @@ const publicBugReportBodySchema = z
 
 const log = createLogger('public-bug-report');
 
-const MISSING_IP_MESSAGE =
-  "We couldn't verify where this request came from. Please try again.";
 const BOT_CHECK_FAILED_MESSAGE =
   "We couldn't verify this request. Please try again in a moment.";
 
@@ -157,40 +155,16 @@ function publicPageContext(
 }
 
 /**
- * POST /api/public/bug-reports
- *
- * Signed-out bug / feedback reports (#2341). Writes the same BugReport row
- * the organizer triage inbox already reads. GitHub publication stays a
- * manual triage step; this route never imports or calls the mirror.
- *
- * Signed-in and demo submissions stay on submitBugReportAction.
- * Screenshot upload stays on the UploadThing route (signed-in / demo only).
- *
- * Abuse controls:
- * - publicSensitive rate limit (5/min, stricter than publicBurst, fail closed)
- * - missing IP (`clientIpFromRequest` → "unknown" or blank) returns 503
- *   before the rate limiter, so the shared "unknown" bucket never accumulates
- * - assertNotBot({ failClosedOnError: true }) before any DB write, including
- *   a honeypot hit, so the bot check is not a tell. reason "bot" is 403.
- *   reason "classifier_error" is 503 through unavailable(), same JSON shape
- *   as a missing IP. Both write nothing.
- * - hard caps on title, description, name, and email
- * - present non-string type, severity, pageUrl, reporterName, or
- *   reporterEmail returns 422 before normalize when `website` is empty.
- *   Omitted and JSON null still use the same defaults. A filled string
- *   honeypot skips those five checks so a non-string type or severity
- *   still reaches the camouflage 201 below. An invalid type or severity
- *   string still returns 422 on both paths.
- * - honeypot `website` then returns the same 201 `{ success, id }` as a real
- *   write and writes nothing. It does not skip the IP, rate-limit, parse,
- *   BotID, screenshot, or size-cap guards above.
+ * Persist anonymous feedback in BugReport with fail-closed rate-limit and BotID checks,
+ * bounded validated fields, and no screenshot upload or automatic GitHub publication. Unknown
+ * addresses share one conservative limiter identity. With an empty website honeypot, present non-string type,
+ * severity, pageUrl, reporterName, or reporterEmail returns 422 before normalization. A filled
+ * honeypot skips those five checks and returns camouflage 201 without writing; abuse checks, size
+ * caps, and invalid type/severity string rejection still apply on both paths.
  */
 export async function POST(request: NextRequest) {
   try {
     const ip = clientIpFromRequest(request);
-    if (ip.trim() === '' || ip === 'unknown') {
-      return unavailable(MISSING_IP_MESSAGE);
-    }
     const rl = await checkRateLimitPreset(
       'public:bug-report',
       ip,

@@ -31,7 +31,6 @@ import {
   formatClerkTestKeysOverrideWarning,
 } from "./clerk-production-keys.mjs";
 import {
-  decodeSecretsEncryptionKeyBytes,
   isProductionSecretsEnvironment,
   validateSecretsEncryptionKey,
 } from "./secrets-encryption-key-guard.mjs";
@@ -239,33 +238,6 @@ export function evaluateBuildHardeningChecks(env = process.env) {
         message:
           "Not a production secrets environment — key optional for local/preview.",
       });
-    } else if (env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY === "1") {
-      const decoded = decodeSecretsEncryptionKeyBytes(
-        env.SECRETS_ENCRYPTION_KEY,
-      );
-      if (!decoded.ok) {
-        checks.push({
-          id,
-          title: "SECRETS_ENCRYPTION_KEY (production)",
-          status: "warn",
-          severity: "fail",
-          selfFixable: false,
-          message:
-            "ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 is set and SECRETS_ENCRYPTION_KEY is missing or invalid — production hard-assert suppressed.",
-          remediation:
-            "Set SECRETS_ENCRYPTION_KEY (openssl rand -base64 32) and remove the escape hatch. Runbook: docs/runbooks/field-encryption.md",
-        });
-      } else {
-        checks.push({
-          id,
-          title: "SECRETS_ENCRYPTION_KEY (production)",
-          status: "pass",
-          severity: "fail",
-          selfFixable: false,
-          message:
-            "SECRETS_ENCRYPTION_KEY is present and decodes to 32 bytes (escape hatch also set).",
-        });
-      }
     } else {
       const error = validateSecretsEncryptionKey(env);
       if (error) {

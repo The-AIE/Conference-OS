@@ -4,12 +4,18 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
+import { crmCollisionReviewRow, type CrmCollisionReviewRow } from "@/lib/crm/collision-review-row";
+import { CRM_COLLISION_UNUSABLE } from "@/lib/crm/collision-snapshot";
+import { readCrmCollisionQueue, CRM_COLLISION_QUEUE_CEILING } from "@/lib/crm/collision-storage";
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
+import { unstable_rethrow } from 'next/navigation';
 import type { CrmSubjectKind } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
+  crmCollisionSourceFingerprint,
   isValidCrmNoteBody,
   isValidCrmTagName,
   isValidCrmTaskTitle,
@@ -40,15 +46,16 @@ import {
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
 import {
-  crmCollisionSnapshotFingerprint,
-  crmCollisionSourceFingerprint,
-} from '@/lib/crm/local-core';
-import {
   planProspectCsvImport,
   type ProspectCsvColumnMapping,
   type ProspectCsvImportPlan,
 } from '@/lib/crm/prospect-import';
-import { enrichCrmContact } from '@/lib/crm/enrichment';
+import {
+  enrichCrmContact,
+  ENRICHMENT_DISABLED_REASON,
+  ENRICHMENT_FAILURE_MESSAGE,
+  reportEnrichmentFailure,
+} from '@/lib/crm/enrichment';
 
 const log = createLogger("slug-crm-actions");
 
@@ -495,7 +502,8 @@ export async function setPipelineStageAction(
       transitionRequestId,
     );
 
-    // #789: organizer feed (DomainEvent). Separate from CrmActivity subject timeline.
+    // Record the pipeline change in the organizer's DomainEvent feed, which is separate from the
+    // CrmActivity subject timeline.
     await recordActivity({
       eventId: event.id,
       name: ACTIVITY_EVENT_NAMES.sponsorStageChanged,
@@ -525,9 +533,7 @@ export async function setPipelineStageAction(
   }
 }
 
-/**
- * #876 Dry-run prospect CSV import. Never writes. Flags collisions for review.
- */
+/** Preview the prospect CSV without writes so organizers can inspect collisions before applying it. */
 const MAX_PROSPECT_CSV_CHARS = 2_000_000;
 
 export type ProspectCsvImportDefaults = {
@@ -602,9 +608,8 @@ export async function previewProspectCsvAction(
 }
 
 /**
- * #876 Apply prospect CSV after dry-run. Collision rows persist a full
- * payload at apply time (#1313) and never auto-merge. Per-row failures
- * do not abort the batch.
+ * Apply the previewed prospect CSV while storing full collision payloads for an explicit decision
+ * instead of merging automatically. A failed row must not abort the rest of the batch.
  */
 export async function applyProspectCsvAction(
   slug: string,
@@ -803,172 +808,88 @@ export async function applyProspectCsvAction(
   }
 }
 
-/**
- * #1313 Accept a stored collision: replay the incoming payload into
- * CrmContact + CrmContactLink, then mark accepted. Not a merge/split.
- */
+function collisionDecisionFailure(error: unknown, failure = 'Collision decision failed'): ActionResult {
+  unstable_rethrow(error);
+  // Database decoder errors can include corrupt row contents. Never forward them.
+  log.error('Collision decision failed', { code: 'CRM_COLLISION_DECISION_FAILED' });
+  const denial = error instanceof Error && ['Forbidden', 'Unauthorized'].includes(error.message);
+  return { success: false, error: denial ? error.message : failure };
+}
+
+/** Deny failed authorization before lookup; share dispatch for all three decisions. */
+async function runCollisionDecision<T extends { ok: true }>(
+  authorization: string | ActionResult,
+  slug: string,
+  collisionId: string,
+  expectedSnapshotFingerprint: unknown,
+  decide: (input: Parameters<typeof rejectCrmContactCollision>[0]) => Promise<T | { ok: false; error: string }>,
+  success: (result: T) => ActionResult,
+  failure: string,
+): Promise<ActionResult> {
+  try {
+    if (typeof authorization !== 'string') return authorization;
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!collisionId || typeof collisionId !== 'string') {
+      return { success: false, error: 'Collision id required' };
+    }
+    const organizationId = await getSiteOrganizationId();
+    const result = await decide({
+      organizationId, collisionId, resolvedByUserId: authorization, expectedSnapshotFingerprint,
+    });
+    if (!result.ok) return { success: false, error: result.error };
+    refreshCrm(slug);
+    return success(result);
+  } catch (error) {
+    return collisionDecisionFailure(error, failure);
+  }
+}
+
+/** Atomically accept, update the contact and create its link. */
 export async function acceptCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string | null,
+  expectedSnapshotFingerprint?: unknown,
 ): Promise<ActionResult> {
-  try {
-    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const event = await resolveEventBySlug(slug);
-    if (!event) return { success: false, error: 'Event not found' };
-    if (!collisionId || typeof collisionId !== 'string') {
-      return { success: false, error: 'Collision id required' };
-    }
-    // #1598 review round 3 (Codex, High #1): required at this boundary too —
-    // a client that omits it must not silently fall through to a decision
-    // made on whatever the server happens to read right now.
-    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
-      return {
-        success: false,
-        error: 'Missing snapshot fingerprint — refresh and try again.',
-      };
-    }
-    const result = await acceptCrmContactCollision({
-      collisionId,
-      resolvedByUserId: userId,
-      expectedSnapshotFingerprint,
-    });
-    if (!result.ok) return { success: false, error: result.error };
-    refreshCrm(slug);
-    return {
-      success: true,
-      id: result.contactId,
-      message:
-        result.linkStatus === 'created'
-          ? 'Collision accepted — contact linked'
-          : 'Collision accepted — link already existed',
-    };
-  } catch (error) {
-    log.error('acceptCrmContactCollisionAction failed:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Accept failed',
-    };
-  }
+  const authorization = await requireEventPermission('event:manage', { eventSlug: slug }).catch(collisionDecisionFailure);
+  return runCollisionDecision(authorization, slug, collisionId, expectedSnapshotFingerprint, acceptCrmContactCollision,
+    result => ({ success: true, id: result.contactId, message: result.linkStatus === 'created'
+      ? 'Collision accepted — contact linked' : 'Collision accepted — link already existed' }), 'Accept failed');
 }
 
-/**
- * #1313 Reject a stored collision: record the decision only. The system
- * cannot represent two people sharing one email beyond this flag.
- */
+/** Record rejection without merging or splitting identities. */
 export async function rejectCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string | null,
+  expectedSnapshotFingerprint?: unknown,
 ): Promise<ActionResult> {
-  try {
-    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const event = await resolveEventBySlug(slug);
-    if (!event) return { success: false, error: 'Event not found' };
-    if (!collisionId || typeof collisionId !== 'string') {
-      return { success: false, error: 'Collision id required' };
-    }
-    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
-      return {
-        success: false,
-        error: 'Missing snapshot fingerprint — refresh and try again.',
-      };
-    }
-    const result = await rejectCrmContactCollision({
-      collisionId,
-      resolvedByUserId: userId,
-      expectedSnapshotFingerprint,
-    });
-    if (!result.ok) return { success: false, error: result.error };
-    refreshCrm(slug);
-    return { success: true, message: 'Collision rejected' };
-  } catch (error) {
-    log.error('rejectCrmContactCollisionAction failed:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Reject failed',
-    };
-  }
+  const authorization = await requireEventPermission('event:manage', { eventSlug: slug }).catch(collisionDecisionFailure);
+  return runCollisionDecision(authorization, slug, collisionId, expectedSnapshotFingerprint, rejectCrmContactCollision,
+    () => ({ success: true, message: 'Collision rejected' }), 'Reject failed');
 }
 
-/**
- * #1598 Third explicit choice on the merge/collision modal: defer. Never
- * merges or splits identity — only records who deferred and when, so a
- * click here is never confused with a silently-ignored collision.
- */
+/** Record who deferred the collision and when; leave it reviewable. */
 export async function skipCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string | null,
+  expectedSnapshotFingerprint?: unknown,
 ): Promise<ActionResult> {
-  try {
-    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const event = await resolveEventBySlug(slug);
-    if (!event) return { success: false, error: 'Event not found' };
-    if (!collisionId || typeof collisionId !== 'string') {
-      return { success: false, error: 'Collision id required' };
-    }
-    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
-      return {
-        success: false,
-        error: 'Missing snapshot fingerprint — refresh and try again.',
-      };
-    }
-    const result = await skipCrmContactCollision({
-      collisionId,
-      resolvedByUserId: userId,
-      expectedSnapshotFingerprint,
-    });
-    if (!result.ok) return { success: false, error: result.error };
-    refreshCrm(slug);
-    return { success: true, message: 'Collision skipped for now' };
-  } catch (error) {
-    log.error('skipCrmContactCollisionAction failed:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Skip failed',
-    };
-  }
+  const authorization = await requireEventPermission('event:manage', { eventSlug: slug }).catch(collisionDecisionFailure);
+  return runCollisionDecision(authorization, slug, collisionId, expectedSnapshotFingerprint, skipCrmContactCollision,
+    () => ({ success: true, message: 'Collision skipped for now' }), 'Skip failed');
 }
 
-export type CrmCollisionReviewRow = {
-  id: string;
-  status: string;
-  source: string;
-  sourceLabel: string | null;
-  incomingEmail: string;
-  incomingFirstName: string | null;
-  incomingLastName: string | null;
-  incomingCompanyName: string | null;
-  incomingJobTitle: string | null;
-  /** #1598 review round 4: shown in the modal since accept applies it. */
-  incomingPhone: string | null;
-  incomingTags: string[];
-  incomingRoleHints: string[];
-  existingFirstName: string | null;
-  existingLastName: string | null;
-  createdAt: string;
-  /** #1598 review round 1: pass back unchanged on accept/reject/skip so the
-   * server can refuse to act on a payload the admin never actually saw. */
-  snapshotFingerprint: string;
-};
-
-const CRM_COLLISION_QUEUE_CEILING = 5_000;
+export type { CrmCollisionReviewRow } from "@/lib/crm/collision-review-row";
 
 /**
- * #1598 Merge/Collision Resolution screen data. Org-scoped (contact spine is
- * one-org-per-deployment), not event-scoped — a collision recorded against
- * one event's registration still belongs to the same review queue.
- *
- * #1598 review round 1 (Codex, Medium #4): the original `take: 500` with no
- * signal meant a >500-row backlog could resolve down to "No collisions
- * waiting for review" while unresolved rows remained. Raised the ceiling and
- * added a loud `truncated` flag (same pattern as listCrmPeople) instead.
+ * List collisions for the deployment's organization because contacts share one identity across
+ * events. Report truncation explicitly so a bounded result cannot make an unresolved backlog appear
+ * empty.
  */
 export async function listCrmContactCollisionsAction(
   slug: string,
 ): Promise<
-  | { success: true; rows: CrmCollisionReviewRow[]; truncated: boolean }
+  | { success: true; rows: CrmCollisionReviewRow[]; truncated: boolean; needsRepair: number; warning?: string }
   | { success: false; error: string }
 > {
   try {
@@ -976,53 +897,25 @@ export async function listCrmContactCollisionsAction(
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const organizationId = await getSiteOrganizationId();
-    if (!organizationId) return { success: true, rows: [], truncated: false };
+    if (!organizationId) return { success: true, rows: [], truncated: false, needsRepair: 0 };
 
-    // #1598 review round 2 (Codex note): take ceiling+1 and slice, so a
-    // queue that lands EXACTLY at the ceiling doesn't produce a false
-    // "truncated" banner — only a queue that genuinely exceeds it does.
-    const fetched = await prisma.crmContactCollision.findMany({
-      where: {
-        organizationId,
-        status: { in: ['open', 'skipped'] },
-      },
-      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-      take: CRM_COLLISION_QUEUE_CEILING + 1,
-      select: {
-        id: true,
-        status: true,
-        source: true,
-        sourceLabel: true,
-        incomingEmail: true,
-        incomingFirstName: true,
-        incomingLastName: true,
-        incomingCompanyName: true,
-        incomingJobTitle: true,
-        incomingPhone: true,
-        incomingTags: true,
-        incomingRoleHints: true,
-        existingFirstName: true,
-        existingLastName: true,
-        createdAt: true,
-      },
-    });
+    const { rows: fetched, needsRepair } = await readCrmCollisionQueue(prisma, organizationId);
     const truncated = fetched.length > CRM_COLLISION_QUEUE_CEILING;
     const rows = truncated ? fetched.slice(0, CRM_COLLISION_QUEUE_CEILING) : fetched;
     if (truncated) {
       log.error(
         `listCrmContactCollisionsAction: hit the ${CRM_COLLISION_QUEUE_CEILING}-row ` +
-          `ceiling for org ${organizationId} — unresolved collisions beyond this ` +
+          `ceiling — unresolved collisions beyond this ` +
           `page are not shown.`,
       );
     }
+    const reviewed = rows.map(crmCollisionReviewRow);
     return {
       success: true,
       truncated,
-      rows: rows.map((r) => ({
-        ...r,
-        createdAt: r.createdAt.toISOString(),
-        snapshotFingerprint: crmCollisionSnapshotFingerprint(r),
-      })),
+      needsRepair,
+      ...(reviewed.includes(null) ? { warning: CRM_COLLISION_UNUSABLE } : {}),
+      rows: reviewed.filter(row => row !== null),
     };
   } catch (error) {
     log.error('listCrmContactCollisionsAction failed:', error);
@@ -1033,7 +926,7 @@ export async function listCrmContactCollisionsAction(
   }
 }
 
-// ── #1250 CRM contact enrichment ───────────────────────────────────────
+// Enrich CRM contacts without replacing their manually entered fields.
 
 /**
  * Organizer-triggered manual re-enrich. Replaces the 1:1 enrichment row;
@@ -1062,7 +955,14 @@ export async function reEnrichCrmContactAction(
 
     const result = await enrichCrmContact(contact.id);
     if (!result.ok) {
-      return { success: false, error: result.error };
+      // Only fixed local conditions may cross this boundary unchanged.
+      return {
+        success: false,
+        error:
+          result.error === ENRICHMENT_DISABLED_REASON || result.error === 'Contact not found'
+            ? result.error
+            : ENRICHMENT_FAILURE_MESSAGE,
+      };
     }
 
     if (kind && subjectId) {
@@ -1075,20 +975,17 @@ export async function reEnrichCrmContactAction(
       id: result.enrichmentId,
       message: result.created ? 'Enrichment created' : 'Enrichment refreshed',
     };
-  } catch (error) {
-    // Never return raw exception text to the client — it can carry query
-    // fragments, connection detail, or provider internals. Log server-side
-    // only (no email / PII in either channel). Matches deliverable actions.
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
-    console.error('reEnrichCrmContactAction failed:', error);
+  } catch {
+    // No raw exception or subject metadata may enter enrichment logs.
+    reportEnrichmentFailure('thrown_exception');
     return {
       success: false,
-      error: 'Re-enrich failed',
+      error: ENRICHMENT_FAILURE_MESSAGE,
     };
   }
 }
 
-// ── #895 CrmDeliverable ────────────────────────────────────────────────
+// Keep deliverable mutations scoped to the current event and refresh the affected CRM views.
 
 function refreshCrmSubject(slug: string, kind: string, id: string) {
   revalidatePath(`/organizer/events/${slug}/crm`);
@@ -1116,7 +1013,7 @@ export async function createCrmDeliverableAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
-    // #924: subject must belong to this event (same gate as other CRM actions)
+    // Require the subject to belong to this event before creating its deliverable.
     const subject = await assertSubject(
       event.id,
       input.subjectKind,
@@ -1137,7 +1034,7 @@ export async function createCrmDeliverableAction(
     refreshCrmSubject(slug, input.subjectKind, input.subjectId);
     return { success: true, id: row.id };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
+    // eslint-disable-next-line no-console -- the failure log is asserted by tests.
     console.error('createCrmDeliverableAction failed:', error);
     return { success: false, error: 'Failed to create deliverable' };
   }
@@ -1189,7 +1086,7 @@ export async function applySpeakerPackTemplateAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
-    // #924: subject must belong to this event before materializing checklist
+    // Verify event ownership before creating or applying the speaker checklist.
     const subject = await assertSubject(event.id, subjectKind, subjectId);
     if (!subject.ok) return { success: false, error: subject.error };
     const {
@@ -1227,13 +1124,9 @@ export async function applySpeakerPackTemplateAction(
         message: 'Speaker pack already applied (skipped duplicate)',
       };
     }
-    return {
-      success: true,
-      message: `Applied speaker pack (${result.created} items)`,
-    };
+    return { success: true, message: `Applied speaker pack (${result.created} items)` };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
-    console.error('applySpeakerPackTemplateAction failed:', error);
+    log.error('applySpeakerPackTemplateAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to apply template' };
   }
 }
@@ -1249,7 +1142,7 @@ export async function generateSponsorDeliverablesAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
-    // #924: event-sponsor subject must belong to this event
+    // Require the sponsor relationship to belong to this event before generating deliverables.
     const subject = await assertSubject(
       event.id,
       'EVENT_SPONSOR',
@@ -1269,8 +1162,7 @@ export async function generateSponsorDeliverablesAction(
       message: `Generated ${result.created} deliverable(s) from ${result.templates} template(s)`,
     };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
-    console.error('generateSponsorDeliverablesAction failed:', error);
+    log.error('generateSponsorDeliverablesAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to generate deliverables' };
   }
 }

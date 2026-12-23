@@ -4,16 +4,9 @@
  */
 
 /**
- * Unified activity write-path types + pure helpers (#789 / C1).
- *
- * Backing store is `DomainEvent` (same table the organizer feed in #790
- * already reads). Do not introduce a third activity model. Call sites
- * should go through `recordActivity` in `activity-write-server.ts` only —
- * never ad-hoc `prisma.domainEvent.create` for feed-visible product events.
- *
- * Infra / outbox rows (heartbeat, link checks, 404 samples, logistics
- * notifications) may still write DomainEvent directly; they are filtered
- * out of the feed by `categoryForEventName`.
+ * Use recordActivity in activity-write-server.ts for feed-visible DomainEvent writes so product
+ * activity shares one model and contract. Infrastructure and outbox writers may write directly
+ * because categoryForEventName excludes their rows from the feed.
  */
 
 import { createHash } from 'node:crypto';
@@ -44,7 +37,7 @@ export const ACTIVITY_EVENT_NAMES = {
   mediaApplicationDenied: 'media.application.denied',
   mediaAssetDownloaded: 'media.asset.downloaded',
   mediaAccessRevoked: 'media.access.revoked',
-  /** #1248 media partner org applications + thank-you send. */
+  /** Track media-partner applications and thank-you delivery in the activity feed. */
   mediaPartnerApplicationSubmitted: 'media_partner.application.submitted',
   mediaPartnerApplicationApproved: 'media_partner.application.approved',
   mediaPartnerApplicationDenied: 'media_partner.application.denied',
@@ -65,7 +58,7 @@ export const ACTIVITY_EVENT_NAMES = {
   projectTaskAttachmentRemoved: 'project.task.attachment_removed',
   projectTeamMemberAdded: 'project.team_member.added',
   projectTeamMemberRemoved: 'project.team_member.removed',
-  /** #973 explicit Playbook re-anchor after an event date change. */
+  /** Record an explicit playbook re-anchor when the event date changes. */
   projectReanchored: 'project.reanchored',
 } as const;
 
@@ -138,11 +131,8 @@ export type RecordActivityInput = {
    */
   idempotencyKey?: string | null;
   /**
-   * Activity is feed-visible product telemetry, not an integration outbox job.
-   * Default **true** so rows do not clog pending-outbox scans
-   * (`dispatchedAt: null`). Heartbeat / link-check / other infra DomainEvents
-   * set their own dispatchedAt independently — product activity must not
-   * look like an undelivered outbox job (adversarial residual after #807).
+   * Mark product activity dispatched by default so it cannot clog pending integration-outbox scans.
+   * Infrastructure DomainEvents manage their own dispatchedAt independently.
    */
   markDispatched?: boolean;
 };

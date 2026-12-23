@@ -48,7 +48,7 @@ export interface PushSegmentToCrmActionResult {
   result?: CrmBulkSyncResult;
 }
 
-/** One row in the people-query match list (#471). */
+/** Represent one paginated registration match from the people query. */
 export type SegmentMatchRow = {
   id: string;
   email: string;
@@ -86,9 +86,8 @@ function refresh(slug: string) {
 }
 
 /**
- * Next.js uses thrown errors for redirect() / notFound(). A catch that
- * returns error.message turns that into the literal banner text
- * "NEXT_REDIRECT" (#2307). Re-throw those before any application handling.
+ * Rethrow Next redirect and notFound control-flow errors before application error handling.
+ * Otherwise their internal message could become a literal error banner.
  */
 function segmentActionFailure(
   error: unknown,
@@ -131,6 +130,8 @@ export async function createSegmentAction(
   input: { name: string; definition: unknown }
 ): Promise<ActionResult> {
   try {
+    const access = await requireAdminOrDemoEvent(slug);
+    if (access.readOnly) return { success: false, readOnly: true };
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
     const userId = await requireEventPermission('event:manage', { eventId });
@@ -180,6 +181,8 @@ export async function updateSegmentAction(
   input: { name: string; definition: unknown }
 ): Promise<ActionResult> {
   try {
+    const access = await requireAdminOrDemoEvent(slug);
+    if (access.readOnly) return { success: false, readOnly: true };
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
     await requireEventPermission('event:manage', { eventSlug: slug });
@@ -232,6 +235,8 @@ export async function deleteSegmentAction(
   segmentId: string
 ): Promise<ActionResult> {
   try {
+    const access = await requireAdminOrDemoEvent(slug);
+    if (access.readOnly) return { success: false, readOnly: true };
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
     await requireEventPermission('event:manage', { eventSlug: slug });
@@ -269,6 +274,7 @@ export async function previewSegmentCountAction(
   definition: unknown
 ): Promise<ActionResult> {
   try {
+    await requireAdminOrDemoEvent(slug);
     await authorizeSegmentRead(slug);
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
@@ -293,9 +299,9 @@ export async function previewSegmentCountAction(
 }
 
 /**
- * #476: Push a SavedSegment's current membership to the configured CRM
- * (Monday first). Membership is compiled at push time; CrmSync rows record
- * per-registration outcome. Provider unconfigured → clear error, not a 500.
+ * Compile the saved segment's current membership when pushing to the configured CRM and record each
+ * registration's outcome in CrmSync. Return a clear not-configured result when the provider is
+ * absent.
  */
 export async function pushSegmentToCrmAction(
   slug: string,
@@ -303,6 +309,8 @@ export async function pushSegmentToCrmAction(
   options: { provider?: string } = {},
 ): Promise<PushSegmentToCrmActionResult> {
   try {
+    const access = await requireAdminOrDemoEvent(slug);
+    if (access.readOnly) return { success: false, readOnly: true };
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
     await requireEventPermission('event:manage', { eventSlug: slug });
@@ -341,10 +349,9 @@ export async function pushSegmentToCrmAction(
 }
 
 /**
- * #471 people-query: server-side paginated list of registrations matching a
- * (saved or unsaved) filter definition. Uses compileSegmentFilter via
- * buildSegmentRegistrationWhere — never loads the full table client-side.
- * Always event-scoped; requires organizer/admin.
+ * Page event-scoped registration matches through the canonical segment compiler on the server.
+ * The read gate admits platform admins or an active demo preview, not event organizers, without
+ * transferring the full table to the client.
  */
 export async function querySegmentMatchesAction(
   slug: string,
@@ -353,6 +360,7 @@ export async function querySegmentMatchesAction(
   page: number = 1
 ): Promise<SegmentMatchesResult> {
   try {
+    await requireAdminOrDemoEvent(slug);
     await authorizeSegmentRead(slug);
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {

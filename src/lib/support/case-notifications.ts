@@ -5,10 +5,7 @@
 
 import 'server-only';
 
-/**
- * Internal organizer email notifications for support case collaboration (#890).
- * Recipients are ALWAYS event members (Clerk-linked organizers). Never the case requester.
- */
+/** Notify only Clerk-linked event members about support-case collaboration, never the requester. */
 
 import { prisma } from '@/lib/db';
 import { isResendConfigured, sendEmail } from '@/lib/resend';

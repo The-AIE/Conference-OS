@@ -34,7 +34,8 @@ The portal can include:
 - company profile and public virtual booth content;
 - offers and booth assets;
 - physical booth selection when inventory is published;
-- complimentary-pass claim links and remaining allotment;
+- complimentary-pass claim links, remaining allotment, and venue check-in status;
+- a community discount code when the organizer links one to the partner;
 - captured leads and consented attendee-list access when enabled.
 
 Availability varies by sponsorship level and event configuration.
@@ -70,6 +71,28 @@ Only attendees who explicitly consented to sponsor data sharing may appear in a
 consented list. Withdrawn consent must be honored immediately, and downloads
 are audit-relevant.
 
+Scanning an attendee's badge at your booth is different: letting you scan
+their badge is the attendee's consent to share their details with your
+company, as the registration form tells them. The badge QR holds only a code,
+never a name or email. A scan saves a lead with the attendee's name, email,
+organization, and title unless sharing is off for that attendee. It is off when
+they turned off badge-scan sharing (when registering or on their event privacy
+page). If they never made a badge-scan choice, their sponsor data-sharing
+answer decides: the scan saves their details only if they agreed to share them
+with sponsors, and saves nothing if they declined, withdrew, or were never
+asked. That covers an attendee who was never shown the badge-scan notice, such
+as someone who got their ticket by transfer or from an Eventbrite import:
+nothing is shared until they turn badge scans on, unless they had already
+agreed to sponsor sharing for this event. A badge-scan choice they made always
+counts over the sponsor-sharing answer. When sharing is off the device shows "Not saved" and
+you get nothing about them. You get the same answer for a code that matches no
+attendee. If a scan that saved a lead is retried after the attendee turned
+sharing off, the device confirms it was saved earlier but shows none of their
+details. A retried scan that saved nothing still shows "Not saved". If the device asks
+you to scan again, the ticket changed while the scan was saving, for example
+because it was transferred to someone else. A scan shares details with your
+company only; it never adds the attendee to the consented list.
+
 Use captured leads only for the purpose communicated at capture. Keep entered
 CRM values separate from enrichment, follow the event's retention rules, and do
 not upload attendee exports to unapproved AI or advertising systems.
@@ -79,3 +102,13 @@ not upload attendee exports to unapproved AI or advertising systems.
 Contact the organizer for missing benefits, an incorrect level or payment
 state, booth inventory, pass allocation, or portal access. Do not request
 sitewide organizer access or attempt to reuse another sponsor's URL.
+
+### Onboarding access
+
+An onboarding link works only for the account that redeemed it, while its email remains a current sponsor contact. The link expires after 24 hours and stops working when onboarding is completed or the organizer revokes it. Removing or replacing a sponsor contact revokes that contact's usable onboarding links. Ask the organizer for a new invitation if needed.
+
+Removing a linked contact also clears its stored portal account binding. Adding a contact does not grant sponsor portal or attendee export access. Portal access requires an explicitly linked account whose email remains on the sponsor contact record.
+
+If a sponsorship change reports “Request conflicts with current resource state”, refresh the page and try again.
+
+“Booth is retired and read-only” means the booth cannot be changed; choose another booth or contact the organizer. “This add-on is sold out.” means its inventory is exhausted; choose another add-on or contact the organizer. Unexpected failures show “Something went wrong”.

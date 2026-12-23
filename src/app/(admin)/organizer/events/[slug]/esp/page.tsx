@@ -26,7 +26,7 @@ import type { BeehiivSignupFlowSummary } from "@/lib/esp/providers/beehiiv";
 import { resolveEspBinding } from "@/lib/site-integration-settings";
 import EspDashboard from "./esp-dashboard";
 
-/** Only Beehiiv has a configurable field-mapping engine today (#80). */
+/** Use Beehiiv as the supported configurable field-mapping provider. */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
 
 export const dynamic = "force-dynamic";
@@ -50,12 +50,10 @@ export async function generateMetadata(props: EspPageProps) {
 }
 
 /**
- * Per-event ESP sync dashboard (#728 / #658).
- *
- * Platform credentials are env-gated (global). Provider/list binding is
- * deployment-wide on SiteIntegrationSettings — this page shows that binding
- * read-only and still owns per-event field mapping, signup routing, and bulk
- * sync. Access is admin-only.
+ * Display the resolved provider/list binding read-only, preferring deployment-wide
+ * SiteIntegrationSettings with legacy event fields as fallback. Platform credentials are env-gated
+ * separately. Manage event field mappings, signup routing, and bulk sync here. These controls
+ * are platform-admin only: phase-1 requireEventPermission delegates to requireAdmin.
  */
 export default async function EspPage(props: EspPageProps) {
   const params = await props.params;
@@ -121,10 +119,8 @@ export default async function EspPage(props: EspPageProps) {
   const apiKeyStatus = getBeehiivApiKeyStatus();
   const initialConnectionStatus = getBeehiivEnvConnectionStatus();
 
-  // Configurable field-mapping (#80): the event's own active custom
-  // registration questions plus static fields, and any already-saved
-  // mapping rules (defensively parsed — a stale rule pointing at a since-
-  // deleted question is silently dropped, never crashes this page).
+  // Load active custom questions, static source fields, and defensively parsed saved mappings. Drop
+  // stale rules for deleted questions rather than crashing the editor.
   const [questions, fieldMappingIntegration] = await Promise.all([
     prisma.registrationQuestion.findMany({
       where: { eventId: event.id, active: true },
@@ -141,8 +137,8 @@ export default async function EspPage(props: EspPageProps) {
       select: { config: true },
     }),
   ]);
-  // Permanently disabled (issue #989) — see
-  // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
+  // Keep custom-question mapping disabled as documented by CUSTOM_QUESTION_MAPPING_ENABLED in
+  // field-mapping.ts.
   const sourceFields = buildSourceFieldCatalog(
     CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
   );
@@ -155,9 +151,8 @@ export default async function EspPage(props: EspPageProps) {
     allowedSourceKeys,
   );
 
-  // Onboarding entry-point routing (#79): same EventIntegration(beehiiv)
-  // row as the field-mapping engine above, so reuse the fetch already
-  // made — no extra query for the stored value.
+  // Reuse the fetched Beehiiv integration row for saved signup routing because it shares storage with
+  // field mappings.
   const storedSignupRouting = reconstructSignupRoutingConfig(
     (fieldMappingIntegration?.config as Record<string, unknown> | null)
       ?.signupRouting,

@@ -104,7 +104,7 @@ describe('QA / error-boundary pageContext bridge (#1059 / #46)', () => {
     const body = buildGitHubIssueBody({
       id: 'br_qa_1',
       description: 'Schedule grid overflows on tablet.',
-      pageUrl: 'https://demo.conferenceos.io/events/ai-space-jam/schedule',
+      pageUrl: 'https://app.example.invalid/events/ai-space-jam/schedule',
       pageContext: {
         pathname: '/events/ai-space-jam/schedule',
         qaWalkthrough: true,

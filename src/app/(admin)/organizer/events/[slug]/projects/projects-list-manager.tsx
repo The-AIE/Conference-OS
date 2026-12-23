@@ -41,7 +41,7 @@ export default function ProjectsListManager({
   readOnly: boolean;
   canAccessTeamPage: boolean;
   projects: ProjectRow[];
-  /** Curated + custom Playbook templates (#973). */
+  /** Offer both curated and organizer-created playbook templates. */
   templates?: PlaybookTemplateOption[];
   /** YYYY-MM-DD event start for T-offset preview; null if unset. */
   eventStartDate?: string | null;
@@ -83,7 +83,7 @@ export default function ProjectsListManager({
   const toggleArchive = (project: ProjectRow) => {
     const next = project.status === 'ACTIVE' ? 'ARCHIVED' : 'ACTIVE';
     startTransition(async () => {
-      const result = await setProjectStatusAction(slug, project.id, next);
+      const result = await setProjectStatusAction(slug, eventId, project.id, next);
       if (!result.success) {
         setError(result.error || 'Failed to update project');
         return;

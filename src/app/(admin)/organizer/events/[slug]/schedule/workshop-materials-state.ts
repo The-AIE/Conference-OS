@@ -6,11 +6,9 @@
 import type { WorkshopMaterialSummary } from './schedule-types';
 
 /**
- * #2001: the workshop materials the session modal shows, read from the
- * builder's session list rather than the modal's own `session` object. Adding
- * or removing a material updates only the list, so the modal's form draft is
- * never re-initialized. Falls back to the modal's session when the list no
- * longer has it; undefined when no session is open.
+ * Read workshop materials from the builder's session list without reinitializing the modal draft.
+ * Fall back to the modal's saved materials when missing from the list, or undefined when no session
+ * is open.
  */
 export function modalWorkshopMaterials(
   sessions: readonly { id: string; workshopMaterials?: WorkshopMaterialSummary[] }[],

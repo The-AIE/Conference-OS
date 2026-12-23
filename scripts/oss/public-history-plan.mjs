@@ -110,14 +110,19 @@ export function treeBlobs(repo, rev = "HEAD") {
   return byId;
 }
 
+// Default scope is `--all`: the history rewrite itself may operate on every ref.
+function historyScopeArgs(rev) {
+  return rev ? [rev] : ["--all"];
+}
+
 /**
- * Every (path, blob) pair in the history of all refs. `--full-history`, so
+ * Every (path, blob) pair in the walked history. `--full-history`, so
  * merges that git would simplify away still count.
  */
-export function historyBlobPaths(repo) {
+export function historyBlobPaths(repo, { rev } = {}) {
   const pairs = [];
   const tokens = git(repo, [
-    "log", "--all", "--full-history", "-m", "--raw", "--no-abbrev",
+    "log", ...historyScopeArgs(rev), "--full-history", "-m", "--raw", "--no-abbrev",
     "--no-renames", "-z", "--format=",
   ]).split("\0");
   for (let i = 0; i < tokens.length; i += 1) {
@@ -133,10 +138,10 @@ export function historyBlobPaths(repo) {
   return pairs;
 }
 
-/** Every distinct blob a path has held across all refs, oldest first. */
-export function historicalBlobIds(repo, path) {
+/** Every distinct blob a path has held in the walked history, oldest first. */
+export function historicalBlobIds(repo, path, { rev } = {}) {
   const commits = git(repo, [
-    "log", "--all", "--full-history", "--format=%H", "--reverse", "--", path,
+    "log", ...historyScopeArgs(rev), "--full-history", "--format=%H", "--reverse", "--", path,
   ])
     .split("\n")
     .filter(Boolean);
@@ -153,10 +158,10 @@ export function historicalBlobIds(repo, path) {
   return ids;
 }
 
-/** Blob ids to strip for a superseded path: every version except HEAD's. */
-export function supersededBlobIds(repo, path, rev = "HEAD") {
+/** Blob ids to strip: every historical version except `rev`'s. `scope.rev` limits the walk. */
+export function supersededBlobIds(repo, path, rev = "HEAD", scope = {}) {
   const current = git(repo, ["rev-parse", `${rev}:${path}`]).trim();
-  return historicalBlobIds(repo, path).filter((id) => id !== current);
+  return historicalBlobIds(repo, path, { rev: scope.rev }).filter((id) => id !== current);
 }
 
 export function loadLists() {
@@ -169,29 +174,30 @@ export function loadLists() {
 const isStripped = (strip) => (file) => strip.some((entry) => pathMatches(entry, file));
 
 /** Problems that make a rewrite unsafe. Empty array means go. */
-export function checkPlan(repo, lists = loadLists()) {
+export function checkPlan(repo, lists = loadLists(), { rev } = {}) {
+  const treeRev = rev || "HEAD";
   const problems = [];
-  const files = trackedFiles(repo);
+  const files = trackedFiles(repo, treeRev);
   for (const entry of livePaths(lists.strip, files)) {
     problems.push(
-      `still tracked at HEAD, remove it in a normal PR first: ${entry}`
+      `still tracked at ${treeRev}, remove it in a normal PR first: ${entry}`
     );
   }
-  const head = treeBlobs(repo);
+  const head = treeBlobs(repo, treeRev);
   const strippedIds = new Set();
   for (const path of lists.superseded) {
     if (!files.includes(path)) {
-      problems.push(`superseded path is not tracked at HEAD: ${path}`);
+      problems.push(`superseded path is not tracked at ${treeRev}: ${path}`);
       continue;
     }
     // --strip-blobs-with-ids removes a blob wherever it appears, so an old
     // version that matches some other live file would delete that file.
-    for (const id of supersededBlobIds(repo, path)) {
+    for (const id of supersededBlobIds(repo, path, treeRev, { rev })) {
       strippedIds.add(id);
       const live = head.get(id);
       if (live) {
         problems.push(
-          `an earlier version of ${path} (${id}) is live at HEAD as ${live.join(", ")}; stripping it would delete that file`
+          `an earlier version of ${path} (${id}) is live at ${treeRev} as ${live.join(", ")}; stripping it would delete that file`
         );
       }
     }
@@ -199,7 +205,7 @@ export function checkPlan(repo, lists = loadLists()) {
   // Path stripping does not follow content. If a stripped file's content also
   // lived under another path (a rename or a copy), that path keeps it.
   const stripped = isStripped(lists.strip);
-  const pairs = historyBlobPaths(repo);
+  const pairs = historyBlobPaths(repo, { rev });
   const privateIds = new Set(
     pairs.filter((p) => stripped(p.path) && p.id !== EMPTY_BLOB).map((p) => p.id)
   );

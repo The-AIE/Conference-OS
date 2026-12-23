@@ -5,7 +5,10 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
-import { eventPageTitle } from '@/lib/page-title';
+import { EVENT_METADATA_SELECT, eventSubpageMetadata } from '@/lib/event-metadata';
+import { resolveCfpPublicPresentation, formatCfpCloseDate } from '@/lib/cfp-public-copy';
+import { getEventTypeCapabilities } from '@/lib/event-type';
+import { normalizeOptionalDate } from '@/lib/optional-date';
 import { loadPastTalkExamples } from '@/lib/cfp-past-talks';
 import { SpeakInterestClient } from './speak-interest-client';
 
@@ -17,14 +20,20 @@ export async function generateMetadata({ params }: Props) {
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { name: true },
+    select: EVENT_METADATA_SELECT,
   });
-  return {
-    title: event ? eventPageTitle('Call for Speakers', event.name) : 'Call for Speakers',
-    description: event
-      ? `Speak at ${event.name}. Get notified when the CFP opens.`
-      : 'Call for Speakers',
-  };
+  if (!event) return { title: 'Call for Speakers' };
+  const presentation = resolveCfpPublicPresentation({
+    ...event, showCfp: getEventTypeCapabilities(event.eventType).showCfp, now: new Date(),
+  });
+  const closeDate = normalizeOptionalDate(event.cfpCloseDate);
+  const description = presentation.featureOff ? undefined
+    : presentation.copy.state === 'open'
+      ? `Speak at ${event.name}. ${closeDate ? `Submit a proposal by ${formatCfpCloseDate(closeDate)}.` : 'Submissions are open.'}`
+      : presentation.copy.showInterestList
+        ? `Speak at ${event.name}. Get notified when the CFP opens.`
+        : `Speak at ${event.name}. The call for proposals is closed.`;
+  return eventSubpageMetadata(event, 'Call for Speakers', '/speak', description);
 }
 
 export default async function SpeakPage({ params }: Props) {
@@ -37,6 +46,9 @@ export default async function SpeakPage({ params }: Props) {
       slug: true,
       status: true,
       cfpOpen: true,
+      cfpCloseDate: true,
+      endDate: true,
+      eventType: true,
       tracks: {
         select: { id: true, name: true },
         orderBy: { name: 'asc' },
@@ -47,11 +59,25 @@ export default async function SpeakPage({ params }: Props) {
 
   if (!event) notFound();
 
-  if (event.status === 'CANCELLED') {
+  const presentation = resolveCfpPublicPresentation({
+    ...event, showCfp: getEventTypeCapabilities(event.eventType).showCfp, now: new Date(),
+  });
+  if (presentation.featureOff) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <h1 className="text-3xl font-bold">{event.name}</h1>
+        <Link href={`/events/${event.slug}`} className="mt-8 inline-block underline">Back to event</Link>
+      </div>
+    );
+  }
+  const { copy } = presentation;
+
+  if (event.status === 'CANCELLED') {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center" data-cfp-state={copy.state} data-cfp-tense={copy.tense}>
         <h1 className="text-3xl font-bold text-gray-900">Call for Speakers</h1>
         <p className="mt-4 text-gray-600">{event.name} has been cancelled.</p>
+        <p className="mt-3 text-gray-600">{copy.body}</p>
         <Link
           href={`/events/${event.slug}`}
           className="mt-8 inline-block font-medium text-nebula-600 hover:underline"
@@ -87,8 +113,7 @@ export default async function SpeakPage({ params }: Props) {
             operators need to hear — we want your talk.
           </p>
           <p className="mt-3 text-sm font-medium text-gray-700">
-            CFP opens <span className="text-nebula-700">Fall 2026</span>
-            {event.cfpOpen ? ' — and it is open now.' : '.'}
+            {copy.body}
           </p>
         </header>
 
@@ -178,7 +203,7 @@ export default async function SpeakPage({ params }: Props) {
         <SpeakInterestClient
           eventSlug={event.slug}
           eventName={event.name}
-          cfpOpen={event.cfpOpen}
+          presentation={presentation}
           cfpHref={cfpHref}
         />
 

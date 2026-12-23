@@ -12,6 +12,7 @@ import {
   NavContent,
   type NavItem,
 } from '../../src/app/(admin)/organizer/events/[slug]/event-workspace-shell';
+import { getKeyboardFocusableElements } from '../../src/lib/keyboard-focus';
 
 const replaceMock = vi.fn();
 
@@ -25,11 +26,49 @@ function TestIcon(props: { className?: string; 'aria-hidden'?: boolean }) {
   return createElement('svg', props);
 }
 
+function renderedKeyboardControls(root: ParentNode): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]')
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.matches(':disabled, input[type="hidden"]') &&
+      !element.closest('[hidden], [inert], [aria-hidden="true"]')
+  );
+}
+
+function addNonFocusableTrapCandidates(dialog: HTMLElement) {
+  const makeCandidate = (
+    ancestorAttribute: 'hidden' | 'inert' | 'aria-hidden' | null,
+    ownAttributes: Record<string, string> = {}
+  ) => {
+    const wrapper = document.createElement('div');
+    if (ancestorAttribute === 'aria-hidden') wrapper.setAttribute(ancestorAttribute, 'true');
+    else if (ancestorAttribute) wrapper.setAttribute(ancestorAttribute, '');
+
+    const candidate = document.createElement('button');
+    candidate.type = 'button';
+    candidate.dataset.trapDecoy = ancestorAttribute ?? 'own';
+    for (const [name, value] of Object.entries(ownAttributes)) {
+      candidate.setAttribute(name, value);
+    }
+    wrapper.appendChild(candidate);
+    return wrapper;
+  };
+
+  dialog.prepend(makeCandidate(null, { hidden: '' }));
+  dialog.prepend(makeCandidate('hidden'));
+  dialog.append(makeCandidate('inert'));
+  dialog.append(makeCandidate('aria-hidden'));
+  dialog.append(makeCandidate(null, { tabindex: '-1' }));
+}
+
 describe('event navigation', () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
+    window.localStorage.clear();
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -48,6 +87,7 @@ describe('event navigation', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    window.localStorage.clear();
     vi.unstubAllGlobals();
   });
 
@@ -93,6 +133,103 @@ describe('event navigation', () => {
     expect(getFocusWrapTarget(0, 0, false)).toBeNull();
   });
 
+  it('retains rendered native controls in keyboard order', () => {
+    const fixture = document.createElement('div');
+    fixture.innerHTML = `
+      <a id="link" href="/example">Example</a>
+      <button id="button" type="button">Button</button>
+      <input id="input">
+      <select id="select"><option>One</option></select>
+      <textarea id="textarea"></textarea>
+      <button id="disabled" type="button" disabled>Disabled</button>
+      <input id="hidden-input" type="hidden" tabindex="0">
+      <button id="negative" type="button" tabindex="-1">Negative</button>
+      <div hidden><button id="hidden-ancestor" type="button">Hidden</button></div>
+      <div inert><button id="inert-ancestor" type="button">Inert</button></div>
+      <div aria-hidden="true"><button id="aria-hidden-ancestor" type="button">ARIA hidden</button></div>
+    `;
+
+    expect(getKeyboardFocusableElements(fixture).map((element) => element.id)).toEqual([
+      'link',
+      'button',
+      'input',
+      'select',
+      'textarea',
+    ]);
+  });
+
+  it.each([
+    ['closed', false],
+    ['open', true],
+  ] as const)(
+    'wraps mobile drawer focus across rendered controls when groups are %s',
+    async (_state, openGroups) => {
+      await act(async () => {
+        root.render(
+          createElement(
+            EventWorkspaceShell,
+            {
+              eventName: 'Demo Conference',
+              eventSlug: 'demo',
+            } as ComponentProps<typeof EventWorkspaceShell>,
+            createElement('p', null, 'Event content')
+          )
+        );
+      });
+
+      const openButton = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open navigation"]'
+      );
+      act(() => {
+        openButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+
+      const dialog = container.querySelector<HTMLElement>('#event-mobile-navigation-dialog');
+      expect(dialog).not.toBeNull();
+      const groupToggles = Array.from(
+        dialog!.querySelectorAll<HTMLButtonElement>('#event-mobile-navigation button[aria-expanded]')
+      );
+      expect(groupToggles.length).toBeGreaterThan(0);
+      expect(groupToggles.every((toggle) => toggle.getAttribute('aria-expanded') === 'false')).toBe(
+        true
+      );
+
+      if (openGroups) {
+        act(() => {
+          for (const toggle of groupToggles) {
+            toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          }
+        });
+        expect(groupToggles.every((toggle) => toggle.getAttribute('aria-expanded') === 'true')).toBe(
+          true
+        );
+      }
+
+      addNonFocusableTrapCandidates(dialog!);
+      const expectedControls = renderedKeyboardControls(dialog!);
+      const first = expectedControls.at(0);
+      const last = expectedControls.at(-1);
+      expect(first).toBeDefined();
+      expect(last).toBeDefined();
+      expect(dialog!.querySelectorAll('[data-trap-decoy]')).toHaveLength(5);
+      expect(expectedControls.some((element) => element.dataset.trapDecoy)).toBe(false);
+
+      last?.focus();
+      act(() => {
+        dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      });
+      expect(document.activeElement).toBe(first);
+
+      first?.focus();
+      act(() => {
+        dialog?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
+        );
+      });
+      expect(document.activeElement).toBe(last);
+    }
+  );
+
   it('manages mobile keyboard focus and desktop disclosure state', async () => {
     await act(async () => {
       root.render(
@@ -128,6 +265,16 @@ describe('event navigation', () => {
     const closeButton = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Close navigation"]'
     );
+    const mobileGroupToggles = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '#event-mobile-navigation button[aria-expanded="false"]'
+      )
+    );
+    act(() => {
+      for (const toggle of mobileGroupToggles) {
+        toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }
+    });
     const mobileLinks = Array.from(
       container.querySelectorAll<HTMLAnchorElement>('#event-mobile-navigation a')
     );

@@ -19,6 +19,11 @@ jobs:
     name: Agent quality sensors (spec todo + test integrity)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # The history sensor resolves both issue and pull request references.
+      issues: read
+      pull-requests: read
     steps:
       - name: Check out trusted base analyzer
         uses: actions/checkout@v7
@@ -122,3 +127,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/agent-archive-data.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
+
+      - name: Source comment history
+        working-directory: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-source-comments.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --mode history

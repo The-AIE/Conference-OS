@@ -155,9 +155,8 @@ function isSessionImageTrackKey(value: string): value is SessionImageTrackKey {
 }
 
 /**
- * Validate the complete source-controlled catalog before returning a typed
- * value. The exact IDs are part of the durable library contract: generated
- * assets will eventually use them as idempotency keys after #89 lands.
+ * Validate the complete source-controlled session-image catalog and preserve stable IDs for future
+ * idempotency keys.
  */
 export function parseSessionImageCatalog(value: unknown): SessionImageCatalog {
   const root = requireRecord(value, 'root');

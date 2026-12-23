@@ -4,9 +4,10 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { AppError } from '@/lib/errors';
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 import { revalidatePath } from "next/cache";
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import type { EventFormat, EventStatus, EventType } from "@prisma/client";
@@ -22,7 +23,7 @@ import {
 
 export type { ScheduleOnDateChange };
 
-export type UpdateEventDetailsResult =
+export type UpdateEventDetailsResult = { ok: false; code: 'ERR_API_006'; status: 409; message: string }
   | {
       status: 'updated';
       event: {
@@ -39,13 +40,9 @@ export type UpdateEventDetailsResult =
     }
   | {
       /**
-       * #1425: a blocked-publish decision must be a return value, not a
-       * thrown error — Next.js redacts thrown Server Action error messages
-       * to a generic string in production, so a client-side check of the
-       * message text (`isSeededPublishBlockedMessage`) would never match
-       * there. A genuine check failure (the seeded-row query itself
-       * throwing) is NOT this case; it stays a thrown error, same as any
-       * other unexpected failure, and still blocks the write.
+       * Return blocked-publish decisions as typed data because production server actions redact thrown
+       * error messages. Unexpected failures such as an unreadable seeded-row query still throw and must
+       * block the write.
        */
       status: 'needs_seeded_confirmation';
       seededRows: SeededEventRow[];
@@ -68,7 +65,7 @@ export async function updateEventDetails(
     xHandle: string | null;
     linkedinUrl: string | null;
     hashtag: string | null;
-    /** #726: event-wide default for attendee session seat reservations. */
+    /** Set the event-wide default for attendee seat reservations. */
     sessionSignupsEnabled?: boolean;
   },
   options?: {
@@ -165,16 +162,9 @@ export async function updateEventDetails(
   const { shouldClearSchedule } = plan;
 
   const result = await withSerializableRetry(async (tx) => {
-    // #1425: check inside a SERIALIZABLE transaction, against a status read
-    // from `tx`, not before it and not under the default Read Committed
-    // isolation — checking on the pre-transaction `existing` snapshot (or a
-    // Read Committed transaction) leaves a window where a concurrent
-    // request can insert a seeded row or race the same PUBLISHED
-    // transition past the check. Serializable + this driver's
-    // retry-on-conflict (P2034) makes the check and the write atomic
-    // instead of merely narrowing the window. Query failure refuses the
-    // write (fail closed) — "cannot evaluate" is never treated as "is
-    // correct".
+    // Read publish status and seeded rows inside the SERIALIZABLE write transaction so concurrent
+    // inserts or publish attempts cannot pass a stale check. Retry serialization conflicts and fail
+    // closed when the check cannot be evaluated.
     if (data.status === 'PUBLISHED') {
       const current = await tx.event.findUnique({
         where: { id: eventId },
@@ -217,8 +207,12 @@ export async function updateEventDetails(
       where: { id: eventId },
       data: validatedData,
     });
+  }, { exhaustion: "typed" }).catch((error: unknown) => {
+    if (error instanceof AppError && error.code === 'ERR_API_006') return { ok: false as const, code: SERIALIZABLE_CONFLICT.code, status: SERIALIZABLE_CONFLICT.status, message: SERIALIZABLE_CONFLICT.error };
+    throw error;
   });
 
+  if (result.status === 409) return result;
   if (result.status === 'needs_seeded_confirmation') {
     return result;
   }

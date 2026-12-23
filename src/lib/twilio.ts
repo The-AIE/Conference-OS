@@ -91,7 +91,7 @@ export interface SendSmsResult {
   skipped?: boolean;
   sid?: string;
   error?: string;
-  /** Registry code when success is false (#516). */
+  /** ConferenceOS ERR_SMS registry code for configuration, validation, or delivery failure. */
   code?: string;
 }
 

@@ -7,7 +7,9 @@
 import { revalidatePath } from "next/cache";
 import { requirePageActor } from "@/lib/auth";
 import type { IdentityActor } from "@/lib/identity/types";
-import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
+import { createLogger } from "@/lib/logger";
+import { isPrismaSerializationConflict, withSerializableRetry } from "@/lib/prisma-retry";
 import {
   addOrgPartnerContact,
   deleteOrgPartnerContact,
@@ -17,108 +19,95 @@ import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 import { recordActivity } from "@/lib/activity-write-server";
 import { ACTIVITY_EVENT_NAMES } from "@/lib/activity-write";
 import {
-  decideRedeem,
   isWizardStep,
   nextWizardStep,
   type PartnerOnboardingStep,
 } from "@/lib/partner-onboarding-core";
-import { loadOnboardingWizard, saveWizardStep } from "@/lib/partner-onboarding-server";
+import { requireBoundInvite, saveWizardStep } from "@/lib/partner-onboarding-server";
 
 type ActionResult = { success: boolean; error?: string; warning?: string | null };
 
+const log = createLogger("sponsor-onboarding");
+
 const SIGN_IN_ERROR = "Sign in to continue onboarding.";
 
-async function requireBoundInvite(inviteId: string, user: IdentityActor) {
-  const invite = await loadOnboardingWizard(inviteId);
-  if (!invite) {
-    return { ok: false as const, error: "This onboarding session was not found." };
+async function boundAction(
+  inviteId: string,
+  actor: IdentityActor,
+  run: (access: Extract<Awaited<ReturnType<typeof requireBoundInvite>>, { ok: true }>, tx: Prisma.TransactionClient) => Promise<ActionResult>,
+  complete = false,
+): Promise<ActionResult> {
+  try {
+    const result = await withSerializableRetry(async (tx) => {
+      const access = await requireBoundInvite(inviteId, actor, tx);
+      return access.ok ? run(access, tx) : { success: false, error: access.error };
+    });
+    if (result.success) {
+      revalidatePath(`/sponsor/onboarding/${inviteId}`);
+      if (complete) revalidatePath("/sponsor");
+    }
+    return result;
+  } catch (error) {
+    // Error names and messages can contain subject data; log only fixed classifications.
+    log.warn("Onboarding action failed", {
+      errorClass: isPrismaSerializationConflict(error) ? "SerializationConflict" : error instanceof Error ? "Error" : "Unknown",
+    });
+    // Fail closed on a concurrent revocation or database failure.
+    return { success: false, error: "This onboarding session is unavailable." };
   }
-  const decision = decideRedeem({
-    invite: {
-      status: invite.status,
-      email: invite.email,
-      sponsorId: invite.sponsorId,
-      expiresAt: invite.expiresAt,
-    },
-    sessionEmail: user.email,
-    sessionPresent: true,
-    now: new Date(),
-    ticketPresented: false,
-  });
-  if (!decision.ok) {
-    return { ok: false as const, error: decision.message };
-  }
-  if (user.role !== "sponsor" && user.role !== "admin") {
-    return { ok: false as const, error: "This session cannot open partner onboarding." };
-  }
-  return { ok: true as const, user, invite };
 }
 
 export async function saveOnboardingProfileAction(
   inviteId: string,
   input: { companyName: string; website: string; description: string }
 ): Promise<ActionResult> {
-  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
-    () => null
-  );
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  const access = await requireBoundInvite(inviteId, actor);
-  if (!access.ok) return { success: false, error: access.error };
+  return boundAction(inviteId, actor, async (access, tx) => {
+    const companyName = input.companyName.trim();
+    if (!companyName || companyName.length > 120) {
+      return { success: false, error: "Enter a company name (max 120 characters)." };
+    }
 
-  const companyName = input.companyName.trim();
-  if (!companyName || companyName.length > 120) {
-    return { success: false, error: "Enter a company name (max 120 characters)." };
-  }
+    let website: string | null = null;
+    try {
+      website =
+        input.website.trim() === ""
+          ? null
+          : normalizeOptionalHttpUrl(input.website, { label: "Website" });
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Enter a valid website URL.",
+      };
+    }
 
-  let website: string | null = null;
-  try {
-    website =
-      input.website.trim() === ""
-        ? null
-        : normalizeOptionalHttpUrl(input.website, { label: "Website" });
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Enter a valid website URL.",
-    };
-  }
-
-  await prisma.sponsor.update({
-    where: { id: access.invite.sponsorId },
-    data: {
-      companyName,
-      website,
-      description: input.description.trim() || null,
-    },
+    await tx.sponsor.update({
+      where: { id: access.invite.sponsorId },
+      data: {
+        companyName,
+        website,
+        description: input.description.trim() || null,
+      },
+    });
+    await saveWizardStep(inviteId, "contacts", tx);
+    return { success: true };
   });
-  await saveWizardStep(inviteId, "contacts");
-  revalidatePath(`/sponsor/onboarding/${inviteId}`);
-  return { success: true };
 }
 
 export async function addOnboardingContactAction(
   inviteId: string,
   input: { name: string; email: string; role: string; isPrimary: boolean }
 ): Promise<ActionResult> {
-  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
-    () => null
-  );
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  const access = await requireBoundInvite(inviteId, actor);
-  if (!access.ok) return { success: false, error: access.error };
-  try {
+  return boundAction(inviteId, actor, async (access, tx) => {
     const result = await addOrgPartnerContact(
       { kind: "sponsor", id: access.invite.sponsorId },
-      input
+      input, tx
     );
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true, warning: result.warning };
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Could not add contact.",
-    };
-  }
+  });
 }
 
 export async function updateOnboardingContactAction(
@@ -126,130 +115,99 @@ export async function updateOnboardingContactAction(
   contactId: string,
   input: { name: string; email: string; role: string; isPrimary: boolean }
 ): Promise<ActionResult> {
-  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
-    () => null
-  );
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  const access = await requireBoundInvite(inviteId, actor);
-  if (!access.ok) return { success: false, error: access.error };
-  try {
+  return boundAction(inviteId, actor, async (access, tx) => {
     const result = await updateOrgPartnerContact(
       { kind: "sponsor", id: access.invite.sponsorId },
       contactId,
-      input
+      input, tx
     );
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true, warning: result.warning };
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Could not update contact.",
-    };
-  }
+  });
 }
 
 export async function deleteOnboardingContactAction(
   inviteId: string,
   contactId: string
 ): Promise<ActionResult> {
-  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
-    () => null
-  );
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  const access = await requireBoundInvite(inviteId, actor);
-  if (!access.ok) return { success: false, error: access.error };
-  try {
+  return boundAction(inviteId, actor, async (access, tx) => {
     await deleteOrgPartnerContact(
       { kind: "sponsor", id: access.invite.sponsorId },
-      contactId
+      contactId, tx
     );
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true };
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Could not remove contact.",
-    };
-  }
+  });
 }
 
 export async function saveOnboardingLogoAction(
   inviteId: string,
   logoUrl: string
 ): Promise<ActionResult> {
-  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
-    () => null
-  );
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  const access = await requireBoundInvite(inviteId, actor);
-  if (!access.ok) return { success: false, error: access.error };
+  return boundAction(inviteId, actor, async (access, tx) => {
+    let normalized: string | null = null;
+    try {
+      normalized =
+        logoUrl.trim() === ""
+          ? null
+          : normalizeOptionalHttpUrl(logoUrl, { label: "Logo URL", kind: "image" });
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Enter a valid image URL.",
+      };
+    }
 
-  let normalized: string | null = null;
-  try {
-    normalized =
-      logoUrl.trim() === ""
-        ? null
-        : normalizeOptionalHttpUrl(logoUrl, { label: "Logo URL", kind: "image" });
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Enter a valid image URL.",
-    };
-  }
-
-  await prisma.sponsor.update({
-    where: { id: access.invite.sponsorId },
-    data: { logoUrl: normalized },
-  });
-  if (access.invite.eventSponsorId) {
-    await prisma.eventSponsor.update({
-      where: { id: access.invite.eventSponsorId },
+    await tx.sponsor.update({
+      where: { id: access.invite.sponsorId },
       data: { logoUrl: normalized },
     });
-  }
-  await saveWizardStep(inviteId, "review");
-  revalidatePath(`/sponsor/onboarding/${inviteId}`);
-  return { success: true };
+    if (access.invite.eventSponsorId) {
+      await tx.eventSponsor.update({
+        where: { id: access.invite.eventSponsorId },
+        data: { logoUrl: normalized },
+      });
+    }
+    await saveWizardStep(inviteId, "review", tx);
+    return { success: true };
+  });
 }
 
 export async function advanceOnboardingStepAction(
   inviteId: string,
   from: PartnerOnboardingStep
 ): Promise<ActionResult> {
-  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
-    () => null
-  );
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  const access = await requireBoundInvite(inviteId, actor);
-  if (!access.ok) return { success: false, error: access.error };
-  if (!isWizardStep(from)) {
-    return { success: false, error: "Unknown onboarding step." };
-  }
-  const next = nextWizardStep(from);
-  await saveWizardStep(inviteId, next);
-  revalidatePath(`/sponsor/onboarding/${inviteId}`);
-  return { success: true };
+  return boundAction(inviteId, actor, async (access, tx) => {
+    if (!isWizardStep(from)) {
+      return { success: false, error: "Unknown onboarding step." };
+    }
+    const next = nextWizardStep(from);
+    await saveWizardStep(inviteId, next, tx);
+    return { success: true };
+  });
 }
 
 export async function completeOnboardingAction(inviteId: string): Promise<ActionResult> {
-  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
-    () => null
-  );
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  const access = await requireBoundInvite(inviteId, actor);
-  if (!access.ok) return { success: false, error: access.error };
-  await saveWizardStep(inviteId, "complete");
-  if (access.invite.eventSponsor?.eventId) {
-    await recordActivity({
-      eventId: access.invite.eventSponsor.eventId,
-      name: ACTIVITY_EVENT_NAMES.sponsorOnboardingCompleted,
-      summary: `${access.invite.sponsor.companyName} finished partner onboarding`,
-      subject: { kind: "sponsor", id: access.invite.sponsorId },
-      actorType: "HUMAN",
-      actorId: access.user.id,
-    });
-  }
-  revalidatePath(`/sponsor/onboarding/${inviteId}`);
-  revalidatePath("/sponsor");
-  return { success: true };
+  return boundAction(inviteId, actor, async (access, tx) => {
+    await saveWizardStep(inviteId, "complete", tx);
+    if (access.invite.eventSponsor?.eventId) {
+      await recordActivity({
+        eventId: access.invite.eventSponsor.eventId,
+        name: ACTIVITY_EVENT_NAMES.sponsorOnboardingCompleted,
+        summary: "Partner onboarding completed",
+        subject: { kind: "sponsor", id: access.invite.sponsorId },
+        actorType: "HUMAN",
+        actorId: access.user.id,
+      }, tx, { transactional: true });
+    }
+    return { success: true };
+  }, true);
 }

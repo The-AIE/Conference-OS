@@ -98,6 +98,7 @@ function upToDateComparison(overrides = {}) {
 }
 
 function decide(overrides = {}) {
+  const evidence = "evidence" in overrides ? overrides.evidence : { pass: true };
   return decideMerge({
     pullRequest: routinePullRequest(overrides.pullRequest),
     statuses: overrides.statuses ?? greenStatuses(),
@@ -114,7 +115,10 @@ function decide(overrides = {}) {
     majorBumps: "majorBumps" in overrides ? overrides.majorBumps : [],
     workflowMajorBumps:
       "workflowMajorBumps" in overrides ? overrides.workflowMajorBumps : [],
-    evidence: "evidence" in overrides ? overrides.evidence : { pass: true },
+    evidence: evidence && {
+      independentReview: { pass: true, headSha: HEAD_SHA },
+      ...evidence,
+    },
     ignoreStaleBase: overrides.ignoreStaleBase === true,
     authorPermission: overrides.authorPermission ?? null,
     ownerLogin: "ownerLogin" in overrides ? overrides.ownerLogin : OWNER_LOGIN,
@@ -156,7 +160,7 @@ test("labels alone cannot authorize a merge: risk is recomputed from the files",
   }
 });
 
-test("schema risk merges on provider evidence with the schema capability; the owner is not required (D-014)", () => {
+test("schema risk merges on provider evidence with the schema capability; the owner is not required", () => {
   const classification = routineClassification({
     risk: "schema",
     schema: true,
@@ -177,7 +181,7 @@ test("schema risk merges on provider evidence with the schema capability; the ow
   });
   assert.equal(refused.merge, true);
   assert.match(refused.reason, /delegated by recomputed risk/);
-  // An owner attestation is still honoured when present (never required, D-014);
+  // An owner attestation is still honoured when present (never required);
   // a provider without the schema capability is refused below.
   const flagOnly = decide({
     classification: routineClassification({
@@ -265,7 +269,7 @@ test("delegated risk blocks provider evidence without proven implementer separat
   assert.match(blocked.reason, /independent provider|independence/);
 });
 
-test("an owner attestation on former owner-required risk is honoured though never required (D-014)", () => {
+test("an owner attestation on former owner-required risk is honoured though never required", () => {
   const decision = decide({
     classification: routineClassification({
       risk: "tier-c",
@@ -644,7 +648,7 @@ test("ignoreStaleBase merges an otherwise eligible head that is behind", () => {
   assert.doesNotMatch(allowed.reason, /up to date with main/);
 });
 
-test("ignoreStaleBase does not bypass a non-routine classification that lacks its gate label or evidence (D-014)", () => {
+test("ignoreStaleBase does not bypass a non-routine classification that lacks its gate label or evidence", () => {
   const decision = decide({
     ignoreStaleBase: true,
     baseComparison: behindComparison(),
@@ -945,7 +949,7 @@ test("delegated Tier-C refuses stale-head evidence", () => {
   assert.match(decision.reason, /exact current head/);
 });
 
-test("sensitive Tier-C merges on independent delegated evidence (D-014)", () => {
+test("sensitive Tier-C merges on independent delegated evidence", () => {
   const decision = decide({
     classification: routineClassification({
       risk: "tier-c",
@@ -992,7 +996,7 @@ test("delegated Tier-C self-review remains blocked", () => {
   assert.match(decision.reason, /independent provider|independence/);
 });
 
-test("owner-gate labels on a routine head are informational, not holds (D-014)", () => {
+test("owner-gate labels on a routine head are informational, not holds", () => {
   for (const label of ["owner-gate-schema", "owner-gate-tierc", "owner-gate-major-bump"]) {
     const decision = decide({
       pullRequest: { labels: [{ name: "routine" }, { name: label }] },
@@ -1530,7 +1534,10 @@ function bashCaseClassify(glob, value) {
       "bash",
       value,
     ],
-    { encoding: "utf8" },
+    // Hosted runners run bash under C.UTF-8. Under a locale such as
+    // en_US.UTF-8, bash bracket ranges collate, so [0-9] also matches
+    // Arabic-Indic digits and the classification depends on the host.
+    { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } },
   );
 }
 
@@ -1787,4 +1794,107 @@ test("every list read is paginated, since an unread page would fail open", async
   // No default cap: twenty permanently blocked pull requests must not starve
   // every eligible one behind them.
   assert.doesNotMatch(script, /limit: 20/);
+});
+
+const INDEPENDENT_TRUST = JSON.parse(readFileSync(
+  new URL("../.github/review-evidence-trust.json", import.meta.url), "utf8"
+));
+
+function independentComment({ head = HEAD_SHA, verdict = "PASS", ...overrides } = {}) {
+  return {
+    id: 645,
+    user: { login: "aie-independent-review[bot]" },
+    performed_via_github_app: { id: 5189740, slug: "aie-independent-review" },
+    body: `Independent review\nVERDICT: ${verdict}\n<!-- review-evidence:v1\nhead-sha: ${head}\nresult: pass\n-->`,
+    ...overrides,
+  };
+}
+
+for (const [risk, flags, label] of [
+  ["routine", {}, "routine"],
+  ["schema", { schema: true, ownerGated: true }, "owner-gate-schema"],
+  ["tier-c", { tierC: true, ownerGated: true }, "owner-gate-tierc"],
+  ["major-bump", { majorBump: true, ownerGated: true }, "owner-gate-major-bump"],
+]) {
+  for (const [scenario, comments, expected] of [
+    ["exact-head PASS", [independentComment()], true],
+    ["multiple reviewers PASS", [independentComment({ verdict: "PASS\nVERDICT: PASS" })], true],
+    ["missing comment", [], false],
+    ["older head PASS even with proven carryover", [independentComment({ head: BASE_SHA })], false],
+    ["REQUEST_CHANGES despite pass marker", [independentComment({ verdict: "REQUEST_CHANGES" })], false],
+    ["FAIL despite pass marker", [independentComment({ verdict: "FAIL" })], false],
+    ["conflicting verdicts", [independentComment({ verdict: "FAIL\nVERDICT: PASS" })], false],
+    ["missing verdict", [independentComment({ verdict: "" })], false],
+    ["marker-only evidence", [independentComment({ body: `<!-- review-evidence:v1\nhead-sha: ${HEAD_SHA}\nresult: pass\n-->` })], false],
+    ["impersonating actor", [independentComment({ user: { login: "untrusted-reviewer" } })], false],
+    ["missing app metadata", [independentComment({ performed_via_github_app: null })], false],
+    ["wrong app ID", [independentComment({ performed_via_github_app: { id: 1, slug: "aie-independent-review" } })], false],
+    ["wrong app slug", [independentComment({ performed_via_github_app: { id: 5189740, slug: "other-app" } })], false],
+  ]) {
+    test(`#645 ${risk}: ${scenario} with CodeRabbit approval`, () => {
+      const classification = routineClassification({ risk, ...flags });
+      const evidence = evaluateMergeReviewEvidence({
+        headSha: HEAD_SHA,
+        classification,
+        trustConfig: INDEPENDENT_TRUST,
+        comments,
+        reviews: [{ id: 646, user: { login: "coderabbitai[bot]", type: "Bot" }, state: "APPROVED", commit_id: HEAD_SHA }],
+        pullRequestAuthor: "cos-agent-lanes[bot]",
+        headCommitActors: ["cos-agent-lanes[bot]"],
+        equivalentHeads: [BASE_SHA],
+        equivalentHeadActors: { [BASE_SHA]: ["cos-agent-lanes[bot]"] },
+      });
+      const decision = decide({
+        classification,
+        pullRequest: { labels: [{ name: label }] },
+        evidence,
+      });
+      assert.equal(decision.merge, expected, decision.reason);
+      if (!expected) assert.match(decision.reason, /independent.*exact.*head/i);
+    });
+  }
+}
+
+test("#645 missing or stale independent evaluation cannot authorize a merge", () => {
+  for (const independentReview of [undefined, { pass: false, headSha: HEAD_SHA }, { pass: true, headSha: BASE_SHA }]) {
+    const decision = decide({ evidence: { pass: true, independentReview } });
+    assert.equal(decision.merge, false);
+    assert.match(decision.reason, /independent.*exact.*head/i);
+  }
+});
+
+test("#645 independent PASS cannot replace the existing trusted review rejection", () => {
+  const evidence = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [independentComment()],
+    reviews: [{ id: 646, user: { login: "coderabbitai[bot]", type: "Bot" }, state: "CHANGES_REQUESTED", commit_id: HEAD_SHA }],
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+  });
+  assert.equal(evidence.independentReview.pass, true);
+  assert.equal(evidence.pass, false);
+  assert.equal(decide({ evidence }).merge, false);
+});
+
+test("#645 app verdict requires the configured trust policy and implementer separation", () => {
+  for (const overrides of [
+    { trustConfig: {} },
+    { pullRequestAuthor: "aie-independent-review[bot]" },
+    { headCommitActors: ["aie-independent-review[bot]"] },
+    { pullRequestAuthor: null, headCommitActors: [] },
+  ]) {
+    const evidence = evaluateMergeReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: routineClassification(),
+      trustConfig: INDEPENDENT_TRUST,
+      comments: [independentComment()],
+      pullRequestAuthor: "cos-agent-lanes[bot]",
+      headCommitActors: ["cos-agent-lanes[bot]"],
+      ...overrides,
+    });
+    assert.equal(evidence.independentReview.pass, false);
+    assert.equal(decide({ evidence }).merge, false);
+  }
 });

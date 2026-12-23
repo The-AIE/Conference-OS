@@ -40,11 +40,8 @@ export interface LegalDocumentPageProps {
 }
 
 /**
- * Public legal route body (#1108).
- *
- * Loads the Organization singleton's document for `docType`. When present and
- * published, renders sanitized markdown and never emits template language.
- * Otherwise renders the hardcoded template with the template notice.
+ * Render the organization's published legal document as sanitized markdown without template
+ * notices. Otherwise use the hardcoded template and its notice.
  */
 export async function LegalDocumentPage({
   docType,

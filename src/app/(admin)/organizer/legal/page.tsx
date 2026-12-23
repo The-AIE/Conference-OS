@@ -4,18 +4,16 @@
  */
 
 /*
- * Site-wide legal documents (#1108).
- *
- * Admin-level (requireSiteAdmin), not event-scoped — same posture as
- * /organizer/organization. Public routes fall back to templates until a
- * document is saved and published here.
+ * Site-wide legal documents require site-admin access, as does /organizer/organization. Public
+ * routes use templates until an administrator saves and publishes a document.
  */
 export const dynamic = 'force-dynamic';
 
 import type { Metadata } from 'next';
 import { requireSiteAdmin } from '@/lib/event-permission';
 import { listLegalDocumentsForAdmin } from '@/lib/legal-documents-db';
-import LegalDocumentsClient, { serializeLegalDocument } from './legal-client';
+import LegalDocumentsClient from './legal-client';
+import { serializeLegalDocument } from './legal-document-list';
 
 export const metadata: Metadata = {
   title: 'Legal documents',

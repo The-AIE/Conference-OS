@@ -112,7 +112,7 @@ const SEMANTIC = [
   "ring",
 ] as const;
 
-// Zero-width, bidi-control, and BOM characters (the-gibson#23/#26 hardening).
+// Zero-width, bidi-control, and BOM characters (Unicode input hardening).
 const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/u;
 
 describe("DESIGN.md contract (/DESIGN.md)", () => {

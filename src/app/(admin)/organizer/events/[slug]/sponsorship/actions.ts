@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
+import { sponsorshipActionFailure, type SponsorshipActionResult as ActionResult } from '@/lib/services/sponsorship-action-result';
 import { createLogger } from "@/lib/logger";
 import { getCurrentUser } from '@/lib/auth';
 import { requireEventPermission } from '@/lib/event-permission';
@@ -19,17 +21,10 @@ import {
 
 const log = createLogger("slug-sponsorship-actions");
 
-interface ActionResult {
-  success: boolean;
-  error?: string;
-}
 
 function fail(error: unknown): ActionResult {
-  log.error('Sponsorship action failed:', error);
-  return {
-    success: false,
-    error: error instanceof Error ? error.message : 'Something went wrong',
-  };
+  log.error('Sponsorship action failed:', undefined, boundedErrorFields(error));
+  return sponsorshipActionFailure(error);
 }
 
 function refresh(slug: string) {
@@ -45,6 +40,12 @@ async function resolveEventBySlug(slug: string) {
     where: { slug },
     select: { id: true, slug: true },
   });
+}
+
+/** Slug is the route's event. A missing slug is not a wildcard. */
+async function eventForSlug(slug: string) {
+  const event = await resolveEventBySlug(slug);
+  return event ?? null;
 }
 
 // ─── Levels ───────────────────────────────────────────────
@@ -67,7 +68,11 @@ export interface TierInput {
 export async function createTierAction(slug: string, eventId: string, input: TierInput): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventId });
-    await sponsorship.createTier(eventId, {
+    const event = await eventForSlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
+    await sponsorship.createTier(event.id, {
       logoSize: 'medium',
       kind: 'LEVEL',
       boothIncluded: false,
@@ -88,7 +93,9 @@ export async function createTierAction(slug: string, eventId: string, input: Tie
 export async function updateTierAction(slug: string, tierId: string, input: Partial<TierInput>): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.updateTier(tierId, input);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.updateTier(event.id, tierId, input);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -99,7 +106,9 @@ export async function updateTierAction(slug: string, tierId: string, input: Part
 export async function deleteTierAction(slug: string, tierId: string): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.deleteTier(tierId);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.deleteTier(event.id, tierId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -114,14 +123,16 @@ export interface BenefitInput {
   description: string;
   quantity?: number | null;
   displayOrder?: number;
-  /** SponsorAddOn ids that also grant this benefit when purchased (#285). */
+  /** Include add-on IDs whose purchases also grant this benefit. */
   alsoGrantedByAddOnIds?: string[];
 }
 
 export async function createBenefitAction(slug: string, tierId: string, input: BenefitInput): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.createBenefit(tierId, {
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.createBenefit(event.id, tierId, {
       displayOrder: 0,
       alsoGrantedByAddOnIds: [],
       ...input,
@@ -136,7 +147,9 @@ export async function createBenefitAction(slug: string, tierId: string, input: B
 export async function updateBenefitAction(slug: string, benefitId: string, input: Partial<BenefitInput>): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.updateBenefit(benefitId, input);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.updateBenefit(event.id, benefitId, input);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -147,7 +160,9 @@ export async function updateBenefitAction(slug: string, benefitId: string, input
 export async function deleteBenefitAction(slug: string, benefitId: string): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.deleteBenefit(benefitId);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.deleteBenefit(event.id, benefitId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -194,7 +209,7 @@ export async function updateAddOnAction(slug: string, addOnId: string, input: Pa
     await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    await sponsorship.updateAddOn(addOnId, input, { eventId: event.id });
+    await sponsorship.updateAddOn(event.id, addOnId, input);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -207,7 +222,7 @@ export async function deleteAddOnAction(slug: string, addOnId: string): Promise<
     await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    await sponsorship.deleteAddOn(addOnId, { eventId: event.id });
+    await sponsorship.deleteAddOn(event.id, addOnId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -233,7 +248,7 @@ export async function assignAddOnAction(slug: string, eventSponsorId: string, ad
     ]);
     if (!es) return { success: false, error: 'Sponsor not found for this event.' };
     if (!addOn) return { success: false, error: 'Add-on not found for this event.' };
-    await sponsorship.purchaseAddOn(eventSponsorId, addOnId);
+    await sponsorship.purchaseAddOn(event.id, eventSponsorId, addOnId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -251,7 +266,7 @@ export async function removeAddOnAssignmentAction(slug: string, eventSponsorId: 
       select: { id: true },
     });
     if (!es) return { success: false, error: 'Sponsor not found for this event.' };
-    await sponsorship.removeAddOnPurchase(eventSponsorId, addOnId);
+    await sponsorship.removeAddOnPurchase(event.id, eventSponsorId, addOnId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -273,7 +288,11 @@ export interface BoothBulkInput {
 export async function createBoothsAction(slug: string, eventId: string, input: BoothBulkInput): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventId });
-    await sponsorship.createBooths(eventId, { prefix: '', tierIds: [], ...input });
+    const event = await eventForSlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
+    await sponsorship.createBooths(event.id, { prefix: '', tierIds: [], ...input });
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -284,7 +303,9 @@ export async function createBoothsAction(slug: string, eventId: string, input: B
 export async function deleteBoothAction(slug: string, boothId: string): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.deleteBooth(boothId);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.deleteBooth(event.id, boothId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -295,7 +316,9 @@ export async function deleteBoothAction(slug: string, boothId: string): Promise<
 export async function releaseBoothAction(slug: string, boothId: string): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.releaseBooth(boothId);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.releaseBooth(event.id, boothId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -306,7 +329,9 @@ export async function releaseBoothAction(slug: string, boothId: string): Promise
 export async function blockBoothAction(slug: string, boothId: string, blocked: boolean): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.updateBooth(boothId, { status: blocked ? 'BLOCKED' : 'AVAILABLE' });
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.updateBooth(event.id, boothId, { status: blocked ? 'BLOCKED' : 'AVAILABLE' });
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -342,7 +367,7 @@ export async function getVenueLayoutsForEventAction(
       };
     }
     const layouts = await venueBoothLayouts.listLayoutsForVenue(event.venueId);
-    // Archived templates are never offered for event instantiation (#992).
+    // Exclude archived booth templates when instantiating event layouts.
     return {
       success: true,
       layouts: layouts.map((layout) => ({
@@ -404,7 +429,11 @@ export interface SponsorInput {
 export async function addSponsorAction(slug: string, eventId: string, input: SponsorInput): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventId });
-    await sponsorship.addSponsorToEvent(eventId, {
+    const event = await eventForSlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
+    await sponsorship.addSponsorToEvent(event.id, {
       ...input,
       website: input.website || '',
       logoUrl: input.logoUrl || '',
@@ -419,7 +448,9 @@ export async function addSponsorAction(slug: string, eventId: string, input: Spo
 export async function setSponsorPaidAction(slug: string, eventSponsorId: string, paid: boolean): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.setSponsorPaid(eventSponsorId, paid);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.setSponsorPaid(event.id, eventSponsorId, paid);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -434,7 +465,9 @@ export async function setEventSponsorLogoAction(
 ): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.setEventSponsorLogoUrl(eventSponsorId, logoUrl);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.setEventSponsorLogoUrl(event.id, eventSponsorId, logoUrl);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -445,7 +478,9 @@ export async function setEventSponsorLogoAction(
 export async function removeSponsorAction(slug: string, eventSponsorId: string): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.removeSponsorFromEvent(eventSponsorId);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.removeSponsorFromEvent(event.id, eventSponsorId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -461,8 +496,16 @@ export async function setBenefitStatusAction(
 ): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
     const user = await getCurrentUser();
-    await sponsorship.setBenefitStatus({ eventSponsorId, benefitId, completed, byUserId: user?.id });
+    await sponsorship.setBenefitStatus({
+      eventId: event.id,
+      eventSponsorId,
+      benefitId,
+      completed,
+      byUserId: user?.id,
+    });
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -481,8 +524,12 @@ export async function setInventoryCommitmentAction(
 ): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventId });
+    const event = await eventForSlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
     const user = await getCurrentUser();
-    await sponsorship.setInventoryCommitment(eventId, itemKind, itemId, committed, user?.id);
+    await sponsorship.setInventoryCommitment(event.id, itemKind, itemId, committed, user?.id);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -497,7 +544,11 @@ export async function setProspectusAvailabilityAction(
 ): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventId });
-    await sponsorship.setProspectusAvailabilityVisible(eventId, visible);
+    const event = await eventForSlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
+    await sponsorship.setProspectusAvailabilityVisible(event.id, visible);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -505,7 +556,7 @@ export async function setProspectusAvailabilityAction(
   }
 }
 
-// ─── Comp tickets (#139) ──────────────────────────────────
+// Manage sponsor comp-ticket allotments and claims.
 
 /**
  * Override this EventSponsor's comp allotment (stored in customBenefits).
@@ -518,7 +569,9 @@ export async function setCompAllotmentOverrideAction(
 ): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.setCompTicketAllotmentOverride(eventSponsorId, allotment);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.setCompTicketAllotmentOverride(event.id, eventSponsorId, allotment);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -543,11 +596,14 @@ export async function allocateCompTicketsAction(
 ): Promise<OrganizerAllocateCompResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
     let expiresAt: Date | null = null;
     if (input.expiryDays != null && input.expiryDays > 0) {
       expiresAt = new Date(Date.now() + input.expiryDays * 24 * 60 * 60 * 1000);
     }
     const result = await sponsorship.allocateCompTickets({
+      eventId: event.id,
       eventSponsorId,
       ticketTypeId: input.ticketTypeId,
       count: input.count,
@@ -566,7 +622,7 @@ export async function allocateCompTicketsAction(
     };
   } catch (error) {
     const failed = fail(error);
-    return { success: false, error: failed.error };
+    return failed;
   }
 }
 
@@ -576,7 +632,9 @@ export async function revokeCompTicketAction(
 ): Promise<ActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await sponsorship.revokeCompTicket(compTicketId);
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.revokeCompTicket(event.id, compTicketId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -584,7 +642,7 @@ export async function revokeCompTicketAction(
   }
 }
 
-// ─── Sponsor contacts (#1221) ─────────────────────────────
+// Manage contacts only after resolving the sponsor on the current event.
 
 export interface ContactActionResult {
   success: boolean;

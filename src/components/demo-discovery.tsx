@@ -174,21 +174,18 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
 }
 
 /**
- * Shared explicit demo-preview cookie opt-in (#387 / #1068).
- *
- * UI-only `cos-demo-session` — never auth, never auto-activates on mere
- * `Event.demoMode`. All discovery + deep-link surfaces must call this (or
- * `activateDemoPreviewSession` which wraps it) rather than forking cookie
- * writes.
+ * Set the shared UI-only demo cookie only after explicit opt-in; Event.demoMode alone must not
+ * activate it or grant authorization. Discovery and deep links reuse this helper to keep cookie
+ * behavior consistent.
  */
 function setDemoPreviewSessionCookie(eventSlug: string): void {
   setDemoSessionClient(eventSlug);
 }
 
 /**
- * Cookie opt-in + hard navigate for deep-link interstitial destinations
- * (#1068). Path must pass open-redirect defense (`isSafeDemoPreviewNextPath`);
- * unsafe paths fall back to the event's organizer root.
+ * Set the preview cookie before navigating, validating the destination with
+ * isSafeDemoPreviewNextPath to prevent open redirects. Unsafe paths fall back to the event's
+ * organizer root.
  */
 function activateDemoPreviewSession(
   eventSlug: string,
@@ -204,9 +201,8 @@ function activateDemoPreviewSession(
 }
 
 /**
- * Click-through control for the public `/demo-preview` interstitial (#1068).
- * Lives here so deep links reuse the same opt-in entry point as discovery
- * rather than forking cookie-set + navigate logic.
+ * Reuse discovery's opt-in and navigation logic for the public /demo-preview interstitial so deep
+ * links do not create a separate cookie flow.
  */
 export function DemoPreviewContinueButton({
   eventSlug,
@@ -248,9 +244,8 @@ export function DemoPreviewContinueButton({
 }
 
 /**
- * Compact opt-in for demoMode events when the visitor has NOT entered an
- * explicit demo-preview session. Keeps the default public attendee view
- * clean — no organizer chrome, no auto cookie (#387).
+ * Offer explicit demo opt-in while keeping the ordinary attendee view free of organizer chrome and
+ * automatically created cookies.
  */
 export function DemoOptInBanner({ eventSlug }: { eventSlug: string }) {
   const handleExplore = () => {
@@ -290,10 +285,8 @@ export function DemoOptInBanner({ eventSlug }: { eventSlug: string }) {
 }
 
 /**
- * Sticky high-contrast demo role bar — only after explicit demo-preview
- * opt-in (session cookie, `?demo=` role, or discovery entry). Role is read
- * from the optional server prop, then `?demo=` URL, then localStorage.
- * Does not auto-activate merely because Event.demoMode is true (#387).
+ * Read the selected demo role from the URL before localStorage. The role bar requires explicit
+ * preview entry and must not activate from Event.demoMode alone.
  */
 function readClientDemoRole(): string | null {
   if (typeof window === 'undefined') return null;
@@ -458,22 +451,10 @@ export function DemoRoleSelector({
 }
 
 /**
- * Compact sitewide Demo Mode indicator. Server call sites pass `active` from
- * `readDemoSessionCookies()`, which requires BOTH the UI-only demo session
- * cookie AND Event.demoMode still enabled for the session scope (#1210).
- * A stale cookie against a non-demo install must render nothing.
- *
- * Exit clears the cookies. Does not grant access; auth stays on
- * requireAdminOrDemoEvent (cookie alone never authorizes — #387).
- *
- * Suppresses itself on the previewed event's own pages so it never stacks
- * above the full DemoRoleSelector from the event-scoped layout.
- *
- * `scope`:
- * - `"all"` (default) — show on any non-event-scoped path when session active
- * - `"admin"` — intended for (admin) layout server render
- * - `"public"` — hide under `/organizer` so the admin layout owns the bar
- *   (avoids double-render when both root and admin mount this component)
+ * Render UI-only demo status from the server's cookie-and-Event.demoMode check, clear cookies on
+ * exit, and leave authorization to requireAdminOrDemoEvent. Suppress the bar on the previewed event
+ * and use public/admin scope to avoid duplicate banners under /organizer; all scope covers other
+ * paths.
  */
 export function SitewideDemoIndicator({
   active: activeProp,

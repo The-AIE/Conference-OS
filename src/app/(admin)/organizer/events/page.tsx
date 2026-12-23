@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 export const dynamic = 'force-dynamic';
 
 import { requireAdminOrDemoSessionForOrganizerHome } from '@/lib/auth';
@@ -31,13 +33,13 @@ const statusLabels: Record<EventStatus, string> = {
 };
 
 export default async function EventsPage() {
-  // Demo Mode role preview may land organizers on this cross-event home
-  // (#1116). Demo visitors only see demoMode events and never Create Event.
+  // Demo role previews can land on the cross-event home. Restrict demo visitors to demoMode events
+  // and hide Create Event.
   const access = await requireAdminOrDemoSessionForOrganizerHome();
   const demoOnly = access.mode === 'demo';
 
   const events = await prisma.event.findMany({
-    where: demoOnly ? { demoMode: true } : undefined,
+    where: demoOnly ? { AND: [publicEventListingWhere(), { demoMode: true }] } : undefined,
     orderBy: { createdAt: 'desc' },
     select: {
       name: true,

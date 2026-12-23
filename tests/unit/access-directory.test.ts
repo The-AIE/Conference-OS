@@ -52,24 +52,24 @@ function membership(
   };
 }
 
-const MARK = account({
-  id: "user_mark",
-  email: "mrhinkle@peripety.com",
-  verifiedPrimaryEmail: "mrhinkle@peripety.com",
-  firstName: "Mark",
-  lastName: "Hinkle",
+const ALEX = account({
+  id: "user_alex",
+  email: "alex@example.invalid",
+  verifiedPrimaryEmail: "alex@example.invalid",
+  firstName: "Alex",
+  lastName: "Example",
   role: "admin",
   mcpAdmin: true,
 });
 
 describe("People with access: union and grouping", () => {
   it("unions site admins, MCP users, and every ACTIVE membership into one row per person", () => {
-    const todd = account({
-      id: "user_todd",
-      email: "todd@example.com",
-      verifiedPrimaryEmail: "todd@example.com",
-      firstName: "Todd",
-      lastName: "Lewis",
+    const taylor = account({
+      id: "user_taylor",
+      email: "taylor@example.com",
+      verifiedPrimaryEmail: "taylor@example.com",
+      firstName: "Taylor",
+      lastName: "Sample",
     });
     const agent = account({
       id: "user_agent",
@@ -79,22 +79,22 @@ describe("People with access: union and grouping", () => {
     });
 
     const rows = buildPeopleWithAccess(
-      [MARK, todd, agent],
+      [ALEX, taylor, agent],
       [
-        membership({ memberId: "m1", email: "mrhinkle@peripety.com", userId: "user_mark", role: "OWNER" }),
-        membership({ memberId: "m2", email: "todd@example.com", userId: "user_todd", role: "ADMIN" }),
-        membership({ memberId: "m3", email: "reviewer@duke.edu", role: "REVIEWER" }),
+        membership({ memberId: "m1", email: "alex@example.invalid", userId: "user_alex", role: "OWNER" }),
+        membership({ memberId: "m2", email: "taylor@example.com", userId: "user_taylor", role: "ADMIN" }),
+        membership({ memberId: "m3", email: "reviewer@university.example.invalid", role: "REVIEWER" }),
       ]
     );
 
     expect(rows.map((row) => row.key)).toEqual([
-      "user:user_mark",
+      "user:user_alex",
       "user:user_agent",
-      "email:reviewer@duke.edu",
-      "user:user_todd",
+      "email:reviewer@university.example.invalid",
+      "user:user_taylor",
     ]);
     expect(rows[0]).toMatchObject({
-      name: "Mark Hinkle",
+      name: "Alex Example",
       siteAdmin: true,
       mcpAdmin: true,
       hasAccount: true,
@@ -103,7 +103,7 @@ describe("People with access: union and grouping", () => {
     expect(rows[1]).toMatchObject({ siteAdmin: false, mcpAdmin: true, memberships: [] });
     expect(rows[2]).toMatchObject({
       userId: null,
-      email: "reviewer@duke.edu",
+      email: "reviewer@university.example.invalid",
       hasAccount: false,
       accountMissing: false,
     });
@@ -256,13 +256,13 @@ describe("search rows", () => {
   it("keeps the provider's order, includes matches with no access, and shows their access", () => {
     const ada = account({ id: "user_ada", firstName: "Ada", verifiedPrimaryEmail: "ada@example.com" });
     const rows = buildSearchRows(
-      [ada, MARK],
+      [ada, ALEX],
       [
         membership({ memberId: "m1", email: "ADA@example.com" }),
         membership({ memberId: "m2", email: "invited@example.com" }),
       ]
     );
-    expect(rows.map((row) => row.key)).toEqual(["user:user_ada", "user:user_mark"]);
+    expect(rows.map((row) => row.key)).toEqual(["user:user_ada", "user:user_alex"]);
     expect(rows[0].memberships).toHaveLength(1);
     expect(rows[1].siteAdmin).toBe(true);
   });
@@ -640,15 +640,15 @@ describe("freshness re-checked at render (finalizeFreshness)", () => {
 
 describe("site admin revocation rules", () => {
   it("refuses removing your own site admin", () => {
-    expect(selfSiteAdminRevocationError("user_mark", "user_mark")).toMatch(/your own/);
-    expect(selfSiteAdminRevocationError(null, "user_mark")).toMatch(/who is signed in/);
-    expect(selfSiteAdminRevocationError("user_mark", "user_todd")).toBeNull();
+    expect(selfSiteAdminRevocationError("user_alex", "user_alex")).toMatch(/your own/);
+    expect(selfSiteAdminRevocationError(null, "user_alex")).toMatch(/who is signed in/);
+    expect(selfSiteAdminRevocationError("user_alex", "user_taylor")).toBeNull();
   });
 
   it("refuses removing the last remaining site admin", () => {
-    expect(lastSiteAdminRevocationError("user_mark", ["user_mark"])).toMatch(/last site admin/);
-    expect(lastSiteAdminRevocationError("user_mark", ["user_mark", "user_todd"])).toBeNull();
-    expect(lastSiteAdminRevocationError("user_mark", ["user_todd"])).toMatch(/isn't a site admin/);
+    expect(lastSiteAdminRevocationError("user_alex", ["user_alex"])).toMatch(/last site admin/);
+    expect(lastSiteAdminRevocationError("user_alex", ["user_alex", "user_taylor"])).toBeNull();
+    expect(lastSiteAdminRevocationError("user_alex", ["user_taylor"])).toMatch(/isn't a site admin/);
   });
 });
 
@@ -668,8 +668,8 @@ describe("access choices and emails", () => {
   });
 
   it("normalizes organizer emails and rejects malformed ones", () => {
-    expect(normalizeOrganizerEmail("  Todd@Example.COM ")).toBe("todd@example.com");
-    expect(normalizeOrganizerEmail("todd@example")).toBeNull();
+    expect(normalizeOrganizerEmail("  Taylor@Example.COM ")).toBe("taylor@example.com");
+    expect(normalizeOrganizerEmail("taylor@example")).toBeNull();
     expect(normalizeOrganizerEmail("to dd@example.com")).toBeNull();
     expect(normalizeOrganizerEmail(42)).toBeNull();
   });

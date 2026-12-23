@@ -4,11 +4,9 @@
  */
 
 /**
- * Pure helpers for #2 organizer invitation lists: CSV import, claim tokens
- * (sha256, single-use, raw returned once), funnel counts, and claim
- * availability checks. Free of Prisma so unit tests need no database.
- *
- * Token pattern mirrors src/lib/sponsor-comp-tickets.ts.
+ * Keep invitation CSV parsing, funnel counts, availability checks, and single-use SHA-256 claim
+ * tokens independent of Prisma, returning raw tokens only once. Follow the token pattern in
+ * src/lib/sponsor-comp-tickets.ts.
  */
 
 import { createHash, randomBytes } from 'node:crypto';

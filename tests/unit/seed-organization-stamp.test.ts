@@ -11,6 +11,7 @@
  * No live database and no real seed invocation.
  */
 
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
 import {
@@ -44,19 +45,19 @@ vi.mock("@/lib/crm/ensure-sponsor-pipeline", () => ({
 
 /** Unlisted dev branch: the strict guard refuses it; a matching stamp can open it. */
 const DEV_URL =
-  "postgresql://u:p@ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@ep-example-dev-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 const OTHER_DEV_URL =
-  "postgresql://u:p@ep-calm-lake-e5f6a7b8-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@ep-example-other-dev-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 /** Not protected until PROTECTED_DATABASE_HOSTS names it. */
 const PROTECTED_URL =
   "postgresql://u:p@db.acme-events.example:5432/conferenceos?sslmode=require";
 /** Proven-safe local host. The strict guard allows it without a stamp. */
 const LOCAL_URL = "postgresql://postgres@localhost:5433/cos";
 const AMBIGUOUS_URL =
-  "postgresql://u:p@ep-quiet-river-a1b2c3d4.us-east-2.aws.neon.tech/db?host=ep-calm-lake-e5f6a7b8.us-east-2.aws.neon.tech";
+  `postgresql://u:p@ep-example-dev.us-east-2.aws.neon.tech/db?host=ep-example-other-dev.us-east-2.aws.neon.tech`;
 const HOSTADDR_URL = `${DEV_URL}&hostaddr=203.0.113.42`;
 const NULL_TARGET_URL =
-  "postgresql://u:p@ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech";
+  `postgresql://u:p@ep-example-dev-pooler.us-east-2.aws.neon.tech`;
 
 /**
  * Tuple a stamp row would hold for PROTECTED_URL if that host were eligible.
@@ -180,6 +181,22 @@ afterEach(() => {
 });
 
 describe("seed-organization disposable stamp (#293)", () => {
+  it("pins the ATA runbook to the production override and stamp contract (#539)", () => {
+    const runbook = readFileSync("docs/runbooks/ata-upgrade.md", "utf8");
+    expect(runbook).toContain(
+      `- The seed and purge scripts use shared production-host checks. Those
+  checks refuse a production fingerprint unless \`SEED_FORCE\` is exactly
+  \`"1"\`. That override is a deliberate, owner-only authorization for a
+  destructive production run, never a routine default; scripts using this
+  contract proceed without reading a disposable-database stamp. For scripts
+  that consult the stamp, a matching stamp can authorize only a non-production
+  target refused by the strict guard. It cannot unlock a known production host.`,
+    );
+    expect(runbook).not.toContain(
+      "Remote destructive operations also require a matching disposable-database stamp",
+    );
+  });
+
   it("lets --apply update the existing organization when the stamp target matches", async () => {
     expect(isForbiddenProductionHost(DEV_URL, undefined)).toBe(true);
     const target = disposableStampTarget(DEV_URL);

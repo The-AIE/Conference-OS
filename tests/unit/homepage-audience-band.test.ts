@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -599,7 +601,7 @@ describe('AUDIENCE_BAND featured-event track-count loader', () => {
     });
     expect(TRACK_COUNT).toHaveBeenCalledTimes(1);
     expect(TRACK_COUNT).toHaveBeenCalledWith({
-      where: { eventId: 'featured-event' },
+      where: { eventId: 'featured-event', event: publicEventListingWhere() },
     });
   });
 

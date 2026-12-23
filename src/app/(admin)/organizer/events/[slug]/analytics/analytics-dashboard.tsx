@@ -19,9 +19,9 @@ import { toast } from 'sonner';
 import { EmptyState, ErrorBanner, LoadingBlock } from '@/components/organizer';
 
 interface AnalyticsDashboardProps {
-  /** #450: KPIs come from aggregates — never pass a full registration array. */
+  /** Pass aggregate KPIs rather than a full registration array to keep dashboard payloads bounded. */
   event: Pick<Event, 'id' | 'name' | 'slug'>;
-  /** Server-fetched Budget/P&L snapshot (#272). */
+  /** Use the server-fetched P&L snapshot for the dashboard's financial summary. */
   pnl: AnalyticsPnlSummary;
   /** Server-fetched KPIs so demo visitors never call requireAdmin actions. */
   initialAnalytics?: AnalyticsData;

@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { ReviewStatus } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
+import { committedFeedbackHighlight, moderateEventReview, revalidateFeedback } from '@/lib/feedback-moderation';
 
 const ALLOWED: ReviewStatus[] = [
   ReviewStatus.PENDING,
@@ -41,22 +43,21 @@ export async function setEventReviewStatus(
       id: reviewId,
       event: { slug: eventSlug },
     },
-    select: { id: true },
+    select: { id: true, eventId: true },
   });
   if (!existing) throw new Error('Conference review not found for this event');
 
-  await prisma.eventReview.update({
-    where: { id: reviewId },
-    data: { status },
-  });
-  revalidateEventReviewSurfaces(eventSlug);
+  const result = await prisma.$transaction(tx => moderateEventReview(tx, existing.eventId, reviewId, { status }, null, { kind: 'organizer' }));
+  revalidateFeedback(result);
   return { success: true as const };
 }
 
 export async function toggleEventReviewHighlight(
   reviewId: string,
-  eventSlug: string
+  eventSlug: string,
+  isHighlighted: boolean
 ) {
+  isHighlighted = z.boolean().parse(isHighlighted);
   await requireEventPermission('event:manage', { eventSlug });
 
   const existing = await prisma.eventReview.findFirst({
@@ -64,17 +65,12 @@ export async function toggleEventReviewHighlight(
       id: reviewId,
       event: { slug: eventSlug },
     },
-    select: { id: true, isHighlighted: true },
+    select: { eventId: true },
   });
   if (!existing) throw new Error('Conference review not found for this event');
 
-  const next = !existing.isHighlighted;
-  await prisma.eventReview.update({
-    where: { id: reviewId },
-    data: { isHighlighted: next },
-  });
-  revalidateEventReviewSurfaces(eventSlug);
-  return { success: true as const, isHighlighted: next };
+  const result = await prisma.$transaction(tx => moderateEventReview(tx, existing.eventId, reviewId, { isHighlighted }, null, { kind: 'organizer' }));
+  return committedFeedbackHighlight(result);
 }
 
 export async function deleteEventReview(reviewId: string, eventSlug: string) {

@@ -4,10 +4,8 @@
  */
 
 /**
- * Schema-free interest signup encoding on Event.earlyAccessEmails (#26).
- *
- * Plain emails = save-the-date / early access.
- * Prefixed `cfp:` entries = pre-CFP speaker interest ("notify me when CFP opens").
+ * Store save-the-date interest as plain emails in Event.earlyAccessEmails and pre-CFP speaker
+ * interest with the cfp: prefix.
  */
 
 export type InterestKind = 'save_the_date' | 'cfp_interest';

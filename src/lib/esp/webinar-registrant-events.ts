@@ -4,8 +4,8 @@
  */
 
 /**
- * Inngest event names + payloads for VirtualRegistration ↔ Beehiiv webinar
- * registrant sync (#469).
+ * Define Inngest names and payloads for virtual-registration and Beehiiv registrant
+ * synchronization.
  */
 
 export const WEBINAR_REGISTRANT_PUSH_REQUESTED =

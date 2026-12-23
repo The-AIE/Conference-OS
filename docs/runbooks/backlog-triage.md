@@ -5,9 +5,10 @@
 **Goal:** Turn the GitHub issue inbox into a **plan**. Every open issue must have a
 **decision**, not only a future implementation path.
 
-Nothing in this runbook deletes a `docs/BACKLOG.md` row. Rows move with a date;
-they are never dropped. Substance of each keep/kill stays with Mark — this file
-is the process.
+`docs/BACKLOG.md` retains only stable historical identifier definitions cited
+by surviving design documents; it is not a row ledger. Live decisions, dates,
+priority, and status belong to GitHub issues and milestones. The substance of
+each keep/kill call stays with Mark — this file is the process.
 
 ---
 
@@ -244,16 +245,18 @@ gh pr list -R The-AIE/conference-os --author "app/dependabot" --state open
 - Merge green **routine** patch/minor (and the minor-and-patch group PR).  
 - For each **major**, ensure a decision ≤ 14 days old (or close/defer with date).
 
-### 5. Align `docs/BACKLOG.md` (append-only)
+### 5. Keep stable identifiers truthful
 
-If GitHub decisions changed product intent, **append** a decisions-log line and
-move row status with a date. Never delete backlog rows.
+Do not copy live GitHub status into `docs/BACKLOG.md`. Update one of its stable
+identifier definitions only when a surviving design or research document would
+otherwise cite the wrong meaning. Priority, scheduling, and decision dates stay
+on the GitHub issue or milestone.
 
 ### 6. Record the pass
 
-Append one line to the change log below (date, open count, older-than-14 count,
-blocks-launch count, majors open). Optional: comment on #777 or a standing
-ops issue so the pass is visible outside git.
+Record the date, open count, older-than-14 count, blocks-launch count, and open
+majors on the standing GitHub triage issue. Do not add a derived tracker
+snapshot to `docs/BACKLOG.md`.
 
 ### Automation note
 

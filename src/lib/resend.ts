@@ -10,15 +10,20 @@ import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
 
 const log = createLogger('resend');
 
-export function isResendConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim());
+/** Side-effect-free default-sender readiness probe for bootstrap and public status. */
+export function isResendConfigured(env: {
+  [key: string]: string | undefined;
+  RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
+} = process.env): boolean {
+  return Boolean(env.RESEND_API_KEY?.trim()) && isUsableSender(env.RESEND_FROM_EMAIL ?? "");
 }
 
 /** Default From, resolved at call time so tests and serverless env mutation apply. */
 export function resolveDefaultFrom(): string {
   return (
     process.env.RESEND_FROM_EMAIL?.trim() ||
-    'Conference OS <noreply@conferenceos.app>'
+    'Conference OS <noreply@example.invalid>'
   );
 }
 
@@ -52,10 +57,22 @@ function cleanAddress(value: unknown): string | undefined {
 /** Split `Name <addr>` or a bare address into its parts. */
 function parseFrom(value: string): { name?: string; address?: string } {
   const trimmed = value.trim();
-  const angled = /^(.*)<([^<>]*)>\s*$/.exec(trimmed);
+  const angled = /^([^<>]*)<([^<>]*)>\s*$/.exec(trimmed);
   if (!angled) return { address: cleanAddress(trimmed) };
   const name = safeEmailFromName(angled[1] ?? '');
   return { name: name || undefined, address: cleanAddress(angled[2]) };
+}
+
+/** Syntax and reserved-domain check; operators must verify ownership with Resend. */
+export function isUsableSender(value: string): boolean {
+  const address = parseFrom(value).address;
+  return Boolean(address && !/[\r\n]/.test(value) &&
+    !/(?:\.(invalid|test|example|localhost)|(?:@|\.)example\.(com|net|org))$/i.test(address));
+}
+
+/** Lowercase validated sender domain for customer-facing Message-ID headers. */
+export function senderDomain(value: string): string | null {
+  return isUsableSender(value) ? parseFrom(value).address!.split('@').pop()!.toLowerCase() : null;
 }
 
 /**
@@ -98,25 +115,29 @@ export async function sendEmail({
   cc,
   headers,
   idempotencyKey,
+  tags,
+  beforeProviderSend,
 }: {
   to: string | string[];
   subject: string;
   html: string;
   text?: string;
   from?: string;
-  /** Optional Reply-To (#48 audience routing). Omitted when unset. */
+  /** Add the configured role-based Reply-To address when present. */
   replyTo?: string | string[];
-  /** #892 optional Cc list for support reply-all. */
+  /** Add optional Cc recipients for support reply-all messages. */
   cc?: string | string[];
-  /**
-   * Custom RFC 5322 headers (e.g. In-Reply-To / References / Message-ID for
-   * support-desk threading #878). Passed through to Resend as-is.
-   */
+  /** Pass custom RFC 5322 threading headers through to Resend unchanged. */
   headers?: Record<string, string>;
   idempotencyKey?: string;
+  /** Provider tags echoed on webhook events. Invalid tags are omitted. */
+  tags?: { name: string; value: string }[];
+  /** Runs after the send-slot wait and before the provider request. False skips the send. */
+  beforeProviderSend?: () => Promise<boolean>;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) {
+  const sender = from ?? resolveDefaultFrom();
+  if (!apiKey || !isUsableSender(sender)) {
     return {
       success: false as const,
       skipped: true as const,
@@ -144,14 +165,41 @@ export async function sendEmail({
         ([, v]) => typeof v === 'string' && v.trim().length > 0
       )
     );
+  const cleanTags = tags?.filter(
+    (tag) =>
+      /^[A-Za-z0-9_-]{1,256}$/.test(tag.name) &&
+      /^[A-Za-z0-9_-]{1,256}$/.test(tag.value),
+  );
 
   try {
-    // Shared team-wide pacer (#1607). After the !apiKey no-op so we do not
-    // spend a slot on a send that will not go out.
+    // Pace configured sends through the shared team-wide limiter after the missing-key no-op.
     await waitForResendSendSlot();
+    if (beforeProviderSend) {
+      let open = false;
+      try {
+        open = await beforeProviderSend();
+      } catch {
+        // The provider was not called. A failed recheck must stay retryable.
+        return {
+          success: false as const,
+          skipped: true as const,
+          error: ERROR_CODES.ERR_EMAIL_001.message,
+          code: 'ERR_EMAIL_001' as const,
+        };
+      }
+      if (!open) {
+        return {
+          success: false as const,
+          skipped: true as const,
+          closed: true as const,
+          error: ERROR_CODES.ERR_EMAIL_001.message,
+          code: 'ERR_EMAIL_001' as const,
+        };
+      }
+    }
     const result = await new Resend(apiKey).emails.send(
       {
-        from: from || resolveDefaultFrom(),
+        from: sender,
         to,
         subject,
         html,
@@ -169,27 +217,38 @@ export async function sendEmail({
         ...(cleanHeaders && Object.keys(cleanHeaders).length > 0
           ? { headers: cleanHeaders }
           : {}),
+        ...(cleanTags && cleanTags.length > 0 ? { tags: cleanTags } : {}),
       },
       { idempotencyKey }
     );
     if (result.error) {
-      log.error('Resend rejected email delivery', undefined, {
+      // The SDK also returns error objects for transport failures (no status).
+      // Timeouts, idempotency conflicts, and server errors do not prove refusal.
+      const status = result.error.statusCode;
+      const outcome = !result.data && typeof status === 'number' && status >= 400 &&
+        status < 500 && status !== 408 && status !== 409 ? 'refused' : 'unknown';
+      log.error(outcome === 'refused' ? 'Resend rejected email delivery' : 'Email delivery outcome unknown', undefined, {
         code: 'ERR_EMAIL_002',
-        providerError: result.error.name,
       });
       return {
         success: false as const,
         error: ERROR_CODES.ERR_EMAIL_002.message,
         code: 'ERR_EMAIL_002' as const,
+        outcome,
       };
     }
+    if (!result.data?.id) {
+      return { success: false as const, error: ERROR_CODES.ERR_EMAIL_002.message,
+        code: 'ERR_EMAIL_002' as const, outcome: 'unknown' as const };
+    }
     return { success: true as const, data: result.data };
-  } catch (error) {
-    log.error('Failed to send email', error, { code: 'ERR_EMAIL_002' });
+  } catch {
+    log.error('Failed to send email', undefined, { code: 'ERR_EMAIL_002' });
     return {
       success: false as const,
       error: ERROR_CODES.ERR_EMAIL_002.message,
       code: 'ERR_EMAIL_002' as const,
+      outcome: 'unknown' as const,
     };
   }
 }

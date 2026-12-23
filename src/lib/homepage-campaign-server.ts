@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import 'server-only';
 
@@ -39,14 +41,12 @@ export interface ResolvedCampaignState {
   readonly organizationId: string | null;
   readonly featuredEventId: string | null;
   /**
-   * True only when the organization has explicit HomepageSection rows. False
-   * for the zero-row DEFAULT_SECTION_ORDER fallback and for a registry read
-   * that failed (#1973: the featured event's page composes only an adopted
-   * registry, never the compatibility default).
+   * True only for successfully loaded explicit HomepageSection rows. A failed registry read or
+   * zero-row compatibility default does not count as adoption.
    */
   readonly adopted: boolean;
   readonly phase: ResolvedCampaignPhase | null;
-  /** What `/` renders: the `home-` rows when any are planned, else every row (#1983). */
+  /** Render home- rows at `/` when present; otherwise render every planned row. */
   readonly plan: readonly HomepageCampaignPlanEntry[];
   /** What the featured event's composed page renders: every row except `home-` rows. */
   readonly eventPlan: readonly HomepageCampaignPlanEntry[];
@@ -97,7 +97,7 @@ function effectivePlan(
 
 export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignState> {
   const organization = await prisma.organization
-    .findFirst({ select: { id: true, featuredEventId: true } })
+    .findFirst({ select: { id: true, featuredEventId: true, featuredEvent: { where: publicEventListingWhere(), select: { visibility: true } } } })
     .catch((error: unknown) => {
       log.warn('homepage campaign organization load failed; using defaults', {
         code: databaseErrorCode(error),
@@ -105,13 +105,15 @@ export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignSt
       return null;
     });
 
+  const featuredEventId = organization?.featuredEvent
+    ? organization?.featuredEventId ?? null
+    : null;
   const snapshot = await loadHomepageSectionSnapshot(organization?.id ?? null);
   const phase = await loadCampaignPhase({
-    eventId: organization?.featuredEventId ?? null,
+    eventId: featuredEventId,
     isHomepageAnchorReady: ({ href, phase: candidate }) => {
-      // #1983: the phase CTA renders on both / and the featured event page,
-      // so its fragment must exist on each surface, not just somewhere in
-      // the combined plan. Without home- rows both surfaces are the same plan.
+      // Require phase CTA fragments to exist on both homepage and featured-event surfaces. Without home-
+      // rows, both surfaces share the same plan.
       const surfaces = splitHomepagePlanBySurface(effectivePlan(snapshot, candidate));
       return (
         isHomepageAnchorReady(href, surfaces.home) &&
@@ -125,7 +127,7 @@ export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignSt
 
   return Object.freeze({
     organizationId: organization?.id ?? null,
-    featuredEventId: organization?.featuredEventId ?? null,
+    featuredEventId: featuredEventId,
     adopted: snapshot.status === 'adopted',
     phase,
     plan: surfaces.home,

@@ -4,12 +4,9 @@
  */
 
 /**
- * Lightweight structured logging (#516).
- *
- * No Winston/Pino dependency — logs are JSON lines on console so they work
- * in Vercel, local Node, and (via the client shim) the browser. Every log
- * entry can carry an error code + free-form context for correlation with
- * docs/TROUBLESHOOTING.md and later external error reporting (F-46).
+ * Emit structured JSON lines through console for Vercel, local Node, and the browser shim without a
+ * logging dependency. Attach registry error codes and context for correlation with
+ * docs/TROUBLESHOOTING.md and external reporting.
  */
 
 import {

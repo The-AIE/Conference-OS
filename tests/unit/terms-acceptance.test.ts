@@ -510,6 +510,7 @@ vi.mock('@/lib/referral-click-server', () => ({
 }));
 vi.mock('@/lib/sponsor-consent-server', () => ({
   captureSponsorConsentAfterRegistration: vi.fn(),
+  badgeScanReferenceAtSubmit: vi.fn(),
   loadEventSponsorTierScope: vi.fn().mockResolvedValue('all'),
   resolveConsentSourceIp: actionMocks.resolveConsentSourceIp,
 }));
@@ -565,9 +566,11 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { createRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
+import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 import { validateRegistrationAnswers } from '@/lib/registration-questions';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 const BASE_INPUT = {
   eventId: 'evt-1',
@@ -699,6 +702,114 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     expect(acceptance.stripeSessionId).toBeNull();
     // acceptedAt is DB-default; create payload may omit it — documentUpdatedAt is set.
     expect(acceptance.documentUpdatedAt).toBeInstanceOf(Date);
+  });
+
+  it('dates consent capture from the submit, before the registration commits (#329 r4689212152)', async () => {
+    // A lost badge-scan opt-out's retry is dated from submittedAt, so it must
+    // come from before the registration exists: a transfer or privacy-page
+    // choice after the commit then always counts as newer than the opt-out.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const submitted = new Date('2026-11-24T18:00:00.000Z');
+      vi.setSystemTime(submitted);
+      actionMocks.registrationCreate.mockImplementation(() => {
+        vi.setSystemTime(new Date(Date.now() + 5_000));
+      });
+
+      const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
+
+      expect(result.error).toBeUndefined();
+      const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture.mock.calls[0][0].submittedAt).toEqual(submitted);
+      expect(capture.mock.calls[0][0].badgeScanOptOut).toBe(true);
+    } finally {
+      actionMocks.registrationCreate.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
+  it('still captures consent when the event-name lookup after the commit fails (CodeRabbit review 6051129517)', async () => {
+    const eventRow = await actionMocks.eventFindUnique();
+    actionMocks.eventFindUnique.mockImplementation(async (args: { select?: Record<string, unknown> }) => {
+      // Only the consent wording lookup (name only) fails.
+      if (args?.select && Object.keys(args.select).join() === 'name') throw new Error('connection reset');
+      return eventRow;
+    });
+
+    const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
+
+    expect(result.error).toBeUndefined();
+    const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture.mock.calls[0][0]).toMatchObject({ eventName: 'this event', badgeScanOptOut: true });
+  });
+
+  it('reads the badge-scan reference before writing anything and passes it to capture (#329 r4690143370)', async () => {
+    const reference = { badgeScan: new Date('2026-11-20T00:00:00.000Z'), sponsorSharing: null };
+    vi.mocked(badgeScanReferenceAtSubmit).mockResolvedValue(reference);
+
+    const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
+
+    expect(result.error).toBeUndefined();
+    expect(vi.mocked(badgeScanReferenceAtSubmit)).toHaveBeenCalledWith({
+      eventId: BASE_INPUT.eventId,
+      attendeeEmail: BASE_INPUT.email,
+      badgeScanOptOut: true,
+    });
+    expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeLessThan(
+      actionMocks.registrationCreate.mock.invocationCallOrder[0]
+    );
+    expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].choicesBefore).toBe(reference);
+  });
+
+  it('takes the submit together with the reference read, right after the bot check (#329 r4690457882)', async () => {
+    // The submit and the reference read are one point: nothing awaited between
+    // them, so no choice can be saved after the submit yet before the read.
+    // Both come after the bot check, so a bot takes no consent lock.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const submitted = new Date('2026-11-24T18:00:01.000Z');
+      vi.setSystemTime(new Date('2026-11-24T18:00:00.000Z'));
+      actionMocks.assertNotBot.mockImplementationOnce(async () => {
+        vi.setSystemTime(submitted);
+        return { ok: true };
+      });
+      vi.mocked(badgeScanReferenceAtSubmit).mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date(submitted.getTime() + 5_000));
+        return undefined;
+      });
+
+      const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
+
+      expect(result.error).toBeUndefined();
+      expect(actionMocks.assertNotBot.mock.invocationCallOrder[0]).toBeGreaterThan(
+        vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder[0]
+      );
+      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeGreaterThan(
+        actionMocks.assertNotBot.mock.invocationCallOrder[0]
+      );
+      expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].submittedAt).toEqual(submitted);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads no badge-scan reference for a submit the bot check refuses, even with an opt-out and a bad email', async () => {
+    actionMocks.assertNotBot.mockResolvedValueOnce({ ok: false, error: 'Request blocked' });
+
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      email: 'not-an-email',
+      termsAccepted: true,
+      badgeScanOptOut: true,
+    });
+
+    expect(result.error).toBe('Request blocked');
+    // The reference read is the only consent transaction before a write.
+    expect(badgeScanReferenceAtSubmit).not.toHaveBeenCalled();
+    expect(actionMocks.runInventoryTransaction).not.toHaveBeenCalled();
+    expect(captureSponsorConsentAfterRegistration).not.toHaveBeenCalled();
   });
 
   it('offers the karma step only when the registrant resolved to an account', async () => {

@@ -4,26 +4,10 @@
  */
 
 /**
- * "Convince Your Boss" letter composer (#1062).
- *
- * Pure, dependency-light, no I/O — the entire letter is deterministic template
- * composition. Deliberately NOT an LLM call: the letter must be free per
- * render, instant, indexable, independent of whether the event has the agent
- * enabled, and structurally incapable of inventing a fact about someone's
- * event.
- *
- * Division of responsibility:
- * - FACTS (dates, venue, price, early-bird deadline) come from Event +
- *   TicketType at render time, so they cannot go stale.
- * - PERSUASION (value bullets, ROI assumptions) comes from
- *   EventJustificationConfig, which the organizer edits.
- *
- * Output is plain text. It is copied to the clipboard or handed to a `mailto:`
- * URL, never injected as HTML, so there is no markup to escape here. Organizer
- * copy that reaches the page is rendered through React, which escapes it.
- *
- * Omission over placeholders: any block whose inputs are missing is dropped
- * whole. The letter never renders "[TBD]" or a zeroed number.
+ * Compose deterministic plain-text letters from current event and ticket facts plus
+ * organizer-authored persuasion, without network calls or invented details. Omit incomplete blocks
+ * instead of placeholders, and let React escape organizer text on the page while clipboard and
+ * mailto outputs remain plain text.
  */
 
 import { centsToDollars } from '@/lib/ticket-price';

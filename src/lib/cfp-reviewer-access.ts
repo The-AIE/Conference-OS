@@ -20,15 +20,10 @@ export type CfpReviewerAccess =
     };
 
 /**
- * Event-scoped CFP review access. Fail-closed.
- *
- * 1. Clerk admin → admin access.
- * 2. Clerk user with non-REMOVED CfpReviewer (clerkUserId or verified email)
- *    → reviewer access; auto-link INVITED → ACTIVE.
- * 3. Dual-model bridge (#446): ACTIVE EventMember with OWNER/ADMIN/REVIEWER
- *    (matrix allows cfp:review) grants scoring access when no CfpReviewer row.
- * 4. Magic-link session cookie for this event → reviewer access without account
- *    (synthetic clerkUserId for CfpScore uniqueness).
+ * Fail closed unless the caller is a Clerk admin, has a non-removed reviewer invitation for this
+ * event matching their Clerk user ID or email, is an active event member allowed cfp:review, or has
+ * a reviewer magic-link session scoped to this event. Auto-link verified invitations and use a
+ * synthetic reviewer subject for cookie-only scoring uniqueness.
  */
 export async function getEventCfpReviewerAccess(
   eventId: string
@@ -114,8 +109,8 @@ export async function getEventCfpReviewerAccess(
           };
         }
 
-        // #446: EventMember OWNER/ADMIN/REVIEWER can score without a
-        // CfpReviewer row. Scores still key off clerkUserId.
+        // Allow event OWNER, ADMIN, and REVIEWER members to score without a CfpReviewer row, retaining
+        // clerkUserId as score identity.
         try {
           const memberAccess = await getEventMemberAccess(eventId);
           if (

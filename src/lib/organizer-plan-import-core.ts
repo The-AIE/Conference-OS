@@ -4,27 +4,10 @@
  */
 
 /**
- * Parser for the one legacy organizer plan (#1363, #291).
- *
- * Pinned to that plan, not generic:
- * - `dueOffsetFromGate` stamps absolute calendar days (14, 15 and 16 September
- *   2026, 1 October 2026, 27 November 2026, 1 December 2026, 31 March 2027),
- *   fills a missing year with `month <= 3 ? 2027 : 2026` (0-based month), and
- *   defaults `now` to 2026-08-10. A different anchor changes the offsets these
- *   produce but not the calendar days, so passing the anchor in would not make
- *   the parser reusable.
- * - `defaultOrganizerPlanFigureSpecs()` hard-codes this plan's rooms and
- *   section numbers.
- *
- * Organizers never hit this at request time: `scripts/gen-sample-playbook.ts`
- * bakes its output into `src/lib/sample-playbook.json`, and projects reapply
- * those offsets to their own event start. Only the legacy template id still
- * pins 2027-04-18.
- *
- * Known limit: derive gate dates relative to the event start instead of
- * absolute 2026/2027 days.
- *
- * Pure: an HTML string in, sections and tasks out. No Prisma, no filesystem.
+ * Parse the pinned legacy organizer plan into fixed 2026 and 2027 calendar dates and known room and
+ * section metadata; generated sample JSON later reapplies offsets to each event start. This pure
+ * parser is deliberately not generic, and deriving gates from event dates remains a known
+ * limitation.
  */
 
 import {
@@ -38,10 +21,8 @@ import {
 } from './project-template-core';
 import type { ProjectTaskPriorityValue } from './project-task-core';
 
-// Stored in existing databases: project templateId, plan sourceKey, and the
-// anchor those due offsets were computed from. The export names say legacy.
-// The literals must stay byte-identical, or existing projects lose their
-// template match and their due dates shift (#291).
+// Keep the legacy template ID, source key, and anchor literals byte-identical because stored
+// projects use them to match templates and interpret due-date offsets.
 
 /** Persisted in existing databases; do not change. */
 export const LEGACY_ORGANIZER_PLAN_EVENT_START = '2027-04-18';

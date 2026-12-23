@@ -4,19 +4,15 @@
  */
 
 /**
- * #2283: shared site-footer read and replace-all write.
- *
- * This module is not a server action. `nav-items-actions.ts` calls it after
- * `requireAdmin()`. The MCP handlers call it after their own API-key check.
- * Href and label rules are `validateNavHref` plus the same label cap the
- * footer materializer uses — there is no second validator.
- *
- * "Powered by ConferenceOS" is not a field here. It stays a fixed anchor in
- * `ParentSiteFooter`.
+ * Read and replace the complete site footer through a shared server module after the caller
+ * authorizes admin or API-key access. Reuse canonical link and label validation, and keep the fixed
+ * Powered by ConferenceOS anchor outside organizer configuration.
  */
 
+import { AppError } from '@/lib/errors';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import type { NavPlacement, Prisma } from '@prisma/client';
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from '@/lib/db';
 import { DEFAULT_SITE_FOOTER_LEGAL_LINKS } from '@/lib/nav-items';
 import { validateNavHref } from '@/lib/nav-href-validate';
@@ -31,7 +27,6 @@ const ORG_ROOT_BRANDING_CACHE_TAG = 'organization-favicon';
 /** Same cap the navigation editor enforces on every NavItem label. */
 export const NAV_LABEL_MAX_LENGTH = 60;
 
-const SERIALIZATION_FAILURE_CODE = 'P2034';
 
 export interface FooterMaterializeItem {
   tempId: string;
@@ -140,14 +135,6 @@ class SiteFooterWriteError extends Error {
   }
 }
 
-function isSerializationFailure(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === SERIALIZATION_FAILURE_CODE
-  );
-}
 
 function byOrderThenId(a: FooterRow, b: FooterRow): number {
   return a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -629,8 +616,9 @@ async function insertItems(
 }
 
 /**
- * Public paths the site-footer editor already refreshes (#2282), plus the
- * organization branding cache when blurb or region line was part of the write.
+ * Revalidate the home and event layouts that render the site footer, plus the organizer navigation
+ * editor. commitSiteFooterReplacement invalidates organization branding separately when it writes
+ * shared blurb or region content.
  */
 export function revalidateSiteFooterPaths(): void {
   revalidatePath('/');
@@ -684,7 +672,7 @@ export async function commitSiteFooterReplacement(
 
   const touchesOrg = value.blurb !== undefined || value.regionLine !== undefined;
   try {
-    const footer = await prisma.$transaction(
+    const footer = await withSerializableRetry(
       async (tx) => {
         const before = await readEffectiveSiteFooter(tx);
         const org = await tx.organization.findFirst({
@@ -717,8 +705,7 @@ export async function commitSiteFooterReplacement(
         const after = await readEffectiveSiteFooter(tx);
         if (options?.audit) await options.audit(tx, { before, after });
         return after;
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
     revalidateSiteFooterPaths();
     if (touchesOrg) invalidateOrgRootBranding();
@@ -727,11 +714,8 @@ export async function commitSiteFooterReplacement(
     if (error instanceof SiteFooterWriteError) {
       return { ok: false, error: error.message };
     }
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }

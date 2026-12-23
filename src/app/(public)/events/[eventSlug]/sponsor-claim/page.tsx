@@ -16,8 +16,8 @@ export const metadata = {
 };
 
 /**
- * Bare sponsor-claim entry. Accepts `?token=` alias; otherwise a friendly
- * helper instead of sign-in bounce or hard 404 (#384).
+ * Accept ?token= as a sponsor-claim alias and show a recovery helper when absent instead of a
+ * sign-in bounce or hard 404.
  */
 export default async function SponsorClaimIndexPage({
   params,

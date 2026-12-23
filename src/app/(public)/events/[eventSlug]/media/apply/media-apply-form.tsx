@@ -35,9 +35,8 @@ export default function MediaApplyForm({ eventSlug }: { eventSlug: string }) {
     mode: 'onBlur',
   });
 
-  // Wires each field's validation error into the accessibility tree
-  // (#791 round 2 MEDIUM finding — errors previously rendered visually but
-  // were never announced or connected via aria-invalid/error ids).
+  // Connect validation messages to their fields through accessible descriptions and error IDs so
+  // assistive technology can announce them.
   const fieldErrorId = (field: string) => `media-${field}-error`;
   const describedBy = (
     fieldKey: string,
@@ -56,9 +55,8 @@ export default function MediaApplyForm({ eventSlug }: { eventSlug: string }) {
       const result = await submitMediaRegistration(eventSlug, data);
 
       if (result.success && result.applicationId) {
-        // emailSent flows through as a non-PII boolean so the confirmation
-        // page never claims delivery succeeded when it didn't (#791 round 2
-        // HIGH finding — sendEmail() failures were previously ignored).
+        // Pass delivery status as a boolean without personal data so the confirmation page can distinguish
+        // saved applications from sent email.
         const params = new URLSearchParams({ id: result.applicationId });
         if (result.emailSent === false) {
           params.set('emailSent', '0');
@@ -104,7 +102,7 @@ export default function MediaApplyForm({ eventSlug }: { eventSlug: string }) {
           ) : null}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
-            {/* Honeypot — hidden from humans (#499) */}
+            {/* Hide the honeypot from people and assistive technology while leaving it available to bots. */}
             <div
               className="absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0"
               aria-hidden="true"

@@ -8,42 +8,35 @@ import { captureClientError } from "@/lib/client-errors";
 import { useState, useEffect } from 'react';
 import { format, isBefore, isAfter } from 'date-fns';
 import {
-  WebinarProvider,
+  type WebinarProvider,
   VirtualSessionStatus,
-  type Session,
-  type VirtualSession,
-  type Track,
-  type Room,
-  type Event,
 } from '@prisma/client';
 import { PlayCircle, Share2, Check, AlertCircle, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
-import { registerForVirtualSession, getVirtualSessionStatus } from './actions';
+import { getVirtualSessionStatus } from './actions';
 import {
   getWebinarProviderLabel,
-  resolveVirtualSessionJoinUrl,
-  resolveVirtualSessionRegistrationUrl,
 } from '@/lib/webinar-providers';
+import { getVirtualSessionJoinUrl } from './join-actions';
 import { SessionRecordingEmbed } from '@/components/session-recording-embed';
 
-// page.tsx serializes Date fields to ISO strings before passing this
-// session across the client boundary.
-type SerializedVirtualSession = Omit<VirtualSession, 'createdAt' | 'updatedAt'> & {
-  createdAt: string;
-  updatedAt: string;
-};
-
-type SessionWithVirtual = Omit<Session, 'startTime' | 'endTime' | 'createdAt'> & {
+interface SessionWithVirtual {
+  id: string;
+  title: string;
   startTime: string;
   endTime: string;
-  createdAt: string;
-  event: Pick<Event, 'id' | 'slug' | 'name' | 'eventFormat'>;
-  // page.tsx calls notFound() before rendering this component when
-  // virtualSession is missing, so it's always present here.
-  virtualSession: SerializedVirtualSession;
-  track: Track | null;
-  room: Room | null;
-};
+  recordingUrl: string | null;
+  event: { name: string };
+  virtualSession: {
+    id: string;
+    provider: WebinarProvider;
+    status: VirtualSessionStatus;
+    recordingUrl: string | null;
+    attendeeCount: number | null;
+    peakConcurrent: number | null;
+    avgWatchTime: number | null;
+  };
+}
 
 interface VirtualSessionClientProps {
   session: SessionWithVirtual;
@@ -52,17 +45,10 @@ interface VirtualSessionClientProps {
 
 export default function VirtualSessionClient({
   session,
-  eventSlug: _eventSlug,
+  eventSlug,
 }: VirtualSessionClientProps) {
-  const [isRegistered, setIsRegistered] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [formData, setFormData] = useState({
-    firstName: '',
-    lastName: '',
-    email: '',
-    organization: '',
-  });
+  const [hasAccess, setHasAccess] = useState(false);
+  const [joinLink, setJoinLink] = useState<string | null>(null);
   const [sessionStatus, setSessionStatus] = useState<VirtualSessionStatus | null>(null);
 
   const virtualSession = session.virtualSession;
@@ -75,6 +61,12 @@ export default function VirtualSessionClient({
   const isSessionEnded = isAfter(now, sessionEnd);
 
   useEffect(() => {
+    void getVirtualSessionJoinUrl(eventSlug, session.id).then((result) => {
+      if (result.success) {
+        setHasAccess(true);
+        setJoinLink(result.joinUrl);
+      }
+    }).catch(() => { /* Fail closed; the registration prompt remains visible. */ });
     // Fetch session status
     const fetchStatus = async () => {
       try {
@@ -95,51 +87,8 @@ export default function VirtualSessionClient({
     };
 
     void fetchStatus();
-  }, [virtualSession.id]);
+  }, [virtualSession.id, eventSlug, session.id]);
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
-  };
-
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsLoading(true);
-    setError('');
-
-    try {
-      const result = await registerForVirtualSession(virtualSession.id, {
-        firstName: formData.firstName,
-        lastName: formData.lastName,
-        email: formData.email,
-        organization: formData.organization || undefined,
-      });
-
-      if (result.success) {
-        setIsRegistered(true);
-      } else {
-        setError(result.error || 'Failed to register');
-      }
-    } catch (err) {
-      setError('An error occurred while registering. Please try again.');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: err instanceof Error ? err.message : "A client request failed",
-        source: "virtual-session-client",
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const joinLink = resolveVirtualSessionJoinUrl(virtualSession);
-  const registrationLink = resolveVirtualSessionRegistrationUrl(virtualSession);
-  const isExternalRegistrationProvider =
-    virtualSession.provider === WebinarProvider.WEBINARJAM ||
-    virtualSession.provider === WebinarProvider.BEEHIIV;
   const statusColor = {
     [VirtualSessionStatus.SCHEDULED]: 'bg-nebula-100 text-nebula-800',
     [VirtualSessionStatus.LIVE]: 'bg-green-100 text-green-800',
@@ -195,18 +144,23 @@ export default function VirtualSessionClient({
       {/* Registration or Join Section */}
       {sessionStatus !== VirtualSessionStatus.CANCELLED ? (
         <>
-          {isRegistered || isSessionEnded ? (
+          {!hasAccess && !isSessionEnded ? (
+            <p className="text-sm text-gray-700">
+              <a href={`/events/${eventSlug}/register`} className="underline">Register for this event</a>
+              {' and sign in with your registered account to join live sessions.'}
+            </p>
+          ) : (
             <div className="space-y-4">
               <div className="p-4 bg-green-50 border border-green-200 rounded-lg flex gap-3">
                 <Check className="h-5 w-5 text-green-600 flex-shrink-0" />
                 <div>
-                  <p className="text-green-800 font-medium">You&apos;re registered</p>
+                  <p className="text-green-800 font-medium">{hasAccess ? "Live session access" : 'Session ended'}</p>
                   <p className="text-sm text-green-700">
                     {isSessionEnded
-                      ? 'Thank you for joining this session.'
+                      ? 'This session has ended.'
                       : joinLink
-                        ? 'Your join link is on this page — bookmark it or share it with your team.'
-                        : 'You\'re registered. Join details will appear on this page when available.'}
+                        ? 'Your join link is available below.'
+                        : 'Join details are not available yet.'}
                   </p>
                 </div>
               </div>
@@ -229,9 +183,7 @@ export default function VirtualSessionClient({
                   )}
                   {isSessionLive
                     ? 'Join Session Now'
-                    : isExternalRegistrationProvider
-                      ? `Open ${getWebinarProviderLabel(virtualSession.provider)}`
-                      : 'Your join link'}
+                    : 'Your join link'}
                 </a>
               )}
 
@@ -248,127 +200,8 @@ export default function VirtualSessionClient({
                 </p>
               )}
             </div>
-          ) : isExternalRegistrationProvider && (registrationLink || joinLink) ? (
-            <div className="space-y-4">
-              <p className="text-sm text-gray-700">
-                Register and join this session on{' '}
-                {getWebinarProviderLabel(virtualSession.provider)}.
-              </p>
-              {(registrationLink || joinLink) && (
-                <a
-                  href={(registrationLink || joinLink)!}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 bg-nebula-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-nebula-600 transition-colors"
-                >
-                  <ExternalLink className="h-5 w-5" />
-                  {virtualSession.provider === WebinarProvider.BEEHIIV
-                    ? 'Open Beehiiv Webinar'
-                    : registrationLink
-                      ? 'Register on WebinarJam'
-                      : 'Open WebinarJam Room'}
-                </a>
-              )}
-              {isSessionLive &&
-                joinLink &&
-                registrationLink &&
-                joinLink !== registrationLink && (
-                <a
-                  href={joinLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 bg-rocket-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-rocket-600 transition-colors"
-                >
-                  <PlayCircle className="h-5 w-5" />
-                  Join Live Room
-                </a>
-              )}
-            </div>
-          ) : isExternalRegistrationProvider ? (
-            <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg">
-              <p className="text-sm text-gray-700">
-                Join and registration links for{' '}
-                {getWebinarProviderLabel(virtualSession.provider)} have not been set yet.
-              </p>
-            </div>
-          ) : (
-            <form onSubmit={handleRegister} className="space-y-6">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div>
-                  <label className="block text-sm font-medium text-gray-900 mb-2">
-                    First Name *
-                  </label>
-                  <input
-                    type="text"
-                    name="firstName"
-                    value={formData.firstName}
-                    onChange={handleInputChange}
-                    required
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-900 mb-2">
-                    Last Name *
-                  </label>
-                  <input
-                    type="text"
-                    name="lastName"
-                    value={formData.lastName}
-                    onChange={handleInputChange}
-                    required
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-900 mb-2">
-                  Email *
-                </label>
-                <input
-                  type="email"
-                  name="email"
-                  value={formData.email}
-                  onChange={handleInputChange}
-                  required
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-900 mb-2">
-                  Organization
-                </label>
-                <input
-                  type="text"
-                  name="organization"
-                  value={formData.organization}
-                  onChange={handleInputChange}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                />
-              </div>
-
-              {error && (
-                <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
-                  <p className="text-red-800 text-sm">{error}</p>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full bg-nebula-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-nebula-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {isLoading ? 'Registering...' : 'Register for Session'}
-              </button>
-
-              <p className="text-sm text-gray-600 text-center">
-                After you register, your join link stays on this page — no email invite is sent.
-              </p>
-            </form>
           )}
+
         </>
       ) : null}
 

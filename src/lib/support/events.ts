@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Inngest event names + payload shapes for support desk workflows (#879).
- */
+/** Define Inngest event names and payload shapes for support workflows. */
 
 import type { AutoAckHeaderInput } from '@/lib/support/rules';
 

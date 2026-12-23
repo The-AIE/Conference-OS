@@ -15,7 +15,7 @@ const CHECKED_IN_FILTERS = [
 ] as const;
 export type CheckedInFilter = (typeof CHECKED_IN_FILTERS)[number];
 
-/** Recipient-group kinds beyond ticket-type / status / check-in (#178). */
+/** Support recipient groups beyond attendee ticket, status, and check-in filters. */
 export const AUDIENCE_GROUP_KINDS = [
   'attendees',
   'sponsors',
@@ -30,8 +30,8 @@ export const MESSAGEABLE_STATUSES = [
 ] as const satisfies readonly RegistrationStatus[];
 
 /**
- * VolunteerSignup statuses that may receive organizer broadcasts.
- * CANCELLED is never messageable. Matches ACTIVE_SIGNUP_STATUSES (#29).
+ * Allow broadcasts only for active volunteer signup statuses, matching ACTIVE_SIGNUP_STATUSES.
+ * CANCELLED signups never qualify.
  */
 export const MESSAGEABLE_VOLUNTEER_STATUSES = [
   'SIGNED_UP',
@@ -49,16 +49,15 @@ export type AudienceMode = 'segment' | 'individual' | 'saved_segment';
 export interface AudienceSelector {
   mode: AudienceMode;
   /**
-   * Which recipient sources to include for segment mode (#178).
-   * Individual and saved_segment modes are attendee-only.
-   * Omitted on parse defaults to `['attendees']` for backward compatibility.
+   * Select recipient sources for segment mode, defaulting omitted groups to attendees for
+   * compatibility. Individual and saved-segment modes remain attendee-only.
    */
   groups: AudienceGroupKind[];
   ticketTypeIds: string[];
   statuses: RegistrationStatus[];
   checkedIn: CheckedInFilter;
   individualIds: string[];
-  /** Event-owned SavedSegment id when mode is saved_segment (#472). */
+  /** Require the selected SavedSegment to belong to the event when using saved-segment mode. */
   savedSegmentId: string | null;
   /** Optional EventSponsor tier filter when groups includes sponsors. Empty = all. */
   sponsorTierIds: string[];
@@ -207,7 +206,7 @@ export function parseAudienceSelector(input: unknown): ParseResult {
     };
   }
 
-  // Saved segments are registration compilers (#472) — attendee-only.
+  // Keep saved segments attendee-only because their compiler produces registration filters.
   if (raw.mode === 'saved_segment') {
     if (!savedSegmentId) {
       return { ok: false, error: 'Choose a saved segment' };
@@ -331,9 +330,8 @@ export function buildRegistrationWhere(
 }
 
 /**
- * Intersect a #423-compiled segment filter with event scope + messageable
- * status allowlist. `compiled` must come from compileSegmentFilter only —
- * never rebuild the definition with ad-hoc ticket/status filters here.
+ * Intersect the canonical compiled segment with event scope and allowed messageable statuses.
+ * Require compileSegmentFilter output instead of rebuilding its semantics with ad-hoc filters.
  */
 export function buildSavedSegmentAudienceWhere(
   eventId: string,
@@ -348,10 +346,7 @@ export function buildSavedSegmentAudienceWhere(
   };
 }
 
-/**
- * EventSponsor where for sponsor-contact audiences (#178).
- * Always scoped to eventId; optional tier filter.
- */
+/** Scope sponsor-contact audiences to the event and optionally narrow them by tier. */
 export function buildEventSponsorWhere(
   eventId: string,
   audience: AudienceSelector
@@ -371,9 +366,8 @@ export function buildEventSponsorWhere(
 }
 
 /**
- * VolunteerSignup where for volunteer audiences (#178 / #29).
- * Always scoped to eventId; excludes CANCELLED unless explicitly impossible
- * (messageable allowlist only). Empty volunteerStatuses ⇒ all messageable.
+ * Scope volunteer audiences to eventId and the messageable status allowlist, always excluding
+ * CANCELLED. An empty requested status list selects all messageable statuses.
  */
 export function buildVolunteerSignupWhere(
   eventId: string,

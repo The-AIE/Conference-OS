@@ -6,10 +6,11 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
+import { logError } from "@/lib/logger";
 
 /**
- * Support desk cases by queue/status. Degrades gracefully when SupportCase
- * models are not present (Phase 2 / #877 not yet deployed).
+ * List support cases by queue and status, returning an unavailable result when the SupportCase
+ * models are absent.
  */
 export async function listSupportCases(input?: {
   /** Required for event-scoped MCP/API callers — never omit in multi-tenant paths. */
@@ -53,7 +54,13 @@ export async function listSupportCases(input?: {
       reason: "eventId is required to list support cases",
     };
   }
-  if (input?.queue) where.queue = input.queue;
+  const queue = input.queue?.trim();
+  if (queue) {
+    where.OR = [
+      { queueId: queue },
+      { queue: { slug: queue, eventId: input.eventId } },
+    ];
+  }
   if (input?.status) where.status = input.status;
 
   try {
@@ -64,13 +71,11 @@ export async function listSupportCases(input?: {
     });
     return { available: true, cases };
   } catch (err) {
+    logError("Support desk query failed", err, { scope: "support-case-read" });
     return {
       available: false,
       cases: [],
-      reason:
-        err instanceof Error
-          ? err.message
-          : "Support desk query failed — models may be absent",
+      reason: "Support desk query failed",
     };
   }
 }

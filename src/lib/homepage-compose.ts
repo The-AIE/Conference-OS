@@ -4,16 +4,9 @@
  */
 
 /*
- * homepage-compose (#1846 / #1823): the homepage page-walk, lifted out of
- * page.tsx so "the page renders from the registry" is a tested property.
- *
- * planHomepage keeps the resolver's order and drops types this build cannot
- * draw. renderHomepage calls the matching renderer and wraps each result in a
- * Fragment keyed by the resolver key — never a DOM node (event-landing wraps
- * in <div key>, which would change the homepage's DOM and break parity).
- *
- * A missing renderer is skipped: no throw, no placeholder, no fallback to
- * another renderer, no log. "Cannot evaluate" must not equal "is correct".
+ * Render registry sections in resolver order using keyed Fragments so composition adds no DOM
+ * wrapper. Use the resolver key on each Fragment, never a DOM wrapper. Skip unsupported types or
+ * missing renderers without throwing, logging, placeholders, or fallback content.
  */
 
 import { createElement, Fragment } from 'react';
@@ -69,14 +62,15 @@ export function shownSectionTypes(
 export function planHomepage(
   sections: readonly ResolvedSection[],
   renderable: ReadonlySet<string>,
-): ReadonlyArray<Pick<ResolvedSection, 'key' | 'type' | 'config'>> {
-  const plan: Array<Pick<ResolvedSection, 'key' | 'type' | 'config'>> = [];
+): ReadonlyArray<Pick<ResolvedSection, 'key' | 'type' | 'config' | 'isDefault'>> {
+  const plan: Array<Pick<ResolvedSection, 'key' | 'type' | 'config' | 'isDefault'>> = [];
   for (const section of sections) {
     if (!renderable.has(section.type)) continue;
     plan.push({
       key: section.key,
       type: section.type,
       config: section.config,
+      isDefault: section.isDefault,
     });
   }
   return plan;

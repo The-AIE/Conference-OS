@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure volunteer helpers (issue #29). No server imports — shared by
- * organizer actions, public sign-up, and unit tests.
- */
+/** Keep volunteer rules pure for organizer actions, public signup, and unit tests. */
 
 import { RECORDING_RELEASE_REQUIRED_MESSAGE } from '@/lib/recording-release-consent';
 
@@ -181,7 +178,7 @@ export interface VolunteerSignupInput {
   email: string;
   phone?: string | null;
   notes?: string | null;
-  /** #795: required recording/photo release at volunteer commitment. */
+  /** Require recording and photo release when a volunteer commits. */
   recordingRelease?: boolean;
 }
 

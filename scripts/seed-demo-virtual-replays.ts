@@ -39,7 +39,7 @@ import { isMainModule } from "./lib/is-main.mjs";
 // ─── Prod host guard (B-5 — same pattern as scripts/seed-demo.ts) ─────
 
 export const PRODUCTION_HOST_MARKER: string =
-  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
+  DEFAULT_PROTECTED_DATABASE_HOSTS()[0];
 
 /**
  * True when DATABASE_URL is not proven disposable and SEED_FORCE is not

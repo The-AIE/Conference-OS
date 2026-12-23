@@ -4,16 +4,10 @@
  */
 
 /**
- * Admin-only Test Mode (#742) — server-only signing, cookie mechanics, and
- * the identity-override resolver. See `./test-mode.ts` for the client-safe
- * catalog/types and the full security-model docstring.
- *
- * Token format mirrors `./confirmation-token.ts`:
- *   base64url(JSON payload).hmac-sha256-base64url(payload)
- * signed with the same shared-secret chain as other short-lived capability
- * tokens in this app (`./hmac-signing-secret.ts`) — no new secret to
- * provision. `TEST_MODE_SECRET` is checked first for anyone who wants a
- * dedicated key, then falls back to the existing chain.
+ * Keep Test Mode signing, cookie handling, and identity override server-only, using the existing
+ * HMAC secret chain with an optional TEST_MODE_SECRET override and the base64url payload
+ * plus HMAC format. Client-safe persona definitions remain in test-mode.ts, and no new deployment
+ * secret is required.
  */
 
 import "server-only";
@@ -185,36 +179,13 @@ export function buildFabricatedIdentity(persona: TestPersonaKey): IdentityActor 
 }
 
 /**
- * The one function public form actions should call instead of
- * `getCurrentUser()` when they want to honor an active admin Test Mode
- * session (registration, CFP, sponsor-dashboard, volunteer signup — see
- * issue #742's acceptance criteria). Every other call site in the app
- * (including `requireAdmin`, `requireAuthorized`, and `getCurrentUser`
- * itself) is completely unaffected — this function is additive, never a
- * patch to the shared identity primitive.
- *
- * Two distinct fail-closed outcomes, NOT one (#978 rounds 1-3 — see PR
- * history for the full incremental trace: naive expiry/tamper handling,
- * then an empty-string cookie value, then a URI-decode-failure cookie value
- * each independently fell back to the wrong outcome before this settled):
- *   - **No Test Mode cookie SENT at all** (checked against the raw `Cookie`
- *     header text, not a parsed accessor — see below): completely normal
- *     path, unaffected — returns the real `getCurrentUser()` result exactly
- *     as before.
- *   - **A Test Mode cookie WAS sent but failed validation** for ANY reason
- *     (expired, tampered, empty value, undecodable value, feature disabled,
- *     or bound to a different/no-longer-admin account) or any unexpected
- *     error occurs while evaluating it: returns `null` (a well-known "no
- *     confirmed identity" state already returned by `getCurrentUser()` for
- *     the unauthenticated case), NEVER the real signed-in admin's identity.
- *     Falling back to the real admin's identity in this case is exactly
- *     what rounds 1-3 each caught in a different guise: for the sponsor
- *     dashboard's separate `if (user.role === 'admin') return { user, es }`
- *     shortcut in `sponsor/[eventSponsorId]/actions.ts`, it meant an
- *     invalid Test Mode session silently ran the action with the admin's
- *     FULL real privilege instead of denying it or requiring the
- *     sponsor-ownership match a persona would need — while the banner could
- *     still claim a low-privilege persona was active.
+ * Only public form actions that explicitly call getCurrentUserOrTestIdentity may honor Test Mode;
+ * shared identity and authorization primitives remain untouched. An absent raw cookie, or a failure
+ * while reading headers or the cookie store, returns the real identity. A cookie-store read can fail
+ * after the raw header proves the cookie name is present; the outer catch clears that state, so this
+ * is a fail-open path on a read failure. Once raw-header presence and the parsed read are retained, an
+ * empty, expired, tampered, disabled, or misbound token, or a non-admin real session, returns null
+ * rather than the real identity.
  */
 export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | null> {
   // Test Mode is structurally impossible in production. Ignore any stray or
@@ -222,16 +193,10 @@ export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | nu
   // normal signed-in form identity into an anonymous/denied request.
   if (isProductionAuthEnvironment(process.env)) return getCurrentUser();
 
-  // Establish "was a cos-test-mode-session cookie pair sent at all" from the
-  // RAW `Cookie` request header text, not from the parsed/decoded
-  // `cookies().get()` accessor. Next's `RequestCookies` parser silently
-  // DROPS a cookie pair whose value fails URI-decoding (e.g. a stray `%`),
-  // so `.get()` returns `undefined` for a malformed-but-present cookie —
-  // indistinguishable from true absence, and via the exact same fail-open
-  // path as round-2 finding 1's empty-string case (#978 round-3 finding 1).
-  // The cookie NAME itself is never URI-encoded, so a regex match against
-  // the raw header text is a reliable presence signal even when the parsed
-  // value comes back empty.
+  // Detect whether the Test Mode cookie name was sent from the raw Cookie header because Next drops
+  // malformed URI-decoding values from cookies().get(), making a present invalid cookie look absent.
+  // The name is not encoded, so this raw presence check preserves the fail-closed path for empty or
+  // malformed values.
   let cookieNamePresent = false;
   let raw = "";
   try {
@@ -243,17 +208,14 @@ export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | nu
     ).test(rawHeader);
     if (cookieNamePresent) {
       const store = await cookies();
-      // `.value` may itself be "" (round-2 finding 1) or the accessor may
-      // throw/return undefined for a decode failure (this finding) — either
-      // way, an empty string is the correct input to the strict path below:
-      // `verifyTestModeToken` already rejects an empty/malformed token.
+      // Convert an empty or missing parsed value to the strict validation path's empty input. If the
+      // accessor throws, the outer catch clears cookieNamePresent and uses the real-identity fallback.
       raw = store.get(TEST_MODE_SESSION_COOKIE)?.value ?? "";
     }
   } catch {
-    // Could not read headers/cookies at all — indistinguishable from "no
-    // cookie sent"; only reachable when NOTHING about this request's cookie
-    // state is known, so falling back to the real identity here is the
-    // normal, not the fail-closed, path.
+    // A header or cookie-store read failed. This can happen before any cookie state is known or after
+    // the raw header detected the cookie name; clearing the flag makes either read failure fail open
+    // to the real identity.
     cookieNamePresent = false;
   }
 
@@ -272,8 +234,7 @@ export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | nu
     if (!persona) return null;
     return buildFabricatedIdentity(persona);
   } catch {
-    // A Test Mode cookie was present but something failed while evaluating
-    // it — fail closed to `null`, never the real identity (see docstring).
+    // A Test Mode cookie was present, but an unexpected evaluation error returns null.
     return null;
   }
 }

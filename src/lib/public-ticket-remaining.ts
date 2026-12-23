@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { unstable_cache } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -70,6 +72,7 @@ export async function loadPublicTicketRemainingCounts(
       select: {
         id: true,
         featuredEvent: {
+          where: publicEventListingWhere(),
           select: {
             id: true,
             status: true,

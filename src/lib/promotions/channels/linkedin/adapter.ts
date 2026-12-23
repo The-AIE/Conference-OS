@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * LinkedIn Ads channel adapter (#440) — Campaign Manager via Marketing API.
- * Mirrors the shared AdChannelAdapter shape Meta (#438) / Google (#439) use.
- */
+/** Implement LinkedIn Campaign Manager operations through the shared paid-channel adapter interface. */
 
 import type { AdAssetPackage, AdAssetVariant } from '../../types';
 import { hasRequiredUtm } from '../../utm';

@@ -4,22 +4,10 @@
  */
 
 /**
- * Reviewed Meetup history for this deployment (#1983).
- *
- * The shipped list is empty. A deployment adds rows for its own group.
- * scripts/extract-meetup-history.mjs regenerates the file; classification
- * stays a reviewed decision and is never inferred here.
- *
- * `hostedBy` values:
- * - the deployment's hosted class (`MEETUP_HOSTED_CLASS`, or the value a
- *   caller passes): this deployment hosted the event. Only these rows are
- *   backfilled. The string is configuration, not a name baked into the tree.
- * - "partner": another organization hosted it. Never backfilled.
- * - "unreviewed": not yet classified. Never backfilled.
- *
- * A missing, blank, or reserved class throws when any row is present. It
- * does not default to hosted, and it does not default to not hosted. An
- * empty list has nothing to classify, so it returns empty without a class.
+ * Import only reviewed history classified as hosted by this deployment through MEETUP_HOSTED_CLASS
+ * or an explicit caller value; partner and unreviewed rows are never backfilled. The shipped list
+ * is empty and scripts/extract-meetup-history.mjs regenerates it, while nonempty history requires a
+ * valid nonreserved hosted class and empty history requires none.
  */
 import history from "../../prisma/seed-data/meetup-history.json";
 import { prisma } from "./db";

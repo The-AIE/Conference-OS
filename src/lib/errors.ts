@@ -4,12 +4,8 @@
  */
 
 /**
- * Standardized error codes + AppError factory (#516).
- *
- * Every first-party failure path should prefer a registry code so API
- * responses, logs, and docs/TROUBLESHOOTING.md share one vocabulary.
- * No external error-tracking dependency — codes are the foundation for
- * later Sentry / alerting work (F-46).
+ * Use registry error codes so API responses, logs, and docs/TROUBLESHOOTING.md share a stable
+ * vocabulary. Keep AppError creation independent of external error-tracking services.
  */
 
 import { NextResponse } from "next/server";
@@ -583,3 +579,6 @@ export function formatErrorForUser(
   const def = ERROR_CODES[code];
   return `${message ?? def.message} (${code})`;
 }
+
+/** Serializable action result; narrow success before reading or merging the saved value. */
+export type ActionResult<T> = ({ success: true } & T) | ({ success: false } & PublicErrorBody);

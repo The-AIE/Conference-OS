@@ -200,7 +200,7 @@ export function renderProspectusPdf(input: ProspectusPdfInput): Buffer {
   if (input.supportEmail) {
     lines.push(`Contact: ${input.supportEmail}`);
   } else {
-    lines.push('Contact: Use the Talk to us CTA on the event prospectus page.');
+    lines.push('Contact details are not published for this event.');
   }
 
   const color = /^#[0-9a-f]{6}$/i.test(input.brandColor ?? '')

@@ -3,15 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * First-run setup wizard (#28) — pure helpers.
- *
- * Kept dependency-free (no Prisma/Clerk imports) so the step logic, slug
- * dedup candidates, and default-date math are unit-testable without a
- * database, matching the pattern used elsewhere in this codebase (e.g.
- * `src/lib/organization.ts`) of separating pure decision logic from the
- * server actions that carry it out.
- */
+/** Keep first-run wizard decisions pure and independent of Prisma and Clerk. */
 
 import type { FeatureFlag } from "@/lib/event-features";
 
@@ -34,15 +26,11 @@ export interface FirstRunStatus {
 }
 
 /**
- * Decide which step of the first-run wizard to show given persisted state.
- * The admin claim comes FIRST: every other step writes persisted state, and
- * until the claim is taken the only gate those writes have is "is signed
- * in" (see assertFirstRunOrAdmin in src/app/setup/actions.ts) — on an
- * install with open sign-up that is anyone who reaches /setup, not
- * necessarily the operator. Claiming first closes that window, and the
- * claim itself is already first-come by design (#506). `complete` means the
- * install has an admin, org identity, and at least one event — the wizard
- * has nothing left to do and the caller should redirect away.
+ * Choose the first-run step from persisted state and require the atomic admin claim before every
+ * other write: until that claim, assertFirstRunOrAdmin admits any signed-in person who reaches
+ * /setup on an open-signup install, not necessarily the operator. Claiming first closes that
+ * window; complete means an admin, organization identity, and event already exist, so the caller
+ * must redirect away.
  */
 export function computeFirstRunStep(status: FirstRunStatus): FirstRunStep {
   if (!status.adminExists) return "admin";
@@ -52,17 +40,10 @@ export function computeFirstRunStep(status: FirstRunStatus): FirstRunStep {
 }
 
 /**
- * The client's `advanceFromServer()` (setup-client.tsx) calls this after
- * re-fetching a fresh `FirstRunStep` from the server, to decide whether to
- * redirect away (nothing left to do — including the case where an admin
- * and/or event already existed from outside the wizard's own session) or
- * show that step locally. Extracted as its own pure function so this
- * specific decision boundary — the one round-1 cross-vendor review on
- * PR #993 flagged as needing regression coverage — is unit-testable
- * without rendering the component (this repo has no component-level
- * render-test infrastructure; see STATE.md's established pattern of
- * extracting pure decision logic out of client components for exactly
- * this reason).
+ * After advanceFromServer refetches authoritative setup state, redirect when nothing remains even
+ * if the admin or event was created outside the current wizard session; otherwise show the returned
+ * step locally. Keep this boundary pure so redirect-versus-render behavior is testable without
+ * component rendering.
  */
 export function shouldRedirectAwayFromWizard(step: FirstRunStep): boolean {
   return step === "complete";

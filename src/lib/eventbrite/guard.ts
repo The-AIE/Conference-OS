@@ -19,8 +19,8 @@ import {
 
 const log = createLogger("lib-eventbrite-guard");
 
-export const PRODUCTION_HOST_MARKER: string =
-  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
+export const PRODUCTION_HOST_MARKER = (): string =>
+  DEFAULT_PROTECTED_DATABASE_HOSTS()[0];
 
 /**
  * True when DATABASE_URL points at a protected host and no force override.

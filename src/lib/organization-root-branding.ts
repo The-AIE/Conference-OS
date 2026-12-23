@@ -7,7 +7,7 @@ import { unstable_cache } from "next/cache";
 import { getOrganization } from "@/lib/organization";
 import { isUsableFaviconSourceUrl } from "@/lib/event-favicon";
 
-/** Branding fields the root layout needs from Organization (#746, #1162). */
+/** Select the organization branding fields required by root-layout metadata. */
 export type OrgRootBranding = {
   parentSiteUrl?: string | null;
   faviconUrl: string | null;
@@ -34,9 +34,8 @@ const EMPTY_ORG_BRANDING: OrgRootBranding = {
 export const ORG_ROOT_BRANDING_CACHE_TAG = "organization-favicon";
 
 /**
- * Cached so root metadata does not force every page fully dynamic (#746).
- * Loads favicon + name/tagline/blurb in one round-trip; revalidated via
- * {@link ORG_ROOT_BRANDING_CACHE_TAG} on org save.
+ * Cache the root branding query so metadata does not force every page dynamic, and invalidate it
+ * through ORG_ROOT_BRANDING_CACHE_TAG after organization saves.
  */
 export const getCachedOrgRootBranding = unstable_cache(
   async (): Promise<OrgRootBranding> => {

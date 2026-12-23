@@ -4,8 +4,8 @@
  */
 
 /**
- * Meta Marketing OAuth helpers — authorize URL, HMAC-signed CSRF state, redirect.
- * Same security pattern as LinkedIn (#440): HMAC-SHA256 + timingSafeEqual + TTL.
+ * Build Meta authorization URLs and short-lived CSRF state using HMAC-SHA256, timing-safe
+ * verification, and an expiry.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';

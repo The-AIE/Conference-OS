@@ -1,0 +1,75 @@
+{
+  "eventSlug": "northwind-summit",
+  "title": "Northwind Summit sponsorships",
+  "eyebrow": "Example install · Sponsorship opportunities",
+  "lede": "Meet the people building useful software. The product security header X-Frame-Options stays DENY.",
+  "dates": "June 2–4, 2027 · Harbor City",
+  "hero": { "src": "/content-pack/mark.svg", "alt": "Example install mark" },
+  "contact": {
+    "label": "Talk sponsorship",
+    "href": "mailto:sponsors@example.com?subject=Northwind%20Summit",
+    "note": "Package details are sent directly."
+  },
+  "nav": [
+    { "id": "audience", "label": "Audience" },
+    { "id": "packages", "label": "Packages" },
+    { "id": "program", "label": "Program" },
+    { "id": "floor", "label": "Floor" }
+  ],
+  "sections": [
+    {
+      "kind": "stats",
+      "id": "audience",
+      "heading": "Who attends",
+      "eyebrow": "Last year's registration file",
+      "stats": [{ "value": "1,200", "label": "registrations in the example file" }],
+      "note": "Figures in a content pack are the install's copy, not a product default."
+    },
+    {
+      "kind": "packages",
+      "id": "packages",
+      "heading": "Packages",
+      "packages": [
+        {
+          "name": "Harbor",
+          "tagline": "Lead the floor.",
+          "inventory": "2 planned positions",
+          "benefits": ["Named session", "Exhibit table"],
+          "passes": 6,
+          "scholarships": 2
+        }
+      ]
+    },
+    {
+      "kind": "tracks",
+      "id": "program",
+      "heading": "Tracks",
+      "tracks": [{ "name": "Operations", "description": "How teams run the work." }]
+    },
+    {
+      "kind": "days",
+      "id": "days",
+      "heading": "Days",
+      "days": [{ "date": "Tuesday · June 2", "title": "Workshops", "items": ["Morning labs."] }]
+    },
+    {
+      "kind": "list",
+      "id": "floor",
+      "heading": "On the floor",
+      "items": [{ "title": "Lobby welcome", "detail": "A staffed desk by the entrance." }]
+    },
+    {
+      "kind": "prose",
+      "id": "mission",
+      "heading": "Why this exists",
+      "paragraphs": ["The example install uses this page to describe the event in its own words."]
+    }
+  ],
+  "pdf": "withheld",
+  "withheldPdf": {
+    "title": "Sponsorship opportunities",
+    "message": "Northwind & \"Summit\" details are sent directly.",
+    "prospectusLabel": "View sponsorship opportunities",
+    "contactLabel": "Contact the sponsorship team"
+  }
+}

@@ -247,7 +247,7 @@ export default async function SupportDeskPage({
         : undefined,
   });
 
-  // #894 subtle presence: case ids with a fresh viewer (any clerk)
+  // Load recent viewer presence only for the displayed cases.
   const caseIds = cases.map((c) => c.id);
   const presenceCutoff = new Date(now.getTime() - PRESENCE_STALE_MS);
   const activeViewers =

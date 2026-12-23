@@ -16,6 +16,13 @@
  */
 
 import pg from "pg";
+import { pgConfigForDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
+export {
+  pgConfigForDatabaseUrl,
+  sslForDatabaseUrl,
+  isDatabaseUrlTlsAmbiguous,
+  isDatabaseUrlTargetAmbiguous,
+} from "./lib/maintenance-database-policy.mjs";
 import { redactDatabaseCredentials } from "./schema-diff-guard.mjs";
 
 /** @type {readonly { from: string, to: string }[]} */
@@ -141,32 +148,10 @@ export async function applyLedgerRenames(client, options = {}) {
 }
 
 /**
- * Local and loopback URLs stay non-TLS. Anywhere else matches the rehearsal
- * helper: encrypt, and do not require a private CA bundle.
- *
- * @param {string} databaseUrl
- * @returns {false | { rejectUnauthorized: boolean }}
- */
-export function sslForDatabaseUrl(databaseUrl) {
-  let parsed;
-  try {
-    parsed = new URL(databaseUrl);
-  } catch {
-    return false;
-  }
-  const host = parsed.hostname;
-  if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
-    return false;
-  }
-  if (parsed.searchParams.get("sslmode") === "disable") return false;
-  return { rejectUnauthorized: false };
-}
-
-/**
  * @param {string} databaseUrl
  * @param {{
  *   log?: (line: string) => void,
- *   Client?: new (config: { connectionString: string, ssl: false | { rejectUnauthorized: boolean }, connectionTimeoutMillis: number }) => {
+ *   Client?: new (config: { connectionString: string, ssl: false | import("node:tls").ConnectionOptions, connectionTimeoutMillis: number }) => {
  *     connect: () => Promise<void>,
  *     query: (sql: string, params?: readonly unknown[]) => Promise<{ rows?: readonly { migration_name?: string, rel?: unknown }[], rowCount?: number | null }>,
  *     end: () => Promise<void>,
@@ -179,17 +164,22 @@ export async function connectAndApplyLedgerRenames(databaseUrl, options = {}) {
     throw new Error("connectAndApplyLedgerRenames requires a database URL.");
   }
   const ClientImpl = options.Client ?? pg.Client;
-  const client = new ClientImpl({
-    connectionString: databaseUrl,
-    ssl: sslForDatabaseUrl(databaseUrl),
+  const client = new ClientImpl(pgConfigForDatabaseUrl(databaseUrl, {
     connectionTimeoutMillis: 10_000,
-  });
+  }));
+  let connectFailure;
   try {
-    await client.connect();
+    try {
+      await client.connect();
+    } catch (error) {
+      connectFailure = safeDatabaseConnectionError(error);
+      throw connectFailure;
+    }
     return await applyLedgerRenames(client, options);
   } catch (error) {
     throw new Error(
-      `Migration ledger rename preflight failed: ${redactDatabaseCredentials(errorText(error), databaseUrl)}`
+      `Migration ledger rename preflight failed: ${redactDatabaseCredentials(errorText(error), databaseUrl)}`,
+      connectFailure !== undefined && error === connectFailure ? { cause: connectFailure } : undefined
     );
   } finally {
     if (typeof client.end === "function") {

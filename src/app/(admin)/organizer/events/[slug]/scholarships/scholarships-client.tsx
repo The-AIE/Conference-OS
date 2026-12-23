@@ -52,7 +52,7 @@ interface ScholarshipApplication {
   registrationId: string | null;
   eventId: string;
   updatedAt: Date;
-  /** Reviewer-only optional self-ID (#27) — never on public listings */
+  /** Keep optional self-ID fields restricted to reviewers and out of public listings. */
   selfIdGender: string | null;
   selfIdRaceEthnicity: string | null;
   selfIdDisability: string | null;
@@ -182,7 +182,7 @@ export function ScholarshipApplicationDetail({
       <DetailEssay label="Why attending" value={app.whyAttending} />
       <DetailEssay label="Review notes" value={app.reviewNotes} />
 
-      {/* Self-ID / employment: reviewer detail only (#27) */}
+      {/* Show optional self-ID and employment only in reviewer details. */}
       <div
         className="rounded-md border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 p-3"
         data-testid={`scholarship-selfid-${app.id}`}
@@ -600,7 +600,7 @@ export default function ScholarshipManagementClient({
           ))}
         </div>
 
-        {/* Aggregate self-ID reporting — organizers only (#27) */}
+        {/* Restrict aggregate self-ID reporting to organizers. */}
         <section
           className="mb-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-6"
           data-testid="scholarship-selfid-reporting"

@@ -8,7 +8,7 @@
  * seed-orbital-summit-2026.ts (issue #1268).
  *
  * Both scripts now delegate host matching to isProductionDatabaseHost from
- * scripts/database-env-guard.mjs (canonical config/protected-database-hosts.json).
+ * scripts/database-env-guard.mjs (canonical the install map and private operator identifiers).
  * These cases prove: (a) ATA production is refused without SEED_FORCE, (b)
  * SEED_FORCE=1 allows it, (c) a non-protected host is never refused.
  *
@@ -76,13 +76,13 @@ vi.mock("dotenv", () => ({
   config: () => ({ parsed: {} }),
 }));
 
-const MARKER_NOISY = "ep-noisy-wildflower-amb4t05z";
-const MARKER_ATA = "ep-misty-poetry-awxezivj";
+const MARKER_NOISY = `ep-example-prod`;
+const MARKER_ATA = `ep-example-pinned`;
 
 const PROD_NOISY = `postgresql://user:pass@${MARKER_NOISY}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const ATA_URL = `postgresql://user:pass@${MARKER_ATA}-pooler.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
-  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://user:pass@localhost/neondb?sslmode=require";
 
 let orgIsForbidden: (
   databaseUrl: string | undefined,
@@ -160,13 +160,13 @@ function assertGuardMatrix(
 }
 
 describe("seed-organization isForbiddenProductionHost (#1268)", () => {
-  it("refuses ATA + noisy-wildflower without SEED_FORCE; allows override and nonprod", () => {
+  it("refuses ATA + canonical production without SEED_FORCE; allows override and nonprod", () => {
     assertGuardMatrix(orgIsForbidden);
   });
 });
 
 describe("seed-orbital-summit-2026 isForbiddenProductionHost (#1268)", () => {
-  it("refuses ATA + noisy-wildflower without SEED_FORCE; allows override and nonprod", () => {
+  it("refuses ATA + canonical production without SEED_FORCE; allows override and nonprod", () => {
     assertGuardMatrix(orbitalIsForbidden);
   });
 

@@ -4,22 +4,10 @@
  */
 
 /**
- * MCP design-contract read tool (#1152).
- *
- * Exposes the resolved tenant visual identity as an agent-readable
- * DESIGN.md-format contract (see `design-contract.ts`), so an agent
- * styling a tenant surface reads the tenant's brand — never the
- * ConferenceOS product brand — without knowing DB columns or cascade
- * internals.
- *
- * Read-only by construction: tier `read`, no write variant exists, and
- * the underlying generator is a pure projection of
- * `resolveEventIdentity()`. Event scoping is enforced by the MCP router
- * (`authorizeToolCall`) before the handler runs; event-scoped keys
- * inherit their event when `eventId` is omitted. The handler adds one
- * more fail-closed rule the router cannot express: scope
- * `"organization"` is refused for event-scoped keys (`ctx.eventId`
- * set) — an event-scoped principal reads only its own event's contract.
+ * Expose the tenant visual identity as a read-only DESIGN.md contract generated from
+ * resolveEventIdentity(), so styling clients use the tenant brand without knowing database details.
+ * The router enforces event scope and inherits an omitted eventId from the key; the handler
+ * additionally refuses organization scope for event-scoped keys.
  */
 
 import { prisma } from "./db";

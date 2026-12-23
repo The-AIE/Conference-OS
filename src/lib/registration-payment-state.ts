@@ -4,24 +4,14 @@
  */
 
 /**
- * #1293 payment-state machine for external Stripe refunds and disputes.
- *
- * Invariants (spec-gate formal-invariant rung — binding AC):
- *   I1 No valid ticket without held money
- *   I2 Partial refunds never silently degrade
- *   I3 Dispute freezes, never deletes
- *   I4 Idempotent replay (keyed on Stripe event id)
- *   I5 Out-of-order safety (fetch current Stripe object)
- *   I6 Unknown events are ignored loudly
- *   I7 Every transition writes an audit with the Stripe event id
- *
- * Full refunds land CANCELLED — that is the existing refund-equivalent
- * status used by the in-app bulk refund tool. DISPUTED is the additive
- * freeze state: inventory stays occupied, check-in/transfer/outbound
- * ticket actions are refused, and closure restores or finalizes.
+ * Keep ticket validity tied to held money: full refunds cancel, partial refunds never silently
+ * degrade, and disputes freeze check-in, transfer, and outbound ticket actions while retaining
+ * inventory until closure restores or finalizes the ticket. Deduplicate by Stripe event ID, fetch
+ * the current Stripe object for out-of-order safety, log unknown events, and audit every transition
+ * with its Stripe event ID.
  */
 
-import type { Prisma, RegistrationStatus } from '@prisma/client';
+import type { Prisma, PrismaClient, RegistrationStatus } from '@prisma/client';
 import {
   ACTIVITY_EVENT_NAMES,
   activityRowId,
@@ -30,6 +20,9 @@ import {
 } from '@/lib/activity-write';
 import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { prisma } from '@/lib/db';
+import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { latestRegistrationTransitions } from '@/lib/registrations/transition-history';
+import { recordGroupRestorationReview, syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 import { stripe } from '@/lib/stripe';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
 import { createLogger } from '@/lib/logger';
@@ -88,7 +81,7 @@ export type CanonicalRefund = {
   payment_intent: string | { id: string } | null;
   charge: string | { id: string } | null;
   metadata?: Record<string, string> | null;
-  /** #1584: surfaced on the durable "manual refund required" signal. */
+  /** Expose the durable manual-refund-required state. */
   failure_reason?: string | null;
 };
 
@@ -131,6 +124,7 @@ export type LiveRegistration = {
 };
 
 export type PaymentAuditRecord = {
+  id?: string;
   action: string;
   entityId: string;
   diff: Record<string, unknown>;
@@ -141,22 +135,23 @@ export type PaymentStateStore = {
   updateStatus(id: string, status: RegistrationStatus): Promise<void>;
   createAudit(entry: PaymentAuditRecord): Promise<void>;
   /**
-   * Persist one status change and its audit row atomically. The live
-   * Prisma store wraps both writes in a single `$transaction([...])`.
+   * Persist the registration, group seat/order, and audit atomically in a
+   * serializable transaction, retrying conflicts with concurrent claims.
+   * Returns the committed previous status, or null if superseded.
    * Idempotency marking stays outside this call (mark-after-work).
    */
   applyTransition(input: {
     id: string;
     status: RegistrationStatus;
     audit: PaymentAuditRecord;
-  }): Promise<void>;
+  }): Promise<RegistrationStatus | null>;
   findAudits(query: {
     entityId?: string;
     stripeEventId?: string;
     stripeRefundId?: string;
     stripeDisputeId?: string;
   }): Promise<PaymentAuditRecord[]>;
-  /** #1584: the reject-and-refund (#1583) reconciliation record, if any. */
+  /** Load the reject-and-refund reconciliation record when present. */
   findPendingRefund(
     stripeRefundId: string
   ): Promise<PendingRefundRecord | null>;
@@ -172,7 +167,7 @@ export type PaymentStateStore = {
   }): Promise<boolean>;
 };
 
-/** #1584: mirrors the `PendingRefund` Prisma model's shape. */
+/** Mirror the PendingRefund database shape without importing Prisma. */
 export type PendingRefundRecord = {
   stripeRefundId: string;
   subjectKind: 'REGISTRATION' | 'GROUP_ORDER';
@@ -354,8 +349,12 @@ export function createMemoryPaymentStateStore(
       });
     },
     async applyTransition({ id, status, audit }) {
+      const current = registrations.find((row) => row.id === id);
+      if (!current) return null;
+      const previous = current.status;
       await this.createAudit(audit);
       await this.updateStatus(id, status);
+      return previous;
     },
     async findAudits(query) {
       return audits.filter((entry) => {
@@ -415,10 +414,10 @@ function auditLogCreateData(entry: PaymentAuditRecord) {
   };
 }
 
-export function createPrismaPaymentStateStore(): PaymentStateStore {
+export function createPrismaPaymentStateStore(db: PrismaClient = prisma): PaymentStateStore {
   return {
     async findPendingRefund(stripeRefundId) {
-      const row = await prisma.pendingRefund.findUnique({
+      const row = await db.pendingRefund.findUnique({
         where: { stripeRefundId },
         select: {
           stripeRefundId: true,
@@ -432,7 +431,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
     },
     async resolvePendingRefund({ stripeRefundId, status, lastError }) {
       const resolvedAt = new Date();
-      return prisma.$transaction(async (tx) => {
+      return db.$transaction(async (tx) => {
         const pending = await tx.pendingRefund.findUnique({
           where: { stripeRefundId },
           select: {
@@ -476,7 +475,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async findByPaymentIntent(paymentIntentId) {
-      return prisma.registration.findMany({
+      return db.registration.findMany({
         where: { stripePaymentId: paymentIntentId },
         select: {
           id: true,
@@ -488,31 +487,48 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async updateStatus(id, status) {
-      await prisma.registration.update({
+      await db.registration.update({
         where: { id },
         data: { status },
       });
     },
     async createAudit(entry) {
-      await prisma.auditLog.create({
+      await db.auditLog.create({
         data: auditLogCreateData(entry),
       });
     },
     async applyTransition({ id, status, audit }) {
-      // Array form: both writes are known up front (no read-then-write).
-      // A crash or audit-create failure rolls the status update back with it.
-      await prisma.$transaction([
-        prisma.registration.update({
-          where: { id },
-          data: { status },
-        }),
-        prisma.auditLog.create({
-          data: auditLogCreateData(audit),
-        }),
-      ]);
+      return runInventoryTransactionWithClient(db, async (tx) => {
+        const current = await tx.registration.findUniqueOrThrow({ where: { id } });
+        const restoring = audit.action === 'registration.refund_failed' ||
+          (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won');
+        let restore: Record<string, unknown> | undefined;
+        if (restoring) {
+          // A later organizer cancellation or payment transition takes precedence.
+          const [latest] = await latestRegistrationTransitions(tx, [id]);
+          if (!latest || latest.id !== audit.diff.restoresAuditId ||
+              current.status !== audit.diff.previousStatus) return null;
+          restore = latest.diff as Record<string, unknown>;
+        } else if (!LIVE_PAID.has(current.status) || current.status === status) {
+          return null;
+        }
+        await tx.registration.update({ where: { id }, data: { status } });
+        const groupEvidence = await syncGroupSeatStatus(
+          tx, id, status, restore,
+        );
+        await tx.auditLog.create({ data: auditLogCreateData({
+          ...audit, diff: { ...audit.diff, previousStatus: current.status, ...groupEvidence },
+        }) });
+        if (groupEvidence.groupReactivation === 'manual_review') {
+          await recordGroupRestorationReview(tx, auditLogCreateData(audit), {
+            ...groupEvidence, registrationIds: [id], registrationStatus: status, cancellationEvidence: restore,
+          });
+        }
+        return current.status;
+      });
     },
     async findAudits(query) {
-      const rows = await prisma.auditLog.findMany({
+      const rows = await db.auditLog.findMany({
         where: {
           entityType: 'Registration',
           ...(query.entityId ? { entityId: query.entityId } : {}),
@@ -527,10 +543,11 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
             ],
           },
         },
-        select: { action: true, entityId: true, diff: true },
+        select: { id: true, action: true, entityId: true, diff: true },
       });
       return rows
         .map((row) => ({
+          id: row.id,
           action: row.action,
           entityId: row.entityId,
           diff:
@@ -648,12 +665,12 @@ async function transition(
   if (registration.status === to) {
     return;
   }
-  const from = registration.status;
-  await ctx.store.applyTransition({
+  const from = await ctx.store.applyTransition({
     id: registration.id,
     status: to,
     audit: auditRecord(ctx, { action, registration, to, extra }),
   });
+  if (from === null) return;
   registration.status = to;
   ctx.transitions.push({
     registrationId: registration.id,
@@ -724,6 +741,7 @@ async function restoreIfThisRefundCancelled(
     ).find((row) => row.id === entry.entityId);
     if (!current || current.status !== 'CANCELLED') continue;
     await transition(ctx, current, restoreTo, 'registration.refund_failed', {
+      restoresAuditId: entry.id,
       stripeRefundId: refund.id,
       refundStatus: refund.status,
       amountCents: refund.amount,
@@ -732,12 +750,8 @@ async function restoreIfThisRefundCancelled(
 }
 
 /**
- * #1584: close out a reject-and-refund (#1583) reconciliation record.
- * This is a clean, independent addition -- it returns before ANY of
- * applyRefundState's existing LIVE_PAID / restoreIfThisRefundCancelled
- * logic (I1-I7) ever runs, because a #1583-initiated refund's registration
- * is already CANCELLED by the time this event arrives and would otherwise
- * be invisible to all of that logic (see the #1584 schema comment).
+ * Resolve a reject-and-refund reconciliation record before ordinary refund-state handling because
+ * its registration is already cancelled.
  */
 async function resolvePendingRefundIfNeeded(
   ctx: ApplyContext,
@@ -997,7 +1011,9 @@ async function applyDisputeState(
       paymentIntentId,
       disputeId: dispute.id,
       disputeStatus: dispute.status,
-      registrationIds: registrations.map((row) => row.id),
+      // Log how many registrations matched, not which attendees, so application
+      // logs do not tie payment and dispute identifiers to registration identifiers.
+      registrationCount: registrations.length,
     });
     for (const row of registrations) {
       if (!LIVE_PAID.has(row.status) || row.status === 'DISPUTED') continue;
@@ -1032,6 +1048,7 @@ async function applyDisputeState(
           ? 'CONFIRMED'
           : previous;
       await transition(ctx, row, restoreTo, 'registration.dispute_closed', {
+        restoresAuditId: openedRow?.id,
         stripeDisputeId: dispute.id,
         stripeChargeId: charge?.id,
         disputeStatus: dispute.status,

@@ -4,8 +4,8 @@
  */
 
 /**
- * Sitewide admin top-nav config (#274).
- * Pure data + match helpers so unit tests can assert IA without mounting React/Clerk.
+ * Keep sitewide admin navigation and path matching as pure data so tests can verify information
+ * architecture without mounting React or Clerk.
  */
 
 export type SiteNavItem = {
@@ -47,9 +47,8 @@ export function isSiteNavItemActive(pathname: string, item: SiteNavItem): boolea
 }
 
 /**
- * True when the user is inside Site Administration (`/organizer/admin` or a
- * descendant). Those routes bring their own second-level sidebar (#1729), so
- * the sitewide admin layout skips its page padding — same as event workspaces.
+ * Recognize /organizer/admin and descendants as workspaces with their own sidebar. The outer layout
+ * omits page padding so this shell controls its own spacing.
  */
 export function isSiteAdminWorkspacePath(pathname: string): boolean {
   const path = pathname.split(/[?#]/, 1)[0] || '/';

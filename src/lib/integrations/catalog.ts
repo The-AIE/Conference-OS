@@ -160,7 +160,8 @@ function withEventEspState(
   const enabledForEvent = selected && event.espEnabled;
   const eventIncomplete = enabledForEvent && !event.espListId?.trim();
   const status = eventIncomplete ? "error" : card.status;
-  // #658: ESP binding is deployment-wide; event inventory shows status only.
+  // Treat ESP binding as deployment-wide; event inventory displays its status without defining a
+  // separate binding.
   const eventDetail = selected
     ? enabledForEvent
       ? " This provider is the deployment ESP binding (enabled)."
@@ -306,7 +307,8 @@ export function buildIntegrationCatalog({
     toggle: deploymentCapability("Event toggle on this page"),
   });
 
-  // #881: Twenty CRM export valve (REST + Bearer). AGPL — API only, never bundle.
+  // Use Twenty CRM through REST and bearer authentication only. Do not bundle its implementation into
+  // this application.
   const twenty = envCard({
     id: "twenty",
     name: "Twenty CRM",
@@ -320,8 +322,8 @@ export function buildIntegrationCatalog({
     toggle: deploymentCapability("Event toggle on this page"),
   });
 
-  // #83 B42: built-in local CRM is always available (only DATABASE_URL).
-  // Graceful default when no external CRM adapter is configured.
+  // Keep local CRM available with the application database so missing external adapters do not remove
+  // contact management.
   const crmHref = `/organizer/events/${eventSlug}/crm`;
   const localCrm: IntegrationCardDto = {
     id: "local-crm",
@@ -421,8 +423,8 @@ export function buildIntegrationCatalog({
 }
 
 /**
- * #440 LinkedIn Ads (Campaign Manager / Marketing API).
- * Env-gated OAuth app; connect/disconnect from promotions module.
+ * Expose LinkedIn Ads connection controls only when the OAuth application is configured. Connect
+ * and disconnect through promotions.
  */
 function linkedInAdsCard({
   eventSlug,
@@ -500,8 +502,8 @@ function linkedInAdsCard({
 }
 
 /**
- * #438 Meta Ads (Marketing API / Graph).
- * Env-gated OAuth app; connect/disconnect from promotions module.
+ * Expose Meta Ads connection controls only when the OAuth application is configured. Connect and
+ * disconnect through promotions.
  */
 function metaAdsCard({
   eventSlug,
@@ -585,8 +587,8 @@ function metaAdsCard({
 }
 
 /**
- * #439 Google Ads (Google Ads API + OAuth).
- * Env-gated OAuth app + developer token; connect/disconnect from promotions.
+ * Expose Google Ads controls only when OAuth and developer-token configuration are available.
+ * Connect and disconnect through promotions.
  */
 function googleAdsCard({
   eventSlug,

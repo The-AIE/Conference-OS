@@ -4,17 +4,10 @@
  */
 
 /**
- * Row-level seed provenance for organizer UI and the publish gate (#1425).
- *
- * A non-null `seedBatch` means the row was created by a seed/fixture
- * writer. Null is unmarked — provenance unknown — and is never treated
- * as seeded. This module is the single implementation of "which rows
- * count as seeded for this event"; do not copy the six-model query.
- *
- * Does not import `scripts/list-seeded.ts` (CLI entrypoint, not part of
- * the `src/` build). The list filter here is `{ seedBatch: { not: null } }`
- * — a string-equality against null cannot match SQL NULL, and unmarked
- * rows are dropped again in JS if a client leaked one.
+ * Treat every non-null seedBatch as seeded provenance for organizer UI and publish gates, while
+ * null remains unknown and never counts as seeded. Centralize the six-model query here, filter with
+ * seedBatch not null, and drop any leaked unmarked rows again in JavaScript rather than importing
+ * the CLI implementation.
  */
 
 export const SEEDED_ROW_MODELS = [
@@ -39,13 +32,9 @@ export type SeededEventRow = {
 export const SEEDED_BATCH_WHERE = { seedBatch: { not: null } } as const;
 
 /**
- * True for any non-null seedBatch, including "". Only null/undefined are
- * unmarked. A safety gate must never treat an ambiguous stamp (empty string)
- * as "definitely not seeded" — that direction of mistake is the one that
- * matters (#1540-style: "cannot evaluate" is never "is correct"). No
- * first-party writer produces "" (`makeSeedBatch` throws on anything that
- * doesn't match the canonical `id:timestamp:entropy` shape), so this only
- * changes behavior for a stamp some other future writer got wrong.
+ * Treat every non-null seedBatch, including an invalid empty string, as seeded so an ambiguous
+ * stamp can never pass a safety gate as definitely unseeded. First-party writers reject
+ * noncanonical stamps, making this a fail-closed defense for future or external writers.
  */
 export function isSeededProvenance(
   seedBatch: string | null | undefined

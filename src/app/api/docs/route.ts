@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
     const slug = parsed.guide;
     const manifest = parsed.manifest;
 
-  // Agent-consumable MCP capability manifest (issue #278 / F-25).
+  // Expose the shared MCP capability manifest for machine clients.
   if (manifest === 'mcp') {
     return NextResponse.json(getMcpCapabilityManifest(), {
       headers: {
@@ -45,7 +45,8 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // Developer OpenAPI 3.1 document (issue #724) — from live route inventory.
+  // Build the OpenAPI 3.1 document from the live route inventory so documentation follows the
+  // implemented surface.
   if (manifest === 'openapi') {
     return NextResponse.json(buildOpenApiDocument(), {
       headers: {

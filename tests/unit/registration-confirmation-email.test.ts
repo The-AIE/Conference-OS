@@ -9,9 +9,28 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildRegistrationConfirmationEmailContent,
   sendRegistrationConfirmationEmail,
+  sendRegistrationRecoveryEmail,
 } from '@/lib/registration-confirmation-email';
+import { verifyConfirmationToken } from '@/lib/confirmation-token';
 
 describe('registration confirmation email (#20)', () => {
+  it.each(['confirmation', 'recovery'])('issues a %s email link for the current holder generation', async (kind) => {
+    const send = vi.fn().mockResolvedValue({ success: true });
+    const input = {
+      to: 'holder@example.com', firstName: 'Current', lastName: 'Holder',
+      eventName: 'Event', eventSlug: 'event', registrationId: 'reg',
+      transferCount: 2, appOrigin: 'https://example.com', send,
+    };
+    if (kind === 'confirmation') {
+      await sendRegistrationConfirmationEmail({ ...input, eventStartDate: new Date('2027-03-01'), ticketName: 'Pass' });
+    } else {
+      await sendRegistrationRecoveryEmail({ ...input, windowStart: 1 });
+    }
+    const text = send.mock.calls[0][0].text as string;
+    const token = text.match(/confirmation\?token=([^\s]+)/)![1];
+    expect(verifyConfirmationToken(token, 'event')).toMatchObject({ rid: 'reg', tc: 2 });
+  });
+
   it('includes event name, date, and refund policy link in subject and body', () => {
     const content = buildRegistrationConfirmationEmailContent({
       firstName: 'Alex',

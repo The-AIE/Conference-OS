@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -322,7 +324,7 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
     });
     expect(FIND_EVENTS).toHaveBeenCalledTimes(1);
     expect(FIND_EVENTS).toHaveBeenCalledWith({
-      where: { slug: 'past-event' },
+      where: { AND: [publicEventListingWhere(), { slug: 'past-event' }] },
       select: { id: true, slug: true },
       take: 2,
     });
@@ -338,7 +340,7 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
           status: { in: ['PUBLISHED', 'COMPLETED'] },
           AND: [
             { OR: [{ scheduleStatus: null }, { scheduleStatus: 'PUBLISHED' }] },
-            { OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
+            publicEventListingWhere(),
           ],
         },
       },
@@ -517,7 +519,7 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
       sessionLibraries: [],
     });
     expect(FIND_EVENTS).toHaveBeenCalledWith({
-      where: { slug: 'past-event' },
+      where: { AND: [publicEventListingWhere(), { slug: 'past-event' }] },
       select: { id: true, slug: true },
       take: 2,
     });

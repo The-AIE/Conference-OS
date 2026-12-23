@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser, requireAuth } from "@/lib/auth";
+import { requireBoundInvite } from "@/lib/partner-onboarding-server";
 import { prisma } from "@/lib/db";
 import { wizardPathForInvite } from "@/lib/partner-onboarding-core";
 
@@ -25,14 +26,15 @@ export default async function PartnerOnboardingIndexPage() {
     ? await prisma.partnerOnboardingInvite.findFirst({
         where: {
           email: user.email.toLowerCase(),
-          status: { in: ["REDEEMED", "PENDING"] },
+          status: "REDEEMED",
+          completedAt: null, revokedAt: null, expiresAt: { gt: new Date() },
           clerkUserId: user.id,
         },
         orderBy: { updatedAt: "desc" },
       })
     : null;
 
-  if (invite) {
+  if (invite && (await requireBoundInvite(invite.id, user)).ok) {
     redirect(wizardPathForInvite(invite.id));
   }
 

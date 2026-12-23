@@ -37,17 +37,21 @@ public/org-marks/
 public/sponsors/seed/
 public/sponsors/allthingsopen.svg
 
-# Renders of the private-repository case-study edition
+# Historical scratch renders
 tmp/
 
-# Private-repository evidence edition of the case study (20 versions, about
-# 2 MB each; renders private appendices and names production endpoints) and
-# the IP and entity strategy memo to counsel. Copies kept in the owner's Drive.
+# Removed internal case-study source, appendices, generated assets, and builder
+docs/BUILDING-CONFERENCEOS-CASE-STUDY.md
+docs/case-study-appendices/
+docs/case-study-assets/
+scripts/build-conferenceos-case-study-pdf.mjs
+
+# Historical generated output and the IP and entity strategy memo to counsel
 output/
 docs/ip-hardening-briefing.md
 
 # Private agent-fleet and dev-process material removed for the open source
-# tree in 37ad0c16 and held back in 4b71735e (case-study disclosure call)
+# tree in 37ad0c16 and held back in 4b71735e during public-release cleanup
 MEMORY.md
 SPEC.md
 STATE.md
@@ -57,10 +61,20 @@ docs/agent-harness.md
 docs/agent-reference.md
 docs/archive/2026-07-27/agent-wave-1.md
 docs/archive/2026-07-27/handoff-2026-07-23-grok-fanout.md
+docs/archive/2026-07-27/NEXT.md
+docs/archive/2026-07-27/README.md
+docs/archive/2026-07-27/architecture-notes.md
+docs/archive/2026-07-27/2026-07-bigger-stuff.md
 # ...and their paths before the 2026-07-27 archive move
 docs/agent-wave-1.md
 docs/handoff-2026-07-23-grok-fanout.md
+docs/NEXT.md
+docs/architecture-notes.md
+docs/2026-07-bigger-stuff.md
 docs/archive/2026-07-30/
+docs/integrations/luma-checkout.md
+docs/archive/luma-checkout.md
+docs/config-audit.md
 docs/concurrent-agents.md
 docs/fleet-board.md
 docs/fleet-memory.md
@@ -70,8 +84,8 @@ docs/runbooks/agent-efficiency.md
 docs/runbooks/agent-qa-playbook.md
 docs/runbooks/merge-cadence.md
 docs/runbooks/three-role-pr-workflow.md
+docs/review/528/README.md
+docs/review/528/selected-quote-desktop.png
+docs/review/528/selected-quote-mobile.png
 plugins/conference-os-dev/
 spec-review.log
-docs/case-study-assets/ai-delivery-loop.svg
-docs/case-study-assets/cortex-architecture.svg
-docs/case-study-assets/product-architecture.svg

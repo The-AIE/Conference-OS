@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import {
   bestFieldRank,
@@ -172,12 +174,12 @@ export async function searchPublicContent(
   const take = Math.min(limit * 3, 60);
   const q = query;
 
-  // #116: exclude PRIVATE (unlisted) events from public search.
-  // Use AND so text-match OR does not overwrite the visibility OR.
+  // Exclude private events from public search and combine visibility with the text-match expression
+  // using AND.
   const publicEventFilter = {
     AND: [
       { status: { in: [...PUBLIC_EVENT_STATUSES] } },
-      { OR: [{ visibility: null }, { visibility: "PUBLIC" as const }] },
+      publicEventListingWhere(),
     ],
   };
 
@@ -275,7 +277,7 @@ export async function searchPublicContent(
     db.eventSponsor.findMany({
       where: {
         event: publicEventFilter,
-        // #735: PROSPECTs are not public search hits.
+        // Keep only paid or COMMITTED/PAID-stage sponsors in public search.
         ...publicEventSponsorWhere(),
         OR: [
           { sponsor: { companyName: contains(q) } },

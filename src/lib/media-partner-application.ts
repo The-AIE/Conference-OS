@@ -4,9 +4,8 @@
  */
 
 /**
- * Pure validation + status-lifecycle helpers for #1248 media partner
- * organization applications. Mirrors #791 media-registration boundary
- * (zod schema shared by client form and server action).
+ * Share media-partner application validation and lifecycle rules between the client form and server
+ * action through a pure zod boundary.
  */
 
 import { z } from 'zod';
@@ -181,7 +180,7 @@ export type MediaPartnerApplicationDecision = z.infer<
   typeof mediaPartnerApplicationDecisionSchema
 >;
 
-/** Canonical benefit names seeded on MEDIA tiers (#1248). */
+/** Keep canonical benefit names for seeded MEDIA sponsorship tiers. */
 export const MEDIA_PARTNER_BENEFIT = {
   pressCredentials: 'Sponsored press credentials',
   compTickets: 'Complimentary tickets',

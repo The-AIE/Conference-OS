@@ -52,7 +52,8 @@ export default async function SponsorsPage({
 
   if (!event) notFound();
 
-  // #735: public wall shows COMMITTED + PAID only; PROSPECTs stay organizer-only.
+  // Show paid sponsors regardless of stage. Unpaid sponsors are public only at COMMITTED or PAID;
+  // every other unpaid stage remains organizer-only.
   const publicSponsors = filterPublicEventSponsors(event.sponsors);
   const paidSponsors = publicSponsors.filter((es) => !isCommunityPartnerTier(es.tier));
   const communityPartners = publicSponsors.filter((es) => isCommunityPartnerTier(es.tier));

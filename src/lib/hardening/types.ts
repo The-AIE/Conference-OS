@@ -4,10 +4,8 @@
  */
 
 /**
- * Install / deploy / on-demand site hardening types (issue #667).
- *
- * Pure shapes only — no I/O. Severity is the grade when a check fails:
- * `fail` blocks production builds; `warn` is report-only; `info` is advisory.
+ * Define pure hardening report shapes: fail blocks production builds, warn is report-only, and info
+ * is advisory.
  */
 
 /** Outcome of a single check after run (and optional auto-fix). */

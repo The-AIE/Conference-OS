@@ -180,6 +180,8 @@ async function writeProgram<T>(
 export async function getOrganizerVolunteerProgramAction(
   eventId: string,
 ): Promise<VolunteerProgramActionResult<ClientOrganizerVolunteerProgram>> {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   const result = await readProgram(eventId, (actor) =>
     getOrganizerVolunteerProgram(eventId, actor),
   );
@@ -191,6 +193,8 @@ export async function saveVolunteerProgramAction(
   eventId: string,
   input: unknown,
 ): Promise<VolunteerProgramActionResult<ClientOrganizerVolunteerProgram>> {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   const result = await writeProgram(eventId, (actor) =>
     saveVolunteerProgram(eventId, input, actor),
   );
@@ -224,6 +228,8 @@ export async function selectCurrentVolunteerWaiverVersionAction(
   eventId: string,
   versionId: string,
 ): Promise<VolunteerProgramActionResult<ClientOrganizerVolunteerProgram>> {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   const result = await writeProgram(eventId, (actor) =>
     selectCurrentVolunteerWaiverVersion(eventId, versionId, actor),
   );

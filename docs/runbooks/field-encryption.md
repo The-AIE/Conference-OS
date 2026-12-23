@@ -33,18 +33,16 @@ Required in production via `scripts/bootstrap.ts`. Optional in local/dev for
 OAuth tokens / webhooks / contract URLs: those writers store plaintext when
 the key is unset. **Lead contact PII writes fail closed** (throw) when the
 key is missing, unless the explicit local/dev flag
-`ALLOW_PLAINTEXT_PII_DEV=1` is set and neither `VERCEL_ENV` nor `NODE_ENV`
-is `production`. Do not reuse
-`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY` for that (it only bypasses the boot
-guard). Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
+`ALLOW_PLAINTEXT_PII_DEV=1` is set and the production predicate below is false. Do not reuse
+`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`; it no longer bypasses production validation. Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
 flag is ignored when a production predicate holds.
 
 Production builds and boot hard-assert the key via
 `scripts/secrets-encryption-key-guard.mjs` (and its TypeScript twin wired into
 `instrumentation.ts`) so encryption cannot silently fall back to plaintext
-when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is `production` (issue #637).
-`NODE_ENV` alone is not treated as production. Emergency break-glass:
-`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1` (never leave set on a real deploy).
+when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is `production`, or `NODE_ENV=production` outside exact Vercel preview/development (#534). Configured keys must be valid in every environment; no production missing-key bypass exists.
+
+Preview needs the same shared signing configuration as production: `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`. Missing material refuses Node boot and capability issuance; built-in signing fallbacks are local/test or `VERCEL_ENV=development` only, unless `NEXT_PUBLIC_APP_ENV=production`. Preview encryption keys remain optional unless `NEXT_PUBLIC_APP_ENV=production`; configured keys must always be valid.
 
 ## Wire format
 
@@ -66,7 +64,7 @@ live in `src/lib/field-encryption.ts`.
 
 | Stored value | Read | Write (key set) |
 |---|---|---|
-| `enc:v1:…` | Decrypt with AAD | Re-seal under AAD |
+| `enc:v1:…` | Decrypt with AAD | Encrypt the literal string; do not pass stored ciphertext |
 | Legacy plaintext | Pass through | Seal on next write |
 | `''` / `null` | As-is | As-is (never sealed) |
 
@@ -86,7 +84,7 @@ Empty string is intentionally never sealed so disconnect paths that clear
 | `GoogleAdsConnection.refreshToken` | `FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN` | same |
 | `SlackIntegration.webhookUrl` | `SECRET_AAD.SLACK_WEBHOOK_URL` | #502 (`secrets-encryption`) |
 | `DiscordIntegration.webhookUrl` | `SECRET_AAD.DISCORD_WEBHOOK_URL` | #502 / Discord integration |
-| `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
+| `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, and DSR export. ESP sync supports only static ticket/check-in sources and does not fetch registration answers. |
 | `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
 | `SiteIntegrationSettings.webinarApiKey` | `FIELD_AAD.SITE_WEBINAR_API_KEY` | `site-integration-settings-encryption.ts` + `site-integration-settings.ts` choke-points; site-admin ESP form shows last-4 only |
 | `Lead.firstName` | `FIELD_AAD.LEAD_FIRST_NAME` bound as `` `${LEAD_FIRST_NAME}:${eventSponsorId}` `` | `lead-contact-encryption.ts` + `booth-lead-capture.ts` write choke-point (`encryptField` after normalize; never `sealSecret` re-encrypt). Capture API rejects submitted `enc:v1:` contact fields. Dual-read in `leadPublicFields`, `getLeadForEventSponsor`. |
@@ -148,9 +146,9 @@ import {
 const sealedContact = sealLeadContactFields(normalizedContact, eventSponsorId);
 const liveLead = withOpenedLeadContactFields(row, eventSponsorId);
 
-// Json columns (dietary answers, license id maps)
-const sealedJson = sealJsonField(answerValue, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
-const opened = openJsonField(row.value, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+// Json columns (license id maps; registration answers use their dedicated row-bound helper)
+const sealedJson = sealJsonField(licenseIds, FIELD_AAD.CE_LICENSE_IDS_JSON);
+const opened = openJsonField(row.licenseIdsJson, FIELD_AAD.CE_LICENSE_IDS_JSON);
 ```
 
 Rules:
@@ -181,9 +179,9 @@ explicit ops decision. It refuses to auto-pick when event configs diverge.
 Agents do not execute it.
 
 Dietary/accessibility answers seal on the next write; legacy plaintext rows
-are not bulk-backfilled here (operator procedure for answers, agents do not
-run it). `EventSponsor.contractUrl` and the five `Lead` contact columns are
-included in `scripts/backfill-field-encryption.ts` once the dual-read
+are not bulk-backfilled here, and this repository ships no registration-answer
+backfill or re-sealing helper. `EventSponsor.contractUrl` and the five `Lead`
+contact columns are included in `scripts/backfill-field-encryption.ts` once the dual-read
 choke-points are deployed. Deploy readers first, then backfill — `openField`
 passes legacy plaintext through, so mixed rows stay readable. CE license map
 backfill waits until that write path is wired.
@@ -211,3 +209,12 @@ JSON field seal/open.
 - BoothStaffToken.tokenHash is one-way (F-39 / #1249); not a sealField field
 - `CeParticipantProfile.licenseIdsJson` (no CE write consumer yet)
 - Production data backfill job for legacy plaintext dietary/accessibility rows
+
+## Registration answer row binding (#534)
+
+New sensitive writes store `{ "sealed": "enc:v1:row:<payload>" }` in the JSON column. Public answers accept only strings/string arrays, so a registrant cannot submit this envelope. AES-GCM authenticates the registration/question IDs; envelope reads never retry field-only AAD. Reads ignore current question labels.
+Malformed envelope payloads display `[unreadable answer — contact organizer]` in reports; missing/invalid keys and authentication failures stop the report. DSR rejects unreadable ciphertext and prefix-shaped literals under its export policy. No private values are logged. ESP sync reads only static ticket/check-in sources.
+
+Legacy string values (field-only or row-bound) require successful GCM authentication to be treated as ciphertext; otherwise reports preserve their literal text. Without historical metadata, damaged legacy blobs cannot be distinguished from text. Canonical candidates still require the original valid key. Preserve that key and backups. Legacy field-only ciphertext can authenticate across rows; no backfill, re-sealing export, or Prisma migration ships here.
+
+Native validation rejects normalized reserved prefixes with `Enter a valid answer for “<question label>”`; persistence also rejects them. Generic `sealSecret` encrypts caller input literally.

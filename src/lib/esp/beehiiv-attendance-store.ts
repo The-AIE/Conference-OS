@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Prisma-backed store for Beehiiv attendance sync (#470).
- */
+/** Persist Beehiiv attendance synchronization through Prisma. */
 
 import type { VirtualSessionStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";

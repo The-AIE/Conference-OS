@@ -4,12 +4,9 @@
  */
 
 /**
- * Speaker Card Studio (#1049) — QA and export selection for the existing
- * night-sky renderer at `/api/og/speaker-card`.
- *
- * Cards stay keyed by Session.id (the schema-free speaker identity the OG
- * route already uses). This module does not render pixels; it decides which
- * cards will render badly and which selected cards belong in a bulk export.
+ * Select and assess Speaker Card Studio exports for the existing night-sky renderer at
+ * /api/og/speaker-card. Cards remain keyed by Session.id. This module flags cards likely to
+ * render badly and chooses selected cards for bulk export; it does not render pixels.
  */
 
 import { slugify } from '@/lib/slug';

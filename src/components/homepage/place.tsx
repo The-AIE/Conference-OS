@@ -14,6 +14,7 @@ import {
   type PlaceMapSector,
 } from '@/components/homepage/place-triangle-map';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
+import type { SiteChromeConfig } from '@/lib/site-chrome-config';
 export {
   parsePlaceConfig,
   type PlaceConfig,
@@ -64,7 +65,13 @@ function mapSectors(config: PlaceConfig): PlaceMapSector[] | null {
   return placed >= MIN_MAPPED_ORGANIZATIONS ? sectors : null;
 }
 
-function PlaceSection({ config }: { config: PlaceConfig }) {
+function PlaceSection({
+  config,
+  marks = {},
+}: {
+  config: PlaceConfig;
+  marks?: Readonly<SiteChromeConfig['marks']>;
+}) {
   const headingId = useId();
   const mapped = mapSectors(config);
 
@@ -125,7 +132,7 @@ function PlaceSection({ config }: { config: PlaceConfig }) {
         )}
 
         {mapped ? (
-          <PlaceTriangleMap sectors={mapped} />
+          <PlaceTriangleMap sectors={mapped} marks={marks} />
         ) : (
           config.sectors.length > 0 && (
             <ul className="mt-12 grid gap-6 md:grid-cols-2">
@@ -160,9 +167,9 @@ function PlaceSection({ config }: { config: PlaceConfig }) {
 }
 
 export function renderPlace(
-  _ctx: HomeRenderContext,
+  ctx: HomeRenderContext,
   config: Record<string, unknown>,
 ): ReactNode {
   const parsed = parsePlaceConfig(config);
-  return parsed ? <PlaceSection config={parsed} /> : null;
+  return parsed ? <PlaceSection config={parsed} marks={ctx.orgMarks} /> : null;
 }

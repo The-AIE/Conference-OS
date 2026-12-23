@@ -5,15 +5,10 @@
 import 'server-only';
 
 /**
- * Provider-side cleanup for UploadThing-hosted files (#972, cross-vendor
- * review findings 1–2). Database rows reference provider files by `fileKey`;
- * whenever a row is removed (single delete, task cascade-delete) or an upload
- * is rejected after the vendor already stored it, the provider copy must be
- * deleted too or it stays downloadable forever.
- *
- * Best-effort by design: the caller's domain mutation has already committed,
- * so cleanup failure must never fail the request — it is logged loudly with
- * the orphaned keys so an operator (or a future retry job) can reap them.
+ * Delete UploadThing provider files whenever a referenced database row is removed or a post-upload
+ * rejection occurs, otherwise committed domain deletion leaves downloadable orphaned content.
+ * Cleanup is best-effort after the domain mutation commits, so provider failure must not fail the
+ * request but must log every orphaned key for operator or retry-job recovery.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -53,22 +48,15 @@ export async function deleteUploadThingFiles(
     return { attempted: valid.length, deleted: false, orphanedKeys: valid };
   }
   try {
-    // UTApi.deleteFiles only reports an AGGREGATE {success, deletedCount} —
-    // it never identifies which specific keys failed (round 2 review,
-    // BLOCKER). A resolved promise is NOT proof every key was deleted: the
-    // provider can report `success: true` with `deletedCount` short of what
-    // was requested (partial failure), and the prior code logged every
-    // resolved call as success regardless. Only a `deletedCount` matching
-    // every requested key counts as verified success; anything short is a
-    // real, loudly-logged failure. Because the API gives no per-key
-    // attribution, every requested key is reported as orphaned on a partial
-    // or total failure — the caller (or a future reaper) must not assume
-    // any specific subset actually succeeded.
+    // Treat UploadThing deletion as verified only when deletedCount equals every requested key because
+    // a resolved call, even with success true, may represent a partial failure and the API provides no
+    // per-key result. On any short count or failure, log loudly and report every requested key as
+    // orphaned so callers and future reapers never assume which subset was removed.
     const result = await new UTApi().deleteFiles(valid);
     if (result.success && result.deletedCount === valid.length) {
       return { attempted: valid.length, deleted: true, orphanedKeys: [] };
     }
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
+    // eslint-disable-next-line no-console -- incomplete cleanup is covered by a console spy
     console.error(
       'UploadThing cleanup reported incomplete deletion; orphaned keys:',
       valid.join(','),
@@ -76,7 +64,7 @@ export async function deleteUploadThingFiles(
     );
     return { attempted: valid.length, deleted: false, orphanedKeys: valid };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
+    // eslint-disable-next-line no-console -- cleanup failure is covered by a console spy
     console.error(
       'UploadThing cleanup failed; orphaned keys:',
       valid.join(','),

@@ -3,17 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * #1970: validated PATCH writer for the Organization's homepage fields
- * (hero copy, sizzle reel, hero background media, featured event, curated
- * past speakers). The MCP tool `update_organization_homepage` is its caller.
- *
- * Text and URL fields reuse the organizer form's own validator and
- * normalizer (`organizationUrlFieldError`, `normalizeOrganizationInput`), so
- * an MCP edit and a form save accept, reject, trim and promote exactly the
- * same values. `featuredSpeakerNames` had no writer anywhere before this
- * module; its validator lives here.
- */
+/** Validate and update organization homepage fields for the update_organization_homepage MCP tool. */
 
 import {
   normalizeOrganizationInput,
@@ -33,7 +23,7 @@ export const ORGANIZATION_HOMEPAGE_TEXT_FIELDS = [
   'heroBackgroundImageUrl',
   'heroBackgroundVideoUrl',
   'heroBackgroundPosterUrl',
-  // #1983: parent brand site for the two-bar public header.
+  // Configure the parent brand site used by the two-bar public header.
   'parentSiteUrl',
   'parentSiteName',
 ] as const satisfies readonly OrganizationTextField[];
@@ -131,14 +121,15 @@ export function buildOrganizationHomepageData(
     if (!Object.hasOwn(input.text, field)) continue;
     const value = input.text[field];
     const asForm = value ?? '';
-    // Every supplied URL value goes through the form's validator, blanks
-    // included: it accepts an empty field but rejects an oversized one, so a
-    // whitespace payload can never silently clear a stored URL (Codex r1).
+    // Validate every supplied homepage URL, including blank-looking values, before writing. Valid
+    // blanks may clear a field, while oversized whitespace payloads cannot bypass validation and
+    // silently clear stored data.
     if (urlFields.has(field)) {
       const message = organizationUrlFieldError(asForm);
       if (message) errors[field] = message;
     }
-    // #1983: same https-only check and name cap as the organizer form.
+    // Apply the organizer form's HTTPS-only parent-site validation and name-length limit to homepage
+    // writes.
     if (field === 'parentSiteUrl' || field === 'parentSiteName') {
       const message = organizationParentSiteFieldError(field, asForm);
       if (message) errors[field] = message;

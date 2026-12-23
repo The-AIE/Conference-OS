@@ -6,28 +6,13 @@
 
 import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
-import type { OrganizationLegalDocument } from '@prisma/client';
 import {
   LEGAL_DOC_META,
   type LegalDocTypeValue,
   type LegalDocumentFieldErrors,
 } from '@/lib/legal-documents';
 import { saveLegalDocument } from './actions';
-
-export interface LegalDocListItem {
-  docType: LegalDocTypeValue;
-  path: string;
-  defaultTitle: string;
-  shortLabel: string;
-  document: {
-    id: string;
-    title: string;
-    body: string;
-    isPublished: boolean;
-    effectiveDate: string | null;
-    updatedAt: string;
-  } | null;
-}
+import type { LegalDocListItem } from './legal-document-list';
 
 interface Props {
   items: LegalDocListItem[];
@@ -245,21 +230,4 @@ export default function LegalDocumentsClient({ items }: Props) {
       </form>
     </div>
   );
-}
-
-/** Serialize a Prisma row for the client (dates → ISO strings). */
-export function serializeLegalDocument(
-  doc: OrganizationLegalDocument | null
-): LegalDocListItem['document'] {
-  if (!doc) return null;
-  return {
-    id: doc.id,
-    title: doc.title,
-    body: doc.body,
-    isPublished: doc.isPublished,
-    effectiveDate: doc.effectiveDate
-      ? doc.effectiveDate.toISOString().slice(0, 10)
-      : null,
-    updatedAt: doc.updatedAt.toISOString(),
-  };
 }

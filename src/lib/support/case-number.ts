@@ -40,7 +40,7 @@ export type CreateCaseWithNumberInput = {
   subject: string;
   fromEmail: string;
   fromName: string | null;
-  /** #1601: initial priority, resolved from the queue's defaultPriority. */
+  /** Resolve a new case's initial priority from its final queue default. */
   priority: SupportCasePriorityName;
   subjectKind: CrmSubjectKind | null;
   subjectId: string | null;

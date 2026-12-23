@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Re-enable rate limiting for this suite (vitest defaults it off).
 const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
@@ -62,6 +62,8 @@ const sampleInvoice = {
 
 describe('GET /api/invoices/[token]/pdf (#507)', () => {
   beforeEach(() => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
     mocks.findUnique.mockReset();
     mocks.renderInvoicePdf.mockReset();
     __resetInvoicePdfRateLimitForTests();
@@ -142,3 +144,5 @@ describe('GET /api/invoices/[token]/pdf (#507)', () => {
     expect(other.status).toBe(404);
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());

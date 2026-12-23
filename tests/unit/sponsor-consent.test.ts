@@ -22,6 +22,8 @@ import {
   withdrawSponsorDataSharingConsent,
   type AttendeeConsentRow,
   type SponsorConsentDb,
+  currentBadgeScanSharing,
+  buildBadgeScanDisclosureText,
 } from '../../src/lib/sponsor-consent';
 
 function makeConsent(
@@ -524,5 +526,67 @@ describe('loadActiveConsentEmailSet', () => {
     });
     const set = await loadActiveConsentEmailSet(db, 'evt_1');
     expect([...set]).toEqual(['yes@example.com']);
+  });
+
+});
+
+
+describe('currentBadgeScanSharing', () => {
+  const at = (iso: string) => new Date(iso);
+  const row = (purpose: string, granted: boolean, iso: string, withdrawnAt: Date | null = null) => ({
+    id: `${purpose}-${iso}`,
+    purpose,
+    granted,
+    withdrawnAt,
+    grantedAt: at(iso),
+    createdAt: at(iso),
+  });
+
+  it('keeps it off for a holder never shown the disclosure: no consent rows at all', () => {
+    // Owner decision 2026-11-24 (#329 r4683956811, r4685397998): a transfer
+    // recipient, an Eventbrite import, or a registration made outside the
+    // forms has no rows, so scans share nothing until they turn it on.
+    expect(currentBadgeScanSharing([])).toEqual({ sharing: false, basis: 'not-disclosed', choice: null });
+  });
+
+  it('shares when the attendee agreed to share with every sponsor and made no badge-scan choice', () => {
+    expect(currentBadgeScanSharing([row('sponsor_data_sharing', true, '2026-11-01')])).toEqual({
+      sharing: true,
+      basis: 'sponsor-sharing-granted',
+      choice: null,
+    });
+  });
+
+  it('keeps it off for an earlier refusal or withdrawal of sponsor sharing', () => {
+    for (const declined of [
+      row('sponsor_data_sharing', false, '2026-11-01'),
+      row('sponsor_data_sharing', true, '2026-11-01', at('2026-11-02')),
+    ]) {
+      expect(currentBadgeScanSharing([declined])).toEqual({
+        sharing: false,
+        basis: 'sponsor-sharing-declined',
+        choice: null,
+      });
+    }
+  });
+
+  it('lets the latest badge-scan choice decide over sponsor sharing', () => {
+    const result = currentBadgeScanSharing([
+      row('sponsor_data_sharing', false, '2026-11-01'),
+      row('sponsor_badge_scan', false, '2026-11-02'),
+      row('sponsor_badge_scan', true, '2026-11-03'),
+    ]);
+    expect(result).toEqual({ sharing: true, basis: 'choice', choice: { granted: true, grantedAt: at('2026-11-03') } });
+    expect(
+      currentBadgeScanSharing([
+        row('sponsor_data_sharing', true, '2026-11-05'),
+        row('sponsor_badge_scan', false, '2026-11-02'),
+      ]).sharing
+    ).toBe(false);
+  });
+
+  it('names the event in the disclosure', () => {
+    expect(buildBadgeScanDisclosureText('All Things AI 2027')).toMatch(/^When you let a sponsor scan your badge at All Things AI 2027,/);
+    expect(buildBadgeScanDisclosureText('  ')).toMatch(/at this event,/);
   });
 });

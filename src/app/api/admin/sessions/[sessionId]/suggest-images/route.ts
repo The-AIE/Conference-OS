@@ -89,8 +89,8 @@ export async function POST(
       const safeDescription = session.description
         ? clampToMaxLength(sanitizeFreeText(session.description), 300)
         : '';
-      // Tags are organizer free text too (#36): same sanitize, clamp, and
-      // injection check as the title and description.
+      // Treat tags as untrusted organizer text, applying the same sanitization, length limits, and
+      // injection checks as the title and description.
       const safeTags = (session.tags ?? [])
         .map((tag) => clampToMaxLength(sanitizeFreeText(tag), 60))
         .filter((tag) => tag.length > 0)

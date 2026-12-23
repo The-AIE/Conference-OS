@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /*
  * NEXT_UP: a spotlight for the nearest upcoming public event.
@@ -176,7 +178,10 @@ function NextUpSection({
   flagship: FlagshipCard | null;
 }) {
   const headingId = useId();
-  const imageUrl = eventCardFeatureImageUrl({ bannerUrl: event.bannerUrl });
+  const imageUrl = eventCardFeatureImageUrl({
+    bannerUrl: event.bannerUrl,
+    slug: event.slug,
+  });
   const locationLabel = eventCardLocationLabel(event.venue);
   const ctaLabel = eventCardPrimaryActionLabel({
     isPreplatformImport: false,
@@ -331,11 +336,7 @@ export function renderNextUp(
 export const loadNextUpData: SectionDataLoader = async () => {
   const { prisma } = await import('@/lib/db');
   const event = await prisma.event.findFirst({
-    where: {
-      status: 'PUBLISHED',
-      endDate: { gte: new Date() },
-      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
-    },
+    where: { AND: [publicEventListingWhere(), { status: 'PUBLISHED', endDate: { gte: new Date() } }] },
     orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
     select: {
       slug: true,

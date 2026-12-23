@@ -127,6 +127,18 @@ test("scripts/playwright-ci-install.sh triggers e2e (#1428)", () => {
   assert.equal(classifyChangedFiles(["docs/whatever.md"]).e2e, false);
 });
 
+test("disposable-stamp build control and its direct client dependency trigger e2e", () => {
+  for (const file of [
+    "scripts/build-disposable-stamp-guard.mjs",
+    "scripts/lib/prisma-client.mjs",
+  ]) {
+    assert.equal(E2E_PATH_PATTERN.test(file), true, file);
+    assert.equal(classifyChangedFiles([file]).e2e, true, file);
+    assert.equal(classifyChangedFiles([`${file}.bak`]).e2e, false);
+    assert.equal(classifyChangedFiles([file.replace(/\.mjs$/, ".test.mjs")]).e2e, false);
+  }
+});
+
 test("other workflow files stay e2e-irrelevant so the #648 skip survives", () => {
   assert.equal(
     classifyChangedFiles([".github/workflows/preview-deploy.yml"]).e2e,

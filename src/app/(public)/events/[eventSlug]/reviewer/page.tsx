@@ -15,9 +15,8 @@ export const metadata = {
 };
 
 /**
- * Event-scoped CFP review queue for assigned reviewers (#448).
- * Accessible via Clerk assignment or magic-link session cookie.
- * Approval remains organizer-only (this surface only scores).
+ * Allow assigned reviewers to score through Clerk identity or an event-scoped invite session. Keep
+ * approval decisions restricted to organizers.
  */
 export default async function EventReviewerQueuePage({
   params,

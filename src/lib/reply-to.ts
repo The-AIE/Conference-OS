@@ -10,14 +10,9 @@ import {
 } from '@/lib/ticket-role';
 
 /**
- * Per-role reply-to mapping for outbound email (#48).
- *
- * Resolution order for a given roleKind:
- *  1. Explicit `config.byRole[roleKind]` (event integration / caller)
- *  2. Role-specific env: RESEND_REPLY_TO_<ROLE>
- *  3. `config.defaultReplyTo` (event Resend `replyTo`)
- *  4. RESEND_REPLY_TO env default
- *  5. undefined — caller omits reply-to
+ * Resolve role-specific Reply-To from explicit per-role configuration, then the role environment
+ * variable, then configured and environment defaults. Return undefined when none exists so callers
+ * omit the header.
  */
 
 export type RoleReplyToConfig = {

@@ -11,9 +11,8 @@ import {
 } from "@/lib/mcp-oauth";
 
 /**
- * Path-inserted Protected Resource Metadata for `/api/mcp` (#1190).
- * MCP clients probe `/.well-known/oauth-protected-resource/api/mcp` first
- * when the resource is not at the origin root (RFC 9728 path insertion).
+ * Publish metadata at `/.well-known/oauth-protected-resource/api/mcp` because RFC 9728 clients
+ * insert the `/api/mcp` resource path when probing discovery.
  */
 export async function GET(req: NextRequest) {
   const origin = resolveMcpOAuthOrigin(req.url);

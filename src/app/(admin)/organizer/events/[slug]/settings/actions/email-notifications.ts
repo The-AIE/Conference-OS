@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { revalidatePath } from "next/cache";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
@@ -88,7 +89,7 @@ export async function saveOrganizerEmailSettings(
     revalidatePath(`/organizer/events/${event.slug}/settings`);
     return { success: true, settings };
   } catch (error) {
-    log.error("Failed to save organizer email notifications", error);
+    log.error("Failed to save organizer email notifications", undefined, boundedErrorFields(error));
     return {
       success: false,
       error: "Failed to save email notification settings",

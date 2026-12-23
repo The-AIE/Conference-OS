@@ -32,14 +32,9 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
   });
   if (!event) notFound();
 
-  // #450: do not load the full registration table. Ticket-type counts come from
-  // groupBy; individual pick uses server-side cursor search; send path resolves
-  // recipients on the server with a hard take cap. Saved-segment counts use
-  // prisma.count (not findMany of every matching row).
-  //
-  // #178: load sponsor-tier + volunteer aggregates only (small, event-scoped)
-  // for group toggles / filter labels — never ship full contact tables for
-  // audience math; live mixed counts go through previewBroadcastAudience.
+  // Load only event-scoped audience aggregates, bounded broadcasts, and saved-segment counts rather
+  // than full registration or contact tables. Individual selection uses cursor search, mixed counts
+  // use previewBroadcastAudience, and recipient resolution stays on the server with a hard cap.
   const [
     ticketTypes,
     broadcasts,

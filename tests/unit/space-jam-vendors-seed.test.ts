@@ -70,10 +70,10 @@ describe("AI Space Jam vendor seed (#738)", () => {
     }
   });
 
-  it("uses fictional .demo contact emails only", () => {
+  it("uses reserved example.invalid contact emails only", () => {
     expect(contactEmails.length).toBeGreaterThan(0);
     for (const email of contactEmails) {
-      expect(email).toMatch(/\.demo$/i);
+      expect(email).toMatch(/\.example\.invalid$/i);
       expect(email).not.toMatch(
         /@gmail\.|@yahoo\.|@outlook\.|@microsoft\.|@google\./i
       );

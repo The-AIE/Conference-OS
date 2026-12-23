@@ -4,8 +4,8 @@
  */
 
 /**
- * Collect stored outbound URLs that archive pages and speaker/sponsor
- * surfaces expose (#14). Pure mapping over Prisma-shaped rows.
+ * Collect outbound URLs exposed by archive, speaker, and sponsor surfaces through pure mapping of
+ * Prisma-shaped rows.
  */
 
 import type { OutboundLinkRef, OutboundLinkSource } from './types';

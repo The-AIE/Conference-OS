@@ -4,11 +4,9 @@
  */
 
 /**
- * CE readiness wizard + provider governance helpers (#519).
- *
- * Pure app logic over CeProgram / CeProviderApproval / CeProgramRole.
- * preflightJson is a display snapshot only — gates recompute from live data.
- * CompletionAward.serial lives on #521, not here.
+ * Evaluate continuing-education readiness from CeProgram, CeProviderApproval, and CeProgramRole
+ * data. Treat preflightJson only as a display snapshot; authorization and readiness gates must
+ * recompute live state, while completion-award serials belong to award handling.
  */
 
 export const CREDIT_BODY_KINDS = [
@@ -296,8 +294,8 @@ export type PreflightProgramInput = {
   })[];
   roles: readonly { role: string; email: string }[];
   /**
-   * Learning-design presence is owned by #521 (SessionLearningMeta). Until
-   * that lands, pass false or omit — preflight still surfaces the gap.
+   * Report whether learning-design metadata is available. Omitted or false values keep the preflight
+   * gap visible.
    */
   hasLearningDesign?: boolean;
   /** Policy/runbook acknowledgement — organizer confirms in the wizard. */
@@ -461,11 +459,8 @@ export function preflightAllPass(checks: readonly PreflightCheck[]): boolean {
 }
 
 /**
- * Status promotion rules (app-enforced):
- * - READY only when preflight all-pass (learning_design may still fail until #521 —
- *   organizers can stay DRAFT or acknowledge description as interim).
- * - PUBLISHED requires READY preflight for non-learning_design checks OR explicit
- *   all-pass when learning design is present.
+ * Suggest READY only when every preflight check passes, including learning design. Otherwise retain
+ * DRAFT even when governance checks already pass.
  */
 export function suggestedProgramStatus(
   checks: readonly PreflightCheck[]

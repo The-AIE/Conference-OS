@@ -32,42 +32,11 @@ const subscribeBodySchema = z
   })
   .passthrough();
 
-/**
- * #963 item 4 / #965 finding 3 — explicit decision, recorded here rather
- * than left silent: this route gets `assertNotBot()` +
- * `BOTID_PROTECTED_PATHS` coverage for its same-origin traffic, matching
- * the other 3 API routes those issues asked about
- * (`/api/events/*\/notify`, `/api/support/csat/*`, `/api/push/subscribe`).
- * Unlike those 3, this route is deliberately NOT protected unconditionally
- * — see the origin check in `POST()` below.
- *
- * `conferenceos.io` (apex) is a real, currently-deployed, SEPARATE
- * marketing-site codebase (`docs/runbooks/domain-and-email.md`), and the
- * `CORS_ORIGINS` allowlist below exists specifically so that site can POST
- * here cross-origin (its own lead-magnet forms). BotID's client SDK
- * (`initBotId` in `instrumentation-client.ts`) only ever attaches its
- * classification header to SAME-ORIGIN fetch/XHR calls — a different
- * origin's page never runs THIS app's BotID SDK, so a cross-origin request
- * from `conferenceos.io` can never carry the challenge signal this app's
- * `checkBotId()` looks for, challenge or no challenge, whether or not that
- * site currently has a live form wired up. Calling `assertNotBot()`
- * unconditionally on this route would mean every such request looks
- * identical to an unclassifiable/suspicious one in production — exactly
- * the "worse than a no-op, real false-positive block" scenario
- * `src/lib/bot-protection.ts`'s own doc comment warns about, and this repo
- * has no visibility into what (if anything) the separate marketing-site
- * deployment currently has wired to this endpoint.
- *
- * So: protect the traffic BotID can actually see (same-origin calls from
- * this app's own `newsletter-signup-form.tsx`), and explicitly exempt the
- * known external marketing origins — they keep exactly the protection
- * they had before this change (rate limit + honeypot, both still enforced
- * above/below), zero regression risk, zero new block surface. If a
- * tighter anti-abuse mechanism for that leg specifically is ever wanted
- * (e.g. a scoped API key), that is separate follow-up scope requiring
- * Mark's own knowledge of what the marketing site currently sends —
- * not blocking today's fix.
- */
+// Apply BotID to this app's same-origin subscription traffic; the separate conferenceos.io
+// marketing deployment cannot supply this app's SDK challenge signal. Explicitly exempt known
+// external marketing origins from classification while retaining rate limits and the honeypot, so
+// legitimate cross-origin forms remain usable.
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Marketing-site origins allowed to POST here (static conferenceos.io lead magnets). */
@@ -146,19 +115,13 @@ export async function POST(request: NextRequest) {
 
     // Honeypot — a hidden field bots fill in but humans never see.
     if (typeof website === 'string' && website.length > 0) {
-      // Pretend success so bots don't learn the honeypot rejected them.
+      // The filled-honeypot branch mirrors the success envelope.
       return json(request, { success: true });
     }
 
-    // #963 item 4 / #965 finding 3: additive bot classification, checked
-    // before any DB read/write — but only for traffic BotID can actually
-    // see. A request whose Origin matches a known external marketing
-    // deployment is exempted (see the file-level comment above): it never
-    // carries this app's BotID challenge signal regardless of whether
-    // it's a real user or a bot, so subjecting it to the check would add a
-    // new false-positive block surface, not real protection. That leg
-    // keeps exactly the rate-limit + honeypot coverage it already had
-    // above, unchanged.
+    // After rate limiting, body parsing, and the honeypot check, classify requests before newsletter
+    // and event database access unless they come from an explicitly allowed external marketing origin
+    // that cannot carry this app's BotID signal.
     const origin = request.headers.get('origin') ?? '';
     if (!EXTERNAL_MARKETING_ORIGINS.has(origin)) {
       const bot = await assertNotBot();
@@ -223,7 +186,7 @@ export async function POST(request: NextRequest) {
           errorResponse('ERR_API_002', { message: 'Event not found' }),
         );
       }
-      // Prefer deployment-wide SiteIntegrationSettings (#658).
+      // Resolve the deployment-wide ESP binding before falling back to event settings.
       const binding = await resolveEspBinding({
         eventFallback: {
           espEnabled: event.espEnabled,
@@ -278,11 +241,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Onboarding entry-point routing (#79): if this event has a signup
-    // flow configured for the newsletter box, redirect the subscriber to
-    // that flow's first step instead of the plain confirmation. Best-
-    // effort — a lookup failure here must never turn an already-
-    // successful subscribe into an error response.
+    // Route a synced subscriber into the configured newsletter onboarding flow when available. Keep
+    // lookup failures best-effort because subscription has already succeeded.
     let redirectUrl: string | null = null;
     if (beehiiv === 'synced' && eventEsp && target) {
       try {

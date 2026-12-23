@@ -62,10 +62,19 @@ export default async function RegisterPage({
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    include: {
+    select: {
+      id: true, slug: true, name: true, startDate: true, endDate: true,
+      timezone: true, status: true, externalTicketUrl: true,
+      ticketSaleOpen: true, totalCapacity: true,
       ticketTypes: {
-        // Include ladder siblings outside the sale window so the UI can show
-        // active / upcoming / sold-out / closed states (#198).
+        select: {
+          id: true, name: true, description: true, price: true, quantity: true,
+          publishRemainingCount: true, isComped: true, isScholarship: true,
+          saleStartsAt: true, saleEndsAt: true, tierGroup: true, tierOrder: true,
+          tierProgressionRule: true,
+        },
+        // Include ladder siblings outside their sale windows so the UI can distinguish active, upcoming,
+        // sold-out, and closed tiers.
         where: publicCatalogTicketTypeWhere(),
         orderBy: [{ tierGroup: 'asc' }, { tierOrder: 'asc' }, { createdAt: 'asc' }],
       },
@@ -92,8 +101,8 @@ export default async function RegisterPage({
     notFound();
   }
 
-  // #784: when a third-party ticket URL is configured, native /register is not
-  // reachable. Prefer an external redirect when the URL is still valid HTTPS.
+  // Disable native /register when a third-party ticket URL is configured. Redirect externally only
+  // when the configured URL passes HTTPS validation.
   if (hasExternalTicketConfigured(event.externalTicketUrl)) {
     const external = readExternalTicketUrl(event.externalTicketUrl);
     if (external) {
@@ -135,8 +144,8 @@ export default async function RegisterPage({
     0
   );
 
-  // #745: past/completed/cancelled events cannot take native registrations even
-  // if ticketSaleOpen was left true in organizer settings.
+  // Reject native registration for past, completed, or cancelled events even when ticketSaleOpen
+  // remains enabled.
   if (
     isEventRegistrationClosed({
       status: event.status,
@@ -168,12 +177,16 @@ export default async function RegisterPage({
     );
   }
 
-  // #20: bind clickwrap to the TERMS version this page renders (ISO or "template").
+  // Bind clickwrap acceptance to the TERMS version rendered here, using its ISO timestamp or
+  // template.
   const termsDocumentUpdatedAt = await getTermsDocumentUpdatedAtForForm(prisma);
 
   return (
     <RegisterClient
-      event={event}
+      event={{
+        id: event.id, slug: event.slug, name: event.name, startDate: event.startDate,
+        endDate: event.endDate, timezone: event.timezone, status: event.status,
+      }}
       ticketTypes={catalogTicketTypes}
       questions={event.registrationQuestions}
       registrationCount={occupied}

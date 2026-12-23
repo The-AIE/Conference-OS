@@ -4,12 +4,8 @@
  */
 
 /**
- * Pull Beehiiv webinar attendance + recording into VirtualSession /
- * VirtualRegistration (#470).
- *
- * Depends on VirtualSession.provider = BEEHIIV and externalId set (#468 maps
- * sessions to webinars). Degrades cleanly when credentials or attendance
- * endpoints are missing — never throws for not_configured / not_supported.
+ * Sync attendance and recordings for Beehiiv virtual sessions with an externalId. Return
+ * not_configured or not_supported without throwing when credentials or endpoints are unavailable.
  */
 
 import type { VirtualSessionStatus } from "@prisma/client";
@@ -245,9 +241,8 @@ export function matchRegistration(
 }
 
 /**
- * Build per-registration patches from attendance rows. Prefer externalId,
- * fall back to email. Does not invent rows for unmatched Beehiiv attendees
- * (registrant create/sync is #469).
+ * Match attendance to existing registrations by external ID, falling back to email. Do not create
+ * registrations for unmatched provider attendees.
  */
 export function buildRegistrationUpdates(
   registrations: VirtualRegistrationAttendanceRow[],

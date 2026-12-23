@@ -3,13 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * QA walkthrough mode helpers (#1059 thin slice).
- *
- * Fail-closed cookie gate + client-only progress persistence.
- * No schema / no DB — progress lives in localStorage keyed by reviewer email.
- * Cookie is UI-only (never auth). Mirrors demo-session cookie patterns.
- */
+/** Provide pure helpers for QA walkthrough mode. */
 
 import {
   flattenQaPages,

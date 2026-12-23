@@ -6,28 +6,10 @@
 import { THEME_PRESETS, isValidIdentityToken } from '@/lib/theme';
 
 /**
- * Resolved visual identity for an event (#1049).
- *
- * One organization runs many events, and every event needs the same brand
- * unless it deliberately differs. Before this, `Event.theme*` was the only
- * home for a palette, so each new event re-entered its identity by hand and
- * two events by the same organization drifted apart with nothing to catch it.
- *
- * Resolution is a three-step cascade, per token:
- *
- *   Event.theme*  ??  Organization.theme*  ??  ConferenceOS fallback
- *
- * Null (and blank, and present-but-invalid) means inherit. A configured
- * value that fails `isValidIdentityToken` is treated as absent for
- * selection, recorded on `invalidLevels`, and does not shadow a valid
- * value beneath it. That makes consistency the default and divergence
- * the thing an organizer has to ask for.
- *
- * This mirrors `resolvePublicHeaderLogo` (#834), which already cascades
- * event logo → org logo → product mark for exactly the same reason: so the
- * two never drift. Speaker cards, and anything else that renders event brand,
- * read the resolved token set from here and never a raw `Event` column —
- * so there is one place to change the cascade.
+ * Resolve each visual token through event, organization, then product fallback so consistent
+ * branding is inherited unless deliberately overridden. Skip null, blank, and invalid values while
+ * recording invalidLevels, and require brand consumers to use this resolver rather than raw Event
+ * columns.
  */
 
 /** Fallbacks.

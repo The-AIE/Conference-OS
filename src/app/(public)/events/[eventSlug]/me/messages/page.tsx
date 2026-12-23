@@ -5,6 +5,10 @@
 
 export const dynamic = 'force-dynamic';
 
+import {
+  ACTIVE_ATTENDEE_STATUSES,
+  findActiveAttendeeRegistration,
+} from '@/lib/registrations/active-attendee';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { requireAuth } from '@/lib/auth';
@@ -53,15 +57,11 @@ export default async function MessagesInboxPage({
   });
   if (!event) notFound();
 
-  const registration = await prisma.registration.findFirst({
-    where: {
-      eventId: event.id,
-      clerkUserId: userId,
-      status: 'CONFIRMED',
-    },
-    orderBy: { createdAt: 'desc' },
-    select: { id: true },
-  });
+  const registration = await findActiveAttendeeRegistration(
+    prisma,
+    event.id,
+    userId
+  );
 
   if (!registration) {
     redirect(`/events/${eventSlug}/register`);
@@ -90,7 +90,7 @@ export default async function MessagesInboxPage({
       where: {
         id: composeTo,
         eventId: event.id,
-        status: 'CONFIRMED',
+        status: { in: ACTIVE_ATTENDEE_STATUSES },
       },
       select: {
         id: true,

@@ -64,7 +64,7 @@ describe("site access snapshot: hard age bound", () => {
 
   it("serves a fresh snapshot without rescanning, up to the age bound", async () => {
     const { store, scan, start, advance } = setup();
-    const first = scanResult(["user_mark"]);
+    const first = scanResult(["user_alex"]);
     scan.mockResolvedValue(first);
 
     expect(await store.read()).toEqual({ kind: "fresh", result: first, scannedAt: start });
@@ -75,7 +75,7 @@ describe("site access snapshot: hard age bound", () => {
 
   it("an expired snapshot is never served: the read waits for a fresh scan", async () => {
     const { store, scan, advance, now } = setup();
-    scan.mockResolvedValueOnce(scanResult(["user_mark"]));
+    scan.mockResolvedValueOnce(scanResult(["user_alex"]));
     await store.read();
 
     advance(SITE_ACCESS_SNAPSHOT_MAX_AGE_MS + 1);
@@ -92,14 +92,14 @@ describe("site access snapshot: hard age bound", () => {
     expect(scan).toHaveBeenCalledTimes(2);
     expect(settled).toBe(false);
 
-    const second = scanResult(["user_mark", "user_ada"]);
+    const second = scanResult(["user_alex", "user_ada"]);
     rescan.resolve(second);
     expect(await pending).toEqual({ kind: "fresh", result: second, scannedAt: rescannedAt });
   });
 
   it("an expired snapshot plus a failing rescan comes back stale with its time and the error, never fresh", async () => {
     const { store, scan, start, advance } = setup();
-    const first = scanResult(["user_mark"]);
+    const first = scanResult(["user_alex"]);
     scan.mockResolvedValueOnce(first);
     await store.read();
 
@@ -133,12 +133,12 @@ describe("site access snapshot: hard age bound", () => {
 
   it("a write invalidates the snapshot, so the next read rescans inside the age bound", async () => {
     const { store, scan, advance } = setup();
-    scan.mockResolvedValueOnce(scanResult(["user_mark"]));
+    scan.mockResolvedValueOnce(scanResult(["user_alex"]));
     await store.read();
 
     advance(1_000);
     store.invalidate();
-    const second = scanResult(["user_mark", "user_ada"]);
+    const second = scanResult(["user_alex", "user_ada"]);
     scan.mockResolvedValueOnce(second);
 
     expect(await store.read()).toMatchObject({ kind: "fresh", result: second });
@@ -147,7 +147,7 @@ describe("site access snapshot: hard age bound", () => {
 
   it("after a write, a failing rescan still shows the earlier snapshot as stale, not as fresh", async () => {
     const { store, scan, start } = setup();
-    const first = scanResult(["user_mark"]);
+    const first = scanResult(["user_alex"]);
     scan.mockResolvedValueOnce(first);
     await store.read();
 
@@ -172,10 +172,10 @@ describe("site access snapshot: hard age bound", () => {
     await flush();
 
     store.invalidate();
-    beforeWrite.resolve(scanResult(["user_mark"]));
+    beforeWrite.resolve(scanResult(["user_alex"]));
     await pending;
 
-    const afterWrite = scanResult(["user_mark", "user_ada"]);
+    const afterWrite = scanResult(["user_alex", "user_ada"]);
     scan.mockResolvedValueOnce(afterWrite);
     expect(await store.read()).toMatchObject({ kind: "fresh", result: afterWrite });
     expect(scan).toHaveBeenCalledTimes(2);
@@ -188,7 +188,7 @@ describe("site access snapshot: hard age bound", () => {
 
     const reads = [store.read(), store.read(), store.read()];
     await flush();
-    running.resolve(scanResult(["user_mark"]));
+    running.resolve(scanResult(["user_alex"]));
 
     expect((await Promise.all(reads)).map((read) => read.kind)).toEqual(["fresh", "fresh", "fresh"]);
     expect(scan).toHaveBeenCalledTimes(1);
@@ -196,7 +196,7 @@ describe("site access snapshot: hard age bound", () => {
 
   it("treats a snapshot from the future (clock moved back) as expired, and keeps the rescan", async () => {
     const { store, scan, advance } = setup();
-    scan.mockResolvedValueOnce(scanResult(["user_mark"]));
+    scan.mockResolvedValueOnce(scanResult(["user_alex"]));
     await store.read();
     advance(-1);
     const second = scanResult(["user_ada"]);
@@ -209,7 +209,7 @@ describe("site access snapshot: hard age bound", () => {
 
   it("reset drops the stale fallback, so a failure afterwards is reported as failed", async () => {
     const { store, scan } = setup();
-    scan.mockResolvedValueOnce(scanResult(["user_mark"]));
+    scan.mockResolvedValueOnce(scanResult(["user_alex"]));
     await store.read();
     store.reset();
     const failure = new Error("down");
@@ -228,7 +228,7 @@ describe("site access snapshot: a slow scan that succeeds is stale (#2015 review
 
     // Codex's reproduction: 49 pages at 6.5 s each.
     advance(318_500);
-    const slow = scanResult(["user_mark"]);
+    const slow = scanResult(["user_alex"]);
     running.resolve(slow);
 
     const read = await pending;
@@ -236,7 +236,7 @@ describe("site access snapshot: a slow scan that succeeds is stale (#2015 review
     expect(read.kind).not.toBe("fresh");
 
     // Never memoized as fresh: the next read scans again.
-    const next = scanResult(["user_mark", "user_ada"]);
+    const next = scanResult(["user_alex", "user_ada"]);
     scan.mockResolvedValueOnce(next);
     expect(await store.read()).toMatchObject({ kind: "fresh", result: next });
     expect(scan).toHaveBeenCalledTimes(2);
@@ -252,7 +252,7 @@ describe("site access snapshot: a slow scan that succeeds is stale (#2015 review
     const late = store.read();
     await flush();
     advance(60 * 1000 + 1);
-    running.resolve(scanResult(["user_mark"]));
+    running.resolve(scanResult(["user_alex"]));
 
     expect(await early).toMatchObject({ kind: "stale", reason: "scan-too-slow", scannedAt: start });
     expect(await late).toMatchObject({ kind: "stale", reason: "scan-too-slow", scannedAt: start });
@@ -266,7 +266,7 @@ describe("site access snapshot: a slow scan that succeeds is stale (#2015 review
     const pending = store.read();
     await flush();
     advance(30_000);
-    const quick = scanResult(["user_mark"]);
+    const quick = scanResult(["user_alex"]);
     running.resolve(quick);
 
     expect(await pending).toEqual({ kind: "fresh", result: quick, scannedAt: start });
@@ -281,7 +281,7 @@ describe("site access snapshot: a slow scan that succeeds is stale (#2015 review
     const pending = store.read();
     await flush();
     advance(SITE_ACCESS_SNAPSHOT_MAX_AGE_MS);
-    const result = scanResult(["user_mark"]);
+    const result = scanResult(["user_alex"]);
     running.resolve(result);
     expect(await pending).toEqual({ kind: "fresh", result, scannedAt: start });
   });

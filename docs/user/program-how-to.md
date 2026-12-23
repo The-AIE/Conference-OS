@@ -96,6 +96,17 @@ confidential.
 does not publish a speaker or session until the schedule and public records are
 prepared.
 
+Accept, decline, and waitlist decisions made through the organizer workspace or
+MCP appear in the event activity feed with the caller's attribution. Repeating
+the same decision does not add another feed entry or resend a successful email.
+MCP callers can set `notify:false` to save the decision without sending email.
+An explicit email-provider refusal can be retried by repeating the decision.
+If the delivery outcome is unknown, automatic retries stop and the result says:
+"Email delivery outcome unknown. Check delivery before taking manual action."
+Single and bulk organizer updates display that same warning, including when the
+provider accepted the email but its delivery log could not be updated.
+Check provider delivery records before arranging any manual follow-up.
+
 ## Build the schedule
 
 1. Open **Program → Schedule**.
@@ -130,6 +141,13 @@ The public schedule, session page, and speaker directory list the primary
 speaker first, then the others in the order you set. Each person gets their
 own speaker page. A session can have up to 20 co-speakers, and the same person
 can't be listed twice.
+
+Submitters can name up to four co-presenters on a CFP proposal. They appear
+under **Co-presenters** in the submission's detail in **Program → CFP**, and
+reviewers do not see them. When you schedule an accepted co-presented talk, the
+submitter and each co-presenter are added to the session's lineup
+automatically, submitter first. Add each co-presenter's photo and bio in the
+session editor.
 
 When the primary speaker is one of the people in the lineup, a panelist's blank
 fields stay blank; they never show the primary speaker's photo, title, or

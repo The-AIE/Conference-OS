@@ -206,6 +206,21 @@ test("quality prefetches the rehearsal callee pin before PR-authored code runs (
   );
 });
 
+test("quality job and slow steps keep their measured timeout bounds", () => {
+  const job = load(ciYaml).jobs?.quality;
+  assert.ok(job && typeof job === "object", "missing quality job");
+  assert.equal(job["timeout-minutes"], 30);
+
+  const timeoutFor = (name) => {
+    const step = job.steps?.find((entry) => entry?.name === name);
+    assert.ok(step, `missing quality step named "${name}"`);
+    return step["timeout-minutes"];
+  };
+
+  assert.equal(timeoutFor("Typecheck"), 10);
+  assert.equal(timeoutFor("Unit + spec tests"), 25);
+});
+
 const PERSIST_CREDENTIALS_FALSE_WORKFLOWS = [
   "ci.yml",
   "security-gate.yml",

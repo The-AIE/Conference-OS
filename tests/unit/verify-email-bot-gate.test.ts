@@ -13,6 +13,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { verifyConfirmationToken } from '@/lib/confirmation-token';
+import type * as ConfirmationToken from '@/lib/confirmation-token';
 
 const mocks = vi.hoisted(() => ({
   assertNotBot: vi.fn(),
@@ -22,9 +24,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/bot-protection', () => ({ assertNotBot: mocks.assertNotBot }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: vi.fn() }));
-vi.mock('@/lib/confirmation-token', () => ({
-  buildConfirmationUrl: mocks.buildConfirmationUrl,
-}));
+vi.mock('@/lib/confirmation-token', async (importOriginal) => {
+  const actual = await importOriginal<typeof ConfirmationToken>();
+  mocks.buildConfirmationUrl.mockImplementation(actual.buildConfirmationUrl);
+  return { ...actual, buildConfirmationUrl: mocks.buildConfirmationUrl };
+});
 vi.mock('@/lib/registration-verify-server', () => ({
   applyEmailVerification: mocks.applyEmailVerification,
   applyPhoneVerification: vi.fn(),
@@ -40,10 +44,8 @@ describe('verifyEmailTokenAction (#965 bot-classification gate)', () => {
     mocks.applyEmailVerification.mockResolvedValue({
       outcome: 'ok',
       registrationId: 'reg-1',
+      transferCount: 2,
     });
-    mocks.buildConfirmationUrl.mockReturnValue(
-      '/events/acme-2027/confirmation/reg-1?ct=signed'
-    );
   });
 
   it('rejects a bot-classified request before the verification DB write', async () => {
@@ -69,11 +71,11 @@ describe('verifyEmailTokenAction (#965 bot-classification gate)', () => {
     expect(result.outcome).toBe('ok');
     expect(mocks.buildConfirmationUrl).toHaveBeenCalledWith(
       'acme-2027',
-      'reg-1'
+      'reg-1',
+      { transferCount: 2 }
     );
-    expect(result.confirmationUrl).toBe(
-      '/events/acme-2027/confirmation/reg-1?ct=signed'
-    );
+    const token = new URL(result.confirmationUrl!, 'https://example.com').searchParams.get('token')!;
+    expect(verifyConfirmationToken(token, 'acme-2027')).toMatchObject({ rid: 'reg-1', tc: 2 });
   });
 
   it('never mints a confirmation URL for an expired token, even though applyEmailVerification still returns a registrationId for it (#965 review note)', async () => {

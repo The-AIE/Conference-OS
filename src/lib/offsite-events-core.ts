@@ -4,10 +4,8 @@
  */
 
 /**
- * Offsite / side events (#72 / B31) — pure helpers.
- *
- * Keyless "Open in Maps" is the required default (no API key). Optional
- * Google Maps Embed is gated behind GOOGLE_MAPS_API_KEY on the server.
+ * Build offsite-event presentation without I/O. Always offer a keyless map link and gate optional
+ * Google Maps embedding on server configuration.
  */
 
 export type ParseResult<T> =

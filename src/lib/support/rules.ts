@@ -3,12 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure support-workflow rule evaluation (#879).
- *
- * No I/O — unit-tested for auto-ack loop guards, keyword triggers,
- * SLA breach detection, and idle-case decisions.
- */
+/** Evaluate auto-ack loop guards, keyword triggers, SLA breaches, and idle-case rules without I/O. */
 
 import {
   priorityRank,

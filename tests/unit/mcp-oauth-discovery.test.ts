@@ -76,7 +76,7 @@ function makeVerifier(): string {
 
 describe("MCP OAuth discovery documents (#1190)", () => {
   it("protected resource metadata points authorization_servers at install origin", () => {
-    const origin = "https://demo.conferenceos.io";
+    const origin = "https://app.example.invalid";
     const doc = buildProtectedResourceMetadata(origin);
 
     expect(doc.resource).toBe(`${origin}/api/mcp`);
@@ -86,7 +86,7 @@ describe("MCP OAuth discovery documents (#1190)", () => {
   });
 
   it("authorization server metadata advertises code+PKCE endpoints", () => {
-    const origin = "https://demo.conferenceos.io";
+    const origin = "https://app.example.invalid";
     const doc = buildAuthorizationServerMetadata(origin);
 
     expect(doc.issuer).toBe(origin);

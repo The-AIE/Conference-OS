@@ -4,9 +4,8 @@
  */
 
 /**
- * Scheduled outbound link check orchestration (#14).
- * Loads inventory from Prisma, probes with concurrency + rate limiting,
- * persists failures + run summary as DomainEvents (no schema change).
+ * Load outbound links from Prisma, probe them with concurrency and rate limits, and persist
+ * failures and run summaries as DomainEvents.
  */
 
 import 'server-only';

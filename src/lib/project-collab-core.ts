@@ -4,8 +4,8 @@
  */
 
 /**
- * Pure helpers for Production Hub collaboration (#972):
- * notes (@mentions), attachment metadata validation, due-date reminder windows.
+ * Provide pure Production Hub collaboration helpers for mentions, attachment validation, and
+ * reminder windows.
  */
 
 import { resolveMentionedClerkIds, renderNoteMarkdownLite } from '@/lib/support/case-notifications-core';
@@ -15,20 +15,12 @@ export { resolveMentionedClerkIds, renderNoteMarkdownLite };
 export const PROJECT_ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024; // 16MB
 export const PROJECT_ATTACHMENT_MAX_PER_TASK = 20;
 
-/** Bound for the watchdog discovery scan's `lastRemindedAt` window (#1779). */
+/** Bound the watchdog discovery scan by the lastRemindedAt window. */
 export const REMINDER_RECLAIM_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 /**
- * Allowed EXACT MIME types for task attachments — every entry is compared
- * for exact equality, never a category or prefix match (cross-vendor review
- * round 2, HIGH finding). The prior `image/*` category (and an
- * `application/vnd.openxmlformats-officedocument` PREFIX covering all three
- * OOXML types at once) both let UploadThing's own accept expansion widen
- * past this list — `image/*` specifically included `image/svg+xml`, an
- * active-content / XSS vector (an inline `<svg><script>` payload rendered as
- * an "image"). Only raster/document types with no script execution surface
- * are listed. Note: there is no standard `image/jpg` MIME — browsers always
- * report `.jpg`/`.jpeg` files as `image/jpeg`.
+ * Allow task attachments only when their exact MIME type is listed; wildcard image or document
+ * families could admit active content such as SVG scripts.
  */
 const ALLOWED_ATTACHMENT_CONTENT_TYPES = [
   'image/png',
@@ -63,17 +55,9 @@ function isAllowedAttachmentSize(sizeBytes: number): boolean {
 }
 
 /**
- * Exact UploadThing route declaration for task attachments. Every key is an
- * EXACT MIME type from the allowlist above — including the four image
- * types — never a category (round-1 review finding 1 used the `image`
- * category key, but UploadThing expands that to the literal `image/*`
- * accept pattern, which still includes `image/svg+xml`; round-2 review
- * finding closes that gap). `pdf` remains a category because UploadThing
- * maps it 1:1 onto the single exact type `application/pdf` with no wildcard
- * risk. There is intentionally NO `blob` (any type) and NO broad `text`
- * (would accept `text/html`) route — UploadThing enforces these types
- * BEFORE presigning, so disallowed files are refused instead of being
- * uploaded first and rejected after the fact (cross-vendor review, finding 1).
+ * Declare task attachment routes with exact MIME types so UploadThing rejects disallowed content
+ * before presigning. Avoid broad image, text, and blob categories that admit SVG scripts or HTML;
+ * the PDF category is safe because it maps to one exact type.
  */
 export const PROJECT_ATTACHMENT_UPLOADTHING_ROUTES = {
   'image/png': { maxFileSize: '8MB', maxFileCount: 5 },
@@ -200,11 +184,8 @@ const NOTE_CONTROL_CHAR_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u00
 const NOTE_HTML_TAG_RE = /<\/?[a-z][^<>]*>|<!--[\s\S]*?-->/gi;
 
 /**
- * Sanitized-at-rest invariant for note bodies (#972 AC; cross-vendor review
- * finding 4): strip control chars and remove HTML markup BEFORE persistence
- * so no consumer can be handed active markup, regardless of how it renders.
- * Repeats tag removal until stable so split tags ("<scr<b></b>ipt>") cannot
- * reassemble into markup after one pass.
+ * Strip control characters and repeatedly remove HTML tags from task notes before persistence so
+ * split markup cannot reassemble into active content for any consumer.
  */
 export function sanitizeNoteBody(raw: string): string {
   let s = raw.replace(NOTE_CONTROL_CHAR_RE, '');
@@ -232,9 +213,8 @@ export function parseNoteBody(
 }
 
 /**
- * Mention-notification idempotency key. Keyed on the PERSISTED note id so two
- * different notes with an identical excerpt prefix can never collapse into
- * one suppressed email (cross-vendor review, finding 11).
+ * Build mention-notification idempotency from the persisted note ID so separate notes with
+ * identical excerpt prefixes cannot suppress each other.
  */
 export function projectTaskMentionIdempotencyKey(
   taskId: string,
@@ -290,48 +270,10 @@ export function calendarDaysBetween(from: Date, to: Date, timeZone: string): num
 }
 
 /**
- * When `timeZone` is provided (the owning Event's timezone), T-7/T-1 are
- * classified by CALENDAR days in that timezone — "due tomorrow" means the due
- * date is the next local calendar day, regardless of the cron's UTC hour
- * (cross-vendor review, finding 9). Without a timezone the original elapsed-
- * UTC-hours behavior is preserved for existing callers/tests.
- *
- * Round 2 review (MEDIUM finding): the calendar-day comparison must run
- * BEFORE any instant-based check, and T-1 requires EXACTLY one calendar day
- * of difference (mirroring T-7's existing `=== 7` exactness) rather than
- * `<= 1` — the old `<= 1` mapped a due-TODAY task (0 calendar days away) to
- * "due tomorrow," a real mislabel whenever the cron's fixed 13:00 UTC firing
- * lands after local midnight in a far-ahead timezone (e.g. Kiritimati,
- * UTC+14) but before the due instant later that same local day. Only when
- * the due date's local calendar day has already fully elapsed (`days < 0`)
- * is the task overdue. A same-day task (`days === 0`) is never "overdue,"
- * full stop — regardless of what hour it currently is in the event's
- * timezone — and gets no reminder bucket at all (not yet due, not
- * "tomorrow" either). An earlier revision of this function special-cased
- * `days === 0` to also fall back to an instant comparison
- * (`dueAt.getTime() < now.getTime()`); the round-5 review below removed
- * that fallback for being inconsistent across timezones, and this comment
- * no longer describes it.
- *
- * Round 3 review (MEDIUM finding): `dueAt` is a LOGICAL calendar date, not a
- * genuine instant. A date-only picker value like `2026-08-04` is parsed
- * (project-task-forms.ts) as `2026-08-04T00:00:00.000Z` — the UTC year/
- * month/day IS the calendar date a human typed in, full stop. Re-deriving
- * "the due date's calendar day" by converting that UTC instant through the
- * event's timezone (as the round-2 fix did, via `calendarDaysBetween(now,
- * dueAt, timeZone)`) rolls the date backward by one calendar day for every
- * timezone WEST of UTC — e.g. `2026-08-04T00:00Z` read in America/New_York
- * (UTC-4) is local `2026-08-03T20:00`, so the due date silently became
- * "Aug 3." Timezones EAST of UTC never showed this because converting a
- * midnight-UTC instant forward can only land later the same day or the
- * next day, never earlier — which is why the round-2 fix (built and tested
- * against Kiritimati, UTC+14) shipped without catching it. The fix: only
- * `now` — a genuine instant — gets converted into the event's local
- * calendar day. `dueAt`'s own calendar day is read directly off its UTC
- * year/month/day and never re-derived through any timezone conversion, in
- * either direction. See the two-timezone regression coverage this round
- * added in project-collab-review-fixes.test.ts (Pacific/Kiritimati AND
- * America/New_York) so this can't quietly flip direction a third time.
+ * Classify T-7 and T-1 reminders by exact calendar-day distance in the event timezone, converting
+ * only the real current instant while reading the date-only dueAt from its UTC date fields.
+ * Same-day tasks are neither tomorrow nor overdue, completed local days are overdue, and callers
+ * without a timezone retain elapsed-UTC behavior.
  */
 export function classifyProjectTaskReminder(
   dueAt: Date | null,
@@ -354,18 +296,8 @@ export function classifyProjectTaskReminder(
     );
     const nowLocalEpoch = calendarDateEpoch(now, timeZone);
     const days = Math.round((dueDateEpoch - nowLocalEpoch) / dayMs);
-    // #972 round 5 review, MEDIUM finding: same-day due dates are NOT yet
-    // "overdue," full stop — no instant-vs-now fallback. The removed
-    // `days === 0` special case compared the artificial midnight-UTC
-    // `dueAt` instant against the real `now` instant, which made a
-    // same-day-due task "overdue" at 9am in a timezone west of UTC (e.g.
-    // America/New_York) but not yet overdue at 3am in a timezone east of
-    // UTC (e.g. Pacific/Kiritimati) for the SAME wall-clock due date — an
-    // inconsistency this area has been converging away from across 3
-    // rounds of pure date-only semantics. `days < 0` (the due date's
-    // calendar day has fully elapsed in the event's local calendar) is now
-    // the only overdue trigger; `days === 0` falls through to `null` like
-    // any other non-matching day count.
+    // Classify same-day due dates as due today, never overdue. Compare calendar days in the event
+    // timezone rather than a synthetic midnight UTC instant.
     if (days < 0) return 'overdue';
     if (days === 1) return 't1';
     if (days === 7) return 't7';
@@ -391,14 +323,8 @@ export function maySendProjectReminder(
 ): boolean {
   if (!lastRemindedAt) return true;
   const elapsed = now.getTime() - lastRemindedAt.getTime();
-  // A claim stamped with exactly this `now` can only be this exact cron
-  // invocation's own prior attempt (see #1755): real distinct sends use a
-  // fresh `Date.now()` each run, so this only fires on an Inngest retry of
-  // `scan-and-notify` with its memoized `now`, after a crash between the
-  // claim and the send. Treat it as "claimed by us, not confirmed sent" and
-  // retry, not as "already reminded" for a full day. Bounded: only helps
-  // while Inngest still has retries left for this invocation (see spec's
-  // "Scope of this fix").
+  // Treat a reminder claim stamped with this invocation's memoized time as its own retry after a
+  // crash, and retry the send while that invocation still has attempts.
   const dayMs = 24 * 60 * 60 * 1000;
   if (elapsed === 0) return true;
   if (kind === 'overdue') return elapsed >= 2 * dayMs;
@@ -456,31 +382,16 @@ export function mergeTaskActivityTrail(
 }
 
 /**
- * #972 round 8 review, HIGH finding: pure confirm-gate for a one-shot
- * destructive UI action (attachment delete). The component must call
- * `requestConfirmation` when the destructive control is clicked — which
- * only records the pending target, it never triggers the destructive call
- * itself — and may only invoke the destructive action with the `confirmedId`
- * `resolveConfirmation` returns when the user affirmatively confirms.
- * Cancelling (or resolving with nothing pending) always yields a `null`
- * `confirmedId`, so no code path can reach the destructive action without an
- * explicit confirm step in between.
+ * Require an explicit confirmation result before invoking a destructive attachment action;
+ * cancellation always resolves without a target.
  */
 export type ConfirmGateState = { pendingId: string | null };
 
 export const CONFIRM_GATE_IDLE: ConfirmGateState = { pendingId: null };
 
 /**
- * React `key` for `TaskDrawer` (#972 round 10 review, MEDIUM finding):
- * without a key tied to the selected task, switching from task A to task B
- * (or from an existing task to "create new") re-renders the SAME TaskDrawer
- * / TaskCollabPanel instance instead of unmounting it, so the previous
- * task's collaboration state (notes/attachments, any in-flight `reload()`)
- * can leak into the newly-selected task. A distinct key per (selectedTaskId,
- * creatingForStatus) pair forces React to remount fresh on every switch.
- * Extracted as a pure function so this exact keying decision is unit-
- * testable without rendering the component (this codebase has no
- * `@testing-library/react` wired in).
+ * Key TaskDrawer by the selected task and creation status so switching tasks remounts collaboration
+ * state and discards stale in-flight data.
  */
 export function computeTaskDrawerKey(
   selectedTaskId: string | null,
@@ -504,19 +415,8 @@ export function resolveConfirmation(
 }
 
 /**
- * #972 round 8 review, MEDIUM finding: an upload-rejection error must
- * survive the `reload()` that follows it. `reload()` is shared by every
- * mutation in the task collab panel, and its success path resets the
- * banner-level `error` state — appropriate after e.g. a successful note
- * post, but it was ALSO unconditionally wiping a rejection message that had
- * just been set moments earlier for THIS SPECIFIC upload, so the user saw
- * the file silently disappear with no explanation. The fix is sequencing,
- * not suppression: a caller who just set a rejection message passes it
- * through as `pendingMessage`, and this function decides what `error`
- * should become once the reload itself has succeeded — the rejection
- * message survives instead of being clobbered by the generic "reload
- * succeeded, clear any old error" behavior. A reload with no pending
- * rejection message still clears prior errors exactly as before.
+ * Preserve a new upload-rejection message across the following reload while ordinary successful
+ * reloads continue to clear earlier errors.
  */
 export function nextCollabErrorState(
   loadSuccess: boolean,
@@ -528,12 +428,8 @@ export function nextCollabErrorState(
 }
 
 /**
- * #972 round 8 review, MEDIUM finding: extract the post-upload rejection
- * message UploadThing's `onClientUploadComplete` callback surfaces via
- * `serverData.ok === false` (round-1 review finding 1 already added the
- * detection; this only isolates it into a pure, testable helper so the
- * error-survives-reload sequencing above can be verified without rendering
- * the component).
+ * Extract UploadThing's server-side rejection message into a pure helper so upload error sequencing
+ * can be tested without rendering the component.
  */
 export function extractUploadRejectionMessage(
   res: ReadonlyArray<{ serverData?: { ok: boolean; error?: string } | null }> | undefined
@@ -546,14 +442,8 @@ export function extractUploadRejectionMessage(
 }
 
 /**
- * #972 round 8 review, MEDIUM finding: resolve a Clerk user id to a
- * displayable member the same way the project board already does for task
- * assignees (`project-board-manager.tsx` builds a `memberByClerkId` map via
- * `new Map(members.map((m) => [m.clerkUserId, m]))` and renders
- * `assignee.email`) — reused here so a task note's `authorClerkId` renders
- * the author's email instead of a bare, meaningless id. Returns `null` when
- * the id doesn't match any current event member (e.g. a former member) so
- * callers can fall back to a neutral label instead of showing nothing.
+ * Resolve a task-note author to an active event member email, returning null for missing or former
+ * members so callers can use a neutral label.
  */
 export function buildMemberByClerkId<T extends { clerkUserId: string }>(
   members: readonly T[]
@@ -569,16 +459,8 @@ export function resolveMemberDisplay<T extends { clerkUserId: string; email: str
 }
 
 /**
- * Whether the TaskDrawer's document-level Escape listener should close the
- * whole drawer (#972 round 11 review, HIGH). The drawer's attachment
- * ConfirmDialog (task-collab-panel.tsx) is a nested Radix dialog; Radix
- * calls `preventDefault()` on the Escape KeyboardEvent when ITS OWN overlay
- * consumes the key to dismiss (see radix-ui/primitives#3422). Without this
- * check, the drawer's own document-level listener still saw the same event
- * and closed the entire form underneath the dialog the user only meant to
- * cancel, silently discarding any unsaved task edits. Extracted as a pure
- * function (same reasoning as `computeTaskDrawerKey` above) so this exact
- * decision is unit-testable without rendering the component.
+ * Keep the TaskDrawer open when its nested Radix confirmation dialog consumes Escape; close it only
+ * for an unhandled Escape event.
  */
 export function shouldCloseDrawerOnEscape(event: {
   key: string;

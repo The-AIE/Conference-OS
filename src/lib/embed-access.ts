@@ -4,18 +4,12 @@
  */
 
 /**
- * Server-side allowlist gate for embeddable widgets (#137).
- *
- * Fail-closed rules:
- * - disabled config → deny
- * - empty allowedDomains AND empty allowedCidrs → deny
- * - domain check: Referer/Origin host must match an exact host or `*.example.com`
- * - CIDR check (optional complement): client IP must fall in an allowed range
- * - if only domains are set, IP alone is not enough; if only CIDRs are set,
- *   Origin/Referer may be absent (non-browser) but IP must match
- * - if both are set, the request must satisfy domain OR cidr (either allowlist
- *   path is sufficient once configured)
+ * Deny disabled embeds and configurations with neither domain nor CIDR allowlists. Accept exact or
+ * wildcard Origin/Referer hosts or permitted client-IP ranges, requiring the configured kind when
+ * only one exists and accepting either when both exist.
  */
+
+import { trustedClientAddress } from '@/lib/client-address';
 
 export type EmbedAccessInput = {
   enabled: boolean;
@@ -242,20 +236,9 @@ export function hostFromOriginOrReferer(
   return null;
 }
 
-/**
- * Best-effort client IP from common proxy headers (first hop).
- */
+/** Header adapter for the shared trusted address resolver (Edge-compatible). */
 export function clientIpFromHeaders(headers: {
   get(name: string): string | null;
 }): string | null {
-  const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
-  const cf = headers.get("cf-connecting-ip")?.trim();
-  if (cf) return cf;
-  return null;
+  return trustedClientAddress({ headers });
 }

@@ -19,10 +19,8 @@ export default async function MediaConfirmPage({
 }: ConfirmPageProps) {
   const { eventSlug } = await params;
   const { id, emailSent } = await searchParams;
-  // Non-PII boolean only (no address, no application content) — set by
-  // media-apply-form.tsx when sendEmail() reported failure, so this page
-  // never claims a confirmation email went out when it didn't (#791 round 2
-  // HIGH finding).
+  // Read only the delivery-status flag from the URL, without applicant data. A reported sendEmail()
+  // failure must suppress the claim that confirmation email was sent.
   const emailConfirmed = emailSent !== '0';
 
   const event = await prisma.event.findUnique({

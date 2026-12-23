@@ -10,6 +10,9 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError, appError } from '@/lib/errors';
+import type * as SponsorshipModule from '@/lib/services/sponsorship';
+import type * as LoggerModule from '@/lib/logger';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
@@ -24,6 +27,10 @@ const mocks = vi.hoisted(() => ({
   purchaseAddOn: vi.fn(),
   removeAddOnPurchase: vi.fn(),
   revalidatePath: vi.fn(),
+  transaction: vi.fn(),
+  purchasedCount: vi.fn(),
+  deleteMany: vi.fn(),
+  log: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -33,6 +40,7 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: mocks.transaction,
     event: { findUnique: mocks.eventFindUnique },
     sponsorAddOn: {
       count: mocks.sponsorAddOnCount,
@@ -54,6 +62,11 @@ vi.mock('@/lib/services/sponsorship', async (importOriginal) => {
     removeAddOnPurchase: mocks.removeAddOnPurchase,
   };
 });
+
+vi.mock('@/lib/logger', async original => ({
+  ...await original<typeof LoggerModule>(),
+  createLogger: () => ({ error: mocks.log, warn: mocks.log }),
+}));
 
 vi.mock('next/cache', () => ({
   revalidatePath: mocks.revalidatePath,
@@ -85,6 +98,11 @@ beforeEach(() => {
   mocks.removeAddOnPurchase.mockResolvedValue({ id: 'purchase_1' });
   mocks.eventSponsorFindFirst.mockResolvedValue({ id: 'es_1' });
   mocks.sponsorAddOnFindFirst.mockResolvedValue({ id: 'addon_1' });
+  mocks.purchasedCount.mockResolvedValue(2);
+  mocks.transaction.mockImplementation(async run => run({
+    sponsorAddOn: { findFirst: mocks.sponsorAddOnFindFirst, deleteMany: mocks.deleteMany },
+    eventSponsorAddOn: { count: mocks.purchasedCount },
+  }));
 });
 
 describe('parseAddOnFormInput (dollars → cents)', () => {
@@ -212,7 +230,7 @@ describe('createAddOnAction', () => {
   });
 
   it('surfaces requireAdmin failures without writing', async () => {
-    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    mocks.requireAdmin.mockRejectedValueOnce(appError('ERR_AUTH_002', { message: 'Unauthorized' }));
     const result = await createAddOnAction('ai-space-jam', 'event_1', {
       name: 'X',
       price: 0,
@@ -235,6 +253,7 @@ describe('updateAddOnAction', () => {
 
     expect(result).toEqual({ success: true });
     expect(mocks.updateAddOn).toHaveBeenCalledWith(
+      'event_1',
       'addon_1',
       {
         name: 'Charging Sponsor',
@@ -242,10 +261,9 @@ describe('updateAddOnAction', () => {
         price: 750_000,
         inventory: 1,
       },
-      { eventId: 'event_1' }
     );
     // Must not pass displayOrder/isActive when the client omitted them.
-    const payload = mocks.updateAddOn.mock.calls[0]![1] as Record<string, unknown>;
+    const payload = mocks.updateAddOn.mock.calls[0]![2] as Record<string, unknown>;
     expect(payload).not.toHaveProperty('displayOrder');
     expect(payload).not.toHaveProperty('isActive');
   });
@@ -262,17 +280,43 @@ describe('deleteAddOnAction', () => {
   it('deletes with event scope', async () => {
     const result = await deleteAddOnAction('ai-space-jam', 'addon_1');
     expect(result).toEqual({ success: true });
-    expect(mocks.deleteAddOn).toHaveBeenCalledWith('addon_1', { eventId: 'event_1' });
+    expect(mocks.deleteAddOn).toHaveBeenCalledWith('event_1', 'addon_1');
   });
 
   it('surfaces in-use delete errors from the service', async () => {
-    mocks.deleteAddOn.mockRejectedValueOnce(
-      new Error('Cannot delete: 2 sponsor(s) have purchased this add-on.')
-    );
+    const actual = await vi.importActual<typeof SponsorshipModule>('@/lib/services/sponsorship');
+    mocks.deleteAddOn.mockImplementationOnce(actual.deleteAddOn);
     const result = await deleteAddOnAction('ai-space-jam', 'addon_1');
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    await expect(mocks.transaction.mock.results[0].value).rejects.toBeInstanceOf(AppError);
+    await expect(mocks.transaction.mock.results[0].value).rejects.toMatchObject({ code: 'ERR_API_001', exposeMessage: true });
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Cannot delete/);
+    expect(result).toEqual({ success: false, error: 'Cannot delete: 2 sponsor(s) have purchased this add-on.' });
+    expect(mocks.sponsorAddOnFindFirst).toHaveBeenCalledWith({ where: { id: 'addon_1', eventId: 'event_1' }, select: { id: true } });
+    expect(mocks.purchasedCount).toHaveBeenCalledWith({ where: { addOnId: 'addon_1' } });
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.log.mock.calls).toEqual([['Sponsorship action failed:', undefined, { name: 'AppError', code: 'ERR_API_001' }]]);
   });
+});
+
+it.each([false, true])('suppresses unexpected production delete diagnostics even with typed lookalike metadata (%s)', async lookalike => {
+  const actual = await vi.importActual<typeof SponsorshipModule>('@/lib/services/sponsorship');
+  mocks.deleteAddOn.mockImplementationOnce(actual.deleteAddOn);
+  const message = 'Cannot delete: diagnostic sentinel from an unexpected failure.';
+  const error = Object.assign(new Error(message), {
+    stack: message, cause: { message }, payload: { nested: [message] },
+    ...(lookalike ? { name: 'AppError', code: 'ERR_API_001', exposeMessage: true } : {}),
+  });
+  mocks.purchasedCount.mockRejectedValueOnce(error);
+  const result = await deleteAddOnAction('ai-space-jam', 'addon_1');
+  expect(mocks.purchasedCount).toHaveBeenCalledTimes(1);
+  await expect(mocks.purchasedCount.mock.results[0].value).rejects.toBe(error);
+  expect(result).toEqual({ success: false, error: 'Something went wrong' });
+  expect(mocks.deleteMany).not.toHaveBeenCalled();
+  expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  expect(mocks.log.mock.calls).toEqual([['Sponsorship action failed:', undefined, { name: 'Error', code: 'UNKNOWN' }]]);
 });
 
 describe('assignAddOnAction / removeAddOnAssignmentAction', () => {
@@ -287,7 +331,7 @@ describe('assignAddOnAction / removeAddOnAssignmentAction', () => {
       where: { id: 'addon_1', eventId: 'event_1' },
       select: { id: true },
     });
-    expect(mocks.purchaseAddOn).toHaveBeenCalledWith('es_1', 'addon_1');
+    expect(mocks.purchaseAddOn).toHaveBeenCalledWith('event_1', 'es_1', 'addon_1');
   });
 
   it('rejects assign when add-on is not on the event', async () => {
@@ -303,6 +347,6 @@ describe('assignAddOnAction / removeAddOnAssignmentAction', () => {
   it('removes assignment after event-sponsor ownership check', async () => {
     const result = await removeAddOnAssignmentAction('ai-space-jam', 'es_1', 'addon_1');
     expect(result).toEqual({ success: true });
-    expect(mocks.removeAddOnPurchase).toHaveBeenCalledWith('es_1', 'addon_1');
+    expect(mocks.removeAddOnPurchase).toHaveBeenCalledWith('event_1', 'es_1', 'addon_1');
   });
 });

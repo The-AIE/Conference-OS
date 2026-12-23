@@ -68,7 +68,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       },
       pageConfig: true,
       justificationConfig: true,
-      // #1213: public landing section order + visibility for the Public page tab.
+      // Load public landing sections in canonical order with their visibility for the Public page editor.
       pageSections: {
         orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
         select: {
@@ -77,7 +77,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
           isVisible: true,
         },
       },
-      // #322: hero marquee orgs for the Public page settings tab.
+      // Load curated hero-marquee organizations for the Public page settings.
       attendeeOrganizations: {
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
         select: {
@@ -94,8 +94,8 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     notFound();
   }
 
-  // #116: never send the password hash to the client — only a boolean flag.
-  // Keep accessPasswordHash: null so Event-typed child sections still typecheck.
+  // Send only the presence of a shared password, never its hash. Set accessPasswordHash to null to
+  // preserve the Event-shaped client props.
   const hasAccessPassword = Boolean(event.accessPasswordHash);
   const { attendeeOrganizations, pageSections, ...eventWithoutOrgs } = event;
   const clientEvent = {

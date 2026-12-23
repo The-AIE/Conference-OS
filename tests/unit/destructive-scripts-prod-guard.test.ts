@@ -8,7 +8,7 @@
  * production-DB guard. Pins both defects per script:
  *
  *   A. the `?host=` redirect that `new URL().hostname` misreads as nonprod
- *   B. honest demo production (`ep-divine-mud-aub01pjx`), omitted from the
+ *   B. honest demo production (`ep-example-demo`), omitted from the
  *      migrate-deploy protected set
  *
  * Also pins fail-closed on present-but-unparseable DATABASE_URL, and
@@ -36,11 +36,11 @@ import { isForbiddenProductionHost as slackWebhookIsForbidden } from "../../scri
 import { isForbiddenProductionHost as purgeSeededEventsIsForbidden } from "../../scripts/purge-seeded-events";
 
 const DEMO_PROD_URL =
-  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db";
+  `postgresql://u:p@ep-example-demo-pooler.us-east-2.aws.neon.tech/db`;
 const HOST_REDIRECT_URL =
-  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
+  `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-example-prod-pooler.us-east-2.aws.neon.tech`;
 const NONPROD_URL =
-  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require";
+  "postgresql://u:p@localhost/conferenceos?sslmode=require";
 
 const SCRIPTS: Array<{
   name: string;
@@ -94,6 +94,19 @@ const SCRIPTS_BY_NAME: Record<string, GuardedScript> = Object.fromEntries(
 );
 
 function assertSharedGuardContract(script: GuardedScript) {
+  it.each(["ep-example-nonprod", "ep-example-staging"])("refuses unstamped %s through every parser path (#294)", (id) => {
+    for (const url of [
+      `postgresql://${id}.us-east-1.aws.neon.tech/db`,
+      `postgresql://${id}-pooler.c-11.us-east-1.aws.neon.tech/db`,
+      `postgresql://${id}/db`,
+      `postgresql://localhost/db?options=endpoint%3D${id}`,
+      `postgresql://localhost/db?options=project%3D${id}`,
+    ]) {
+      expect(script.isForbidden(url, undefined)).toBe(true);
+      expect(script.isForbidden(url, "1")).toBe(false);
+    }
+  });
+
   it("refuses demo production without the force override", () => {
     expect(script.isForbidden(DEMO_PROD_URL, undefined)).toBe(true);
     expect(script.isForbidden(DEMO_PROD_URL, "")).toBe(true);
@@ -118,7 +131,7 @@ function assertSharedGuardContract(script: GuardedScript) {
     expect(script.isForbidden("\n", undefined)).toBe(true);
   });
 
-  it("allows the proven-safe nonprod host", () => {
+  it("allows the loopback host", () => {
     expect(script.isForbidden(NONPROD_URL, undefined)).toBe(false);
     expect(script.isForbidden(NONPROD_URL, "1")).toBe(false);
   });

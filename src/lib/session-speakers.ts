@@ -9,21 +9,11 @@ import { strictSpeakerNameKey } from "@/lib/speaker-display";
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 
 /**
- * Panels and co-presented talks: more than one speaker on a session.
- *
- * Session.speaker* holds the primary speaker (a panel's moderator or a talk's
- * lead). SessionSpeaker rows, when any exist, are the session's full ordered
- * lineup, and every public surface renders them instead of the flat fields
- * (public-speaker-people.ts, schedule/session-detail.tsx). So once a session
- * has co-speakers, row 0 mirrors the primary and rows 1..n are the
- * co-speakers in the organizer's order.
- *
- * With no co-speakers, extra rows are removed and a lone row for the primary
- * (from an import or seed) is kept and refreshed.
- *
- * Account links (#2001) belong to people: a row keeps its clerkUserId while
- * its name keeps the same strict key, and loses it when renamed to someone
- * else. The primary's link follows Session.speakerClerkUserId.
+ * When SessionSpeaker rows exist, treat them as the complete ordered public lineup: row zero
+ * mirrors the flat primary speaker and later rows are co-speakers; without co-speakers, remove
+ * extras while retaining and refreshing a lone imported primary row. Preserve a row account link
+ * only while its strict person key is unchanged, clear it on a rename to another person, and keep
+ * the primary link synchronized with Session.speakerClerkUserId.
  */
 
 export const MAX_CO_SPEAKERS = 20;
@@ -224,8 +214,8 @@ export function primaryRowUpdateData(
   previousFields: PreviousPrimaryFields,
   /**
    * Whether the row and the primary are the same person. Defaults to the
-   * strict name key; server callers pass the looser account-link match
-   * (one middle initial ignored), which this client-safe module can't import.
+   * strict name key; server callers may also verify an explicit shared
+   * account link for an unchanged primary with a legacy spelling.
    */
   samePersonOverride?: boolean,
 ): Omit<RowFields, "displayOrder"> & { clerkUserId?: null } {
@@ -373,17 +363,11 @@ const EXISTING_ROW_SELECT = {
   clerkUserId: true,
 } as const;
 
-/** Session.speaker* as read in the save's transaction before the write. */
-export type SessionPrimaryBefore = {
-  speakerName: string | null;
-  speakerTitle: string | null;
-  speakerCompany: string | null;
-  speakerPhoto: string | null;
-  speakerLinkedin: string | null;
-  speakerBio: string | null;
-};
-
-/** Select for SessionPrimaryBefore. */
+/**
+ * Every MCP speaker field must be selected before synchronization. X handles
+ * belong only to Session; new fields fail typechecking until covered here.
+ */
+export type SpeakerField = "speakerName" | "speakerTitle" | "speakerCompany" | "speakerPhoto" | "speakerLinkedin" | "speakerBio" | "speakerXHandle";
 export const SESSION_PRIMARY_BEFORE_SELECT = {
   speakerName: true,
   speakerTitle: true,
@@ -391,13 +375,17 @@ export const SESSION_PRIMARY_BEFORE_SELECT = {
   speakerPhoto: true,
   speakerLinkedin: true,
   speakerBio: true,
-} as const;
+} as const satisfies Record<Exclude<SpeakerField, "speakerXHandle">, true> & Prisma.SessionSelect;
+
+/** Session.speaker* as read in the save's locked transaction before the write. */
+export type SessionPrimaryBefore = Prisma.SessionGetPayload<{ select: typeof SESSION_PRIMARY_BEFORE_SELECT }> & { speakerClerkUserId?: string | null };
 
 /**
  * Apply the lineup inside the caller's transaction, after the Session write.
  * Reads the primary as just written, so a rename (and any link it cleared) is
  * already reflected. `before` is the primary read in the same transaction
- * before that write (null for a new session).
+ * before that write (null for a new session). Only an explicit lineup uses this
+ * planner; primary-only saves go through syncPrimarySpeakerRow and preserve order.
  */
 export async function syncSessionSpeakerRows(
   tx: Prisma.TransactionClient,
@@ -480,3 +468,9 @@ export const ORGANIZER_SESSION_SPEAKER_SELECT = {
   displayOrder: true,
   seedBatch: true,
 } as const;
+
+/** Complete, privacy-safe lineup returned to the organizer after a save. */
+export const ORGANIZER_SESSION_SPEAKERS_INCLUDE = {
+  select: ORGANIZER_SESSION_SPEAKER_SELECT,
+  orderBy: [{ displayOrder: "asc" as const }, { id: "asc" as const }],
+};

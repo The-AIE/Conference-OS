@@ -4,14 +4,9 @@
  */
 
 /**
- * Self-describing report registration (issue #253).
- *
- * Drop a pair under `definitions/`:
- *   - `<key>.report.ts` — default-exports a `ReportRegistration` (client-safe meta)
- *   - `<key>.runner.ts` — default-exports a `ReportRunner` (server-only)
- *
- * `scripts/gen-report-registry.mjs` aggregates both into generated barrels so
- * adding a report never edits the shared catalog or runner map.
+ * Define each report as a client-safe .report registration paired with a server-only .runner
+ * implementation. Generated registries discover both so adding a report does not require editing
+ * shared maps.
  */
 
 import type { ReportMeta } from "./types";

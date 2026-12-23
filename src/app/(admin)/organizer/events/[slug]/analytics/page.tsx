@@ -47,7 +47,7 @@ async function loadPnlSummary(eventId: string): Promise<AnalyticsPnlSummary> {
 
 /** Page-local analytics KPIs so demo read-only visitors never hit requireAdmin actions. */
 async function loadAnalyticsData(eventId: string): Promise<AnalyticsData> {
-  // #450: aggregate on the server — never load the full registration table.
+  // Compute aggregates in the database to avoid loading every registration into memory.
   const [
     byStatus,
     byTicketType,
@@ -147,9 +147,8 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
     notFound();
   }
 
-  // Server-fetch KPIs + P&L so the page paints for both admins and demo
-  // visitors without calling requireAdmin-gated server actions (#272 + demo).
-  // #73 organizer checklist counters share this round-trip.
+  // Fetch KPIs, P&L, and checklist counts together on the server so demo visitors can render the page
+  // without invoking admin-only actions.
   const [
     pnl,
     initialAnalytics,

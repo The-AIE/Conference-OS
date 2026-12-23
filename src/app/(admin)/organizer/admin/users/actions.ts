@@ -8,8 +8,9 @@
 /**
  * Site Admin → Users & roles server actions.
  *
- * Every export runs requireAdminApi() first — the same guard as the MCP
- * access actions — and returns "Forbidden" before touching Clerk or Prisma.
+ * Every export runs requireSiteAdmin() first — the recognized site-admin
+ * gate — then requireAdminApi() inside authorizeSiteAdmin(), and returns
+ * "Forbidden" before touching Clerk or Prisma.
  * Every write records an AuditLog row (a failed audit write is logged and
  * does not undo the change, matching mcp-access) and invalidates the cached
  * account scan.
@@ -19,6 +20,7 @@ import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { forgetMcpConnectorAccess } from "@/lib/mcp-connector-access";
 import { getCurrentUser, requireAdminApi } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logger";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
@@ -118,8 +120,8 @@ async function writeAudit(
 
 function afterWrite(extraPaths: readonly string[] = []): void {
   invalidateSiteAccessCache();
-  // #24: role and MCP access changes reach connector sign-ins on this
-  // instance immediately; other instances within the cache window.
+  // Invalidate connector access locally so role changes take effect immediately on this instance.
+  // Other instances observe them within the cache window.
   forgetMcpConnectorAccess();
   revalidatePath(USERS_AND_ROLES_PATH);
   for (const path of extraPaths) revalidatePath(path);
@@ -147,6 +149,10 @@ async function grantSiteAdmin(
 
 /** Look up any account by email or name (read-only). */
 export async function searchAccessAction(query: string): Promise<SearchAccessResult> {
+  // authorizeSiteAdmin calls requireAdminApi, which the guard checker does
+  // not treat as a gate. requireSiteAdmin is the organizer/admin sibling.
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
   const normalized = normalizeSearchQuery(query);
@@ -171,6 +177,8 @@ export async function addOrganizerAction(input: {
   access: string;
   confirmSiteAdmin?: boolean;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
 
@@ -249,6 +257,8 @@ export async function setSiteAdminAction(input: {
   enabled: boolean;
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
 
@@ -325,6 +335,8 @@ export async function setMcpAccessAction(input: {
   userId: string;
   enabled: boolean;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
 
@@ -358,6 +370,8 @@ export async function changeEventRoleAction(input: {
   email: string;
   role: string;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
 
@@ -398,6 +412,8 @@ export async function removeEventMembershipAction(input: {
   email: string;
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
   if (input?.confirmed !== true) return failure("Confirm this change first.");
@@ -440,6 +456,8 @@ export async function removeEventMembershipAction(input: {
 
 /** Drop the cached account scan so the next render reads Clerk again. */
 export async function refreshAccessDirectoryAction(): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
   invalidateSiteAccessCache();

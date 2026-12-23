@@ -27,10 +27,7 @@ export function groupUnitPrice(
     discountAmount: number | null;
   } | null,
 ) {
-  // Per-seat price through the shared rounding authority (#1329). The former
-  // percentage form `floor(price * (100 - pct) / 100)` is arithmetically the
-  // same integer as the charge path's `floor(price - price * pct / 100)` for
-  // all integer prices and integer percents, so this preserves every charged
-  // per-seat amount while consolidating the rounding.
+  // Use the shared discount rounding authority for each seat so group quotes and charges use the same
+  // whole-cent calculation.
   return applyDiscountCents(price, discount);
 }

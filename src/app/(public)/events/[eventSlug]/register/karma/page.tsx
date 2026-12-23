@@ -18,15 +18,12 @@ import {
   toMeetupLinkPublicView,
 } from '@/lib/meetup-member-link';
 import { isMeetupProConfigured } from '@/lib/meetup';
-import { buildConfirmationUrl } from '@/lib/confirmation-token';
-import { confirmationPathForToken } from '@/lib/registration-next-path';
 import type { MeetupLinkCardInitial } from '@/components/meetup-link-card';
 import { KarmaGrowStepClient } from './karma-step-client';
 
 interface KarmaStepPageProps {
   params: Promise<{ eventSlug: string }>;
   searchParams: Promise<{
-    token?: string;
     registrationId?: string;
   }>;
 }
@@ -48,7 +45,7 @@ export default async function KarmaSignupStepPage({
   searchParams,
 }: KarmaStepPageProps) {
   const { eventSlug } = await params;
-  const { token, registrationId } = await searchParams;
+  const { registrationId } = await searchParams;
 
   const [event, organization] = await Promise.all([
     prisma.event.findUnique({
@@ -62,11 +59,8 @@ export default async function KarmaSignupStepPage({
   ]);
   if (!event) notFound();
 
-  const confirmationHref = token
-    ? confirmationPathForToken(event.slug, token)
-    : registrationId
-      ? buildConfirmationUrl(event.slug, registrationId)
-      : `/events/${event.slug}/confirmation`;
+  // Bare IDs reach confirmation's authenticated-owner check; never mint a capability from a query.
+  const confirmationHref = `/events/${event.slug}/confirmation${registrationId ? `?registrationId=${encodeURIComponent(registrationId)}` : ''}`;
 
   // Anonymous registrants have no karma account to grow (score, activities,
   // and the Meetup link are all account-scoped) and public event

@@ -9,13 +9,8 @@ import { useRouter } from 'next/navigation';
 import { claimCfpReviewerInviteAction } from '../actions';
 
 /**
- * #963 item 2 / #965 fix — moves the reviewer-invite claim off the
- * GET-triggered page-render path (which let an email security scanner or
- * link-preview bot burn the single-use token just by the link being
- * opened) onto an explicit, human-initiated confirmation. The claim
- * happens only when this button is clicked, from a client component
- * (so a mere HTTP GET of the link never mutates anything) — the same
- * shape as the sibling invite-claim flow (`invite/[claimToken]/claim-client.tsx`).
+ * Consume the single-use reviewer invite only after an explicit confirmation click. A GET from an
+ * email scanner or link-preview bot must not burn the token.
  */
 export default function ReviewerInviteConfirmClient({
   eventSlug,

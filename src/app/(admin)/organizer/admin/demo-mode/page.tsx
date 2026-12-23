@@ -16,15 +16,8 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for Demo Mode (#741).
- *
- * Model:
- * - Enable/disable is platform-admin only (`requireSiteAdmin`), not an organizer
- *   event-settings toggle.
- * - `Event.demoMode` stays per-event (no schema change); discovery (`/?demo`)
- *   and mutation guards still key off this flag.
- * - Role set: organizer / staff / volunteer / sponsor / attendee, each with a
- *   default-profile deep link from the admin UI and public demo selector.
+ * Only site admins may toggle Event.demoMode; discovery and mutation guards use that per-event
+ * flag. Each demo role has a default-profile link in this hub and the public selector.
  */
 export default async function AdminDemoModePage() {
   await requireSiteAdmin();

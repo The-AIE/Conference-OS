@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -27,7 +28,7 @@ import {
 } from '@/lib/external-ticket';
 import {
   buildConfirmationUrl,
-  verifyConfirmationToken,
+  confirmationTokenProvesRegistration,
 } from '@/lib/confirmation-token';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
@@ -58,17 +59,6 @@ function isStripeIdempotencyError(error: unknown): boolean {
   );
 }
 
-function requireConfirmationCapability(
-  token: string | null,
-  eventSlug: string,
-  registrationId: string
-): boolean {
-  if (!token) return false;
-  const payload = verifyConfirmationToken(token, eventSlug);
-  if (!payload) return false;
-  return payload.rid === registrationId;
-}
-
 const checkoutQuerySchema = z.object({
   registrationId: z.string().min(1),
   eventSlug: z.string().min(1),
@@ -97,13 +87,14 @@ export async function GET(request: NextRequest) {
       return fail('ERR_PAY_001');
     }
 
-    // Fetch registration with related data
+    // Scope the lookup so unknown and cross-event registrations share the same denial.
     const registration = await prisma.registration.findUnique({
-      where: { id: registrationId },
+      where: { id: registrationId, event: { slug: eventSlug } },
       include: {
         event: true,
         ticketType: true,
         discountCode: true,
+        ticketOrder: INVENTORY_RESERVATION_SELECT.ticketOrder,
       },
     });
 
@@ -111,24 +102,18 @@ export async function GET(request: NextRequest) {
       return fail('ERR_REG_001', 'Registration not found. Please register again.');
     }
 
-    if (registration.event.slug !== eventSlug) {
-      return fail('ERR_REG_001', 'Registration does not match this event.');
-    }
-
-    // #1457: demoMode events must never open a Stripe Checkout Session.
-    // Read the persisted Event.demoMode flag (already loaded with the
-    // registration), not a client-supplied parameter. Already-confirmed
-    // registrations still land on the confirmation page; pending demo
-    // tickets are refused here.
+    // Use the persisted Event.demoMode flag to prevent demo registrations from opening Stripe Checkout
+    // Sessions. Confirmed registrations may still reach their confirmation page after capability
+    // validation.
     if (registration.event.demoMode === true) {
       if (registration.status === 'CONFIRMED') {
         if (
-          !requireConfirmationCapability(token, eventSlug, registration.id)
+          !confirmationTokenProvesRegistration(token, eventSlug, registration.id, undefined, undefined, registration.transferCount)
         ) {
           return fail('ERR_REG_005');
         }
         return NextResponse.redirect(
-          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
+          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl, transferCount: registration.transferCount })
         );
       }
       return fail(
@@ -137,7 +122,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // #784: refuse native Stripe checkout when third-party ticketing is on.
+    if (registration.status === 'PENDING' && registration.ticketOrderId) {
+      return fail('ERR_REG_002', 'Use the invoice to pay for this registration.');
+    }
+
+    // Refuse native checkout when the event uses external ticketing.
     if (hasExternalTicketConfigured(registration.event.externalTicketUrl)) {
       const external = readExternalTicketUrl(registration.event.externalTicketUrl);
       if (external) {
@@ -152,11 +141,11 @@ export async function GET(request: NextRequest) {
 
     // Already paid/confirmed? Send straight to the confirmation page.
     if (registration.status === 'CONFIRMED') {
-      if (!requireConfirmationCapability(token, eventSlug, registration.id)) {
+      if (!confirmationTokenProvesRegistration(token, eventSlug, registration.id, undefined, undefined, registration.transferCount)) {
         return fail('ERR_REG_005');
       }
       return NextResponse.redirect(
-        buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
+        buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl, transferCount: registration.transferCount })
       );
     }
 
@@ -185,12 +174,12 @@ export async function GET(request: NextRequest) {
         existingSession.payment_status === 'paid'
       ) {
         if (
-          !requireConfirmationCapability(token, eventSlug, registration.id)
+          !confirmationTokenProvesRegistration(token, eventSlug, registration.id, undefined, undefined, registration.transferCount)
         ) {
           return fail('ERR_REG_005');
         }
         return NextResponse.redirect(
-          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
+          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl, transferCount: registration.transferCount })
         );
       }
 
@@ -201,8 +190,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Calculate final price with discount. Shared rounding authority so this
-    // charged `unit_amount` matches the quote and the receipt exactly (#1329).
+    // Apply the shared discount rounding rule so the charged unit_amount exactly matches the quote and
+    // receipt.
     const finalPrice = applyDiscountCents(
       registration.ticketType.price,
       registration.discountCode
@@ -224,8 +213,8 @@ export async function GET(request: NextRequest) {
       payment_method_types: ['card'],
       mode: 'payment',
       customer_email: registration.email,
-      // #20: Stripe Tax capability. Jurisdiction registration is a per-organizer
-      // go-live action (same pattern as #92), not configured in application code.
+      // Enable Stripe Tax calculation; each organizer must register the applicable jurisdictions before
+      // going live.
       automatic_tax: { enabled: true },
       line_items: [
         {
@@ -247,7 +236,8 @@ export async function GET(request: NextRequest) {
         eventId: registration.eventId,
       },
       payment_intent_data: {
-        // TODO(#20): set statement_descriptor from Organization.statementDescriptor once that field lands
+        // TODO: Supply a custom statement descriptor from Organization.statementDescriptor, which
+        // exists but is not yet wired into payment_intent_data.
         metadata: {
           registrationId: registration.id,
           eventId: registration.eventId,
@@ -256,6 +246,7 @@ export async function GET(request: NextRequest) {
       expires_at: Math.floor(checkoutExpiresAt.getTime() / 1000),
       success_url: buildConfirmationUrl(eventSlug, registration.id, {
         baseUrl: appUrl,
+        transferCount: registration.transferCount,
       }),
       cancel_url: `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot stays held until the checkout timer expires.')}`,
     };
@@ -282,13 +273,14 @@ export async function GET(request: NextRequest) {
           existingSession.payment_status === 'paid'
         ) {
           if (
-            !requireConfirmationCapability(token, eventSlug, registration.id)
+            !confirmationTokenProvesRegistration(token, eventSlug, registration.id, undefined, undefined, registration.transferCount)
           ) {
             return fail('ERR_REG_005');
           }
           return NextResponse.redirect(
             buildConfirmationUrl(eventSlug, registration.id, {
               baseUrl: appUrl,
+              transferCount: registration.transferCount,
             })
           );
         }

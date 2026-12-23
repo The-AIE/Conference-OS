@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { useId, type ReactNode } from 'react';
 import {
@@ -279,6 +281,7 @@ function databaseErrorCode(error: unknown): string | null {
 
 export const loadProgramDaysData: SectionDataLoader = async ({
   featuredEventId,
+  isDefault = false,
 }) => {
   if (!featuredEventId) return {};
 
@@ -289,11 +292,12 @@ export const loadProgramDaysData: SectionDataLoader = async ({
     // writers must store an instant that resolves to the intended calendar value.
     const { prisma } = await import('@/lib/db');
     const event = await prisma.event.findUnique({
-      where: { id: featuredEventId },
+      where: { id: featuredEventId, AND: [publicEventListingWhere()] },
       select: {
         timezone: true,
         eventDays: {
           orderBy: [{ orderIndex: 'asc' }, { key: 'asc' }],
+          take: isDefault ? 12 : 100,
           select: {
             id: true,
             key: true,

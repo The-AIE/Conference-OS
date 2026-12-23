@@ -7,9 +7,8 @@ import { createLogger } from "@/lib/logger";
 import 'server-only';
 
 /**
- * Inbound attachment handling (#877).
- * Fetch signed download URLs from Resend, re-upload to UploadThing, store
- * only the resulting URL metadata — never blobs in Postgres.
+ * Fetch inbound attachments from signed Resend URLs, upload them to UploadThing, and store URL
+ * metadata rather than blobs.
  */
 
 import { UTApi } from 'uploadthing/server';

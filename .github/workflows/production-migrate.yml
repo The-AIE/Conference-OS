@@ -33,7 +33,7 @@ name: production-migrate
 # well defined.
 #
 # Installs. Each key in config/install-database-map.json is a distinct
-# production surface (canonical Neon vs ATA's flat-wind-42132327). The
+# production surface (canonical Neon vs ATA's private project). The
 # `install` input is `type: choice` and a trusted-position check asserts
 # that choice list equals the map key set, so the two cannot drift.
 #
@@ -50,6 +50,12 @@ name: production-migrate
 # SAME project as the install's configured production branch. The trusted
 # script refuses it unless Neon resolves a branch id distinct from
 # production. Absent, targeting is the historical production path.
+#
+# Ephemeral rehearsal. `ephemeral_rehearsal` defaults to false. Only the
+# literal true enters the guard. The named install's project, Neon parent
+# branch, and production endpoint come from
+# config/install-database-map.json. A missing or incomplete production
+# block fails closed before Neon or SQL. This input does not add a trigger.
 #
 # Dispatch this workflow from the default branch (so the running YAML is
 # the trusted one). `install` and `payload_sha` are both required: name
@@ -94,6 +100,21 @@ on:
         type: string
         required: false
         default: ""
+      ephemeral_rehearsal:
+        description: >-
+          Opt in to a same-project ephemeral rehearsal for the named
+          install. Only the literal true opts in. When
+          ephemeral_rehearsal is true, rehearsal_target must be empty.
+          false does not opt in and keeps the historical production
+          apply, which can run production SQL: an empty
+          rehearsal_target applies to production, and a valid named
+          target applies to that branch. Only unrecognized values are
+          refused before any provider call or SQL. Dispatch stays
+          manual. This input does not publish the rehearsal or add a
+          trigger.
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   # Per-install: migrating ATA must not queue behind (or cancel) a
@@ -121,14 +142,12 @@ jobs:
       - name: Require dispatch from refs/heads/main
         run: |
           set -euo pipefail
-          REF_TYPE="${{ github.ref_type }}"
-          REF="${{ github.ref }}"
-          if [ "${REF_TYPE}" != "branch" ]; then
-            echo "::error::production-migrate must be dispatched from a branch (github.ref_type=${REF_TYPE})."
+          if [ "$GITHUB_REF_TYPE" != "branch" ]; then
+            printf '%s%s%s\n' "::error::production-migrate must be dispatched from a branch (github.ref_type=" "$GITHUB_REF_TYPE" ")."
             exit 1
           fi
-          if [ "${REF}" != "refs/heads/main" ]; then
-            echo "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is ${REF}). The pinned migration payload is selected by install, not by the workflow ref."
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            printf '%s%s%s\n' "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is " "$GITHUB_REF" "). The pinned migration payload is selected by install, not by the workflow ref."
             exit 1
           fi
 
@@ -143,9 +162,8 @@ jobs:
         run: |
           set -euo pipefail
           HEAD_SHA="$(git rev-parse HEAD)"
-          EXPECTED_SHA="${{ github.sha }}"
-          if [ "${HEAD_SHA}" != "${EXPECTED_SHA}" ]; then
-            echo "::error::Checked-out HEAD ${HEAD_SHA} does not match dispatched github.sha ${EXPECTED_SHA}."
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            printf '%s%s%s%s%s\n' "::error::Checked-out HEAD " "$HEAD_SHA" " does not match dispatched github.sha " "$GITHUB_SHA" "."
             exit 1
           fi
 
@@ -174,11 +192,14 @@ jobs:
         run: node scripts/assert-production-migrate-trusted-cli.mjs
 
       - name: Assert install choice list matches the trusted map
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
         run: node scripts/apply-production-migrations.mjs --assert-install-choices
 
       - name: Resolve the install's controlled apply branch
         id: apply_source
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
         run: node scripts/apply-production-migrations.mjs --resolve-install
 
@@ -221,6 +242,8 @@ jobs:
 
       - name: Assert pinned migrations are a trusted prefix
         id: prefix
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
         run: |
           set -euo pipefail
           node scripts/apply-production-migrations.mjs --assert-prefix \
@@ -228,6 +251,8 @@ jobs:
             prisma/migrations
 
       - name: Stage pinned migration.sql over the trusted lock file
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
         run: |
           set -euo pipefail
           # migration_lock.toml is owned by the TRUSTED checkout (already in
@@ -262,8 +287,38 @@ jobs:
           fi
           echo "NEON_API_KEY present (value never logged)."
 
-      - name: Apply production migrations
+      # Ephemeral path. Missing/false skips these steps and the apply
+      # script stays on the historical production path. Prepare is
+      # read-only. Create stays inside the apply script, which runs after
+      # the keyless admission upload. No continue-on-error.
+      - name: Prepare ephemeral production rehearsal
+        id: ephemeral_prepare
+        if: ${{ inputs.ephemeral_rehearsal }}
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
+          PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
+          PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL: ${{ inputs.ephemeral_rehearsal }}
+          PRODUCTION_REHEARSAL_ADMISSION_FILE: ${{ runner.temp }}/production-rehearsal/admission-${{ github.run_attempt }}.json
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          node scripts/production-rehearsal-guard.mjs prepare
+
+      - name: Upload ephemeral production rehearsal admission
+        id: ephemeral_admission_upload
+        if: ${{ inputs.ephemeral_rehearsal }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: production-rehearsal-admission-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/production-rehearsal/admission-${{ github.run_attempt }}.json
+          if-no-files-found: error
+
+      - name: Apply production migrations
+        id: ephemeral_apply
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           # Never inject PRODUCTION_DATABASE_URL. In this workflow the
           # apply URL is always the trusted-map Neon URI for the named
@@ -276,8 +331,134 @@ jobs:
           # apply script refuses rather than letting Prisma create a shadow
           # database with production-branch credentials.
           SHADOW_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATE_SHADOW_DATABASE_URL }}
+          # Literal true/false from the typed input. Not interpolated into
+          # the shell. Missing and false stay on the historical apply path.
+          PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL: ${{ inputs.ephemeral_rehearsal }}
+          PRODUCTION_REHEARSAL_ADMISSION_FILE: ${{ runner.temp }}/production-rehearsal/admission-${{ github.run_attempt }}.json
+          PRODUCTION_REHEARSAL_ADMISSION_ARTIFACT_ID: ${{ steps.ephemeral_admission_upload.outputs.artifact-id }}
+          PRODUCTION_REHEARSAL_ADMISSION_SHA256: ${{ steps.ephemeral_prepare.outputs.admission_sha256 }}
+          PRODUCTION_REHEARSAL_RECEIPT_DIR: ${{ runner.temp }}/production-rehearsal/receipts
+          RUNNER_TEMP: ${{ runner.temp }}
         run: |
           set -euo pipefail
           echo "Running trusted scripts/apply-production-migrations.mjs (#1375)..."
           node scripts/apply-production-migrations.mjs
           echo "Production migrate apply finished."
+
+      # Inner receipts only, after apply, including failure and cancel.
+      # Whitelisted attempt-unique JSON. No logs, zip paths, URLs, or keys.
+      - name: Upload ephemeral production rehearsal receipts
+        id: ephemeral_receipt_upload
+        if: ${{ always() && inputs.ephemeral_rehearsal }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: production-rehearsal-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-rehearsal/receipts/inner-absence-${{ github.run_attempt }}.json
+            ${{ runner.temp }}/production-rehearsal/receipts/inner-failure-${{ github.run_attempt }}.json
+            ${{ runner.temp }}/production-rehearsal/receipts/inner-cancelled-${{ github.run_attempt }}.json
+          if-no-files-found: error
+
+  # Outer cleanup. Runs only for the typed ephemeral flag, including
+  # producer failure and cancellation. It checks out the dispatched SHA,
+  # not the payload. The metadata step imports the guard and stages
+  # current-run admissions. It has no Neon key. The cleanup step is the
+  # guard CLI and is the only cleanup step with NEON_API_KEY. It has no
+  # GitHub token. A failed preflight still reaches cleanup, which fails
+  # unresolved when downloads are missing. No npm, no payload checkout,
+  # no download-artifact action, no continue-on-error.
+  cleanup-ephemeral-rehearsal:
+    name: Cleanup ephemeral production rehearsal
+    needs: apply-production-migrations
+    if: ${{ always() && inputs.ephemeral_rehearsal }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require dispatch from refs/heads/main
+        id: ephemeral_outer_ref
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" != "branch" ]; then
+            printf '%s%s%s\n' "::error::production-migrate must be dispatched from a branch (github.ref_type=" "$GITHUB_REF_TYPE" ")."
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            printf '%s%s%s\n' "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is " "$GITHUB_REF" "). The pinned migration payload is selected by install, not by the workflow ref."
+            exit 1
+          fi
+
+      - name: Check out the dispatched SHA
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Assert checkout is the dispatched SHA
+        id: ephemeral_outer_head
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            printf '%s%s%s%s%s\n' "::error::Checked-out HEAD " "$HEAD_SHA" " does not match dispatched github.sha " "$GITHUB_SHA" "."
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Stage keyless admission provenance
+        id: ephemeral_outer_provenance
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
+          GH_TOKEN: ${{ github.token }}
+          PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
+          PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
+          PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL: ${{ inputs.ephemeral_rehearsal }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { stageKeylessAdmissionProvenance } from "./scripts/production-rehearsal-guard.mjs";
+          try {
+            await stageKeylessAdmissionProvenance(process.env, { checkoutDir: process.cwd() });
+          } catch {
+            console.error("keyless admission provenance failed");
+            process.exit(1);
+          }
+          EOF
+
+      - name: Cleanup ephemeral production rehearsal
+        id: ephemeral_outer_cleanup
+        if: ${{ always() && steps.ephemeral_outer_ref.outcome == 'success' && steps.ephemeral_outer_head.outcome == 'success' }}
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
+          PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
+          PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL: ${{ inputs.ephemeral_rehearsal }}
+          PRODUCTION_REHEARSAL_RECEIPT_DIR: ${{ runner.temp }}/production-rehearsal/receipts
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          node scripts/production-rehearsal-guard.mjs cleanup
+
+      - name: Upload ephemeral production rehearsal outer receipts
+        id: ephemeral_outer_receipt_upload
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: production-rehearsal-outer-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-rehearsal/receipts/outer-absence-*.json
+            ${{ runner.temp }}/production-rehearsal/receipts/outer-never-admitted.json
+            ${{ runner.temp }}/production-rehearsal/receipts/outer-unresolved.json
+            ${{ runner.temp }}/production-rehearsal/downloads/admission-*.json
+            ${{ runner.temp }}/production-rehearsal/downloads/admission-*.artifact.json
+            ${{ runner.temp }}/production-rehearsal/downloads/producer-evidence.json
+          if-no-files-found: error

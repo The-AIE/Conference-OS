@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Meta Ads channel adapter (#438) — Marketing API via Graph REST.
- * Implements the shared AdChannelAdapter shape used by LinkedIn (#440).
- */
+/** Implement Meta Marketing API operations through the shared paid-channel adapter interface. */
 
 import type { AdAssetPackage, AdAssetVariant } from '../../types';
 import { hasRequiredUtm } from '../../utm';

@@ -304,6 +304,7 @@ describe('Demo Mode — retroactive checkout sweep (issue #1464)', () => {
       where: {
         eventId: 'evt-1',
         status: 'PENDING',
+        ticketOrderId: null,
         stripeCheckoutSessionId: { not: null },
         groupSeat: null,
       },

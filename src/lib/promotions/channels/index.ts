@@ -4,9 +4,8 @@
  */
 
 /**
- * Paid channel adapters for the promotions module.
- * Meta (#438), LinkedIn (#440), and Google Ads (#439) all implement
- * AdChannelAdapter against the same interface.
+ * Expose Meta, LinkedIn, and Google Ads implementations through the shared paid-channel adapter
+ * interface.
  */
 
 export * from './types';

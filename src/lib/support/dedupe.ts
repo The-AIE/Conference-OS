@@ -3,12 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Message-ID dedupe helpers for inbound webhook replays (#877).
- * Resend (and SMTP generally) may redeliver the same email; UNIQUE
- * SupportCaseMessage.messageId is the durable guard — these helpers
- * normalize the id and classify conflict outcomes for pure unit tests.
- */
+/** Normalize Message-ID values and rely on the unique stored ID as the durable inbound replay guard. */
 
 import { normalizeMessageId } from '@/lib/support/parse';
 

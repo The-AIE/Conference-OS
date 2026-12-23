@@ -4,18 +4,9 @@
  */
 
 /**
- * Pure helpers for organization sizzle-reel uploads (#1212).
- *
- * Poster reuses the existing `organizationImage` UploadThing route
- * (PNG/JPEG/WebP, 4MB — same as logo/favicon). Video is a sibling route
- * with exact MIME types and a 32MB cap so a realistic 1080p reel
- * (the seeded asset is ~12MB) can be hosted. Both paths return a hosted
- * HTTPS URL; data URIs are never accepted.
- *
- * Security notes (same discipline as #1099 / #1114):
- * - Exact MIME allowlist only (no `video/*`, no `image/*`, no SVG).
- * - Byte caps enforced before presign and again in onUploadComplete.
- * - URL provenance is checked with {@link isAllowedUploadThingUrl}.
+ * Validate organization poster and video uploads with exact MIME allowlists, pre-sign and
+ * completion size caps, and trusted UploadThing URL provenance. Reject wildcards, SVG, and data
+ * URLs; posters allow PNG, JPEG, or WebP up to 4 MB and videos use exact types up to 32 MB.
  */
 
 import {

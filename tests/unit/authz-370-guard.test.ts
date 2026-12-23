@@ -166,7 +166,7 @@ const INPUT_EVENT_SLUG =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*input\.eventSlug\s*\}\s*\)/;
 const INPUT_EVENT_ID =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId:\s*input\.eventId\s*\}\s*\)/;
-const DEMO_WRITE_FIRST = /await demoWriteRejection\(slug\)/;
+const DEMO_GATE_FIRST = /await requireAdminOrDemoEvent\(slug\)/;
 const SEGMENT_READ_FIRST = /await authorizeSegmentRead\(slug\)/;
 
 /**
@@ -209,12 +209,26 @@ const ESP_CATALOG: Record<string, RegExp> = {
 };
 
 const SEGMENTS_CATALOG: Record<string, GuardRecord> = {
-  createSegmentAction: { first: DEMO_WRITE_FIRST, body: EVENT_ID_BINDING },
-  updateSegmentAction: { first: DEMO_WRITE_FIRST, body: EVENT_SLUG_PARAM },
-  deleteSegmentAction: { first: DEMO_WRITE_FIRST, body: EVENT_SLUG_PARAM },
-  pushSegmentToCrmAction: { first: DEMO_WRITE_FIRST, body: EVENT_SLUG_PARAM },
-  previewSegmentCountAction: { first: SEGMENT_READ_FIRST, body: SEGMENT_READ_FIRST },
-  querySegmentMatchesAction: { first: SEGMENT_READ_FIRST, body: SEGMENT_READ_FIRST },
+  // #388 hoists requireAdminOrDemoEvent so the guard checker sees it before
+  // the demo helper. The helper and the event permission stay in the body.
+  createSegmentAction: {
+    first: DEMO_GATE_FIRST,
+    body: /await demoWriteRejection\(slug\)[\s\S]*await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)/,
+  },
+  updateSegmentAction: {
+    first: DEMO_GATE_FIRST,
+    body: /await demoWriteRejection\(slug\)[\s\S]*await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/,
+  },
+  deleteSegmentAction: {
+    first: DEMO_GATE_FIRST,
+    body: /await demoWriteRejection\(slug\)[\s\S]*await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/,
+  },
+  pushSegmentToCrmAction: {
+    first: DEMO_GATE_FIRST,
+    body: /await demoWriteRejection\(slug\)[\s\S]*await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/,
+  },
+  previewSegmentCountAction: { first: DEMO_GATE_FIRST, body: SEGMENT_READ_FIRST },
+  querySegmentMatchesAction: { first: DEMO_GATE_FIRST, body: SEGMENT_READ_FIRST },
 };
 
 const MEDIA_CATALOG: Record<string, RegExp> = {
@@ -261,6 +275,12 @@ const REPORTS_CATALOG: Record<string, RegExp> = {
   sendReportAction: ESP_EVENT_SLUG_CATCH,
 };
 
+const REPORT_PREVIEW_ACTIONS = `${REPORTS}/report-actions.ts`;
+const REPORT_PREVIEW_CATALOG: Record<string, RegExp> = {
+  previewReportAction:
+    /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)\.catch\(\(\)\s*=>\s*null\)/,
+};
+
 const LEAD_CAPTURE_CATALOG: Record<string, RegExp> = {
   issueBoothStaffTokenAction: DQ_EVENT_SLUG_PARAM,
   revokeBoothStaffTokenAction: DQ_EVENT_SLUG_PARAM,
@@ -300,6 +320,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [REVIEWS_ACTIONS]: REVIEWS_CATALOG,
   [OFFSITE_ACTIONS]: OFFSITE_CATALOG,
   [REPORTS_ACTIONS]: REPORTS_CATALOG,
+  [REPORT_PREVIEW_ACTIONS]: REPORT_PREVIEW_CATALOG,
   [LEAD_CAPTURE_ACTIONS]: LEAD_CAPTURE_CATALOG,
   [ANALYTICS_ACTIONS]: ANALYTICS_CATALOG,
   [REVENUE_ACTIONS]: REVENUE_CATALOG,
@@ -1001,19 +1022,18 @@ function integrationsHelper(source: string): string {
     for (const name of INTEGRATIONS_EXPORTS) {
       const fn = exportedFunctionBodies(source).find((item) => item.name === name);
       if (!fn) throw new Error(`${name} missing — cannot evaluate`);
-      expect(firstAwaitStatement(functionBody(fn.body))).toMatch(
-        /await resolveEventForAdmin\(eventSlug\)/,
-      );
-      expect(BASELINE_KEYS.has(`${INTEGRATIONS_ACTIONS}\0${name}`)).toBe(true);
+      const body = functionBody(fn.body);
+      const first = firstAwaitStatement(body);
+      // #388 hoist: the checker sees this permission before the helper.
+      expect(first).toMatch(ESP_EVENT_SLUG_CATCH);
+      expect(body.indexOf(first)).toBeLessThan(body.indexOf('resolveEventForAdmin'));
+      expect(body).toMatch(/await resolveEventForAdmin\(eventSlug\)/);
+      expect(BASELINE_KEYS.has(`${INTEGRATIONS_ACTIONS}\0${name}`)).toBe(false);
     }
     const parsed = analyzeSource(INTEGRATIONS_ACTIONS, source);
     expect(parsed.fatal).toEqual([]);
     for (const name of INTEGRATIONS_EXPORTS) {
-      expect(
-        parsed.violations.some(
-          (violation) => violation.function === name && violation.code === 'unguarded-await',
-        ),
-      ).toBe(true);
+      expect(parsed.violations.some((violation) => violation.function === name)).toBe(false);
     }
   });
 
@@ -1033,15 +1053,30 @@ function integrationsHelper(source: string): string {
     expect(statement).toMatch(/prisma\.event\.findUnique/);
     const parsed = analyzeSource(INTEGRATIONS_ACTIONS, mutated);
     expect(parsed.fatal).toEqual([]);
-    expect(parsed.violations.map((violation) => violation.function)).toContain(
+    // The export hoist is a separate recognized guard, so the checker stays quiet.
+    expect(parsed.violations.map((violation) => violation.function)).not.toContain(
       'saveEventIntegrationConfigAction',
+    );
+    const stripped = mutated.replace(
+      /const adminId = await requireEventPermission\("event:manage", \{ eventSlug \}\)\.catch\(\(\) => null\);\n/g,
+      '',
+    );
+    expect(stripped).not.toBe(mutated);
+    assertParses(stripped);
+    const parsedStripped = analyzeSource(INTEGRATIONS_ACTIONS, stripped);
+    expect(parsedStripped.fatal).toEqual([]);
+    expect(parsedStripped.violations.map((violation) => violation.function)).toEqual(
+      expect.arrayContaining([...INTEGRATIONS_EXPORTS]),
     );
   });
 
-  test('dropping the helper call from saveEventIntegrationConfigAction names that export', () => {
+  test('dropping the export guard from saveEventIntegrationConfigAction names that export', () => {
     const source = read(INTEGRATIONS_ACTIONS);
     const mutated = replaceExport(source, 'saveEventIntegrationConfigAction', (body) =>
-      body.replace(/const resolved = await resolveEventForAdmin\(eventSlug\);\n/, ''),
+      body.replace(
+        /const adminId = await requireEventPermission\("event:manage", \{ eventSlug \}\)\.catch\(\(\) => null\);\n/,
+        '',
+      ),
     );
     assertParses(mutated);
     const fn = exportedFunctionBodies(mutated).find(
@@ -1049,22 +1084,23 @@ function integrationsHelper(source: string): string {
     );
     if (!fn) throw new Error('saveEventIntegrationConfigAction missing — cannot evaluate');
     const statement = firstAwaitStatement(functionBody(fn.body));
-    expect(statement).not.toMatch(/resolveEventForAdmin/);
-    expect(
-      `saveEventIntegrationConfigAction: first await is not resolveEventForAdmin (${statement.trim()})`,
-    ).toMatch(/saveEventIntegrationConfigAction/);
+    expect(statement).toMatch(/await resolveEventForAdmin\(eventSlug\)/);
+    expect(statement).not.toMatch(/requireEventPermission/);
     const kept = exportedFunctionBodies(mutated).find(
       (item) => item.name === 'setEventIntegrationEnabledAction',
     );
     if (!kept) throw new Error('setEventIntegrationEnabledAction missing — cannot evaluate');
-    expect(firstAwaitStatement(functionBody(kept.body))).toMatch(
-      /await resolveEventForAdmin\(eventSlug\)/,
-    );
+    const keptBody = functionBody(kept.body);
+    expect(firstAwaitStatement(keptBody)).toMatch(ESP_EVENT_SLUG_CATCH);
+    expect(keptBody).toMatch(/await resolveEventForAdmin\(eventSlug\)/);
     const parsed = analyzeSource(INTEGRATIONS_ACTIONS, mutated);
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'saveEventIntegrationConfigAction',
     );
+    expect(
+      parsed.violations.some((violation) => violation.function === 'setEventIntegrationEnabledAction'),
+    ).toBe(false);
   });
 
 const RECAP_EXPORTS = [
@@ -1100,19 +1136,17 @@ function cfpResolveEventForAdmin(source: string): string {
     for (const name of CFP_EXPORTS) {
       const fn = exportedFunctionBodies(source).find((item) => item.name === name);
       if (!fn) throw new Error(`${name} missing — cannot evaluate`);
-      expect(firstAwaitStatement(functionBody(fn.body))).toMatch(
-        /await resolveEventForAdmin\(slug, eventId\)/,
-      );
-      expect(BASELINE_KEYS.has(`${CFP_REVIEWER_ACTIONS}\0${name}`)).toBe(true);
+      const body = functionBody(fn.body);
+      const first = firstAwaitStatement(body);
+      expect(first).toMatch(EVENT_ID_CATCH);
+      expect(body.indexOf(first)).toBeLessThan(body.indexOf('resolveEventForAdmin'));
+      expect(body).toMatch(/await resolveEventForAdmin\(slug, eventId\)/);
+      expect(BASELINE_KEYS.has(`${CFP_REVIEWER_ACTIONS}\0${name}`)).toBe(false);
     }
     const parsed = analyzeSource(CFP_REVIEWER_ACTIONS, source);
     expect(parsed.fatal).toEqual([]);
     for (const name of CFP_EXPORTS) {
-      expect(
-        parsed.violations.some(
-          (violation) => violation.function === name && violation.code === 'unguarded-await',
-        ),
-      ).toBe(true);
+      expect(parsed.violations.some((violation) => violation.function === name)).toBe(false);
     }
   });
 
@@ -1132,30 +1166,47 @@ function cfpResolveEventForAdmin(source: string): string {
     expect(statement).toMatch(/prisma\.event\.findUnique/);
     const parsed = analyzeSource(CFP_REVIEWER_ACTIONS, mutated);
     expect(parsed.fatal).toEqual([]);
-    expect(parsed.violations.map((violation) => violation.function)).toContain('removeCfpReviewer');
+    expect(parsed.violations.map((violation) => violation.function)).not.toContain(
+      'removeCfpReviewer',
+    );
+    const stripped = mutated.replace(
+      /const adminId = await requireEventPermission\('event:manage', \{ eventId \}\)\.catch\(\(\) => null\);\n/g,
+      '',
+    );
+    expect(stripped).not.toBe(mutated);
+    assertParses(stripped);
+    const parsedStripped = analyzeSource(CFP_REVIEWER_ACTIONS, stripped);
+    expect(parsedStripped.fatal).toEqual([]);
+    expect(parsedStripped.violations.map((violation) => violation.function)).toEqual(
+      expect.arrayContaining([...CFP_EXPORTS]),
+    );
   });
 
-  test('dropping the helper call from removeCfpReviewer names that export', () => {
+  test('dropping the export guard from removeCfpReviewer names that export', () => {
     const source = read(CFP_REVIEWER_ACTIONS);
     const mutated = replaceExport(source, 'removeCfpReviewer', (body) =>
-      body.replace(/const event = await resolveEventForAdmin\(slug, eventId\);\n/, ''),
+      body.replace(
+        /const adminId = await requireEventPermission\('event:manage', \{ eventId \}\)\.catch\(\(\) => null\);\n/,
+        '',
+      ),
     );
     assertParses(mutated);
     const fn = exportedFunctionBodies(mutated).find((item) => item.name === 'removeCfpReviewer');
     if (!fn) throw new Error('removeCfpReviewer missing — cannot evaluate');
     const statement = firstAwaitStatement(functionBody(fn.body));
-    expect(statement).not.toMatch(/resolveEventForAdmin/);
-    expect(
-      `removeCfpReviewer: first await is not resolveEventForAdmin (${statement.trim()})`,
-    ).toMatch(/removeCfpReviewer/);
+    expect(statement).toMatch(/await resolveEventForAdmin\(slug, eventId\)/);
+    expect(statement).not.toMatch(/requireEventPermission/);
     const kept = exportedFunctionBodies(mutated).find((item) => item.name === 'addCfpReviewer');
     if (!kept) throw new Error('addCfpReviewer missing — cannot evaluate');
-    expect(firstAwaitStatement(functionBody(kept.body))).toMatch(
-      /await resolveEventForAdmin\(slug, eventId\)/,
-    );
+    const keptBody = functionBody(kept.body);
+    expect(firstAwaitStatement(keptBody)).toMatch(EVENT_ID_CATCH);
+    expect(keptBody).toMatch(/await resolveEventForAdmin\(slug, eventId\)/);
     const parsed = analyzeSource(CFP_REVIEWER_ACTIONS, mutated);
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain('removeCfpReviewer');
+    expect(parsed.violations.some((violation) => violation.function === 'addCfpReviewer')).toBe(
+      false,
+    );
   });
 
   test('MediaPartnersPage guards with the slug already read from params', () => {
@@ -1219,19 +1270,17 @@ function cfpResolveEventForAdmin(source: string): string {
     for (const name of RECAP_EXPORTS) {
       const fn = exportedFunctionBodies(source).find((item) => item.name === name);
       if (!fn) throw new Error(`${name} missing — cannot evaluate`);
-      expect(firstAwaitStatement(functionBody(fn.body))).toMatch(
-        /await loadOwnedEvent\(eventSlug\)/,
-      );
-      expect(BASELINE_KEYS.has(`${RECAP_ACTIONS}\0${name}`)).toBe(true);
+      const body = functionBody(fn.body);
+      const first = firstAwaitStatement(body);
+      expect(first).toMatch(EVENT_SLUG_BINDING);
+      expect(body.indexOf(first)).toBeLessThan(body.indexOf('loadOwnedEvent'));
+      expect(body).toMatch(/await loadOwnedEvent\(eventSlug\)/);
+      expect(BASELINE_KEYS.has(`${RECAP_ACTIONS}\0${name}`)).toBe(false);
     }
     const parsed = analyzeSource(RECAP_ACTIONS, source);
     expect(parsed.fatal).toEqual([]);
     for (const name of RECAP_EXPORTS) {
-      expect(
-        parsed.violations.some(
-          (violation) => violation.function === name && violation.code === 'unguarded-await',
-        ),
-      ).toBe(true);
+      expect(parsed.violations.some((violation) => violation.function === name)).toBe(false);
     }
   });
 
@@ -1249,36 +1298,48 @@ function cfpResolveEventForAdmin(source: string): string {
     expect(statement).toMatch(/prisma\.event\.findUnique/);
     const parsed = analyzeSource(RECAP_ACTIONS, mutated);
     expect(parsed.fatal).toEqual([]);
-    expect(parsed.violations.map((violation) => violation.function)).toContain(
+    expect(parsed.violations.map((violation) => violation.function)).not.toContain(
       'updateSessionRecap',
+    );
+    const stripped = mutated.replace(
+      /await requireEventPermission\('event:manage', \{ eventSlug \}\);\n/g,
+      '',
+    );
+    expect(stripped).not.toBe(mutated);
+    assertParses(stripped);
+    const parsedStripped = analyzeSource(RECAP_ACTIONS, stripped);
+    expect(parsedStripped.fatal).toEqual([]);
+    expect(parsedStripped.violations.map((violation) => violation.function)).toEqual(
+      expect.arrayContaining([...RECAP_EXPORTS]),
     );
   });
 
-  test('dropping the helper call from updateSessionRecap names that export', () => {
+  test('dropping the export guard from updateSessionRecap names that export', () => {
     const source = read(RECAP_ACTIONS);
     const mutated = replaceExport(source, 'updateSessionRecap', (body) =>
-      body.replace(/const event = await loadOwnedEvent\(eventSlug\);\n/, ''),
+      body.replace(/await requireEventPermission\('event:manage', \{ eventSlug \}\);\n/, ''),
     );
     assertParses(mutated);
     const fn = exportedFunctionBodies(mutated).find((item) => item.name === 'updateSessionRecap');
     if (!fn) throw new Error('updateSessionRecap missing — cannot evaluate');
     const statement = firstAwaitStatement(functionBody(fn.body));
-    expect(statement).not.toMatch(/loadOwnedEvent/);
-    expect(
-      `updateSessionRecap: first await is not loadOwnedEvent (${statement.trim()})`,
-    ).toMatch(/updateSessionRecap/);
+    expect(statement).toMatch(/await loadOwnedEvent\(eventSlug\)/);
+    expect(statement).not.toMatch(/requireEventPermission/);
     const kept = exportedFunctionBodies(mutated).find(
       (item) => item.name === 'generateSessionRecaps',
     );
     if (!kept) throw new Error('generateSessionRecaps missing — cannot evaluate');
-    expect(firstAwaitStatement(functionBody(kept.body))).toMatch(
-      /await loadOwnedEvent\(eventSlug\)/,
-    );
+    const keptBody = functionBody(kept.body);
+    expect(firstAwaitStatement(keptBody)).toMatch(EVENT_SLUG_BINDING);
+    expect(keptBody).toMatch(/await loadOwnedEvent\(eventSlug\)/);
     const parsed = analyzeSource(RECAP_ACTIONS, mutated);
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'updateSessionRecap',
     );
+    expect(
+      parsed.violations.some((violation) => violation.function === 'generateSessionRecaps'),
+    ).toBe(false);
   });
 
   test('dropping the guard from setRevenueTargetAction names that export', () => {

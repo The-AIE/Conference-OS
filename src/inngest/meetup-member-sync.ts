@@ -4,8 +4,8 @@
  */
 
 /**
- * Inngest: idempotent Meetup member-link + attendance → karma sync (#279).
- * Safe no-op when MEETUP_ACCESS_TOKEN is unset or no users have linked.
+ * Sync Meetup member links, attendance, and karma idempotently. Skip safely when
+ * MEETUP_ACCESS_TOKEN is absent or no users have linked accounts.
  */
 
 import { inngest } from "@/inngest/client";

@@ -10,10 +10,8 @@ import { NavItemEditor } from '@/components/organizer/nav-item-editor';
 import { EventFooterEditor } from '@/components/organizer/event-footer-editor';
 
 /**
- * #832 / #2282: site-level navigation editor — the header links shown on
- * every non-event page, the site footer columns, plus the two literal
- * footer columns ("Legal" and "Events") on the homepage's site-directory
- * section.
+ * Edit the header links for non-event pages, site footer columns, and the homepage directory's
+ * Legal and Events columns.
  */
 export default async function SiteNavigationPage() {
   await requireAuthorized('organizer:admin');

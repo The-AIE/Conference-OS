@@ -128,3 +128,5 @@ does not block ordinary secret-free PR CI.
    with these secrets.
 4. Fail closed: `AUTHZ_REQUIRE_REAL_CLERK=1` never widens auth when keys are
    missing; the **app** still redirects to `/setup-required` without keys.
+
+Before local production build/start commands, configure the [required server keys](../testing-strategy.md#local-production-servers-534).

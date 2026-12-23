@@ -3,13 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Optional Room.capacity helpers (#1251).
- *
- * Null semantic matches session-signups for Session.capacityOverride:
- * null/undefined = unlimited / unknown (not zero, not a sentinel).
- * When a value is set it must be a positive whole number.
- */
+/** Provide helpers for optional room capacity. */
 
 /**
  * Normalize optional room capacity for write.

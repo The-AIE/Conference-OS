@@ -77,9 +77,8 @@ function formatCfpStatus(status: string): string {
 }
 
 export default async function ProfilePage() {
-  // Always pass an explicit return path so post-sign-in lands back on
-  // /profile (not a stale path from request headers after a prior demo
-  // staff preview — see #1116 investigation note).
+  // Pass /profile explicitly as the sign-in return path so stale request headers from another view
+  // cannot redirect the user elsewhere.
   const userId = await requireAuth("/profile");
   const user = await getCurrentUser();
   const role = user?.role ?? "attendee";
@@ -88,9 +87,8 @@ export default async function ProfilePage() {
     orderBy: { createdAt: "asc" },
   });
 
-  // #1180 / #2001: attach imported (unowned) registrations and unowned CFP
-  // submissions matched by any verified email before the queries below, so
-  // linked history shows on this render. Each claim fails independently.
+  // Claim unowned imported registrations and CFP submissions using verified account emails before
+  // loading profile history. Let either claim fail independently so the other can still succeed.
   const verifiedEmails = actorVerifiedEmails(user);
   const [registrationClaim, cfpClaim] = await Promise.allSettled([
     claimImportedRegistrationsForCurrentUser(),
@@ -102,8 +100,8 @@ export default async function ProfilePage() {
   if (cfpClaim.status === "rejected") {
     log.error("CFP submission link failed (profile still loads):", cfpClaim.reason instanceof Error ? cfpClaim.reason.name : "unknown");
   }
-  // #2001 PR 2: after the CFP link, link this account's applicant record and
-  // accepted talks, so public speaker pages show its own profile details.
+  // After claiming CFP submissions, link the account's speaker application and accepted talks so
+  // public profiles can use its own details.
   await linkSpeakerRecordsForCurrentUser().catch((error: unknown) => {
     log.error("Speaker record link failed (profile still loads):", error instanceof Error ? error.name : "unknown");
   });
@@ -140,10 +138,8 @@ export default async function ProfilePage() {
         },
         orderBy: { event: { startDate: "desc" } },
       }),
-      // Speaker / CFP data — only used for status copy when role is speaker
-      // (or admin browsing their own submissions). Cheap even for attendees.
-      // #2001: rows this account owns; unowned rows matching a verified email
-      // only when the link above failed. Never another account's rows.
+      // Load CFP status from rows owned by this account. Only fall back to unowned rows matching a
+      // verified email when linking failed; never expose another account's rows.
       listProfileCfpSubmissions({
         clerkUserId: userId,
         verifiedEmails,
@@ -273,7 +269,7 @@ export default async function ProfilePage() {
         </div>
       </div>
 
-      {/* #2001: what is linked to this account, and how to link more. */}
+      {/* Show records linked to the account and explain how to link additional history. */}
       <ProfileFoundRecordsSection
         records={summarizeProfileFoundRecords({
           registrations,
@@ -281,8 +277,10 @@ export default async function ProfilePage() {
         })}
       />
 
-      {/* Full Clerk account UI (profile, security, connected socials, sessions)
-          embedded here — not the UserButton modal (#747). */}
+      {/*
+       * Embed Clerk's full profile, security, connected-account, and session controls in the profile
+       * page.
+       */}
       <ClerkAccountSection />
 
       <section

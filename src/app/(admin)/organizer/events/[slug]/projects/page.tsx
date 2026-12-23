@@ -7,6 +7,8 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { resolveClerkAdminRole } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { loadProjectList } from '@/lib/project-loaders';
+import { toProjectListPage } from '@/lib/project-page-adapters';
 import {
   hasDemoPreviewViewAccess,
   requireEventScopedPageAccess,
@@ -27,17 +29,15 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
   });
   if (!event) notFound();
 
-  // Team page is gated by requireAdminOrDemoEvent (site-global admin OR
-  // demo-preview), not event-scoped membership. Hide the in-page Team
-  // link for viewers who would bounce to /unauthorized (#1907).
+  // Show the Team link only to site admins or verified demo viewers because that page does not admit
+  // ordinary event membership.
   const adminRole = await resolveClerkAdminRole();
   const canAccessTeamPage =
     (adminRole.status === 'ok' && adminRole.role === 'admin') ||
     (await hasDemoPreviewViewAccess(event.id));
 
-  // Event-scoped gate (cross-vendor review, #972 round 2) — see the sibling
-  // [projectId]/page.tsx comment: OWNER/ADMIN EventMembers must be able to
-  // load this list, not only site-global admin/demo.
+  // Use the event-scoped task permissions shared by project detail so event OWNER/ADMIN members can
+  // load the list.
   const access = await requireEventScopedPageAccess(
     slug,
     event.id,
@@ -45,33 +45,9 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     'tasks:manage'
   );
 
-  const projects = await prisma.project.findMany({
-    where: { eventId: event.id },
-    orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-    select: {
-      id: true,
-      name: true,
-      description: true,
-      color: true,
-      status: true,
-      createdAt: true,
-      _count: { select: { tasks: true } },
-    },
-  });
+  const data = await loadProjectList(event.id);
 
-  // Filter to DONE in the query itself — a fourth cross-vendor review round
-  // pointed out the original groupBy aggregated every status and then threw
-  // away everything except DONE in JS, doing needless DB work.
-  const doneCounts = await prisma.projectTask.groupBy({
-    by: ['projectId'],
-    where: { projectId: { in: projects.map((p) => p.id) }, status: 'DONE' },
-    _count: { _all: true },
-  });
-  const doneByProject = new Map<string, number>(
-    doneCounts.map((row) => [row.projectId, row._count._all])
-  );
-
-  // Curated Playbooks (#973) — upsert defaults, then list for the picker.
+  // Upsert curated playbook defaults before listing templates for the picker.
   const templates = await ensureAndListProjectTemplates();
 
   return (
@@ -84,15 +60,7 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
         event.startDate ? event.startDate.toISOString().slice(0, 10) : null
       }
       templates={templates}
-      projects={projects.map((p) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description,
-        color: p.color,
-        status: p.status,
-        taskCount: p._count.tasks,
-        doneCount: doneByProject.get(p.id) ?? 0,
-      }))}
+      projects={toProjectListPage(data)}
     />
   );
 }

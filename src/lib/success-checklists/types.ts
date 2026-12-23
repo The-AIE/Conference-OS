@@ -4,16 +4,9 @@
  */
 
 /**
- * Role-based success checklists (#73 / B32).
- *
- * Pure, derived items only — every `done` flag comes from existing app state.
- * Items that cannot be evaluated reliably are omitted (not faked as always-false).
- *
- * Omitted by design (no reliable first-party signal without schema work):
- * - PWA install, travel logistics, session-level feedback
- * - Speaker AFTER manual follow-ups without persistence
- * - Sponsor AFTER ROI without a model
- * - Organizer "check-in staffed" via EventMember (roles are OWNER/ADMIN/REVIEWER only)
+ * Derive checklist completion only from reliable first-party state and omit items that cannot be
+ * evaluated without new persistence, including PWA install, travel, manual follow-ups, sponsor ROI,
+ * and staffing claims.
  */
 
 export type SuccessChecklistRole =

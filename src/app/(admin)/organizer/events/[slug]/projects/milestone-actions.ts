@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -40,23 +41,15 @@ export async function createMilestoneAction(
   input: MilestoneFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
+    // Authorize event-scoped tasks:manage before slug resolution so milestone actions accept the same
+    // OWNER/ADMIN authority as the board controls. The helper also permits site-global admins through
+    // owner-equivalent access.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (#972 round 5 review, HIGH finding): the
-    // page already grants edit controls to event OWNER/ADMIN via
-    // requireEventScopedPageAccess (readOnly: false), and the board/timeline
-    // UI renders these milestone controls for that same readOnly flag —
-    // this action must accept the same authority, not just site-global
-    // admins, or an event OWNER sees a button that then rejects them. Same
-    // pattern already applied to the sibling task/project actions in
-    // actions.ts (round 3 review); requireEventMemberAction treats a
-    // site-global admin as an implicit OWNER-equivalent allow (see
-    // eventMemberAllows in src/lib/event-member.ts), so this is not a
-    // narrowing of who could act before.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
 
     const project = await prisma.project.findFirst({
       where: { id: projectId, eventId: event.id },
@@ -87,10 +80,10 @@ export async function createMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: milestone.id } };
   } catch (error) {
-    log.error('createMilestoneAction failed:', error);
+    log.error('createMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to create milestone',
+      error: 'Failed to create milestone',
     };
   }
 }
@@ -103,14 +96,13 @@ export async function updateMilestoneAction(
   input: MilestoneFormInput
 ): Promise<ActionResult> {
   try {
+    // Check tasks:manage membership before resolving the event slug, matching createMilestoneAction.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
-    // createMilestoneAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
 
     const project = await prisma.project.findFirst({
       where: { id: projectId, eventId: event.id },
@@ -140,10 +132,10 @@ export async function updateMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('updateMilestoneAction failed:', error);
+    log.error('updateMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to update milestone',
+      error: 'Failed to update milestone',
     };
   }
 }
@@ -155,14 +147,13 @@ export async function deleteMilestoneAction(
   milestoneId: string
 ): Promise<ActionResult> {
   try {
+    // Check tasks:manage membership before resolving the event slug, matching createMilestoneAction.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
-    // createMilestoneAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
 
     const project = await prisma.project.findFirst({
       where: { id: projectId, eventId: event.id },
@@ -182,10 +173,10 @@ export async function deleteMilestoneAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('deleteMilestoneAction failed:', error);
+    log.error('deleteMilestoneAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to delete milestone',
+      error: 'Failed to delete milestone',
     };
   }
 }
@@ -203,14 +194,13 @@ export async function rescheduleTaskDatesAction(
   dueAt: string | null
 ): Promise<ActionResult> {
   try {
+    // Check tasks:manage membership before resolving the event slug, matching createMilestoneAction.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
-    // createMilestoneAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
 
     const existing = await prisma.projectTask.findFirst({
       where: { id: taskId, projectId, eventId: event.id },
@@ -251,10 +241,10 @@ export async function rescheduleTaskDatesAction(
     refreshProjectBoard(slug, projectId);
     return { success: true };
   } catch (error) {
-    log.error('rescheduleTaskDatesAction failed:', error);
+    log.error('rescheduleTaskDatesAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to reschedule task',
+      error: 'Failed to reschedule task',
     };
   }
 }

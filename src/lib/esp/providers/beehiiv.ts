@@ -22,10 +22,8 @@ interface BeehiivContact {
   // `unknown` rather than the array shape so a malformed/unexpected response
   // is parsed defensively instead of trusted at the type level.
   custom_fields?: unknown;
-  // Beehiiv's real subscription response documents `tags` as a plain array
-  // of strings (`["Premium", "Basic", ...]`), not an array of `{ tag }`
-  // objects — verified against
-  // https://developers.beehiiv.com/api-reference/subscriptions/index (#1016).
+  // Beehiiv documents subscription tags as an array of strings in
+  // https://developers.beehiiv.com/api-reference/subscriptions/index.
   tags?: unknown;
 }
 
@@ -54,12 +52,8 @@ interface BeehiivSubscribeFormRaw {
 }
 
 /**
- * Simplified, UI-facing summary of a Beehiiv signup flow (#79, backlog
- * B38) — an organizer-configured ordered set of URLs a new subscriber is
- * stepped through after subscribing. `entryUrl` is the first step's own
- * URL (the destination this codebase can safely redirect a browser to
- * after a successful subscribe); `null` when the flow has no steps or the
- * first step's URL doesn't parse.
+ * Summarize an ordered signup flow for the UI. entryUrl is its first step URL, or null when no
+ * usable first step exists.
  */
 export interface BeehiivSignupFlowSummary {
   id: string;
@@ -69,11 +63,8 @@ export interface BeehiivSignupFlowSummary {
 }
 
 /**
- * Simplified, UI-facing summary of a Beehiiv subscribe form (#79). Beehiiv
- * does not return a public embed URL for a subscribe form via this API —
- * only `editorUrl` (an authenticated `app.beehiiv.com` dashboard link,
- * useful for an organizer to review/edit the form, never for embedding or
- * redirecting an attendee).
+ * Expose the form's authenticated Beehiiv editor URL for organizer review. This API supplies no
+ * public embed URL, so editorUrl must never embed a form or redirect an attendee.
  */
 export interface BeehiivSubscribeFormSummary {
   id: string;
@@ -92,16 +83,10 @@ interface BeehiivCustomFieldEntry {
 }
 
 /**
- * Beehiiv's subscription create/update endpoints expect `custom_fields` as
- * an ARRAY of `{ name, value }` objects, not a keyed object (verified
- * against https://developers.beehiiv.com/api-reference/subscriptions/create
- * and .../subscriptions/patch — #80 code review). Sending a keyed object
- * (the pre-#80 shape this file used for organization/job_title/event_slug)
- * fails to match that contract; Beehiiv's own docs also note fields whose
- * name doesn't already exist in the publication are silently discarded —
- * inline "create the field in Beehiiv if missing" isn't built (tracked as
- * follow-up), so a mapped/hardcoded field only actually lands if an admin
- * has already created a matching custom field in the Beehiiv dashboard.
+ * Serialize custom_fields as an array of name/value objects, matching
+ * https://developers.beehiiv.com/api-reference/subscriptions/create and the patch endpoint. Beehiiv
+ * discards unknown field names, so an administrator must create each target field in the
+ * publication first.
  */
 function toCustomFieldsArray(
   fields: Record<string, string | undefined>,
@@ -112,20 +97,9 @@ function toCustomFieldsArray(
 }
 
 /**
- * Inverse of `toCustomFieldsArray()` — parses Beehiiv's real GET/list
- * subscription response shape (an array of `{ name, value }` objects) back
- * into a keyed `Record<string, string>` for `EspContact.customFields`
- * (#987, found during #80's cross-vendor review: the prior code cast the
- * response directly as a keyed object, which doesn't match Beehiiv's real
- * wire shape and produced an effectively empty/garbage object on every
- * read).
- *
- * Built via `Object.fromEntries()` rather than a bracket-assignment loop —
- * `name` comes straight off an external API response, so it must be
- * resistant to a `"__proto__"`-named field the same way #988's
- * `buildKeyedMap()` is (a bracket-assigned `"__proto__"` key silently no-ops
- * instead of becoming an own property; `Object.fromEntries` uses
- * `CreateDataProperty`, which doesn't have that hazard).
+ * Parse Beehiiv's name/value array into EspContact.customFields, reversing toCustomFieldsArray().
+ * Use Object.fromEntries so an external __proto__ field becomes an own property without
+ * prototype-assignment hazards.
  */
 function fromCustomFieldsArray(fields: unknown): Record<string, string> {
   if (!Array.isArray(fields)) {
@@ -144,13 +118,9 @@ function fromCustomFieldsArray(fields: unknown): Record<string, string> {
 }
 
 /**
- * Beehiiv's real subscription response models `tags` as a plain array of
- * strings (e.g. `["Premium", "Basic", "Active"]`), not an array of
- * `{ tag: string }` objects — verified against
- * https://developers.beehiiv.com/api-reference/subscriptions/index (#1016).
- * Defensively drops a non-array response or any non-string entry rather
- * than throwing, matching this file's existing malformed-input handling
- * for `custom_fields` (#987/PR #1014).
+ * Accept Beehiiv's documented string-array tag shape and drop malformed containers or non-string
+ * entries. Match the defensive handling used for custom_fields; see
+ * https://developers.beehiiv.com/api-reference/subscriptions/index.
  */
 function parseTagsArray(tags: unknown): string[] {
   if (!Array.isArray(tags)) {
@@ -322,12 +292,8 @@ export class BeehiivProvider implements EspProviderInterface {
   }
 
   /**
-   * List this publication's signup flows (#79, backlog B38). Real REST
-   * shape verified against a live Beehiiv publication during development
-   * (GET /publications/{id}/signup_flows — paginated, `signup_flows: []`).
-   * Never throws for an empty/absent list; propagates on a genuine API
-   * error so callers can decide how to surface it (this codebase's
-   * existing convention — see `getContact`'s own 404-vs-throw split).
+   * List publication signup flows from GET /publications/{id}/signup_flows. Return an empty list for
+   * an absent collection and propagate genuine API errors so callers decide how to surface them.
    */
   async listSignupFlows(): Promise<BeehiivSignupFlowSummary[]> {
     const response = await this.request<{
@@ -345,10 +311,7 @@ export class BeehiivProvider implements EspProviderInterface {
     }));
   }
 
-  /**
-   * List this publication's subscribe forms (#79, backlog B38). Same
-   * pagination shape as `listSignupFlows` (`subscribe_forms: []`).
-   */
+  /** List publication subscribe forms using the same collection-response shape as signup flows. */
   async listSubscribeForms(): Promise<BeehiivSubscribeFormSummary[]> {
     const response = await this.request<{
       subscribe_forms?: BeehiivSubscribeFormRaw[];
@@ -371,14 +334,8 @@ export class BeehiivProvider implements EspProviderInterface {
     try {
       const response = await this.request<{ data: BeehiivContact[] }>(
         "GET",
-        // `custom_fields` is an OPTIONAL expansion on Beehiiv's real API —
-        // omitting `expand[]=custom_fields` returns no custom_fields at all
-        // on the subscription object, regardless of how the response is
-        // parsed (verified against
-        // https://developers.beehiiv.com/api-reference/subscriptions/index
-        // — found by cross-vendor review during #987, a real gap in
-        // addition to the wrong-shape parsing bug #987 was originally
-        // filed for).
+        // Request expand[]=custom_fields because Beehiiv otherwise omits custom fields. Documentation:
+        // https://developers.beehiiv.com/api-reference/subscriptions/index.
         `/publications/${this.publicationId}/subscriptions?email=${encodeURIComponent(email)}&expand[]=custom_fields`
       );
 
@@ -407,10 +364,7 @@ export class BeehiivProvider implements EspProviderInterface {
     }
   }
 
-  /**
-   * Page active subscription emails for bulk sends (#1248 thank-you).
-   * Bounded by `limit`; never logs addresses. Optional on EspProviderInterface.
-   */
+  /** Page active subscription emails for bulk sends up to the supplied limit. Never log addresses. */
   async listActiveEmails(opts: { limit: number }): Promise<string[]> {
     const limit = Math.max(1, Math.min(Math.floor(opts.limit) || 1, 1000));
     const emails: string[] = [];

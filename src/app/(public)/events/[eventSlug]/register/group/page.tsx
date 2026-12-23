@@ -86,10 +86,8 @@ export default async function GroupRegistrationPage({
   });
   if (!event) notFound();
 
-  // #1425: demoMode events do not sell tickets. Hide the group-purchase form
-  // for new orders; existing accessToken views remain so an in-flight order
-  // is not orphaned. Purchase enforcement is the server action + checkout
-  // route — this is the matching page-level gate.
+  // Hide new group purchases for demo events while preserving existing accessToken order views. This
+  // mirrors server enforcement without orphaning in-flight orders.
   if (!accessToken && event.demoMode === true) {
     return (
       <RegistrationUnavailable
@@ -100,9 +98,8 @@ export default async function GroupRegistrationPage({
     );
   }
 
-  // #784: block new native group checkout when third-party ticketing is on.
-  // Existing orders (accessToken) remain manageable so in-flight purchases
-  // are not orphaned if the organizer flips the switch mid-sale.
+  // Block new native group checkout when external ticketing is configured. Preserve existing order
+  // management so switching providers does not orphan in-flight purchases.
   if (!accessToken && hasExternalTicketConfigured(event.externalTicketUrl)) {
     const external = readExternalTicketUrl(event.externalTicketUrl);
     if (external) {
@@ -174,7 +171,7 @@ export default async function GroupRegistrationPage({
     { eventId: event.id },
     now
   );
-  // Group purchase only lists currently purchasable ladder tiers (#198).
+  // List only currently purchasable ladder tiers for group orders.
   const availableTicketTypes = filterPublicCatalogWithLadders(
     event.ticketTypes,
     new Map(
@@ -206,7 +203,8 @@ export default async function GroupRegistrationPage({
     );
   }
 
-  // #20: bind clickwrap to the TERMS version this page renders (ISO or "template").
+  // Bind clickwrap acceptance to the TERMS version rendered here, using its ISO timestamp or
+  // template.
   const termsDocumentUpdatedAt = await getTermsDocumentUpdatedAtForForm(prisma);
 
   return (

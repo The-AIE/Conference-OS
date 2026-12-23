@@ -157,54 +157,19 @@ encrypted under it is permanently unreadable, with a valid database and valid
 Vercel access. Rotating it does not recover the old data; it orphans it.
 
 It is `sensitive`-typed, and §1.1 confirms that means **it cannot be exported
-from Vercel, and cannot be read from the Vercel dashboard either.** As things
-stand, the only copy is inside the running deployment.
+from Vercel, and cannot be read from the Vercel dashboard either.** If it was
+not recorded in recoverable secret storage when created, the deployment value
+is not a recovery source an operator can read back.
 
-### 2.1 There is a window to fix this for free — verified 2026-07-26
+### 2.1 The key is active — do not replace it
 
-`SECRETS_ENCRYPTION_KEY` is referenced in exactly one place in the codebase:
+`SECRETS_ENCRYPTION_KEY` encrypts integration credentials and sensitive registration answers. Boot validates it; bootstrap marks it `required-secrets`. Preserve the exact key in recoverable storage: replacement without decrypting/re-encrypting dependent rows makes them unreadable, and no general rotation operation ships here. If no copy exists, do not overwrite the deployment value; escalate to an owner for a recovery plan.
 
-```
-scripts/bootstrap.ts:123  { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod',
-                            hint: 'openssl rand -base64 32 — encrypts per-tenant
-                            integration secrets in DB.' }
-```
+`☐ current key recorded in approved recoverable storage on ____________`
 
-That is a bootstrap *assertion*, not a use. No application code reads it. The
-only AES code in the repo is `src/lib/web-push.ts`, which uses per-message
-content encryption keys for the Web Push protocol and never touches this
-variable. The at-rest encryption feature it was provisioned for **is not
-implemented yet.**
+### 2.2 Related: encrypted and legacy plaintext rows can coexist
 
-Therefore **nothing in production is currently encrypted under this key**, and
-rotating it right now costs nothing:
-
-```bash
-openssl rand -base64 32          # record this value out of band FIRST
-vercel env rm SECRETS_ENCRYPTION_KEY production
-vercel env add SECRETS_ENCRYPTION_KEY production   # paste the recorded value
-```
-
-Do this **before** the per-tenant integration-secret encryption feature ships.
-The moment tenants have secrets encrypted under this key, rotation stops being
-free and becomes permanent data loss — and the window closes silently, because
-nothing in the build will warn you that it has.
-
-`☐ rotated to a recorded, out-of-band value on ____________`
-
-Store that value with the successor key from step 3, not only in Vercel. Until
-that box is ticked this instance carries a permanent-data-loss single point of
-failure, regardless of how good the export is.
-
-### 2.2 Related: integration secrets are stored in plaintext today
-
-Because the encryption feature is unimplemented, columns that hold third-party
-credentials — `webinarApiKey`, several `accessToken` fields, and an HMAC
-`secret` in `prisma/schema.prisma` — are plain `String` columns. Anyone with a
-database connection string reads them directly. That is a separate issue from
-recovery, but it is the reason `SECRETS_ENCRYPTION_KEY` exists, and it means a
-leaked `DATABASE_URL` currently leaks every tenant's integration credentials
-too.
+Database leaks expose legacy plaintext directly; sealed rows need the key. See [`field-encryption.md`](./field-encryption.md) for wired fields and [`pii-field-encryption-backfill.md`](./pii-field-encryption-backfill.md) for supported backfills.
 
 ---
 
@@ -337,8 +302,8 @@ predates a change.
   HubSpot as prerequisites; none are set in Vercel. The export captures current
   state, not required state — so it cannot tell you what is missing.
 - Neon PITR retention is unrecorded (0.3).
-- `SECRETS_ENCRYPTION_KEY` has not been rotated to a recorded value (§2.1). This
-  is the only item on this list with a closing window — it is free today and
-  becomes permanent data loss once at-rest encryption ships.
-- Third-party integration credentials are stored in plaintext database columns
-  (§2.2).
+- Confirm that the active `SECRETS_ENCRYPTION_KEY` has a recoverable out-of-band
+  copy (§2.1). Do not replace it merely to create one: at-rest encryption is live,
+  and changing the key without a reviewed migration orphans existing ciphertext.
+- Legacy plaintext integration credentials may coexist with sealed rows until
+  the relevant supported backfills have been completed and verified (§2.2).

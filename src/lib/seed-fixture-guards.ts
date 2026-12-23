@@ -4,35 +4,12 @@
  */
 
 /**
- * Fail-closed guards for seed / fixture writers (#1425 / #1364).
- *
- * Seed paths must not create:
- *   (a) a purchasable ticket type on an event that is not explicitly
- *       `demoMode: true` — purchasable means non-zero price OR an open
- *       (or scheduled) sale window;
- *   (b) a speaker attributed to a company that is not on the explicit
- *       fictional-name allowlist, in any *invented* seed fixture
- *       (`assertSeedSpeakerCompanyAllowed` — never relaxed);
- *   (c) speaker bio/text that still names a real employer, in invented
- *       fixtures;
- *   (d) a real-archive company (or bio) write whose `sourcePath` is not
- *       listed in `seed-real-content-manifest.json`, or whose value does
- *       not actually occur in that file (`assertRealArchiveCompanyAllowed`).
- *       The assert *returns* the single coerced value that was compared
- *       against the source (null for nullish / whitespace-only); bios
- *       and descriptions use the same shape via `assertRealArchiveTextAllowed`.
- *
- * A company name is allowed in a seed write because of the data it is,
- * not because a caller typed a listed path (#1469).
- *
- * Company attribution for invented fixtures is allowlist / fail-closed:
- * an unknown name is refused, including real companies the denylist
- * never listed (NVIDIA, HER Collective, The AIE Network, Strangeworks, …).
- *
- * Pattern mirrors `assertNotProductionDatabase()` in prisma/seed.ts:
- * explain why, then exit non-zero (invented fixtures) or throw
- * (real-archive provenance). Pure predicates are exported for unit
- * sensors; assert* helpers are what seed scripts call at write time.
+ * Fail closed when seeds would create a purchasable ticket on a non-demo event, attribute invented
+ * speakers to companies outside the fictional allowlist, retain real-employer text in invented
+ * biographies, or write archive company or biography content without a manifest-listed source
+ * containing the exact coerced value. Seed scripts must call the assert helpers at write time;
+ * invented-fixture failures exit nonzero, archive provenance failures throw, and a caller-provided
+ * path alone never proves content provenance.
  */
 
 import fs from "node:fs";
@@ -77,7 +54,7 @@ const BIO_BLOCKED_PATTERNS = BIO_BLOCKED_NAMES.map((name) => ({
   pattern: companyNamePattern(name),
 }));
 
-/** Repo-relative path of the real-content seed-data manifest (#1469). */
+/** Use the repository-relative real-content seed manifest as the provenance allowlist. */
 export const REAL_CONTENT_MANIFEST_REL =
   "src/lib/seed-real-content-manifest.json";
 
@@ -234,13 +211,8 @@ export function seedTextContainsRealCompany(
 }
 
 /**
- * A ticket type is purchasable for #1425 when either:
- * - `price > 0`, or
- * - it has an open or not-yet-closed sale window relative to `now`.
- *
- * Both-null sale bounds count as always-open (same as the public catalog).
- * A window that starts in the future also counts — fixtures must not
- * schedule an upcoming sale on a non-demo event.
+ * Treat a ticket as purchasable when it has a positive price or an open or scheduled sale window;
+ * both missing bounds mean always open.
  */
 export function isPurchasableSeedTicketType(
   ticket: SeedTicketTypeFields,
@@ -292,12 +264,10 @@ export function listRealContentSourcePaths(): string[] {
 }
 
 /**
- * Refuse a speaker-company attribution that is not on the fictional
- * allowlist. Null/empty is allowed (no attribution). When `bio` is
- * provided, refuse real-employer mentions in the text as well.
- *
- * Invented fixtures only (Space Jam, Orbital Summit, demo shop-window,
- * invented 2027). Must not be used for sourced archive content (#1469).
+ * Allow invented fixture speaker companies only from the fictional allowlist, and reject
+ * real-employer mentions in fixture biographies.
+ * Null or empty company means no attribution and is allowed. Do not use this for
+ * sourced real-archive content; use assertRealArchiveCompanyAllowed instead.
  */
 export function assertSeedSpeakerCompanyAllowed(
   company: string | null | undefined,

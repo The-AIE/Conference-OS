@@ -4,9 +4,8 @@
  */
 
 /**
- * Per-person MCP admin toggle stored on Clerk publicMetadata (issue #59 / B17).
- * No Prisma model — flipping the flag off instantly revokes OAuth MCP write
- * access while leaving the user's normal login intact.
+ * Store the per-person MCP access flag in Clerk publicMetadata independently of normal login.
+ * Connector calls enforce revocation through their current-access check and short cache.
  */
 
 export const MCP_ADMIN_METADATA_KEY = "mcpAdmin" as const;

@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { safeGaMeasurementId, safeMetaPixelId } from "@/lib/analytics-ids";
+import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from "@/lib/analytics-ids";
+import { marketingTrackersLive } from "@/lib/tracker-hosts";
 
 /**
  * Shared plan for the (public) layout (`before` / `after`) and the event
@@ -21,6 +22,10 @@ import { safeGaMeasurementId, safeMetaPixelId } from "@/lib/analytics-ids";
  * These snippets do not explicitly send form-field values; automatic
  * vendor collection (e.g. GA enhanced measurement) depends on vendor
  * settings.
+ *
+ * The plan builds tags. AnalyticsSnippets does not emit any of them until
+ * the visitor's consent is "granted". Meta and LinkedIn are also omitted
+ * from the plan unless marketingTrackersLive() is true.
  */
 
 export type AnalyticsSnippet = { id: string; src?: string; code?: string };
@@ -36,6 +41,7 @@ export type PublicAnalyticsInput = {
   siteMetaPixelId?: string | null;
   eventGaMeasurementId?: string | null;
   eventMetaPixelId?: string | null;
+  eventLinkedinPartnerId?: string | null;
 };
 
 /** Stock loader only. Init stays outside so a second id is not skipped by `if (f.fbq) return`. */
@@ -97,6 +103,30 @@ function metaPageView(id: string): AnalyticsSnippet {
   };
 }
 
+const LINKEDIN_SNIPPET_ID = "linkedin-insight";
+
+/** LinkedIn Insight Tag for one partner id (already validated by the caller). */
+function linkedinInsight(id: string): AnalyticsSnippet {
+  return {
+    id: LINKEDIN_SNIPPET_ID,
+    code: `_linkedin_partner_id = '${id}';
+window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
+window._linkedin_data_partner_ids.push(_linkedin_partner_id);
+(function(l){if(!l){window.lintrk=function(a,b){window.lintrk.q.push([a,b])};
+window.lintrk.q=[]}var s=document.getElementsByTagName('script')[0];
+var b=document.createElement('script');b.type='text/javascript';b.async=true;
+b.src='https://snap.licdn.com/li.lms-analytics/insight.min.js';
+s.parentNode.insertBefore(b,s)})(window.lintrk);`,
+  };
+}
+
+/** Snippets that set third-party marketing cookies. GA is analytics, not this. */
+export function isMarketingSnippet(snippet: AnalyticsSnippet): boolean {
+  return (
+    snippet.id.startsWith("meta-pixel") || snippet.id === LINKEDIN_SNIPPET_ID
+  );
+}
+
 export function buildPublicAnalyticsPlan(
   input: PublicAnalyticsInput = {},
 ): PublicAnalyticsPlan {
@@ -104,12 +134,18 @@ export function buildPublicAnalyticsPlan(
   const eventGaRaw = safeGaMeasurementId(input.eventGaMeasurementId);
   const eventGa = eventGaRaw && siteGa && eventGaRaw === siteGa ? null : eventGaRaw;
 
-  const sitePixel = safeMetaPixelId(input.siteMetaPixelId);
-  const eventPixelRaw = safeMetaPixelId(input.eventMetaPixelId);
+  // Advertising pixels stay off preview and any other non-production
+  // VERCEL_ENV. Unset means local, tests, or a self-hosted install.
+  const adsLive = marketingTrackersLive();
+  const sitePixel = adsLive ? safeMetaPixelId(input.siteMetaPixelId) : null;
+  const eventPixelRaw = adsLive ? safeMetaPixelId(input.eventMetaPixelId) : null;
   const eventPixel =
     eventPixelRaw && sitePixel && eventPixelRaw === sitePixel
       ? null
       : eventPixelRaw;
+  const linkedinId = adsLive
+    ? safeLinkedinPartnerId(input.eventLinkedinPartnerId)
+    : null;
 
   const before: AnalyticsSnippet[] = [];
   const event: AnalyticsSnippet[] = [];
@@ -128,6 +164,8 @@ export function buildPublicAnalyticsPlan(
   } else if (eventPixel) {
     event.push(META_LOADER_SNIPPET, metaInit(eventPixel, true));
   }
+
+  if (linkedinId) event.push(linkedinInsight(linkedinId));
 
   return { before, event, after };
 }

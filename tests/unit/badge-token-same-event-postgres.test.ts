@@ -22,7 +22,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const MIGRATION = readFileSync(
-  "prisma/migrations/20261124153518_badge_scan_and_sponsor_reps/migration.sql",
+  "prisma/migrations/20261223201000_badge_scan_and_sponsor_reps/migration.sql",
   "utf8",
 );
 

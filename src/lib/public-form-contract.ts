@@ -4,12 +4,8 @@
  */
 
 /**
- * Public form validation + error-handling contract (#841).
- *
- * Pure helpers so every public submission surface can share the same
- * a11y/submit discipline without re-implementing string glue. Money/consent
- * migrations (registration, tickets) remain Tier-C follow-ups; this module
- * is the shared contract surface.
+ * Define the shared accessibility contract for public forms so client and server validation expose
+ * the same control, invalid-state, and error-description relationships.
  */
 
 /** Kind of failure to surface after a submit attempt. */
@@ -33,8 +29,8 @@ export type PublicFormSubmitState = {
 };
 
 /**
- * Inventory of public submission surfaces for #841 migration tracking.
- * Keep paths relative to repo root. `contractAdopted` flips as forms migrate.
+ * Track public submission surfaces and their adoption of the shared form contract. Paths are
+ * relative to the repository root.
  */
 export type PublicFormInventoryEntry = {
   id: string;

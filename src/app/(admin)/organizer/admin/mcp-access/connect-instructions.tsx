@@ -4,23 +4,9 @@
  */
 
 /**
- * "How to connect" panel for the MCP access page (#1119).
- *
- * The toggle above this panel grants access; nothing on the page previously
- * said what to do with it, so an organizer who enabled the flag still had no
- * way to point a client at their install. docs/MCP-RBAC.md carries curl
- * examples, but a curl example is not a connection procedure and the docs are
- * not reachable from this screen.
- *
- * The endpoint is rendered from the install's own request host rather than a
- * constant, because every deployment answers on a different domain and a
- * hardcoded example would be wrong for all but one of them.
- *
- * Covers three client shapes: a machine API key (Claude Code / CI), and the
- * Claude and ChatGPT apps, which connect by URL and authenticate the person
- * through the OAuth discovery endpoints under /.well-known — no shared secret
- * is pasted into a consumer app. Vendor menu names drift, so those sections
- * describe the action rather than promising an exact settings path.
+ * Build connection instructions from this install's request host so clients reach the correct
+ * deployment. Machine clients use API keys, while consumer apps use URL-based OAuth discovery under
+ * /.well-known without pasting a shared secret.
  */
 export function McpConnectInstructions({
   endpoint,

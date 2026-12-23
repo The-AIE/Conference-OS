@@ -4,11 +4,8 @@
  */
 
 /**
- * Promotion skills library (#437 / B44) — playbook types.
- *
- * Each skill is a conference-agnostic playbook that produces a coordinated
- * asset pack: ad variants (copy + creative + UTM landings) plus targeting
- * and schedule hints for channel adapters.
+ * Define conference-agnostic playbooks that produce coordinated copy, creative, UTM destinations,
+ * targeting, and schedule guidance.
  */
 
 import type {
@@ -46,10 +43,7 @@ export interface ScheduleSuggestion {
   rationale: string;
 }
 
-/**
- * Versioned skill pack. Channel adapters should consume `assets` (the #436
- * ad-asset package) plus targeting/schedule metadata.
- */
+/** Package versioned assets with targeting and schedule metadata for paid-channel adapters. */
 export interface SkillAssetPack {
   version: 1;
   kind: 'skill-asset-pack';

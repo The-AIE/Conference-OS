@@ -4,23 +4,10 @@
  */
 
 /**
- * #2278: set exactly one event image URL.
- *
- * This is deliberately NOT `writeEventPageConfig` /
- * `writeEventPageSectionsAtomically`. That writer deletes and recreates
- * every EventPageSection row. An image upload must not rebuild the
- * public page's section order.
- *
- * The URL is still run through the same normalizer the organizer field
- * uses (`normalizeOptionalHttpUrl` for hero, logo, and banner;
- * `normalizeOptionalUrlOrSitePath` for heroPoster and sizzlePoster).
- * The write is a compare-and-swap on the target row's own updatedAt:
- * EventPageConfig for hero / heroPoster / logo, Event for banner /
- * sizzlePoster. Zero rows updated is a conflict.
- *
- * When `audit` is set, its AuditLog row is inserted on that same
- * transaction, after the field write. A throw from the insert rejects
- * the transaction, so the field write rolls back with it.
+ * Update only the chosen event image field with its normalizer and a compare-and-swap on the owning
+ * row's updatedAt, treating zero updates as conflict; do not rebuild EventPageSection ordering
+ * through the full page writer. Insert any audit record in the same transaction so an audit failure
+ * rolls back the image change.
  */
 import type { Prisma } from '@prisma/client';
 import { prisma } from './db';

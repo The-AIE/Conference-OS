@@ -3,12 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Google Ads spend provider stub (#441 / #439).
- *
- * Extends cleanly when the Google Ads channel adapter lands — same contract
- * as Meta/LinkedIn providers.
- */
+/** Provide the Google Ads spend-provider contract as a stub until live analytics are implemented. */
 
 import type {
   SpendFetchInput,

@@ -1329,7 +1329,7 @@ describe('runIngestCli', () => {
     const stderr: string[] = [];
     const code = await runIngestCli(['--live'], {
       databaseUrl:
-        'postgresql://user:pass@ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech/neondb',
+        `postgresql://user:pass@ep-example-prod.us-east-1.aws.neon.tech/neondb`,
       stdout: () => undefined,
       stderr: (text) => stderr.push(text),
     });

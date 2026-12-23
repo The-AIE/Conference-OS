@@ -5,20 +5,10 @@
 import "server-only";
 
 /**
- * Server-only seal/open for Lead contact PII (#1120).
- * Same AES-256-GCM wire format as EventSponsor.contractUrl
- * (`field-encryption` / #95).
- *
- * Untrusted capture input is sealed with encryptField (always-plaintext
- * input). Never sealSecret / sealField — those treat `enc:v1:` as existing
- * ciphertext, decrypt, and re-encrypt (cross-tenant decryption oracle).
- *
- * AAD is `${FIELD_AAD.LEAD_*}:${eventSponsorId}` via bindLeadFieldAad.
- * Field-only / event-id AAD was never used in production (operator
- * backfill has not run); open does not fall back to those strings.
- *
- * Callers must normalize (trim, email lowercase) BEFORE sealing so the
- * decrypted value is the normalized form CRM matching depends on.
+ * Normalize lead contact input before encryptField, which always treats it as plaintext; sealField
+ * and sealSecret now both treat caller input literally. Bind
+ * AES-256-GCM authenticated data to both field and EventSponsor ID, with no field-only or event-ID
+ * fallback.
  */
 
 import {
@@ -32,15 +22,10 @@ import {
 } from "@/lib/field-encryption";
 import { isProductionSecretsEnvironment } from "@/lib/secrets-encryption-key-guard";
 
-/** Submitted contact values matching this must be rejected at the API boundary. */
-export const UNTRUSTED_CIPHERTEXT_INPUT = /^enc:v1:/;
-
 /**
- * Explicit local/dev escape hatch for Lead PII writes when the key is
- * missing. Honored only when neither VERCEL_ENV nor NEXT_PUBLIC_APP_ENV
- * is `production` (`isProductionSecretsEnvironment`; NODE_ENV alone is
- * not production). Do not reuse ALLOW_MISSING_SECRETS_ENCRYPTION_KEY
- * (that only bypasses the boot guard).
+ * Explicit local/dev escape hatch for Lead PII writes when the key is missing.
+ * Honored only outside production as defined by isProductionSecretsEnvironment.
+ * ALLOW_MISSING_SECRETS_ENCRYPTION_KEY does not bypass production validation.
  */
 export const ALLOW_PLAINTEXT_PII_DEV = "ALLOW_PLAINTEXT_PII_DEV";
 
@@ -63,8 +48,8 @@ const LEAD_CONTACT_FIELD_NAMES = [
 export function isUntrustedCiphertextInput(value: unknown): boolean {
   if (typeof value !== "string") return false;
   return (
-    UNTRUSTED_CIPHERTEXT_INPUT.test(value) ||
-    UNTRUSTED_CIPHERTEXT_INPUT.test(value.trim())
+    isEncryptedSecret(value) ||
+    isEncryptedSecret(value.trim())
   );
 }
 

@@ -4,14 +4,9 @@
  */
 
 /**
- * Achievement badges (#245).
- *
- * Badges are DB-driven definitions with JSON criteria. Evaluation supports:
- *   - { "minKarma": N }  — user karma score >= N
- *   - { "role": "speaker" | "sponsor" | ... } — user holds that role
- *
- * Award pass is idempotent via UserBadge @@unique([clerkUserId, badgeId]).
- * Deactivating a badge stops new awards; existing UserBadge rows remain.
+ * Evaluate database-defined badge criteria against karma thresholds or roles, with the user/badge
+ * unique key making awards idempotent. Deactivating a badge stops future awards without removing
+ * existing ones.
  */
 
 import { createLogger } from "@/lib/logger";

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { useId, type ReactNode } from 'react';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
@@ -72,11 +74,9 @@ export function resolveHostedHistory(
 }
 
 /**
- * TRACK_RECORD section data (#1983): Meetup events this deployment hosted,
- * bucketed into the last 52 weeks with the conference weeks, plus what's next.
- * An empty reviewed history, or an empty table, yields no data, so the
- * section draws nothing. The hosted class is the deployment's configured
- * class; a missing class with history rows present draws no section.
+ * Load the deployment's hosted Meetup history and conference weeks for the last 52 weeks plus
+ * upcoming events. Render no section when the assembled data is empty, or when reviewed history
+ * exists but MEETUP_HOSTED_CLASS does not name a valid hosted class.
  */
 export const loadTrackRecordData: SectionDataLoader = async () => {
   const now = new Date();
@@ -88,12 +88,12 @@ export const loadTrackRecordData: SectionDataLoader = async () => {
       }),
       prisma.event.findMany({
         where: {
-          status: { in: ['PUBLISHED', 'COMPLETED'] },
-          eventType: 'CONFERENCE',
-          // A private conference must never mark a week on the public ribbon.
-          OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
-          startDate: { lte: new Date(now.getTime() + 7 * DAY_MS) },
-          endDate: { gte: new Date(now.getTime() - 371 * DAY_MS) },
+          AND: [publicEventListingWhere(), {
+            status: { in: ['PUBLISHED', 'COMPLETED'] },
+            eventType: 'CONFERENCE',
+            startDate: { lte: new Date(now.getTime() + 7 * DAY_MS) },
+            endDate: { gte: new Date(now.getTime() - 371 * DAY_MS) },
+          }],
         },
         select: { startDate: true, endDate: true },
       }),
@@ -207,7 +207,7 @@ function TrackRecordSection({ config, data }: { config: TrackRecordConfig; data:
   );
 }
 
-/** TRACK_RECORD renderer (#1983). Without loaded data it draws nothing. */
+/** Omit the track-record section when loaded data is unavailable. */
 export function renderTrackRecord(ctx: HomeRenderContext, config: Record<string, unknown>): ReactNode {
   let data: unknown;
   try {

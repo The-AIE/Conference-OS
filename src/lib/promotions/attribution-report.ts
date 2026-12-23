@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure report-row mapping for the paid-promo ROI report (#441).
- * Kept free of Prisma so unit tests can exercise formatting without a DB.
- */
+/** Map paid-promotion ROI report rows without Prisma so formatting remains independently testable. */
 
 import { REPORT_EXPORT_LIMIT, type ReportRow } from '@/lib/reports/types';
 import {

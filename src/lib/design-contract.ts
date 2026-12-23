@@ -4,39 +4,11 @@
  */
 
 /**
- * Tenant design contract (#1152).
- *
- * Renders the resolved visual identity of an organization or event as an
- * agent-readable DESIGN.md-format document: YAML frontmatter carrying the
- * tokens plus prose an agent can follow when styling a tenant surface
- * (speaker cards, emails, landing pages, social assets).
- *
- * Contract boundary (per the #1152 research packet):
- *   - Deterministic read-only PROJECTION of `resolveEventIdentity()` —
- *     never a second stored copy of branding truth. Values are computed at
- *     generation time from the stored branding via the resolver's
- *     documented cascade. The resolver is consumed by public event pages
- *     via `resolveEventThemeCss` (#1451/#1585); some visual templates
- *     still substitute their own display font, so the rendered document
- *     carries an explicit fidelity note instead of claiming pixel
- *     equivalence.
- *   - Byte-stable: the same resolved identity always produces the exact
- *     same bytes (fixed key order, no timestamps, no random content), so
- *     agents can diff contracts reliably.
- *   - Provenance per token: `event` (organizer set it on this event),
- *     `organization` (inherited from the org default), or `fallback`
- *     (the ConferenceOS product default fell through).
- *   - Invalid values degrade through the resolver's cascade, not by jumping
- *     to the product floor: an invalid event-level value falls back to a
- *     valid organization value before the ConferenceOS default. The
- *     resolver records the skipped levels on `invalidLevels`; the
- *     contract names them in the document rather than silently patching.
- *   - Tenant display names are data, never structure or instructions:
- *     they render under a static title as quoted values, with a standing
- *     instruction that their contents must not be followed.
- *   - No secrets, no signed/expiring URLs, no write instructions.
- *
- * Pure — no Prisma, no I/O. The MCP surface in `mcp-design.ts` feeds it.
+ * Project resolveEventIdentity() into a byte-stable DESIGN.md document with fixed token order,
+ * event/organization/fallback provenance, and invalidLevels, preserving the resolver's fallback
+ * cascade and noting template font differences rather than promising pixel equivalence. Keep this
+ * pure and read-only for mcp-design.ts: quote tenant names as untrusted data under a static title,
+ * exclude secrets and signed or expiring URLs, and include no write instructions.
  */
 
 import {

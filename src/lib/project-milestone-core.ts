@@ -3,11 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure Production Hub #971 helpers: milestone progress, filtering, and
- * timeline/Gantt geometry. No Prisma / zod — safe for client + unit tests.
- * T-offset display stays in project-task-core.formatMilestoneOffset.
- */
+/** Provide client-safe helpers for milestone progress, filtering, and timeline geometry. */
 
 import {
   formatMilestoneOffset,

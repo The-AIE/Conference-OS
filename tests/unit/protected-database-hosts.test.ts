@@ -3,14 +3,17 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { describe, expect, it } from "vitest";
 
-import installDatabaseMap from "../../config/install-database-map.json";
-import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.json";
+import template from "../../config/install-database-map.json";
+import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.example.json";
 import {
+  SAFE_DATABASE_HOST_FINGERPRINTS,
+  deriveSafeDatabaseHostFingerprints,
   ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
-  DEFAULT_PROTECTED_DATABASE_HOSTS,
-  PRODUCTION_DATABASE_HOST_MARKER,
+  DEFAULT_PROTECTED_DATABASE_HOSTS as getDefaultProtectedDatabaseHosts,
+  PRODUCTION_DATABASE_HOST_MARKER as getProductionDatabaseHostMarker,
   canonicalProductionEndpointFingerprint,
   deriveAllProductionEndpointFingerprints,
   deriveProtectedDatabaseHosts,
@@ -24,9 +27,16 @@ import {
   validateNonProductionDatabaseIsolation,
 } from "@/lib/database-url";
 
-const CANONICAL_MARKER = "ep-noisy-wildflower-amb4t05z";
-const ATA_MARKER = "ep-misty-poetry-awxezivj";
-const DEMO_MARKER = "ep-divine-mud-aub01pjx";
+const DEFAULT_PROTECTED_DATABASE_HOSTS = getDefaultProtectedDatabaseHosts();
+const PRODUCTION_DATABASE_HOST_MARKER = getProductionDatabaseHostMarker();
+
+const installDatabaseMap = resolveOperatorIdentifiers(template);
+
+const FICTIONAL_SAFE = ["ep-example-nonprod"];
+
+const CANONICAL_MARKER = `ep-example-prod`;
+const ATA_MARKER = `ep-example-pinned`;
+const DEMO_MARKER = `ep-example-demo`;
 
 describe("resolveProtectedDatabaseHosts", () => {
   it("falls back to the checked-in default list when unset", () => {
@@ -328,7 +338,7 @@ describe("protected-host resolver lockstep (#1396)", () => {
     );
 
     expect([...nodeResolver.ALL_PRODUCTION_ENDPOINT_FINGERPRINTS]).toEqual([
-      ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+      ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS(),
     ]);
 
     const fixtureMap = {
@@ -355,54 +365,53 @@ describe("protected-host resolver lockstep (#1396)", () => {
     ).toEqual(deriveAllProductionEndpointFingerprints(fixtureMap));
 
     const pooler =
-      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech";
+      "ep-example-nonprod-pooler.us-east-1.aws.neon.tech";
     const spoofed =
-      "ep-little-sound-avxpucoh-anything.us-east-1.aws.neon.tech";
-    expect(nodeResolver.isProvenSafeDatabaseHost(pooler)).toBe(
-      isProvenSafeDatabaseHost(pooler),
+      "ep-example-nonprod-anything.us-east-1.aws.neon.tech";
+    expect(nodeResolver.isProvenSafeDatabaseHost(pooler, FICTIONAL_SAFE)).toBe(
+      isProvenSafeDatabaseHost(pooler, FICTIONAL_SAFE),
     );
-    expect(nodeResolver.isProvenSafeDatabaseHost(spoofed)).toBe(
-      isProvenSafeDatabaseHost(spoofed),
+    expect(nodeResolver.isProvenSafeDatabaseHost(spoofed, FICTIONAL_SAFE)).toBe(
+      isProvenSafeDatabaseHost(spoofed, FICTIONAL_SAFE),
     );
-    expect(isProvenSafeDatabaseHost(pooler)).toBe(true);
-    expect(isProvenSafeDatabaseHost(spoofed)).toBe(false);
+    expect(isProvenSafeDatabaseHost(pooler, FICTIONAL_SAFE)).toBe(true);
+    expect(isProvenSafeDatabaseHost(spoofed, FICTIONAL_SAFE)).toBe(false);
 
-    const bareSafeId = "ep-little-sound-avxpucoh";
-    expect(nodeResolver.isProvenSafeDatabaseHost(bareSafeId)).toBe(
-      isProvenSafeDatabaseHost(bareSafeId),
+    const bareSafeId = "ep-example-nonprod";
+    expect(nodeResolver.isProvenSafeDatabaseHost(bareSafeId, FICTIONAL_SAFE)).toBe(
+      isProvenSafeDatabaseHost(bareSafeId, FICTIONAL_SAFE),
     );
-    expect(isProvenSafeDatabaseHost(bareSafeId)).toBe(false);
+    expect(isProvenSafeDatabaseHost(bareSafeId, FICTIONAL_SAFE)).toBe(false);
     expect(
-      nodeResolver.isProvenSafeDatabaseHost(bareSafeId, undefined, {
+      nodeResolver.isProvenSafeDatabaseHost(bareSafeId, FICTIONAL_SAFE, {
         allowBareEndpointId: true,
       }),
     ).toBe(
-      isProvenSafeDatabaseHost(bareSafeId, undefined, {
+      isProvenSafeDatabaseHost(bareSafeId, FICTIONAL_SAFE, {
         allowBareEndpointId: true,
       }),
     );
     expect(
-      isProvenSafeDatabaseHost(bareSafeId, undefined, {
+      isProvenSafeDatabaseHost(bareSafeId, FICTIONAL_SAFE, {
         allowBareEndpointId: true,
       }),
     ).toBe(true);
     expect(
-      isProvenSafeDatabaseHost("ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ", undefined, {
+      isProvenSafeDatabaseHost("ｅｐ－ｅｘａｍｐｌｅ－ｎｏｎｐｒｏｄ", FICTIONAL_SAFE, {
         allowBareEndpointId: true,
       }),
     ).toBe(false);
     expect(
       nodeResolver.isProvenSafeDatabaseHost(
-        "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ",
-        undefined,
+        "ｅｐ－ｅｘａｍｐｌｅ－ｎｏｎｐｒｏｄ", FICTIONAL_SAFE,
         { allowBareEndpointId: true },
       ),
     ).toBe(false);
 
     const asciiProd =
-      "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+      `ep-example-prod.us-east-1.aws.neon.tech`;
     const fullwidthProd =
-      "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+      `${[..."ep-example-prod"].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
     expect(nodeResolver.normalizeDatabaseHost(fullwidthProd)).toBe(
       normalizeDatabaseHost(fullwidthProd),
     );
@@ -425,16 +434,14 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
     );
     expect(
       nodeResolver.isProvenSafeDatabaseHost(
-        "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech",
-      ),
+        "ep-example-nonprod-pooler.us-east-1.aws.neon.tech", FICTIONAL_SAFE),
     ).toBe(true);
-    expect(nodeResolver.isProvenSafeDatabaseHost("localhost")).toBe(true);
+    expect(nodeResolver.isProvenSafeDatabaseHost("localhost", FICTIONAL_SAFE)).toBe(true);
     expect(
       nodeResolver.isProvenSafeDatabaseHost(
-        "ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech",
-      ),
+        `ep-example-demo-pooler.us-east-1.aws.neon.tech`, FICTIONAL_SAFE),
     ).toBe(false);
-    expect(nodeResolver.isProvenSafeDatabaseHost("safe.example")).toBe(false);
+    expect(nodeResolver.isProvenSafeDatabaseHost("safe.example", FICTIONAL_SAFE)).toBe(false);
 
     const fixtureMap = {
       installs: {
@@ -469,13 +476,13 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
       "../../scripts/protected-database-hosts.mjs"
     );
     const pooler =
-      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech";
+      "ep-example-nonprod-pooler.us-east-1.aws.neon.tech";
     const spoofed =
-      "ep-little-sound-avxpucoh-anything.us-east-1.aws.neon.tech";
-    expect(nodeResolver.isProvenSafeDatabaseHost(pooler)).toBe(true);
-    expect(isProvenSafeDatabaseHost(pooler)).toBe(true);
-    expect(nodeResolver.isProvenSafeDatabaseHost(spoofed)).toBe(false);
-    expect(isProvenSafeDatabaseHost(spoofed)).toBe(false);
+      "ep-example-nonprod-anything.us-east-1.aws.neon.tech";
+    expect(nodeResolver.isProvenSafeDatabaseHost(pooler, FICTIONAL_SAFE)).toBe(true);
+    expect(isProvenSafeDatabaseHost(pooler, FICTIONAL_SAFE)).toBe(true);
+    expect(nodeResolver.isProvenSafeDatabaseHost(spoofed, FICTIONAL_SAFE)).toBe(false);
+    expect(isProvenSafeDatabaseHost(spoofed, FICTIONAL_SAFE)).toBe(false);
   });
 
   it("proven-safe allowlist rejects a dot-delimited fingerprint spoof (#1470 round 3)", async () => {
@@ -483,24 +490,24 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
       "../../scripts/protected-database-hosts.mjs"
     );
     const dottedSpoof =
-      "ep-little-sound-avxpucoh.attacker.example.neon.tech";
-    expect(nodeResolver.isProvenSafeDatabaseHost(dottedSpoof)).toBe(false);
-    expect(isProvenSafeDatabaseHost(dottedSpoof)).toBe(false);
-    expect(isProvenSafeDatabaseHost("[::1]")).toBe(true);
-    expect(nodeResolver.isProvenSafeDatabaseHost("[::1]")).toBe(true);
+      "ep-example-nonprod.attacker.example.neon.tech";
+    expect(nodeResolver.isProvenSafeDatabaseHost(dottedSpoof, FICTIONAL_SAFE)).toBe(false);
+    expect(isProvenSafeDatabaseHost(dottedSpoof, FICTIONAL_SAFE)).toBe(false);
+    expect(isProvenSafeDatabaseHost("[::1]", FICTIONAL_SAFE)).toBe(true);
+    expect(nodeResolver.isProvenSafeDatabaseHost("[::1]", FICTIONAL_SAFE)).toBe(true);
     const computePooler =
-      "ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech";
-    expect(isProvenSafeDatabaseHost(computePooler)).toBe(true);
-    expect(nodeResolver.isProvenSafeDatabaseHost(computePooler)).toBe(true);
+      "ep-example-nonprod-pooler.c-11.us-east-1.aws.neon.tech";
+    expect(isProvenSafeDatabaseHost(computePooler, FICTIONAL_SAFE)).toBe(true);
+    expect(nodeResolver.isProvenSafeDatabaseHost(computePooler, FICTIONAL_SAFE)).toBe(true);
   });
 });
 
-const BARE_SAFE_ID = "ep-little-sound-avxpucoh";
-const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ";
+const BARE_SAFE_ID = "ep-example-nonprod";
+const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｅｘａｍｐｌｅ－ｎｏｎｐｒｏｄ";
 const ASCII_PROD_HOST =
-  "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+  `ep-example-prod.us-east-1.aws.neon.tech`;
 const FULLWIDTH_PROD_HOST =
-  "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+  `${[..."ep-example-prod"].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
 const BARE_SAFE_AUTHORITY = `postgresql://u:p@${BARE_SAFE_ID}/app`;
 const UNKNOWN_BARE_AUTHORITY =
   "postgresql://u:p@ep-totally-unknown-xx0000/app";
@@ -510,10 +517,10 @@ const SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-poo
 const ASCII_PROD_URL = `postgresql://u:p@${ASCII_PROD_HOST}/db`;
 const FULLWIDTH_PROD_URL = `postgresql://u:p@${FULLWIDTH_PROD_HOST}/db`;
 const FULLWIDTH_NONPROD_HOST =
-  "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ-pooler.us-east-1.aws.neon.tech";
+  "ｅｐ－ｅｘａｍｐｌｅ－ｎｏｎｐｒｏｄ-pooler.us-east-1.aws.neon.tech";
 const FULLWIDTH_NONPROD_URL = `postgresql://u:p@${FULLWIDTH_NONPROD_HOST}/db?sslmode=require`;
 const FULLWIDTH_DOT_SAFE_HOST =
-  "ep-little-sound-avxpucoh-pooler．us-east-1．aws．neon．tech";
+  "ep-example-nonprod-pooler．us-east-1．aws．neon．tech";
 const FULLWIDTH_DOT_SAFE_URL = `postgresql://u:p@${FULLWIDTH_DOT_SAFE_HOST}/db`;
 
 describe("proven-safe provenance and IDNA (#1483)", () => {
@@ -521,8 +528,8 @@ describe("proven-safe provenance and IDNA (#1483)", () => {
     const nodeResolver = await import(
       "../../scripts/protected-database-hosts.mjs"
     );
-    expect(isProvenSafeDatabaseHost(BARE_SAFE_ID)).toBe(false);
-    expect(nodeResolver.isProvenSafeDatabaseHost(BARE_SAFE_ID)).toBe(false);
+    expect(isProvenSafeDatabaseHost(BARE_SAFE_ID, FICTIONAL_SAFE)).toBe(false);
+    expect(nodeResolver.isProvenSafeDatabaseHost(BARE_SAFE_ID, FICTIONAL_SAFE)).toBe(false);
     expect(isProductionDatabaseHost(BARE_SAFE_AUTHORITY)).toBe(true);
     expect(isProductionDatabaseHost(UNKNOWN_BARE_AUTHORITY)).toBe(true);
   });
@@ -532,12 +539,12 @@ describe("proven-safe provenance and IDNA (#1483)", () => {
       "../../scripts/protected-database-hosts.mjs"
     );
     expect(
-      isProvenSafeDatabaseHost(BARE_SAFE_ID, undefined, {
+      isProvenSafeDatabaseHost(BARE_SAFE_ID, FICTIONAL_SAFE, {
         allowBareEndpointId: true,
       }),
     ).toBe(true);
     expect(
-      nodeResolver.isProvenSafeDatabaseHost(BARE_SAFE_ID, undefined, {
+      nodeResolver.isProvenSafeDatabaseHost(BARE_SAFE_ID, FICTIONAL_SAFE, {
         allowBareEndpointId: true,
       }),
     ).toBe(true);
@@ -546,19 +553,19 @@ describe("proven-safe provenance and IDNA (#1483)", () => {
     // set — the old unconditional equality could not see this, and
     // IDNA-on-allowlist incorrectly accepted it.
     expect(
-      isProvenSafeDatabaseHost(FULLWIDTH_BARE_SAFE_ID, undefined, {
+      isProvenSafeDatabaseHost(FULLWIDTH_BARE_SAFE_ID, FICTIONAL_SAFE, {
         allowBareEndpointId: true,
       }),
     ).toBe(false);
     expect(
-      nodeResolver.isProvenSafeDatabaseHost(FULLWIDTH_BARE_SAFE_ID, undefined, {
+      nodeResolver.isProvenSafeDatabaseHost(FULLWIDTH_BARE_SAFE_ID, FICTIONAL_SAFE, {
         allowBareEndpointId: true,
       }),
     ).toBe(false);
     expect(isProductionDatabaseHost(SELECTOR_SAFE_ON_NONPROD_FQDN)).toBe(
-      false,
+      true,
     );
-    expect(isProductionDatabaseHost(SELECTOR_SAFE_ON_LOCALHOST)).toBe(false);
+    expect(isProductionDatabaseHost(SELECTOR_SAFE_ON_LOCALHOST)).toBe(true);
     expect(isProductionDatabaseHost(SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN)).toBe(
       true,
     );
@@ -585,15 +592,14 @@ describe("proven-safe provenance and IDNA (#1483)", () => {
     ).toBe(true);
   });
 
-  it("still allows documented neon.tech nonprod FQDNs, loopback, and IDNA nonprod", () => {
+  it("allows injected fictional FQDNs and loopback; IDNA remains relaxed-only", () => {
     expect(
       isProvenSafeDatabaseHost(
-        "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech",
-      ),
+        "ep-example-nonprod-pooler.us-east-1.aws.neon.tech", FICTIONAL_SAFE),
     ).toBe(true);
-    expect(isProvenSafeDatabaseHost("localhost")).toBe(true);
-    expect(isProvenSafeDatabaseHost("127.0.0.1")).toBe(true);
-    expect(isProvenSafeDatabaseHost("[::1]")).toBe(true);
+    expect(isProvenSafeDatabaseHost("localhost", FICTIONAL_SAFE)).toBe(true);
+    expect(isProvenSafeDatabaseHost("127.0.0.1", FICTIONAL_SAFE)).toBe(true);
+    expect(isProvenSafeDatabaseHost("[::1]", FICTIONAL_SAFE)).toBe(true);
     // Strict mode must not treat an IDNA-derived nonprod homoglyph as
     // proven-safe. Build-isolation still allows it: it is not a
     // production fingerprint.
@@ -605,19 +611,19 @@ describe("proven-safe provenance and IDNA (#1483)", () => {
     ).toBe(false);
   });
 
-  it("refuses a full-width-dot form of a documented-safe FQDN in strict mode (#1483)", async () => {
+  it("refuses a full-width-dot form of an unstamped remote FQDN in strict mode (#1483)", async () => {
     const nodeResolver = await import(
       "../../scripts/protected-database-hosts.mjs"
     );
     expect(FULLWIDTH_DOT_SAFE_HOST.includes(".")).toBe(false);
     expect(normalizeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST)).toBe(
-      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech",
+      "ep-example-nonprod-pooler.us-east-1.aws.neon.tech",
     );
     expect(nodeResolver.normalizeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST)).toBe(
-      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech",
+      "ep-example-nonprod-pooler.us-east-1.aws.neon.tech",
     );
-    expect(isProvenSafeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST)).toBe(false);
-    expect(nodeResolver.isProvenSafeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST)).toBe(
+    expect(isProvenSafeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST, FICTIONAL_SAFE)).toBe(false);
+    expect(nodeResolver.isProvenSafeDatabaseHost(FULLWIDTH_DOT_SAFE_HOST, FICTIONAL_SAFE)).toBe(
       false,
     );
     expect(isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL)).toBe(true);
@@ -627,4 +633,76 @@ describe("proven-safe provenance and IDNA (#1483)", () => {
       }),
     ).toBe(false);
   });
+});
+
+describe("disposable hosts have no default fingerprint allowlist (#294)", () => {
+  it("ignores map previews in both resolvers, including unpinned installs", async () => {
+    const node = await import("../../scripts/protected-database-hosts.mjs");
+    const map = { installs: { example: { pinBranch: null, neon: {
+      preview: { endpointFingerprint: "ep-example-preview" },
+    } } } };
+    expect(SAFE_DATABASE_HOST_FINGERPRINTS).toEqual([]);
+    expect(node.SAFE_DATABASE_HOST_FINGERPRINTS).toEqual([]);
+    expect(deriveSafeDatabaseHostFingerprints(map)).toEqual([]);
+    expect(node.deriveSafeDatabaseHostFingerprints(map)).toEqual([]);
+  });
+
+  it.each([
+    ["localhost", true], ["dev.localhost", true], ["127.0.0.1", true],
+    ["0.0.0.0", true], ["::1", true], ["[::1]", true],
+    ["ep-example-nonprod.us-east-1.aws.neon.tech", false],
+    ["ep-example-staging-pooler.c-11.us-east-1.aws.neon.tech", false],
+    ["ep-example-nonprod", false], ["db.example.com", false],
+  ])("default safety of %s is %s without any override", async (host, safe) => {
+    const node = await import("../../scripts/protected-database-hosts.mjs");
+    expect(isProvenSafeDatabaseHost(host as string)).toBe(safe);
+    expect(node.isProvenSafeDatabaseHost(host)).toBe(safe);
+  });
+
+  it.each(["aws", "azure", "gcp"])("matches only the injected %s provider shape", (cloud) => {
+    const host = `ep-example-nonprod.c-11.us-east-1.${cloud}.neon.tech`;
+    expect(isProvenSafeDatabaseHost(host, FICTIONAL_SAFE)).toBe(true);
+    expect(isProvenSafeDatabaseHost(host.replace("c-11", "attacker"), FICTIONAL_SAFE)).toBe(false);
+    expect(isProvenSafeDatabaseHost(host.replace(cloud, "attacker"), FICTIONAL_SAFE)).toBe(false);
+    expect(isProvenSafeDatabaseHost(host.replace("c-11.us-east-1.", ""), FICTIONAL_SAFE)).toBe(false);
+  });
+});
+
+it.each([
+  ["postgresql://localhost/db", false, false],
+  ["postgresql://ep-example-nonprod.us-east-1.aws.neon.tech/db", false, true],
+  ["postgresql://ep-example-staging-pooler.c-11.us-east-1.aws.neon.tech/db", false, true],
+  ["postgresql://db.example/db?options=project%3Dep-example-preview", false, true],
+  [`postgresql://${CANONICAL_MARKER}.us-east-1.aws.neon.tech/db`, true, true],
+  [`postgresql://${DEMO_MARKER}.us-east-1.aws.neon.tech/db`, true, true],
+  ["postgresql://db.example/db?host=other.example", true, true],
+  ["postgresql://db.example/db?hostaddr=203.0.113.1", true, true],
+  [
+    "postgresql://ep-example-nonprod.us-east-1.aws.neon.tech/db?hostaddr=ep-example-nonprod.us-east-1.aws.neon.tech",
+    false,
+    true,
+  ],
+  [
+    "postgresql://ep-example-nonprod.us-east-1.aws.neon.tech/db?hostaddr=db.example.com",
+    false,
+    true,
+  ],
+  ["not-a-url", true, true],
+])("preserves relaxed-mode result for %s (#294)", async (url, refused, strictRefused) => {
+  const node = await import("../../scripts/database-env-guard.mjs");
+  expect(isProductionDatabaseHost(url as string, { requireProvenSafe: false })).toBe(refused);
+  expect(node.isProductionDatabaseHost(url, { requireProvenSafe: false })).toBe(refused);
+  expect(isProductionDatabaseHost(url as string)).toBe(strictRefused);
+  expect(node.isProductionDatabaseHost(url)).toBe(strictRefused);
+});
+
+it.each([
+  "ep%2Dexample%2Dnonprod.us-east-1.aws.neon.tech",
+  "EP-EXAMPLE-NONPROD-POOLER.us-east-1.aws.neon.tech",
+  "ep-example-nonprod.us-east-1.aws.neon.tech.",
+])("preserves injected matcher normalization for %s (#294)", async (host) => {
+  const node = await import("../../scripts/protected-database-hosts.mjs");
+  expect(isProvenSafeDatabaseHost(host, FICTIONAL_SAFE)).toBe(true);
+  expect(node.isProvenSafeDatabaseHost(host, FICTIONAL_SAFE)).toBe(true);
+  expect(isProvenSafeDatabaseHost(host)).toBe(false);
 });

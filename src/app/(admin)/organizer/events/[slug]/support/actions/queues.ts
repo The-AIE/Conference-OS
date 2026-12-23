@@ -331,7 +331,7 @@ export async function setQueueCsatEnabledAction(
   }
 }
 
-// ── #891 tags / snooze / saved views / auto-ack settings ───────────────
+// Patch queue workflow settings for tags, snoozing, saved views, and automatic acknowledgments.
 
 async function patchQueueWorkflowConfig(
   eventId: string,

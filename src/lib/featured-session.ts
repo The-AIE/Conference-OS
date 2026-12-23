@@ -11,10 +11,7 @@ type FeaturedSession = {
   startTime: Date | string;
 };
 
-/**
- * All curated featured sessions, ordered by featuredOrder then startTime.
- * Pure helper for the event-page keynotes section (#917) and unit tests.
- */
+/** Select curated featured sessions in featuredOrder, then startTime order for the keynotes section. */
 export function selectFeaturedSessions<T extends FeaturedSession>(
   sessions: readonly T[]
 ): T[] {
@@ -48,8 +45,8 @@ export function selectFeaturedSession<T extends FeaturedSession>(
 }
 
 /**
- * Prefer short highlight clip, then full recording, else null (placeholder).
- * #917 keynotes grid: never invent a URL; empty means "no video yet".
+ * Prefer a highlight clip, then a recording URL. Return null for a placeholder when neither exists
+ * instead of inventing a destination.
  */
 export function resolveHighlightVideoUrl(session: {
   highlightVideoUrl?: string | null;

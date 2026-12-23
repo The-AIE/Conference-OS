@@ -5,20 +5,10 @@
  */
 
 /**
- * QA walkthrough right-side panel (#1059 thin slice, #1302 sheet + auto
- * status + GitHub mirror extension).
- *
- * Visible only when the QA-mode cookie is active (fail-closed). Grouped,
- * expandable checklist with a derived green/red status per page (red = any
- * feedback filed against it, green = marked done with zero feedback), a
- * feedback form that submits through the caller's own action (defaults to
- * the existing BugReport pipeline — no new schema), and inline visibility
- * into feedback already filed for the current leaf.
- *
- * Import-free by design (#1302 reusability extraction): every
- * ConferenceOS-specific dependency is a prop with a default, so this
- * component is copyable into another app by passing its own pageTree and
- * onSubmitFeedback.
+ * Show the QA checklist only with an active cookie, deriving page status from completion and
+ * submitted feedback and exposing the current leaf's reports. Accept pageTree and feedback behavior
+ * through props with application defaults so the panel can be reused without duplicating the
+ * reporting pipeline.
  */
 
 import {

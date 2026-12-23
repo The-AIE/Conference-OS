@@ -4,11 +4,15 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { withSerializableRetry } from '@/lib/prisma-retry';
 import { createLogger } from "@/lib/logger";
-import { headers } from 'next/headers';
 import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import { resolveCurrentIdentity } from '@/lib/auth';
+import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
+import { readAnonymousOwnerProof } from '@/lib/registration-owner-proof';
+import { canAccessRegistrationAsOwner } from '@/lib/registration-verify';
 import { assertNotBot } from '@/lib/bot-protection';
 import { assertNotDemoEventBySlug, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { sendEmail } from '@/lib/resend';
@@ -36,6 +40,8 @@ const GENERIC_LINK_MESSAGE =
 interface RequestTransferLinkInput {
   eventSlug: string;
   registrationId: string;
+  /** Signed confirmation capability, never a bare owner id. */
+  confirmationToken?: string | null;
 }
 
 interface TransferTicketInput extends TransferIdentityInput {
@@ -49,28 +55,16 @@ function validIdentifier(value: string): boolean {
   return /^[A-Za-z0-9_-]{1,100}$/.test(value);
 }
 
-async function getRequestOrigin(): Promise<string | null> {
+function getRequestOrigin(): string | null {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    try {
-      const url = new URL(configured);
-      if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin;
-    } catch {
-      // Fall through to trusted request headers.
-    }
+  if (!configured) return null;
+  try {
+    const url = new URL(configured);
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin;
+  } catch {
+    // Invalid configuration cannot be repaired with caller-supplied headers.
   }
-
-  const requestHeaders = await headers();
-  const forwardedHost = requestHeaders.get('x-forwarded-host')?.split(',')[0]?.trim();
-  const host = forwardedHost || requestHeaders.get('host')?.trim();
-  if (!host || !/^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(host)) return null;
-  const forwardedProtocol = requestHeaders
-    .get('x-forwarded-proto')
-    ?.split(',')[0]
-    ?.trim()
-    .toLowerCase();
-  const protocol = forwardedProtocol === 'http' ? 'http' : 'https';
-  return `${protocol}://${host}`;
+  return null;
 }
 
 function transferUrl(origin: string, eventSlug: string, token: string) {
@@ -87,9 +81,7 @@ export async function requestTicketTransferLink(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #963: additive bot classification, checked before any DB read/write —
-  // this action's sibling transferTicket (the claim side) already has
-  // this; the requester side was missing it.
+  // Classify bots before transfer-link requests read or write database records.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -97,10 +89,8 @@ export async function requestTicketTransferLink(
     return { data: { message: GENERIC_LINK_MESSAGE } };
   }
 
-  // Demo Mode: reject all mutations against demo-enabled events.
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Reject demo-event mutations and return their reason through the normal action-result shape.
+  // Uncaught Server Action errors would be masked as generic server failures.
   try {
     await assertNotDemoEventBySlug(input.eventSlug);
   } catch (error) {
@@ -128,9 +118,21 @@ export async function requestTicketTransferLink(
     });
     if (!registration) return { data: { message: GENERIC_LINK_MESSAGE } };
 
-    // Eligibility runs off the same computed one-week deadline the attendee was
-    // shown, not an organizer-editable stored cutoff. Two sources of truth let
-    // the advertised and enforced dates disagree in both directions (#1129).
+    const identity = await resolveCurrentIdentity().catch(() => null);
+    const user = identity?.status === 'ok' && identity.actor?.id === identity.subject ? identity.actor : null;
+    const hasAnonProof = await readAnonymousOwnerProof(
+      input.eventSlug, input.registrationId, input.confirmationToken, registration.transferCount
+    );
+    if (!canAccessRegistrationAsOwner({
+      registrationClerkUserId: registration.clerkUserId,
+      actorClerkUserId: user?.id,
+      hasAnonymousOwnerProof: hasAnonProof && (identity?.status === 'unauthenticated' || identity?.status === 'unconfigured'),
+      registrationEmail: registration.email,
+      actorVerifiedEmails: actorVerifiedEmails(user),
+    })) return { data: { message: GENERIC_LINK_MESSAGE } };
+
+    // Enforce the same computed one-week deadline shown to attendees. An independently editable cutoff
+    // could disagree with the advertised transfer policy.
     const transferDeadline = refundTransferDeadlineInstant(
       registration.event.startDate,
       registration.event.timezone
@@ -146,7 +148,7 @@ export async function requestTicketTransferLink(
       return { data: { message: GENERIC_LINK_MESSAGE } };
     }
 
-    const origin = await getRequestOrigin();
+    const origin = getRequestOrigin();
     if (!origin) return { error: 'Could not create a safe transfer link' };
     const issued = issueTransferToken(transferDeadline, now);
     const linked = await prisma.registration.updateMany({
@@ -214,9 +216,7 @@ async function performTransfer(input: TransferTicketInput) {
     throw new TransferError('This transfer link is invalid or has expired');
   }
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      return await prisma.$transaction(
+  return withSerializableRetry(
         async (tx) => {
           const now = new Date();
           const registration = await tx.registration.findFirst({
@@ -261,6 +261,7 @@ async function performTransfer(input: TransferTicketInput) {
           const updated = await tx.registration.updateMany({
             where: {
               id: registration.id,
+              eventId: registration.eventId,
               transferTokenHash: tokenHash,
               transferTokenExpiresAt: { gte: now },
               status: 'CONFIRMED',
@@ -279,6 +280,29 @@ async function performTransfer(input: TransferTicketInput) {
               smsConsent: false,
               smsConsentAt: null,
               smsConsentSource: null,
+              emailVerifiedAt: null,
+              emailVerifyTokenHash: null,
+              emailVerifyExpiresAt: null,
+              phoneVerifiedAt: null,
+              phoneVerifyCodeHash: null,
+              phoneVerifyExpiresAt: null,
+              eventbriteBarcode: null,
+              attributionVisitorId: null,
+              firstTouchUtmSource: null,
+              firstTouchUtmMedium: null,
+              firstTouchUtmCampaign: null,
+              firstTouchUtmContent: null,
+              firstTouchUtmTerm: null,
+              lastTouchUtmSource: null,
+              lastTouchUtmMedium: null,
+              lastTouchUtmCampaign: null,
+              lastTouchUtmContent: null,
+              lastTouchUtmTerm: null,
+              firstTouchClickIds: Prisma.DbNull,
+              lastTouchClickIds: Prisma.DbNull,
+              peerMessagingDisabled: false,
+              isScholarship: false,
+              isMediaCredential: false,
               clerkUserId: `anon_transfer_${nanoid()}`,
               espSynced: false,
               qrCode: nextQrCode,
@@ -292,6 +316,87 @@ async function performTransfer(input: TransferTicketInput) {
           if (updated.count !== 1) {
             throw new TransferError('This ticket changed while the transfer was submitted');
           }
+
+          // These rows describe the holder, not the transferable admission entitlement.
+          const where = { registrationId: registration.id };
+          const eventWhere = { ...where, eventId: registration.eventId };
+          await tx.registrationAnswer.deleteMany({ where });
+          await tx.directoryProfile.deleteMany({ where: eventWhere });
+          await tx.sessionSignup.deleteMany({ where: eventWhere });
+          await tx.virtualRegistration.deleteMany({ where });
+          await tx.sessionReview.deleteMany({ where });
+          await tx.eventReview.deleteMany({ where: eventWhere });
+          await tx.broadcastRecipient.deleteMany({ where });
+          await tx.pushSubscription.deleteMany({ where });
+          await tx.directoryConnectToken.deleteMany({ where: eventWhere });
+          await tx.ceParticipantProfile.deleteMany({ where: eventWhere });
+          await tx.sessionAttendanceEvidence.deleteMany({ where: eventWhere });
+          await tx.attendanceException.deleteMany({ where: eventWhere });
+          await tx.termsAcceptance.deleteMany({ where });
+          await tx.messageReport.deleteMany({
+            where: { eventId: registration.eventId, OR: [
+              { reporterRegistrationId: registration.id },
+              { reportedRegistrationId: registration.id },
+            ] },
+          });
+          await tx.messageBlock.deleteMany({
+            where: { eventId: registration.eventId, OR: [
+              { blockerRegistrationId: registration.id },
+              { blockedRegistrationId: registration.id },
+            ] },
+          });
+          const eitherParty = { eventId: registration.eventId, OR: [
+            { fromRegistrationId: registration.id },
+            { toRegistrationId: registration.id },
+          ] };
+          await tx.attendeeMessage.deleteMany({ where: eitherParty });
+          await tx.directoryConnection.deleteMany({ where: eitherParty });
+
+          // Preserve claimed capacity without retaining the previous holder's invite credentials.
+          await tx.groupSeat.updateMany({
+            where, data: { inviteEmail: null, claimToken: nanoid(32) },
+          });
+          await tx.sponsorCompTicket.updateMany({
+            where: { claimedByRegistrationId: registration.id, eventId: registration.eventId },
+            data: { claimedByEmail: null, claimTokenHash: hashTransferToken(nanoid(32)), claimTokenExpiresAt: now },
+          });
+          // Applications remain attributable to their own applicant identity, not the new holder.
+          await tx.scholarshipApplication.updateMany({ where: eventWhere, data: { registrationId: null } });
+          await tx.mediaRegistration.updateMany({ where: eventWhere, data: { registrationId: null, revokedAt: now } });
+          await tx.invitee.updateMany({
+            where, data: { registrationId: null, claimTokenHash: null, claimTokenExpiresAt: null },
+          });
+
+          // CRM uses polymorphic subject ids rather than registrationId foreign keys.
+          const crmSubject = {
+            eventId: registration.eventId,
+            subjectId: registration.id,
+            OR: [{ subjectKind: 'REGISTRATION' as const }, { subjectKindKey: 'registration' }],
+          };
+          await tx.crmContactLink.deleteMany({ where: crmSubject });
+          await tx.crmNote.deleteMany({ where: crmSubject });
+          await tx.crmTask.deleteMany({ where: crmSubject });
+          await tx.crmTagAssignment.deleteMany({ where: crmSubject });
+          await tx.crmActivity.deleteMany({ where: crmSubject });
+          await tx.crmDeliverable.deleteMany({ where: crmSubject });
+          await tx.crmContactCollision.deleteMany({
+            where: {
+              incomingSubjectId: registration.id,
+              OR: [{ incomingSubjectKind: 'REGISTRATION' }, { incomingSubjectKindKey: 'registration' }],
+            },
+          });
+          await tx.supportCase.updateMany({
+            where: crmSubject, data: { subjectId: null, subjectKind: null, subjectKindKey: null },
+          });
+
+          // Prior sync success must not identify or suppress syncing the replacement holder.
+          const syncedRegistration = {
+            eventId: registration.eventId,
+            recordId: registration.id,
+            OR: [{ recordType: 'REGISTRATION' }, { recordType: 'registration' }],
+          };
+          await tx.espSync.deleteMany({ where: syncedRegistration });
+          await tx.crmSync.deleteMany({ where: syncedRegistration });
 
           await tx.auditLog.create({
             data: {
@@ -328,20 +433,8 @@ async function performTransfer(input: TransferTicketInput) {
             nextTransferExpiresAt: next.expiresAt,
           };
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        { timeout: 15_000 },
       );
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2034' &&
-        attempt < 2
-      ) {
-        continue;
-      }
-      throw error;
-    }
-  }
-  throw new TransferError('This ticket changed while the transfer was submitted');
 }
 
 // server-action-guard: public — /events/[eventSlug]/register/transfer rate-limits public:transfer-ticket, calls assertNotBot, and checks the caller's transfer token
@@ -354,7 +447,7 @@ export async function transferTicket(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
+  // Classify bots before transfer writes.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -362,10 +455,8 @@ export async function transferTicket(
     return { error: 'This transfer link is invalid or has expired' };
   }
 
-  // Demo Mode: reject all mutations against demo-enabled events.
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Reject demo-event mutations and return their reason through the normal action-result shape.
+  // Uncaught Server Action errors would be masked as generic server failures.
   try {
     await assertNotDemoEventBySlug(input.eventSlug);
   } catch (error) {
@@ -376,7 +467,7 @@ export async function transferTicket(
   }
 
   try {
-    const origin = await getRequestOrigin();
+    const origin = getRequestOrigin();
     if (!origin) return { error: 'Could not verify the transfer destination' };
     const result = await performTransfer(input);
     if (result.alreadyCompleted) return { data: { completed: true } };

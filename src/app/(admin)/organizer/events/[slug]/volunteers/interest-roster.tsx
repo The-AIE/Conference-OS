@@ -21,7 +21,9 @@ import {
   exportVolunteerRosterAction,
   listVolunteerRosterAction,
 } from './program-actions';
-import VolunteerProfilePanel from './volunteer-profile-panel';
+import VolunteerProfilePanel, {
+  type VolunteerProfileStatusUpdate,
+} from './volunteer-profile-panel';
 
 const fieldClass = 'mt-1 min-h-11';
 
@@ -170,6 +172,28 @@ export default function InterestRoster({
   const total = roster?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const labelFor = (id: string) => interests.find((interest) => interest.id === id)?.label ?? id;
+  const onStatusUpdated = (update: VolunteerProfileStatusUpdate) => {
+    setRoster((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        profiles: current.profiles.map((profile) => {
+          if (profile.id !== update.id || profile.eventId !== update.eventId) return profile;
+          return {
+            ...profile,
+            status: update.status,
+            ...(update.statusUpdatedAt !== undefined
+              ? { statusUpdatedAt: update.statusUpdatedAt }
+              : {}),
+            ...(update.statusUpdatedById !== undefined
+              ? { statusUpdatedById: update.statusUpdatedById }
+              : {}),
+            ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
+          };
+        }),
+      };
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -329,6 +353,7 @@ export default function InterestRoster({
           interests={interests}
           benefits={benefits}
           timeZone={timeZone}
+          onStatusUpdated={onStatusUpdated}
           onClose={() => {
             setOpenId(null);
             load({

@@ -4,9 +4,8 @@
  */
 
 /**
- * Pure helpers for the attendee "My Agenda" view (#421).
- * Aggregates SessionSignup rows into a day-ordered personal schedule.
- * No Prisma imports — shared by the page and unit tests.
+ * Aggregate SessionSignup rows into a day-ordered attendee agenda with pure helpers shared by the
+ * page and unit tests.
  */
 
 import { ACTIVE_SESSION_SIGNUP_STATUSES } from '@/lib/session-signups';

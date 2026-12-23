@@ -1,6 +1,6 @@
 name: Sensor health
 
-# Daily CI sensor-health audit (doctrine: The-AIE/the-gibson#210). A required lane that has
+# Daily CI sensor-health audit. A required lane that has
 # never been green is BLIND, not passing. Advisory: this job stays green;
 # findings land in the standing "🩺 Sensor health (daily)" issue, with a
 # notification comment only when the finding set changes.

@@ -4,10 +4,8 @@
  */
 
 /**
- * Curated Production Hub Playbook templates (#973).
- *
- * Stable string ids so `ensureDefaultProjectTemplates` can upsert without
- * duplicates across deploys. itemsJson matches {@link ProjectTemplateItem}.
+ * Define curated playbook templates with stable IDs for idempotent upserts and itemsJson matching
+ * ProjectTemplateItem.
  */
 
 import type { FigureBinding } from './event-plan-figure-core';

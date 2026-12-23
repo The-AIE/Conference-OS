@@ -10,12 +10,8 @@ interface SessionsPageProps {
 }
 
 /**
- * Legacy Sessions listing (#719).
- *
- * Schedule is the single public entry point for session listings. Keep this
- * route so bookmarked / linked `/sessions` URLs still resolve — they permanently
- * redirect to `/schedule`. Mirrors the next.config + LEGACY_PATH_REDIRECTS
- * entries so soft navigations and hard loads both land on Schedule.
+ * Keep bookmarked /sessions URLs working by permanently redirecting to /schedule. Match the
+ * configured legacy redirects so both soft navigation and hard loads reach the same listing.
  */
 export default async function SessionsPage({ params }: SessionsPageProps) {
   const { eventSlug } = await params;

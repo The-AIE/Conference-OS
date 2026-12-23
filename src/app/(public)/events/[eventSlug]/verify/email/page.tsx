@@ -13,11 +13,8 @@ interface PageProps {
 }
 
 /**
- * #965 finding 1 — this GET render must never mutate registration state
- * (see `verify-email-client.tsx`'s doc comment for the full rationale).
- * This server component only reads the event for display and hands the
- * token off to the client component, which performs the actual
- * verification through a rate-limited, BotID-protected server action.
+ * Keep GET rendering read-only so fetching the email link cannot verify a registration. Pass the
+ * token to the client, which invokes the rate-limited, BotID-protected action after hydration.
  */
 export default async function VerifyEmailPage({
   params,

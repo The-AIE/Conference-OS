@@ -22,7 +22,7 @@ type SessionWithReviews = {
   sessionType: string;
   recordingUrl: string | null;
   slidesUrl: string | null;
-  /** #166: only set for organizer-published recaps on the public page. */
+  /** Expose recap text here only after organizer publication. */
   recapSummary: string | null;
   recapPublished: boolean;
   track: { name: string; color: string | null } | null;
@@ -34,7 +34,7 @@ type SessionWithReviews = {
     attendeeName: string | null;
     isHighlighted: boolean;
   }[];
-  /** #167 organizer-published pull quotes with OG card URLs. */
+  /** Include organizer-published pull quotes with their OG card URLs. */
   pullQuotes?: {
     id: string;
     quoteText: string;

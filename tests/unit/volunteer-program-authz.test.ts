@@ -536,8 +536,11 @@ function firstAwaitStatement(inner: string): string {
   return inner.slice(awaitAt);
 }
 
-/** The nine exports that previously returned readProgram/writeProgram with no await. */
+/** Exports whose first await is requireEventMemberAction, including the three that used to hide it inside actorFor. */
 const GUARDED_VOLUNTEER_EXPORTS = [
+  'getOrganizerVolunteerProgramAction',
+  'saveVolunteerProgramAction',
+  'selectCurrentVolunteerWaiverVersionAction',
   'createVolunteerWaiverDraftAction',
   'approveVolunteerWaiverVersionAction',
   'listVolunteerRosterAction',
@@ -552,7 +555,7 @@ const GUARDED_VOLUNTEER_EXPORTS = [
 describe('volunteer export guard position (#363)', () => {
   const source = readFileSync(join(process.cwd(), PROGRAM_ACTIONS_PATH), 'utf8');
 
-  it('each of the nine exports awaits requireEventMemberAction before anything else', () => {
+  it('each guarded export awaits requireEventMemberAction before anything else', () => {
     const fns = exportedFunctionBodies(source);
     for (const name of GUARDED_VOLUNTEER_EXPORTS) {
       const fn = fns.find((item) => item.name === name);
@@ -649,6 +652,21 @@ describe('volunteer export guard ordering (#363)', () => {
       call: () => exportVolunteerRosterAction('event_1', { search: 'ada' }),
       service: mocks.exportVolunteerRoster,
     },
+    {
+      name: 'getOrganizerVolunteerProgramAction',
+      call: () => getOrganizerVolunteerProgramAction('event_1'),
+      service: mocks.getOrganizerVolunteerProgram,
+    },
+    {
+      name: 'saveVolunteerProgramAction',
+      call: () => saveVolunteerProgramAction('event_1', { enabled: false }),
+      service: mocks.saveVolunteerProgram,
+    },
+    {
+      name: 'selectCurrentVolunteerWaiverVersionAction',
+      call: () => selectCurrentVolunteerWaiverVersionAction('event_1', 'ver_1'),
+      service: mocks.selectCurrentVolunteerWaiverVersion,
+    },
   ];
 
   it.each(cases)(
@@ -677,36 +695,4 @@ describe('volunteer export guard ordering (#363)', () => {
     },
   );
 
-  it.each([
-    [
-      'getOrganizerVolunteerProgramAction',
-      () => getOrganizerVolunteerProgramAction('event_1'),
-      () => mocks.getOrganizerVolunteerProgram,
-    ],
-    [
-      'saveVolunteerProgramAction',
-      () => saveVolunteerProgramAction('event_1', { enabled: false }),
-      () => mocks.saveVolunteerProgram,
-    ],
-    [
-      'selectCurrentVolunteerWaiverVersionAction',
-      () => selectCurrentVolunteerWaiverVersionAction('event_1', 'ver_1'),
-      () => mocks.selectCurrentVolunteerWaiverVersion,
-    ],
-  ] as const)(
-    '%s still refuses before its service when actorFor is the only guard',
-    async (_name, call, service) => {
-      mocks.requireEventMemberAction.mockResolvedValue(null);
-      const result = await call();
-      expect(result).toMatchObject({ ok: false, code: 'forbidden' });
-      expect(service()).not.toHaveBeenCalled();
-      expect(mocks.eventFindUnique).not.toHaveBeenCalled();
-      expect(mocks.assertNotDemoEvent).not.toHaveBeenCalled();
-      expect(mocks.requireEventMemberAction).toHaveBeenCalledTimes(1);
-      expect(mocks.requireEventMemberAction).toHaveBeenCalledWith(
-        'event_1',
-        'event:manage',
-      );
-    },
-  );
 });

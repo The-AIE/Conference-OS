@@ -14,9 +14,8 @@ export type SetAdsChannelToggleResult =
   | { success: false; error: string };
 
 /**
- * Flip a deployment-wide paid-ad channel toggle (#1219).
- * Requires organizer access to the event context the UI is acting from.
- * Does not return credentials or account ids.
+ * Require organizer access to the event context before changing a deployment-wide paid-ad channel
+ * toggle. Return no credentials or account IDs.
  */
 
 export async function setPromotionAdsChannelToggle(input: {

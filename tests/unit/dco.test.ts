@@ -9,8 +9,8 @@ import {
 } from "../../scripts/check-dco.mjs";
 
 const author = {
-  authorName: "Mark Hinkle",
-  authorEmail: "mrhinkle@peripety.com",
+  authorName: "Alex Example",
+  authorEmail: "alex@example.invalid",
 };
 
 describe("DCO sign-off validation", () => {
@@ -19,7 +19,7 @@ describe("DCO sign-off validation", () => {
       validateCommitSignoff({
         ...author,
         message:
-          "feat: add policy\n\nSigned-off-by: Mark Hinkle <mrhinkle@peripety.com>\n",
+          "feat: add policy\n\nSigned-off-by: Alex Example <alex@example.invalid>\n",
       }).valid
     ).toBe(true);
   });
@@ -29,7 +29,7 @@ describe("DCO sign-off validation", () => {
       validateCommitSignoff({
         ...author,
         message:
-          "docs: clarify policy\n\nSigned-off-by: MARK HINKLE <MRHINKLE@PERIPETY.COM>",
+          "docs: clarify policy\n\nSigned-off-by: ALEX EXAMPLE <ALEX@EXAMPLE.INVALID>",
       }).valid
     ).toBe(true);
   });
@@ -39,7 +39,7 @@ describe("DCO sign-off validation", () => {
       "feat: pair on policy",
       "",
       "Signed-off-by: Contributor <contributor@example.com>",
-      "Signed-off-by: Mark Hinkle <mrhinkle@peripety.com>",
+      "Signed-off-by: Alex Example <alex@example.invalid>",
       "Co-Authored-By: Claude <noreply@anthropic.com>",
     ].join("\n");
 
@@ -61,7 +61,7 @@ describe("DCO sign-off validation", () => {
     expect(
       validateCommitSignoff({
         ...author,
-        message: "fix: malformed\n\nSigned-off-by: Mark Hinkle",
+        message: "fix: malformed\n\nSigned-off-by: Alex Example",
       }).valid
     ).toBe(false);
     expect(
@@ -77,7 +77,7 @@ describe("DCO sign-off validation", () => {
         message: [
           "docs: explain example",
           "",
-          "Signed-off-by: Mark Hinkle <mrhinkle@peripety.com>",
+          "Signed-off-by: Alex Example <alex@example.invalid>",
           "",
           "This is prose after the example.",
         ].join("\n"),

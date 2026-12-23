@@ -34,6 +34,7 @@ type SessionRow = {
   speakerName: string | null;
   startTime: string;
   hasRecording: boolean;
+  isPublished: boolean;
   hasDescription: boolean;
   quotes: QuoteRow[];
 };
@@ -103,8 +104,7 @@ export function PullQuotesClient({
           Speaker pull-quote cards
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-gray-400">
-          Extract 2–3 shareable quotes per session from a transcript, edit them,
-          generate branded cards, and publish only after review. Nothing auto-publishes.
+          Extract candidate quotes from session transcripts or add your own. Review quote text before publishing. Card preview and download require both a published quote and a published session.
         </p>
         {readOnly && (
           <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -230,7 +230,7 @@ export function PullQuotesClient({
                           setError(res.error);
                           return;
                         }
-                        setMessage('Manual quote added as Selected — ready for card download.');
+                        setMessage('Manual quote added as Selected.');
                         setManualQuote('');
                       })
                     }
@@ -254,7 +254,7 @@ export function PullQuotesClient({
             )}
             {active.quotes.map((q) => {
               const draft = editDrafts[q.id] ?? q.quoteText;
-              const canCard = q.status === 'SELECTED' || q.status === 'PUBLISHED';
+              const canCard = q.status === 'PUBLISHED' && active.isPublished;
               return (
                 <article
                   key={q.id}
@@ -334,7 +334,7 @@ export function PullQuotesClient({
                                   setError(res.error);
                                   return;
                                 }
-                                setMessage('Selected for card download.');
+                                setMessage('Selected for review.');
                               })
                             }
                             className="rounded-md border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-100 disabled:opacity-50"
@@ -357,7 +357,7 @@ export function PullQuotesClient({
                                   setError(res.error);
                                   return;
                                 }
-                                setMessage('Published to recap + speaker pages.');
+                                setMessage('Quote published.');
                               })
                             }
                             className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
@@ -380,7 +380,7 @@ export function PullQuotesClient({
                                   setError(res.error);
                                   return;
                                 }
-                                setMessage('Unpublished (still selected for download).');
+                                setMessage('Unpublished.');
                               })
                             }
                             className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"

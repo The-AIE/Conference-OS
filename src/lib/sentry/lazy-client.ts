@@ -4,14 +4,10 @@
  */
 
 /**
- * Deferred browser Sentry (#2299).
- *
- * Turbopack does not tree-shake @sentry/nextjs, so a static import ships the
- * whole SDK (replay, feedback, rrweb: ~133 KB gzipped) on the critical path
- * of every page even though only error capture is enabled. Instead the SDK
- * is imported once the browser is idle. Errors raised before it arrives are
- * buffered (capped) and forwarded after init, so early failures still reach
- * Sentry.
+ * Dynamically load browser Sentry once the browser is idle because a static @sentry/nextjs import
+ * ships replay, feedback, and rrweb on every page despite using only error capture. Buffer a
+ * bounded set of pre-init errors and forward them after initialization so deferred loading does not
+ * lose early failures.
  */
 
 import { initSentry, isSentryConfigured, type SentryLike } from "./init";

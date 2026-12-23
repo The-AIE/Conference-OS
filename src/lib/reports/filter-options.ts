@@ -12,9 +12,8 @@ export const YES_NO = [
 ];
 
 /**
- * Optional SavedSegment filter for attendee-scoped reports (#474).
- * Options are event-scoped and injected by the report library UI; the server
- * resolves the segment by id + eventId and never trusts client-supplied where.
+ * Offer event-scoped SavedSegment options for attendee reports, then resolve the selected ID with
+ * the event on the server rather than trusting a client-supplied filter.
  */
 export const SAVED_SEGMENT_FILTER: ReportFilter = {
   key: "savedSegmentId",

@@ -10,13 +10,26 @@
  */
 
 import { isSentryConfigured } from "./src/lib/sentry/init";
-import { assertSecretsEncryptionKey } from "./src/lib/secrets-encryption-key-guard";
+import { validateSecretsEncryptionKey } from "./src/lib/secrets-encryption-key-guard";
 
 export async function register(): Promise<void> {
-  // Issue #637: fail production boot if SECRETS_ENCRYPTION_KEY is missing or
-  // invalid so sealSecret/sealField cannot silently store plaintext. No-ops
-  // outside production (VERCEL_ENV / NEXT_PUBLIC_APP_ENV).
-  assertSecretsEncryptionKey();
+  const errors: string[] = [];
+  if (validateSecretsEncryptionKey()) {
+    errors.push('Set SECRETS_ENCRYPTION_KEY to the base64 encoding of 32 random bytes.');
+  }
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { assertSigningSecrets } = await import("./src/lib/hmac-signing-secret");
+    try { assertSigningSecrets(); } catch {
+      errors.push('Set NEXTAUTH_SECRET or CLERK_SECRET_KEY.');
+    }
+  }
+  if (errors.length) throw new Error(`Boot configuration invalid. ${errors.join(' ')}`);
+
+  // Content packs are Node-only; Edge middleware does not read them.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { assertContentPackLoads } = await import("./src/lib/content-pack-load");
+    assertContentPackLoads();
+  }
 
   if (!isSentryConfigured()) return;
 

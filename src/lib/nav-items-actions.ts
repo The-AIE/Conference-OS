@@ -5,32 +5,15 @@
  */
 
 /**
- * #832: navigation editor mutations. Shared by both the site-level
- * (`/organizer/admin/navigation`) and event-level
- * (`/organizer/events/[slug]/navigation`) editor pages — the CRUD shape is
- * identical, only `scope`/`eventId` differ, so one action set serves both
- * rather than forking the logic per surface.
- *
- * Auth: `requireAdmin()`, matching every other organizer mutation in this
- * codebase (e.g. `tickets/actions.ts`'s `createTicketType`) — there is no
- * finer-grained per-event admin permission today, so gating every mutation
- * here on the same global admin role is consistent, not a new gap.
- *
- * Update is intentionally narrower than create: `scope`, `placement`,
- * `eventId`, and `parentId` are all immutable once a row exists — only
- * `label`/`href`/`external`/`visible` can change. Re-parenting isn't
- * offered by the shipped editor UI (see `nav-item-editor.tsx`'s own
- * comment on why), and two rounds of cross-vendor review on #832 PR #990
- * found real ways a direct action call could otherwise abuse a mutable
- * parentId/scope/eventId on update (moving a row into a different
- * section outright; reparenting into a slot with a colliding sibling
- * `order`) — closing the door entirely, rather than re-validating every
- * such move, is the simpler and more clearly correct fix.
+ * Share site-level and event-level navigation mutations behind requireAdmin, and allow existing
+ * rows to change only display fields. Keep scope, placement, event, and parent immutable so direct
+ * action calls cannot move a row across sections or create colliding sibling order values.
  */
 
+import { AppError } from '@/lib/errors';
 import { revalidatePath } from 'next/cache';
 import type { NavPlacement, NavScope, Prisma } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { requireAdmin } from '@/lib/auth';
 import { validateNavHref } from '@/lib/nav-href-validate';
 import {
@@ -53,13 +36,8 @@ interface RevalidateTarget {
 
 async function revalidateFor({ scope, eventSlug }: RevalidateTarget) {
   if (scope === 'SITE') {
-    // Header nav is fetched client-side (Cache-Control on the API route,
-    // not Next's Data Cache) so revalidatePath doesn't reach it — the
-    // existing 60s HTTP cache is the accepted staleness window, unchanged
-    // by #832. The footer IS an ISR page (`export const revalidate = 60`
-    // in page.tsx); force it fresh immediately after an edit.
-    // #2282: the site-wide footer is also rendered by the public
-    // layout and by every event layout, so both layouts refresh.
+    // Revalidate public footer layouts immediately after edits. Header navigation retains its accepted
+    // 60-second client HTTP cache window.
     revalidateSiteFooterPaths();
     return;
   }
@@ -86,14 +64,6 @@ export interface UpsertNavItemInput {
 }
 
 const MAX_LABEL_LENGTH = NAV_LABEL_MAX_LENGTH;
-/**
- * Prisma's own mapped error code for a transaction write-conflict/
- * serialization failure (thrown by Prisma Client itself, not the raw
- * driver) — `P2034`, not the underlying Postgres SQLSTATE `40001` a round
- * 2 review round found this originally checking for instead, which the
- * installed Prisma 7.9.1 never actually surfaces to application code.
- */
-const SERIALIZATION_FAILURE_CODE = 'P2034';
 const RECORD_NOT_FOUND_CODE = 'P2025';
 
 function hasPrismaErrorCode(error: unknown, code: string): boolean {
@@ -105,9 +75,6 @@ function hasPrismaErrorCode(error: unknown, code: string): boolean {
   );
 }
 
-function isSerializationFailure(error: unknown): boolean {
-  return hasPrismaErrorCode(error, SERIALIZATION_FAILURE_CODE);
-}
 
 type TxResult =
   | { ok: true; scope: NavScope; eventSlug: string | null }
@@ -128,14 +95,13 @@ export async function upsertNavItem(
   const href = input.href.trim();
 
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         if (input.id) {
           return updateExisting(tx, input.id, { label, href, external: input.external, visible: input.visible });
         }
         return createNew(tx, input, { label, href });
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -143,11 +109,8 @@ export async function upsertNavItem(
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -192,10 +155,8 @@ async function updateExisting(
 
   const eventSlug = await resolveEventSlug(tx, existing.scope, existing.eventId);
 
-  // Validated against the row's REAL scope + the slug just re-derived from
-  // the database — not whatever the caller claimed (#832 PR #990 round 2
-  // finding: validating against a caller-claimed scope could let an
-  // invalid-for-its-actual-scope href get saved into an EVENT row).
+  // Validate an updated link against the row's database-derived scope and event slug, never
+  // caller-supplied ownership fields.
   const hrefCheck = validateNavHref(
     existing.scope,
     fields.href,
@@ -229,12 +190,11 @@ async function createNew(
   if (input.scope === 'EVENT' && !input.eventId) {
     return { ok: false, error: 'Missing event context.' };
   }
-  // #1983: the parent-site bar belongs to the whole site, never one event.
+  // The parent-site bar belongs to the whole site, never to one event.
   if (input.placement === 'PARENT_BAR' && input.scope !== 'SITE') {
     return { ok: false, error: 'Parent site bar links are site-wide only.' };
   }
-  // #2282: FOOTER is valid for SITE (site-wide columns) and EVENT
-  // (per-event columns). Depth stays one group level, enforced below.
+  // Allow footer rows at site or event scope and enforce a single group level.
   const eventId = input.scope === 'EVENT' ? input.eventId ?? null : null;
   const eventSlug = await resolveEventSlug(tx, input.scope, eventId);
   if (input.scope === 'EVENT' && !eventSlug) {
@@ -257,11 +217,8 @@ async function createNew(
     return { ok: false, error: 'Groups can only be top-level.' };
   }
 
-  // Depth cap (#832 guardrail: "cap depth at one group level"). A parent
-  // must be an actual group placeholder (href === '#', matching the
-  // editor's own "Nest under" filter — a round 2 finding was that the
-  // server didn't enforce this, only the UI did), top-level itself, and
-  // in the same section.
+  // Cap navigation depth at one group level. A parent must be a top-level group placeholder in the
+  // same section.
   if (parentId) {
     const parent = await tx.navItem.findUnique({
       where: { id: parentId },
@@ -285,10 +242,8 @@ async function createNew(
     }
   }
 
-  // max(order)+1, not a sibling COUNT — a prior delete can leave a gap
-  // (e.g. [0,1,2] minus the middle row is [0,2]), and COUNT would hand out
-  // order 1, colliding with the surviving row and making the up/down swap
-  // a same-value no-op (#832 PR #990 round 1 finding).
+  // Append at max(order) + 1 rather than the sibling count because deleted rows can leave gaps that
+  // would otherwise cause order collisions.
   const maxOrderRow = await tx.navItem.findFirst({
     where: { scope: input.scope, placement: input.placement, eventId, parentId },
     orderBy: { order: 'desc' },
@@ -316,7 +271,7 @@ export async function deleteNavItem(
 ): Promise<NavItemActionResult> {
   await requireAdmin();
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         const item = await tx.navItem.findUnique({
           where: { id },
@@ -330,8 +285,7 @@ export async function deleteNavItem(
         // Cascades to children via the schema's parentId FK (onDelete: Cascade).
         await tx.navItem.delete({ where: { id } });
         return { ok: true, scope: item.scope, eventSlug };
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -342,27 +296,17 @@ export async function deleteNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
 }
 
 /**
- * #1223: first save from code-derived event header defaults. When the
- * organizer has never written EVENT HEADER rows for this event, the editor
- * shows a seeded preview of `publicEventNav()`. Any first mutation must
- * persist the *entire* working set — not just the one row the organizer
- * touched — so the public override (null → use code defaults) never flips
- * to a one-item DB override that silently drops the rest.
- *
- * Refuses if any EVENT HEADER rows already exist (another tab or a race
- * already materialised the set); the client should refresh and retry with
- * the normal single-row mutations.
+ * On the first event-header edit, persist the complete code-derived publicEventNav set so a null
+ * fallback cannot become a one-item override. Refuse when another writer already materialized rows
+ * and require the client to refresh.
  */
 export interface MaterializeEventHeaderNavItem {
   /** Client-side temp id (including `seed:…` ids from the preview). */
@@ -407,7 +351,7 @@ export async function materializeEventHeaderNav(input: {
   }
 
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         const event = await tx.event.findUnique({
           where: { id: input.eventId },
@@ -443,11 +387,8 @@ export async function materializeEventHeaderNav(input: {
           .sort((a, b) => a.order - b.order);
         const topsByTempId = new Map(tops.map((item) => [item.tempId, item]));
 
-        // Validate every item fully before any tx.navItem.create() call. A
-        // Prisma interactive transaction only rolls back on throw — an
-        // early `return { ok: false }` after some creates already ran would
-        // commit a partial header and permanently block retries behind the
-        // existingCount guard above (#1237, found by CodeRabbit on #1236).
+        // Validate the complete navigation payload before the first create because an early return from a
+        // Prisma interactive transaction would commit earlier writes rather than roll them back.
         for (const item of tops) {
           const label = item.label.trim();
           if (label.length === 0) {
@@ -539,8 +480,7 @@ export async function materializeEventHeaderNav(input: {
         }
 
         return { ok: true, scope: 'EVENT', eventSlug: event.slug };
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
 
     if (result.ok) {
@@ -549,11 +489,8 @@ export async function materializeEventHeaderNav(input: {
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -566,12 +503,10 @@ export async function moveNavItem(
   await requireAdmin();
 
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
-        // Read AND write inside the same transaction — two concurrent
-        // opposite-direction moves reading stale sibling data before
-        // either had committed could otherwise leave duplicate `order`
-        // values (#832 PR #990 round 2 finding).
+        // Read and reorder navigation siblings in the same transaction so concurrent opposite moves cannot
+        // create duplicate order values.
         const item = await tx.navItem.findUnique({ where: { id } });
         if (!item) {
           return { ok: false, error: 'Item not found.' };
@@ -601,8 +536,7 @@ export async function moveNavItem(
 
         const eventSlug = await resolveEventSlug(tx, item.scope, item.eventId);
         return { ok: true, scope: item.scope, eventSlug };
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -613,7 +547,7 @@ export async function moveNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -642,7 +576,7 @@ export async function reorderNavSiblings(
   }
 
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         const items = await tx.navItem.findMany({
           where: { id: { in: orderedIds } },
@@ -707,8 +641,7 @@ export async function reorderNavSiblings(
 
         const eventSlug = await resolveEventSlug(tx, first.scope, first.eventId);
         return { ok: true, scope: first.scope, eventSlug };
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
 
     if (result.ok) {
@@ -720,7 +653,7 @@ export async function reorderNavSiblings(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -731,16 +664,9 @@ export async function reorderNavSiblings(
 }
 
 /**
- * #1232: first save from code-derived event footer defaults. When the
- * organizer has never written EVENT FOOTER rows for this event, the editor
- * shows a seeded preview of `defaultEventFooterNav()`. Any first mutation
- * must persist the *entire* working set — not just the one row the organizer
- * touched — so the public override (null → use code defaults) never flips
- * to a one-item DB override that silently drops the rest.
- *
- * Refuses if any EVENT FOOTER rows already exist (another tab or a race
- * already materialised the set); the client should refresh and retry with
- * the normal single-row mutations.
+ * On the first event-footer edit, persist the complete defaultEventFooterNav set so a null fallback
+ * cannot become a one-item override. Refuse when another writer already materialized rows and
+ * require the client to refresh.
  */
 export interface MaterializeEventFooterNavItem {
   /** Client-side temp id (including `seed:…` ids from the preview). */
@@ -780,10 +706,8 @@ function rejectFooterMaterializeShape(
 }
 
 /**
- * Writes a full footer column set. Callers have already confirmed the
- * scope's event (when EVENT) and that the payload's parent links are
- * well-formed. Validates every item before the first create so a later
- * failure cannot commit a partial footer (CodeRabbit finding on #1236).
+ * Write the complete footer column set only after validating every item and its parent structure,
+ * preventing partial commits.
  */
 async function persistFooterMaterialization(
   tx: TxClient,
@@ -872,18 +796,15 @@ async function commitFooterMaterialization(
   run: (tx: TxClient) => Promise<TxResult>
 ): Promise<NavItemActionResult> {
   try {
-    const result = await prisma.$transaction(run, { isolationLevel: 'Serializable' });
+    const result = await withSerializableRetry(run, { exhaustion: "typed" });
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
       return { ok: true };
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -919,9 +840,8 @@ export async function materializeEventFooterNav(input: {
 }
 
 /**
- * #2282: first save of the site-wide footer columns. Same
- * full-list contract as `materializeEventFooterNav`, with no event id.
- * Refuses when any SITE FOOTER rows already exist.
+ * Create the first saved site-wide footer as a complete list and refuse the operation when site
+ * footer rows already exist.
  */
 export async function materializeSiteFooterNav(input: {
   items: MaterializeEventFooterNavItem[];
@@ -940,11 +860,7 @@ export async function materializeSiteFooterNav(input: {
   );
 }
 
-/**
- * #2283: replace-all save of the site-wide footer. Cookie admins
- * call this; MCP calls `commitSiteFooterReplacement` directly after its
- * own API-key check. Neither path has a second href validator.
- */
+/** Replace the complete site-wide footer after authorization and shared link validation. */
 export async function replaceSiteFooterNav(
   input: unknown
 ): Promise<NavItemActionResult> {
