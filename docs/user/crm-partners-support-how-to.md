@@ -201,10 +201,13 @@ event partners. Use **Partners → Vendors** for operational suppliers.
 Partner, vendor, and sponsor roles are distinct. Do not promote one into
 another merely to obtain a portal or public placement.
 
-A community partner's free-pass quota is one event ticket budget. Approved
-scholarships and non-revoked sponsor passes both consume it. A lower
-`compTicketAllotment` override restricts that budget further. Revoking an
-unclaimed pass returns the slot.
+A community partner's free-pass quota is one event ticket budget. A
+scholarship grant occupies a slot while it is approved or while its
+registration is still active, and non-revoked sponsor passes consume the
+same budget. A lower `compTicketAllotment` override restricts that budget
+further. Revoking an unclaimed pass returns the slot. Removing a linked
+sponsor retires the partner link so later scholarship approvals use the
+remaining affiliate quota.
 
 ## Configure support queues and routing
 

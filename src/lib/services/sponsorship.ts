@@ -44,6 +44,7 @@ import {
   compClaimUnavailableReason,
 } from "@/lib/sponsor-comp-tickets";
 import { assertCanConsumeSponsorPasses } from "@/lib/partner-pass-budget";
+import { removeEventSponsorAndRetirePartnerLink } from "@/lib/community-partners";
 import {
   createRegistrationInInventoryTransaction,
   runInventoryTransaction,
@@ -1293,16 +1294,7 @@ export async function setEventSponsorContractUrl(
 
 export async function removeSponsorFromEvent(eventId: string, eventSponsorId: string) {
   requireEventId(eventId);
-  const existing = await prisma.eventSponsor.findFirst({
-    where: { id: eventSponsorId, eventId },
-    select: { id: true },
-  });
-  if (!existing) throw new Error("Sponsorship not found for this event.");
-  const deleted = await prisma.eventSponsor.deleteMany({
-    where: { id: eventSponsorId, eventId },
-  });
-  if (deleted.count !== 1) throw new Error("Sponsorship not found for this event.");
-  return existing;
+  return removeEventSponsorAndRetirePartnerLink(eventId, eventSponsorId);
 }
 
 /**

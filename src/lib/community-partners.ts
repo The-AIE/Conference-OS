@@ -30,7 +30,7 @@ import {
 } from '@/lib/org-partner-contacts';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 import { readPartnerDiscountCodeId } from '@/lib/partner-discount-code';
-import { readAffiliatePartnerPassBudget } from '@/lib/partner-pass-budget';
+import { readAffiliatePartnerPassBudgetsForEvent } from '@/lib/partner-pass-budget-event';
 
 export type CommunityPartnerRow = {
   /** AffiliateOrganization id — primary handle for quota. */
@@ -122,15 +122,14 @@ export async function listCommunityPartners(
       : [];
 
   const esById = new Map(eventSponsors.map((es) => [es.id, es]));
+  const budgets = await readAffiliatePartnerPassBudgetsForEvent(prisma, eventId);
 
   const rows: CommunityPartnerRow[] = [];
   for (const org of communityOrgs) {
     const meta = parseCommunityPartnerNotes(org.notes);
     const es = meta.eventSponsorId ? esById.get(meta.eventSponsorId) : undefined;
-    const usage = await readAffiliatePartnerPassBudget(prisma, {
-      eventId,
-      affiliateOrganizationId: org.id,
-    });
+    const usage = budgets.get(org.id);
+    if (!usage) continue;
     const primary = primaryFromPartner(org);
     rows.push({
       id: org.id,
@@ -452,6 +451,64 @@ export async function updateCommunityPartner(
   });
 }
 
+export async function retireCommunityPartnerLinkForSponsor(
+  client: {
+    affiliateOrganization: {
+      findMany: typeof prisma.affiliateOrganization.findMany;
+      update: typeof prisma.affiliateOrganization.update;
+    };
+  },
+  eventId: string,
+  eventSponsorId: string,
+  notes: string | null | undefined,
+): Promise<void> {
+  const sponsorMeta = parseCommunityPartnerNotes(notes);
+  const orgs = await client.affiliateOrganization.findMany({
+    where: { eventId },
+    select: { id: true, notes: true },
+  });
+  for (const org of orgs) {
+    const orgMeta = parseCommunityPartnerNotes(org.notes);
+    if (!orgMeta.isCommunityPartner) continue;
+    if (
+      orgMeta.eventSponsorId !== eventSponsorId &&
+      org.id !== sponsorMeta.affiliateOrgId
+    ) {
+      continue;
+    }
+    await client.affiliateOrganization.update({
+      where: { id: org.id },
+      data: { notes: orgMeta.freeText || null },
+    });
+  }
+}
+
+export async function removeEventSponsorAndRetirePartnerLink(
+  eventId: string,
+  eventSponsorId: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.eventSponsor.findFirst({
+      where: { id: eventSponsorId, eventId },
+      select: { id: true, notes: true },
+    });
+    if (!existing) throw new Error('Sponsorship not found for this event.');
+    const deleted = await tx.eventSponsor.deleteMany({
+      where: { id: eventSponsorId, eventId },
+    });
+    if (deleted.count !== 1) {
+      throw new Error('Sponsorship not found for this event.');
+    }
+    await retireCommunityPartnerLinkForSponsor(
+      tx,
+      eventId,
+      eventSponsorId,
+      existing.notes,
+    );
+    return { id: existing.id };
+  });
+}
+
 export async function deleteCommunityPartner(
   eventId: string,
   affiliateOrgId: string
@@ -476,16 +533,18 @@ export async function deleteCommunityPartner(
     // Keep the affiliate org so historical scholarship refs stay valid; only
     // remove public logo placement. Clear the community-partner marker so it
     // no longer appears in the partner manager as an active partner.
-    if (meta.eventSponsorId) {
-      await prisma.eventSponsor.deleteMany({
-        where: { id: meta.eventSponsorId, eventId },
+    await prisma.$transaction(async (tx) => {
+      if (meta.eventSponsorId) {
+        await tx.eventSponsor.deleteMany({
+          where: { id: meta.eventSponsorId, eventId },
+        });
+      }
+      await tx.affiliateOrganization.update({
+        where: { id: org.id },
+        data: {
+          notes: meta.freeText || null,
+        },
       });
-    }
-    await prisma.affiliateOrganization.update({
-      where: { id: org.id },
-      data: {
-        notes: meta.freeText || null,
-      },
     });
     return;
   }

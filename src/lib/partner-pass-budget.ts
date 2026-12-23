@@ -62,7 +62,34 @@ export type PartnerPassBudgetClient = Pick<
   | "sponsorCompTicket"
 >;
 
-function floorCount(value: number): number {
+const ACTIVE_SCHOLARSHIP_REGISTRATION_STATUSES = [
+  "PENDING",
+  "GROUP_RESERVED",
+  "CONFIRMED",
+  "CHECKED_IN",
+  "DISPUTED",
+] as const;
+
+/** A scholarship grant occupies a slot while approved or while its ticket is still live. */
+export function activeScholarshipGrantWhere(
+  eventId: string,
+  affiliateOrganizationId?: string,
+): Prisma.ScholarshipApplicationWhereInput {
+  return {
+    eventId,
+    ...(affiliateOrganizationId ? { affiliateOrganizationId } : {}),
+    OR: [
+      { status: "APPROVED", registrationId: null },
+      {
+        registration: {
+          status: { in: [...ACTIVE_SCHOLARSHIP_REGISTRATION_STATUSES] },
+        },
+      },
+    ],
+  };
+}
+
+export function floorCount(value: number): number {
   return Math.max(0, Math.floor(value));
 }
 
@@ -147,7 +174,7 @@ export function resolveCommunityPartnerLink(input: {
   return "invalid";
 }
 
-function usageFromCounts(input: {
+export function usageFromCounts(input: {
   allotment: number;
   seats: PartnerPassSeat[];
   used: number;
@@ -178,7 +205,7 @@ function usageFromCounts(input: {
   };
 }
 
-function readOverrideAllotment(customBenefits: unknown): number | null {
+export function readOverrideAllotment(customBenefits: unknown): number | null {
   return readCompAllotmentOverride(customBenefits);
 }
 
@@ -192,17 +219,13 @@ async function loadSponsorCompSeats(
   });
 }
 
-async function loadApprovedScholarships(
+async function loadActiveScholarshipGrants(
   client: PartnerPassBudgetClient,
   eventId: string,
   affiliateOrganizationId: string,
 ): Promise<PartnerPassScholarship[]> {
   return client.scholarshipApplication.findMany({
-    where: {
-      eventId,
-      affiliateOrganizationId,
-      status: "APPROVED",
-    },
+    where: activeScholarshipGrantWhere(eventId, affiliateOrganizationId),
     select: { id: true, registrationId: true },
   });
 }
@@ -262,7 +285,7 @@ export async function readSponsorPassBudget(
   });
   const scholarships =
     org && linkStatus === "linked"
-      ? await loadApprovedScholarships(client, eventSponsor.eventId, org.id)
+      ? await loadActiveScholarshipGrants(client, eventSponsor.eventId, org.id)
       : [];
   const allotment =
     linkStatus === "linked" && org
@@ -313,11 +336,7 @@ export async function readAffiliatePartnerPassBudget(
   const orgMeta = parseCommunityPartnerNotes(org.notes);
   if (!orgMeta.isCommunityPartner) {
     const approved = await client.scholarshipApplication.count({
-      where: {
-        eventId: input.eventId,
-        affiliateOrganizationId: org.id,
-        status: "APPROVED",
-      },
+      where: activeScholarshipGrantWhere(input.eventId, org.id),
     });
     const allotment = floorCount(org.quota);
     const used = floorCount(approved);
@@ -347,20 +366,22 @@ export async function readAffiliatePartnerPassBudget(
         },
       })
     : null;
-  const seats = eventSponsor
-    ? await loadSponsorCompSeats(client, eventSponsor.id)
-    : [];
   const linkStatus = resolveCommunityPartnerLink({
     eventId: input.eventId,
     eventSponsor,
     affiliateOrg: org,
   });
   if (linkStatus !== "linked" || !eventSponsor) {
+    const scholarships = await loadActiveScholarshipGrants(
+      client,
+      input.eventId,
+      org.id,
+    );
     return {
       ...usageFromCounts({
         allotment: 0,
-        seats,
-        used: 0,
+        seats: [],
+        used: countActivePartnerGrants({ scholarships, seats: [] }),
         linkStatus: "invalid",
         overrideAllotment: null,
         tierTicketsIncluded: eventSponsor?.tier.ticketsIncluded ?? 0,
@@ -370,7 +391,8 @@ export async function readAffiliatePartnerPassBudget(
     };
   }
 
-  const scholarships = await loadApprovedScholarships(client, input.eventId, org.id);
+  const seats = await loadSponsorCompSeats(client, eventSponsor.id);
+  const scholarships = await loadActiveScholarshipGrants(client, input.eventId, org.id);
   const honorOverride = input.honorOverride !== false;
   const allotment = resolvePartnerPassAllowance({
     orgQuota: org.quota,
@@ -430,3 +452,4 @@ export async function assertCanApproveScholarshipGrant(
     );
   }
 }
+

@@ -16,6 +16,7 @@ import {
   resolveCompAllotment,
 } from "@/lib/sponsor-comp-tickets";
 import { readSponsorPassBudget } from "@/lib/partner-pass-budget";
+import { readSponsorPassBudgetsForEvent } from "@/lib/partner-pass-budget-event";
 import { parseCommunityPartnerNotes } from "@/lib/community-partners-core";
 
 export type InventoryItemKind = "TIER" | "ADDON";
@@ -347,9 +348,23 @@ export async function getCompTicketUsageByEvent(eventId: string) {
       overrideAllotment: number | null;
     }
   >();
+  const partnerBudgets = sponsors.some(
+    (eventSponsor) => parseCommunityPartnerNotes(eventSponsor.notes).isCommunityPartner,
+  )
+    ? await readSponsorPassBudgetsForEvent(prisma, eventId)
+    : null;
   for (const eventSponsor of sponsors) {
     if (parseCommunityPartnerNotes(eventSponsor.notes).isCommunityPartner) {
-      const usage = await getCompTicketUsage(eventSponsor.id);
+      const usage = partnerBudgets?.get(eventSponsor.id);
+      if (!usage) {
+        const fallback = computeCompAllotmentUsage(0, eventSponsor.compTickets);
+        map.set(eventSponsor.id, {
+          ...fallback,
+          tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
+          overrideAllotment: readCompAllotmentOverride(eventSponsor.customBenefits),
+        });
+        continue;
+      }
       map.set(eventSponsor.id, {
         allotment: usage.allotment,
         used: usage.used,

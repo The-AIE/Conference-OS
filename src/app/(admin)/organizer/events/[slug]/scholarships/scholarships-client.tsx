@@ -487,7 +487,7 @@ export default function ScholarshipManagementClient({
     setError(null);
     setSuccess(null);
 
-    const result = await setScholarshipAffiliateOrganization(id, affiliateOrganizationId || null);
+    const result = await setScholarshipAffiliateOrganization(eventId, id, affiliateOrganizationId || null);
 
     if (result.success) {
       router.refresh();

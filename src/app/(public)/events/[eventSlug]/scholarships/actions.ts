@@ -316,19 +316,19 @@ async function approveApplication(
   let registration;
   try {
     registration = await runInventoryTransaction(async (tx) => {
-      const current = await tx.scholarshipApplication.findUnique({
-        where: { id: applicationId },
-        select: { status: true },
+      const current = await tx.scholarshipApplication.findFirst({
+        where: { id: applicationId, eventId: application.eventId },
+        select: { status: true, affiliateOrganizationId: true },
       });
       if (!current || current.status === 'APPROVED') {
         throw new AlreadyApprovedError('Application is already approved');
       }
 
-      if (application.affiliateOrganizationId) {
+      if (current.affiliateOrganizationId) {
         try {
           await assertCanApproveScholarshipGrant(tx, {
             eventId: application.eventId,
-            affiliateOrganizationId: application.affiliateOrganizationId,
+            affiliateOrganizationId: current.affiliateOrganizationId,
           });
         } catch (error) {
           if (error instanceof PartnerPassBudgetError) {
@@ -586,14 +586,15 @@ export async function bulkUpdateStatus(
 }
 
 export async function setScholarshipAffiliateOrganization(
+  eventId: string,
   applicationId: string,
   affiliateOrganizationId: string | null
 ): Promise<{ success: boolean; error?: string }> {
   try {
     await requireAdmin();
     await runInventoryTransaction(async (tx) => {
-      const application = await tx.scholarshipApplication.findUnique({
-        where: { id: applicationId },
+      const application = await tx.scholarshipApplication.findFirst({
+        where: { id: applicationId, eventId },
         select: {
           eventId: true,
           status: true,
@@ -603,18 +604,29 @@ export async function setScholarshipAffiliateOrganization(
       if (!application) {
         throw new PartnerPassBudgetError('Application not found');
       }
+      if (affiliateOrganizationId) {
+        const org = await tx.affiliateOrganization.findFirst({
+          where: { id: affiliateOrganizationId, eventId },
+          select: { id: true },
+        });
+        if (!org) {
+          throw new PartnerPassBudgetError(
+            'Affiliate organization not found for this event.',
+          );
+        }
+      }
       if (
         affiliateOrganizationId &&
         application.status === 'APPROVED' &&
         application.affiliateOrganizationId !== affiliateOrganizationId
       ) {
         await assertCanApproveScholarshipGrant(tx, {
-          eventId: application.eventId,
+          eventId,
           affiliateOrganizationId,
         });
       }
-      await tx.scholarshipApplication.update({
-        where: { id: applicationId },
+      await tx.scholarshipApplication.updateMany({
+        where: { id: applicationId, eventId },
         data: { affiliateOrganizationId },
       });
     });

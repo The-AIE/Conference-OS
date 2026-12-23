@@ -106,7 +106,9 @@ describe("community partner reciprocal quota (#822)", () => {
   });
 
   it("lets the dashboard and writer share remaining capacity at the exact quota", async () => {
-    mocks.scholarshipFindMany.mockResolvedValue([{ id: "sch-1", registrationId: "reg-1" }]);
+    mocks.scholarshipFindMany.mockResolvedValue([
+      { id: "sch-1", registrationId: "reg-1", affiliateOrganizationId: "org-1" },
+    ]);
     mocks.eventSponsorFindUnique.mockResolvedValue(
       linkedSponsor({ seats: [{ id: "seat-1", status: "ALLOCATED" }] }),
     );
@@ -117,7 +119,7 @@ describe("community partner reciprocal quota (#822)", () => {
       linkedSponsor({ seats: [{ id: "seat-1", status: "ALLOCATED" }] }),
     ]);
     mocks.sponsorCompTicketFindMany.mockResolvedValue([
-      { id: "seat-1", status: "ALLOCATED" },
+      { id: "seat-1", eventSponsorId: "es-1", status: "ALLOCATED" },
     ]);
 
     const [partner] = await listCommunityPartners("event-1");
@@ -239,5 +241,50 @@ describe("community partner reciprocal quota (#822)", () => {
         count: 2,
       }),
     ).resolves.toMatchObject({ remaining: 2, allotment: 3 });
+  });
+
+  it("keeps approved scholarship usage visible when the sponsor link is invalid", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue(
+      linkedSponsor({
+        notes: encodeCommunityPartnerNotes({ eventSponsorId: "es-1" }),
+      }),
+    );
+    mocks.scholarshipFindMany.mockResolvedValue([
+      { id: "sch-1", registrationId: "reg-1", affiliateOrganizationId: "org-1" },
+    ]);
+
+    const budget = await readAffiliatePartnerPassBudget(prisma, {
+      eventId: "event-1",
+      affiliateOrganizationId: "org-1",
+    });
+    expect(budget.linkStatus).toBe("invalid");
+    expect(budget.used).toBe(1);
+    expect(budget.canAllocate(1)).toBe(false);
+    expect(mocks.sponsorCompTicketFindMany).not.toHaveBeenCalled();
+  });
+
+  it("counts a live scholarship registration after the application leaves APPROVED", async () => {
+    await readAffiliatePartnerPassBudget(prisma, {
+      eventId: "event-1",
+      affiliateOrganizationId: "org-1",
+    });
+    expect(mocks.scholarshipFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          eventId: "event-1",
+          affiliateOrganizationId: "org-1",
+          OR: expect.arrayContaining([
+            { status: "APPROVED", registrationId: null },
+            {
+              registration: {
+                status: {
+                  in: ["PENDING", "GROUP_RESERVED", "CONFIRMED", "CHECKED_IN", "DISPUTED"],
+                },
+              },
+            },
+          ]),
+        }),
+      }),
+    );
   });
 });
