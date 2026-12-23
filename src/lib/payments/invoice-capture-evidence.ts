@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { DisputeProblem } from "@/lib/payments/dispute-failure";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { stripeObjectId } from "./stripe-object-id";
@@ -49,14 +50,14 @@ export function readCapture(row: { id: string; action: string; entityType: strin
   if (!row) return null;
   const value = captureSchema.parse(row.diff);
   if (row.id !== captureId(value.paymentId) || row.action !== "invoice.capture" ||
-    row.entityType !== "StripeCapture" || row.entityId !== value.paymentId) throw new Error("Invoice capture ownership invalid");
+    row.entityType !== "StripeCapture" || row.entityId !== value.paymentId) throw new DisputeProblem("ownership_evidence");
   return value;
 }
 
 /** Shared bounded funding inventory for refund and dispute observations. */
 export async function loadInvoiceCaptures(tx: Prisma.TransactionClient, capture: InvoiceCapture,
   invoice: { amountCents: number; currency: string; ticketOrderId: string; ticketOrder: { eventId: string; stripeInvoiceId: string | null; amountCents: number; currency: string } }, includeRefunds = false) {
-  const invalid = () => new Error("Invoice capture ownership invalid");
+  const invalid = () => new DisputeProblem("ownership_evidence");
   if (invoice.ticketOrderId !== capture.orderId || invoice.ticketOrder.eventId !== capture.eventId ||
     invoice.ticketOrder.stripeInvoiceId !== capture.invoiceId || invoice.currency !== capture.currency ||
     invoice.ticketOrder.currency !== capture.currency || invoice.amountCents !== invoice.ticketOrder.amountCents) throw invalid();
@@ -66,7 +67,11 @@ export async function loadInvoiceCaptures(tx: Prisma.TransactionClient, capture:
   const refundStates = includeRefunds ? rows.filter(row => row.action === "invoice.refund_state") : [];
   if (refundStates.length > 100) throw invalid();
   const captures = rows.filter(row => !refundStates.includes(row)).map(row => {
-    const value = readCapture(row)!;
+    let value: InvoiceCapture;
+    try { value = readCapture(row)!; } catch {
+      // Stored sibling corruption is local ownership evidence, not provider shape.
+      throw invalid();
+    }
     if (value.orderId !== capture.orderId || value.ticketInvoiceId !== capture.ticketInvoiceId ||
       value.eventId !== capture.eventId || value.invoiceId !== capture.invoiceId || value.currency !== capture.currency) throw invalid();
     return value;

@@ -82,3 +82,112 @@ describe("vitest integration config", () => {
     expect(() => injected.onTestRunEnd([])).toThrow(/collected=0/);
   });
 });
+
+describe("dispute proof CLI selectors", () => {
+  const history = "tests/integration/invoice-dispute-history.integration.ts";
+  const capture = "tests/integration/invoice-capture-index.integration.ts";
+  const root = process.cwd();
+  const vitestArgv = ["/usr/local/bin/node", `${root}/node_modules/vitest/vitest.mjs`, "run"];
+
+  it.each([
+    ["exact relative path", history],
+    ["./-prefixed path", `./${history}`],
+    ["absolute path", `${root}/${history}`],
+    ["file:line selector", `${history}:665`],
+    ["./-prefixed file:line selector", `./${history}:665`],
+    ["partial selector", "invoice-dispute-history"],
+    ["partial path selector", "integration/invoice-dispute-history.integration"],
+  ])("keeps the requested proof collected for a %s", async (_label, selector) => {
+    const { disputeProofExclusions } = await import("../../vitest.integration.config");
+    const excluded = disputeProofExclusions([...vitestArgv, "--config", "vitest.integration.config.ts", selector, "--maxWorkers=2"], root);
+    expect(excluded).not.toContain(history);
+    expect(excluded).toContain(capture);
+  });
+
+  it("recognizes backslash-separated selectors on Windows", async () => {
+    const { cliSelectorMatches, disputeProofExclusions } = await import("../../vitest.integration.config");
+    expect(cliSelectorMatches(history.replaceAll("/", "\\"), history, root)).toBe(true);
+    expect(cliSelectorMatches(`.\\${history.replaceAll("/", "\\")}:12`, history, root)).toBe(true);
+    // The default exclusion path still honors POSIX selectors on this platform.
+    expect(disputeProofExclusions([`./${capture}`], root)).not.toContain(capture);
+  });
+
+  it("matches Windows relative paths that node:path returns with backslashes", async () => {
+    const { cliSelectorMatches } = await import("../../vitest.integration.config");
+    const { win32 } = await import("node:path");
+    const winRoot = "C:\\repo";
+    // Simulate Windows semantics: relative() yields backslash-separated paths.
+    const relativeFile = win32.relative(winRoot, win32.resolve(winRoot, history));
+    expect(relativeFile).toContain("\\");
+    expect(cliSelectorMatches("tests/integration/", history, winRoot)).toBe(true);
+    expect(cliSelectorMatches("tests\\integration\\", history, winRoot)).toBe(true);
+    expect(cliSelectorMatches("tests/integration/", capture, winRoot)).toBe(true);
+  });
+
+  it("includes a trailing-directory selector under Windows path separators and excludes an unselected proof", async () => {
+    const { cliSelectorMatches, disputeProofExclusions } = await import("../../vitest.integration.config");
+    const { win32 } = await import("node:path");
+    const winRoot = "C:\\repo";
+    const directory = ".\\tests\\integration\\";
+    const relativeFile = win32.relative(winRoot, win32.resolve(winRoot, history));
+    const relativeFilter = `${win32.relative(winRoot, win32.resolve(winRoot, directory.replaceAll("\\", "/")))}/`;
+    expect(relativeFile).toContain("\\");
+    expect(relativeFilter).toBe("tests\\integration/");
+    // A raw compare misses: Windows relative() keeps a backslash before the appended slash.
+    expect(relativeFile.includes(relativeFilter)).toBe(false);
+    expect(relativeFile.includes(directory.replaceAll("\\", "/"))).toBe(false);
+    expect(cliSelectorMatches(directory, history, winRoot, "win32")).toBe(true);
+    expect(cliSelectorMatches(directory, capture, winRoot, "win32")).toBe(true);
+    expect(cliSelectorMatches(".\\tests\\unit\\", history, winRoot, "win32")).toBe(false);
+    expect(cliSelectorMatches("C:\\repo\\tests\\integration\\", history, winRoot, "win32")).toBe(true);
+    expect(cliSelectorMatches("C:\\repo\\tests\\unit\\", history, winRoot, "win32")).toBe(false);
+    expect(disputeProofExclusions([".\\tests\\unit\\"], winRoot, "win32")).toEqual([history, capture]);
+    const selected = disputeProofExclusions([directory], winRoot, "win32");
+    expect(selected).not.toContain(history);
+    expect(selected).not.toContain(capture);
+    const one = disputeProofExclusions([history.replaceAll("/", "\\")], winRoot, "win32");
+    expect(one).not.toContain(history);
+    expect(one).toContain(capture);
+  });
+
+  it("keeps both proofs excluded for option values such as --root .", async () => {
+    const { disputeProofExclusions, positionalFilters } = await import("../../vitest.integration.config");
+    const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", "--root", ".", "--reporter", "verbose"];
+    expect(positionalFilters(broad)).toEqual([]);
+    expect(disputeProofExclusions(broad, root)).toEqual([history, capture]);
+    expect(positionalFilters([...broad, history])).toEqual([history]);
+    expect(disputeProofExclusions([...broad, history], root)).toEqual([capture]);
+    expect(disputeProofExclusions([...vitestArgv, "--root=.", `--dir`, "."], root)).toEqual([history, capture]);
+  });
+
+  it("keeps both proofs excluded for short option values such as -r .", async () => {
+    const { disputeProofExclusions, positionalFilters } = await import("../../vitest.integration.config");
+    for (const short of ["-r", "-c", "-p", "-t"]) {
+      const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", short, "."];
+      expect(positionalFilters(broad), short).toEqual([]);
+      expect(disputeProofExclusions(broad, root), short).toEqual([history, capture]);
+      // An explicit proof selector after a short option value still selects that proof.
+      expect(positionalFilters([...broad, history]), short).toEqual([history]);
+      expect(disputeProofExclusions([...broad, history], root), short).toEqual([capture]);
+    }
+  });
+
+  it("treats negated options such as --no-browser as booleans, not value options", async () => {
+    const { disputeProofExclusions, positionalFilters } = await import("../../vitest.integration.config");
+    for (const negated of ["--no-browser", "-no-browser"]) {
+      const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", negated];
+      expect(positionalFilters(broad), negated).toEqual([]);
+      expect(disputeProofExclusions(broad, root), negated).toEqual([history, capture]);
+      // A proof selector after a negated option is still a positional filter.
+      expect(positionalFilters([...broad, history]), negated).toEqual([history]);
+      expect(disputeProofExclusions([...broad, history], root), negated).toEqual([capture]);
+    }
+  });
+
+  it("still excludes both proofs from unselected broad collection", async () => {
+    const { disputeProofExclusions } = await import("../../vitest.integration.config");
+    const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", "--reporter=verbose", "--maxWorkers=2"];
+    expect(disputeProofExclusions(broad, root)).toEqual([history, capture]);
+    expect(disputeProofExclusions([...broad, "tests/integration/invoice-refunds.integration.ts"], root)).toEqual([history, capture]);
+  });
+});
