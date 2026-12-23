@@ -293,7 +293,7 @@ function runGit(cwd, args, input) {
   });
 }
 
-const LOG = ["log", "--no-merges", "--no-color", "--no-show-signature"];
+const LOG = ["log", "--no-color", "--no-show-signature"];
 const lines = (text) => text.split("\n").filter(Boolean);
 
 function patchIdsBySha(git, dir, range) {
@@ -342,11 +342,17 @@ export function readSyncState({
   const changes = lines(log).map((line) => {
     const tab = line.indexOf("\t");
     const sha = line.slice(0, tab);
-    const raw = git(upstreamDir, ["diff-tree", "-r", "--root", "--no-renames", "--no-commit-id", "-z", sha]).split("\0");
+    // Merge commits are accounted too: diff-tree prints nothing for a merge
+    // unless it is compared with a parent, so compare it with its first parent.
+    // A path value is its mode and blob, so a mode-only change (an executable
+    // bit, a symlink) counts as a difference as well.
+    const parents = git(upstreamDir, ["rev-list", "--parents", "-n", "1", sha]).trim().split(/\s+/).slice(1);
+    const range = parents.length > 1 ? [parents[0], sha] : [sha];
+    const raw = git(upstreamDir, ["diff-tree", "-r", "--root", "--no-renames", "--no-commit-id", "-z", ...range]).split("\0");
     const files = Object.create(null);
     for (let i = 0; i + 1 < raw.length; i += 2) {
-      const blob = raw[i].split(" ")[3];
-      files[raw[i + 1]] = /^0+$/.test(blob) ? null : blob;
+      const [, mode, , blob] = raw[i].split(" ");
+      files[raw[i + 1]] = /^0+$/.test(blob) ? null : mode + ":" + blob;
     }
     return { sha, subject: line.slice(tab + 1), patchId: upstreamIds.get(sha) ?? null, files };
   });
@@ -358,7 +364,10 @@ export function readSyncState({
     const tab = record.indexOf("\t");
     if (tab < 0) continue;
     const file = record.slice(tab + 1);
-    if (touched.has(file)) files[file] = record.slice(0, tab).split(" ")[2];
+    if (touched.has(file)) {
+      const [mode, , blob] = record.slice(0, tab).split(" ");
+      files[file] = mode + ":" + blob;
+    }
     const migration = migrationOf(file);
     if (migration) migrations.add(migration);
   }

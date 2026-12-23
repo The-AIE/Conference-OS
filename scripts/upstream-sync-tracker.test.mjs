@@ -377,6 +377,57 @@ test("real repositories: squash merge, missed feature, conflicting migration, si
   });
 });
 
+test("real repositories: a merge commit conflict resolution and a mode-only change are accounted", () => {
+  const root = mkdtempSync(join(tmpdir(), "upstream-sync-tracker-merge-"));
+  try {
+    const upstream = join(root, "upstream");
+    const downstream = join(root, LABEL);
+    mkdirSync(upstream);
+    git(upstream, ["init", "-q", "--object-format=sha1", "-b", "main"]);
+    const base = commit(upstream, "chore: base", { "app/shared.txt": "base\n", "bin/tool.sh": "echo tool\n" });
+    git(root, ["clone", "-q", upstream, downstream]);
+
+    git(upstream, ["checkout", "-q", "-b", "feature"]);
+    commit(upstream, "feat: branch edit", { "app/shared.txt": "branch\n" });
+    git(upstream, ["checkout", "-q", "main"]);
+    commit(upstream, "feat: main edit", { "app/shared.txt": "main\n" });
+    try {
+      git(upstream, ["merge", "-q", "--no-ff", "feature"]);
+    } catch {
+      // Expected: both sides edited the same line.
+    }
+    const merge = commit(upstream, "Merge branch feature with resolution", { "app/shared.txt": "resolved\n" });
+    git(upstream, ["update-index", "--chmod=+x", "bin/tool.sh"]);
+    git(upstream, ["commit", "-q", "-m", "chore: make tool executable"]);
+    const pin = git(upstream, ["rev-parse", "HEAD"]).trim();
+    assert.equal(git(upstream, ["rev-list", "--parents", "-n", "1", merge]).trim().split(/\s+/).length, 3);
+
+    const { changes } = readSyncState({
+      upstreamDir: upstream, downstreamDir: downstream, lastVerifiedSync: base, pinnedRevision: pin, git,
+    });
+    assert.ok(changes.some((change) => change.sha === merge), "the merge commit is accounted");
+
+    const reportFile = join(root, "report.json");
+    const errors = [];
+    const code = main(
+      ["--upstream", upstream, "--downstream", downstream, "--label", LABEL, "--last-verified-sync", base,
+        "--pin", pin, "--out", reportFile],
+      { git, error: (text) => errors.push(text) },
+    );
+    assert.deepEqual(errors, []);
+    assert.equal(code, 2);
+    const report = JSON.parse(readFileSync(reportFile, "utf8"));
+    const mergeEntry = report.changes.find((entry) => entry.sha === merge);
+    assert.equal(mergeEntry.status, "pending");
+    assert.deepEqual(mergeEntry.differing, ["app/shared.txt"]);
+    const modeEntry = report.changes.find((entry) => entry.subject === "chore: make tool executable");
+    assert.equal(modeEntry.status, "pending");
+    assert.deepEqual(modeEntry.differing, ["bin/tool.sh"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the reader refuses a sync point that is not behind the pin", () => {
   withFixture(({ upstream, downstream, shas }) => {
     assert.throws(
