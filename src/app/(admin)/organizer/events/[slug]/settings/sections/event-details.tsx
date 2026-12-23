@@ -184,12 +184,9 @@ export default function EventDetailsSection({
                 : {}),
             }
           : undefined;
-      const result = await updateEventDetails(
-        event.id,
-        buildPayload(),
-        options
-      );
+      const result = await updateEventDetails(event.id, buildPayload(), options);
 
+      if (result.status === 409) { toast.error(result.message); return; }
       if (result.status === 'needs_schedule_confirmation') {
         setScheduleConfirm({ sessionCount: result.sessionCount });
         return;

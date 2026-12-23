@@ -133,6 +133,8 @@ export async function resolveCrmSubject(
         select: {
           id: true,
           paid: true,
+          invoiceSentDate: true,
+          invoiceReference: true,
           pipelineStage: true,
           pipelineAmountCents: true,
           expectedCloseAt: true,
@@ -166,6 +168,8 @@ export async function resolveCrmSubject(
           tier: es.tier.name,
           stage,
           paid: es.paid ? "yes" : "no",
+          invoiceSentDate: es.invoiceSentDate?.toISOString().slice(0, 10) ?? null,
+          invoiceReference: es.invoiceReference ?? null,
           amountCents:
             es.pipelineAmountCents != null
               ? String(es.pipelineAmountCents)

@@ -4,6 +4,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { STRIPE_INVOICE_ORDER_WHERE } from '@/lib/ticketing/inventory-policy';
+import { voidStripeInvoiceForOrder, assertInvoiceCancellationReady } from '@/lib/payments/ticket-invoice';
 import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 import { Prisma, type EventVisibility } from "@prisma/client";
@@ -46,6 +48,10 @@ class VolunteerRecordsPreventDeletion extends Error {
     super(VOLUNTEER_RECORDS_BLOCK_DELETE);
     this.name = 'VolunteerRecordsPreventDeletion';
   }
+}
+
+class UnrelatedForeignKeyPreventsDeletion extends Error {
+  constructor() { super('Failed to delete event.'); }
 }
 
 function foreignKeyText(error: unknown): string | null {
@@ -100,6 +106,13 @@ async function eventHasPreservedVolunteerRecords(
 export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   await requireEventPermission("event:manage", { eventId });
 
+  if (await eventHasPreservedVolunteerRecords(prisma, eventId)) {
+    return { ok: false, code: 'volunteer_records', message: VOLUNTEER_RECORDS_BLOCK_DELETE };
+  }
+  const invoiceOrders = await prisma.ticketOrder.findMany({ where: { eventId, ...STRIPE_INVOICE_ORDER_WHERE }, select: { id: true } });
+  const voided = new Map<string, string | null>();
+  for (const order of invoiceOrders) voided.set(order.id, await voidStripeInvoiceForOrder(order.id));
+
   // Collect all attachment keys and delete the event in one SERIALIZABLE transaction so racing upload
   // inserts cannot lose their cleanup keys; allow a bounded 30 seconds for the cascade while
   // retaining the normal connection wait limit. Check preserved volunteer records inside that
@@ -112,6 +125,8 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
         if (await eventHasPreservedVolunteerRecords(tx, eventId)) {
           throw new VolunteerRecordsPreventDeletion();
         }
+        const issuing = await tx.ticketOrder.findMany({ where: { eventId, ...STRIPE_INVOICE_ORDER_WHERE }, select: { id: true } });
+        for (const order of issuing) await assertInvoiceCancellationReady(tx, order.id, voided.get(order.id) ?? null);
         const attachments = await tx.projectTaskAttachment.findMany({
           where: { task: { eventId } },
           select: { fileKey: true },
@@ -123,12 +138,7 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
             throw new VolunteerRecordsPreventDeletion();
           }
           if (foreignKeyText(error) !== null) {
-            log.error(
-              'deleteEvent rolled back on an unrelated foreign key',
-              error,
-              { eventId },
-            );
-            throw new Error('Failed to delete event.');
+            throw new UnrelatedForeignKeyPreventsDeletion();
           }
           throw error;
         }
@@ -137,6 +147,9 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
       { timeout: 30_000 },
     );
   } catch (error) {
+    if (error instanceof UnrelatedForeignKeyPreventsDeletion) {
+      log.error('deleteEvent rolled back on an unrelated foreign key', undefined, { name: 'UnrelatedForeignKeyPreventsDeletion', code: 'ERR_DB_002' });
+    }
     if (error instanceof VolunteerRecordsPreventDeletion) {
       return {
         ok: false,
@@ -170,6 +183,7 @@ async function sweepOpenDemoCheckoutSessions(eventId: string) {
     where: {
       eventId,
       status: 'PENDING',
+      ticketOrderId: null,
       stripeCheckoutSessionId: { not: null },
       groupSeat: null,
     },
@@ -221,6 +235,7 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
     where: {
       eventId,
       status: 'PENDING',
+      ticketOrderId: null,
       stripeCheckoutSessionId: { not: null },
     },
     select: { id: true, stripeCheckoutSessionId: true },

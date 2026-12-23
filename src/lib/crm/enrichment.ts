@@ -5,14 +5,13 @@
 
 import "server-only";
 
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { normalizeCrmEmail } from "@/lib/crm/local-core";
-import {
-  getEnrichmentProvider,
-  type EnrichmentProviderResult,
-} from "@/lib/crm/enrichment-provider";
+import { getEnrichmentProvider } from "@/lib/crm/enrichment-provider";
 import {
   getLeadForEventSponsor,
   type LeadPublicFields,
@@ -22,7 +21,52 @@ const log = createLogger("crm-enrichment");
 
 /** `NoopEnrichmentProvider.name` — enrichment is switched off. */
 const ENRICHMENT_DISABLED_PROVIDER = "none";
-const ENRICHMENT_DISABLED_REASON = "Enrichment provider not configured";
+export const ENRICHMENT_DISABLED_REASON = "Enrichment provider not configured";
+
+/** The only public copy for enrichment failures; never derive it from provider input. */
+export const ENRICHMENT_FAILURE_MESSAGE = "Enrichment failed. Please try again.";
+
+type EnrichmentFailureOutcome =
+  | "provider_rejection"
+  | "timeout"
+  | "malformed_response"
+  | "thrown_exception";
+
+/** Private classification signal: provider messages never determine an outcome. */
+class EnrichmentFailure extends Error {
+  constructor(readonly outcome: EnrichmentFailureOutcome) {
+    super(outcome);
+  }
+}
+
+/** Only deployment-known provider labels may enter logs. Never truncate arbitrary input. */
+export function reportEnrichmentFailure(
+  outcome: EnrichmentFailureOutcome,
+  requestId: string = randomUUID(),
+  providerName: unknown = "unknown",
+): void {
+  const provider = providerName === "fixture" || providerName === "none"
+    ? providerName
+    : "unknown";
+  log.warn("enrichment_failed", { code: outcome, requestId, provider });
+}
+
+// The current interface has no rejection union. Explicit negative envelopes are
+// rejected defensively; all other responses must match the partial-field contract.
+const providerRejection = z.union([
+  z.object({ ok: z.literal(false) }),
+  z.object({ success: z.literal(false) }),
+]);
+const providerResponse = z.strictObject({
+  companyName: z.string().nullable().optional(),
+  jobTitle: z.string().nullable().optional(),
+  linkedInUrl: z.string().nullable().optional(),
+  companySize: z.string().nullable().optional(),
+  industry: z.string().nullable().optional(),
+  provider: z.string().nullable().optional(),
+  confidence: z.number().nullable().optional(),
+  raw: z.record(z.string(), z.json()).nullable().optional(),
+}).refine(value => Object.keys(value).length > 0);
 
 /**
  * Resolve the deployment's single Organization.
@@ -130,160 +174,145 @@ export type EnrichCrmContactResult =
  */
 export async function enrichCrmContact(
   contactId: string,
+  options?: { timeoutMs?: number },
 ): Promise<EnrichCrmContactResult> {
-  // No provider wired (the default): do nothing at all — not even a contact
-  // read. Enrichment is opt-in until a real provider is chosen.
-  if (getEnrichmentProvider().name === ENRICHMENT_DISABLED_PROVIDER) {
-    return { ok: false, error: ENRICHMENT_DISABLED_REASON };
-  }
-
-  const contact = await prisma.crmContact.findUnique({
-    where: { id: contactId },
-    select: {
-      id: true,
-      email: true,
-      firstName: true,
-      lastName: true,
-      companyName: true,
-      jobTitle: true,
-      enrichment: { select: { id: true } },
-    },
-  });
-
-  if (!contact) {
-    return { ok: false, error: "Contact not found" };
-  }
-
-  const provider = getEnrichmentProvider();
-  let result: EnrichmentProviderResult | null;
+  const requestId = randomUUID();
+  let providerName: unknown = "unknown";
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    result = await provider.enrich({
-      id: contact.id,
-      email: contact.email,
-      firstName: contact.firstName,
-      lastName: contact.lastName,
-      companyName: contact.companyName,
-      jobTitle: contact.jobTitle,
-    });
+    const provider = getEnrichmentProvider();
+    providerName = provider.name;
+    // Disabled enrichment must not read, write, start timers, or log a failure.
+    if (providerName === ENRICHMENT_DISABLED_PROVIDER) {
+      return { ok: false, error: ENRICHMENT_DISABLED_REASON };
+    }
+
+    async function attempt(): Promise<EnrichCrmContactResult> {
+      const contact = await prisma.crmContact.findUnique({
+        where: { id: contactId },
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          companyName: true,
+          jobTitle: true,
+          enrichment: { select: { id: true } },
+        },
+      });
+      if (expired) throw new EnrichmentFailure("timeout");
+      if (!contact) return { ok: false, error: "Contact not found" };
+
+      const response: unknown = await provider.enrich({
+        id: contact.id,
+        email: contact.email,
+        firstName: contact.firstName,
+        lastName: contact.lastName,
+        companyName: contact.companyName,
+        jobTitle: contact.jobTitle,
+      });
+      // The race cannot cancel external I/O. Check before validation/persistence
+      // so a late provider response cannot resume writes or emit another log.
+      if (expired) throw new EnrichmentFailure("timeout");
+      if (providerRejection.safeParse(response).success) {
+        throw new EnrichmentFailure("provider_rejection");
+      }
+      const parsed = providerResponse.safeParse(response);
+      if (!parsed.success) throw new EnrichmentFailure("malformed_response");
+      const result = parsed.data;
+
+      const now = new Date();
+      const rawJson: Prisma.InputJsonValue | undefined = result.raw
+        ? (result.raw as Prisma.InputJsonValue)
+        : undefined;
+      const data = {
+        companyName: result.companyName ?? null,
+        jobTitle: result.jobTitle ?? null,
+        linkedInUrl: result.linkedInUrl ?? null,
+        companySize: result.companySize ?? null,
+        industry: result.industry ?? null,
+        provider: result.provider ?? provider.name,
+        fetchedAt: now,
+        confidence:
+          typeof result.confidence === "number" && Number.isFinite(result.confidence)
+            ? result.confidence
+            : null,
+        raw: rawJson,
+      };
+
+      // The deadline bounds lookup/provider work, not persistence. Once a write
+      // starts, await its result so a saved enrichment still triggers refresh.
+      if (timer !== undefined) clearTimeout(timer);
+      const existingId = contact.enrichment?.id;
+      if (existingId) {
+        const updated = await prisma.crmContactEnrichment.update({
+          where: { id: existingId },
+          data,
+          select: { id: true, provider: true },
+        });
+        return {
+          ok: true,
+          contactId,
+          enrichmentId: updated.id,
+          created: false,
+          provider: updated.provider,
+        };
+      }
+
+      // Prefer upsert on contactId unique for race safety if two creates race.
+      const upserted = await prisma.crmContactEnrichment.upsert({
+        where: { contactId },
+        create: {
+          contactId,
+          ...data,
+        },
+        update: data,
+        select: { id: true, provider: true },
+      });
+
+      return {
+        ok: true,
+        contactId,
+        enrichmentId: upserted.id,
+        created: !existingId,
+        provider: upserted.provider,
+      };
+    }
+
+    return await Promise.race([
+      attempt(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true;
+          reject(new EnrichmentFailure("timeout"));
+        }, options?.timeoutMs ?? ENRICHMENT_SAFE_TIMEOUT_MS);
+      }),
+    ]);
   } catch (error) {
-    log.error("enrichment_provider_failed", error, {
-      contactId,
-      provider: provider.name,
-    });
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : "Enrichment provider failed",
-    };
+    reportEnrichmentFailure(
+      error instanceof EnrichmentFailure ? error.outcome : "thrown_exception",
+      requestId,
+      providerName,
+    );
+    return { ok: false, error: ENRICHMENT_FAILURE_MESSAGE };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
-
-  if (!result) {
-    return { ok: false, error: "Provider returned no enrichment" };
-  }
-
-  const now = new Date();
-  const rawJson: Prisma.InputJsonValue | undefined = result.raw
-    ? (result.raw as Prisma.InputJsonValue)
-    : undefined;
-  const data = {
-    companyName: result.companyName ?? null,
-    jobTitle: result.jobTitle ?? null,
-    linkedInUrl: result.linkedInUrl ?? null,
-    companySize: result.companySize ?? null,
-    industry: result.industry ?? null,
-    provider: result.provider ?? provider.name,
-    fetchedAt: now,
-    confidence:
-      typeof result.confidence === "number" && Number.isFinite(result.confidence)
-        ? result.confidence
-        : null,
-    raw: rawJson,
-  };
-
-  const existingId = contact.enrichment?.id;
-  if (existingId) {
-    const updated = await prisma.crmContactEnrichment.update({
-      where: { id: existingId },
-      data,
-      select: { id: true, provider: true },
-    });
-    return {
-      ok: true,
-      contactId,
-      enrichmentId: updated.id,
-      created: false,
-      provider: updated.provider,
-    };
-  }
-
-  // Prefer upsert on contactId unique for race safety if two creates race.
-  const upserted = await prisma.crmContactEnrichment.upsert({
-    where: { contactId },
-    create: {
-      contactId,
-      ...data,
-    },
-    update: data,
-    select: { id: true, provider: true },
-  });
-
-  return {
-    ok: true,
-    contactId,
-    enrichmentId: upserted.id,
-    created: !existingId,
-    provider: upserted.provider,
-  };
 }
 
-/**
- * Bound enrichment waits to three seconds so a hung provider cannot stall contact creation.
- * enrichCrmContactSafe abandons the wait while preserving the committed contact.
- */
+/** Bound enrichment waits so a hung provider cannot stall contact creation. */
 export const ENRICHMENT_SAFE_TIMEOUT_MS = 3_000;
 
 /**
- * Fire-and-forget-safe wrapper for contact-creation paths. Logs failures
- * and timeouts but never throws into the create path. A hung provider is
- * abandoned after {@link ENRICHMENT_SAFE_TIMEOUT_MS}; the contact row has
- * already been committed and creation still returns successfully.
+ * Contact creation ignores the sanitized result. The core owns the timeout and
+ * the one failure log per attempt; this wrapper must not re-log returned text.
  */
 export async function enrichCrmContactSafe(
   contactId: string,
   options?: { timeoutMs?: number },
 ): Promise<void> {
-  const timeoutMs = options?.timeoutMs ?? ENRICHMENT_SAFE_TIMEOUT_MS;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const result = await Promise.race([
-      enrichCrmContact(contactId),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error("enrichment_timeout"));
-        }, timeoutMs);
-      }),
-    ]);
-    // Enrichment being switched off is the normal production state, not a
-    // fault — warning on it would fire for every contact ever created.
-    if (!result.ok && result.error !== ENRICHMENT_DISABLED_REASON) {
-      log.warn("enrichment_skipped", { contactId, error: result.error });
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message === "enrichment_timeout") {
-      // Never log email or other PII — contactId is enough for correlation.
-      log.warn("enrichment_safe_timeout", {
-        contactId,
-        timeoutMs,
-      });
-    } else {
-      log.warn("enrichment_safe_failed", {
-        contactId,
-        error: message,
-      });
-    }
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  await enrichCrmContact(contactId, options);
 }
 
 export type ContactWithEnrichmentView = {

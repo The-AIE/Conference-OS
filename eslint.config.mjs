@@ -6,6 +6,14 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import tseslint from "typescript-eslint";
+import {
+  loadSourceLineBaseline,
+  sourceLineCapConfig,
+} from "./scripts/source-line-cap.mjs";
+
+const sourceLineBaseline = loadSourceLineBaseline(
+  new URL("./scripts/source-line-cap.baseline.json", import.meta.url),
+);
 
 /**
  * ConferenceOS ESLint (flat config).
@@ -89,28 +97,9 @@ const eslintConfig = defineConfig([
       ],
     },
   },
-  // File size (§6). Warn-only — reported, never blocking (same as CI).
-  // One exported React component per file → 600 for .tsx.
-  {
-    files: ["**/*.tsx"],
-    rules: {
-      "max-lines": [
-        "warn",
-        { max: 600, skipBlankLines: false, skipComments: false },
-      ],
-    },
-  },
-  // actions.ts splits by domain at 800 lines; the split domain files under
-  // ./actions/ carry the same budget.
-  {
-    files: ["**/actions.ts", "**/actions/*.ts"],
-    rules: {
-      "max-lines": [
-        "warn",
-        { max: 800, skipBlankLines: false, skipComments: false },
-      ],
-    },
-  },
+  // Source files cap at 600 non-blank, non-comment lines. Existing large
+  // modules are held to the exact effective-line counts in the baseline.
+  ...sourceLineCapConfig(sourceLineBaseline),
   // Logger implementations write JSON lines via console (intentional).
   {
     files: ["src/lib/logger.ts", "src/lib/client-errors.ts"],

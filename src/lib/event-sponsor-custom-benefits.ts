@@ -6,7 +6,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, type SerializableRetryOptions } from "@/lib/prisma-retry";
 import { mergeCompAllotmentOverride } from "@/lib/sponsor-comp-tickets";
 import { getCompTicketUsage } from "@/lib/services/sponsorship-read";
 
@@ -29,6 +29,7 @@ export async function updateEventSponsorCustomBenefits<T>(
     };
     tx: Prisma.TransactionClient;
   }) => Promise<CustomBenefitsMutation<T>>,
+  options?: Pick<SerializableRetryOptions, "exhaustion">,
 ): Promise<T> {
   return withSerializableRetry(async (tx) => {
     const eventSponsor = await tx.eventSponsor.findFirst({
@@ -60,7 +61,7 @@ export async function updateEventSponsorCustomBenefits<T>(
       },
     });
     return mutation.result;
-  });
+  }, options);
 }
 
 /** Set or clear the organizer's comp-ticket override without losing other keys. */
@@ -90,6 +91,7 @@ export async function setCompTicketAllotmentOverride(
         result: undefined,
       };
     },
+    { exhaustion: "typed" },
   );
   return prisma.eventSponsor.findFirstOrThrow({
     where: { id: eventSponsorId, eventId },

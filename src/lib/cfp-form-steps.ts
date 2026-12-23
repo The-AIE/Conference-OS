@@ -33,6 +33,7 @@ export const CFP_STEP_FIELDS: Record<CfpStep, readonly CfpFieldName[]> = {
     'talkFormat',
     'talkLevel',
     'trackPreference',
+    'coPresenters',
     'speakerNotes',
     'videoUrl',
     'slidesUrl',

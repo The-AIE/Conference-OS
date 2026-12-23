@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -86,22 +87,19 @@ export async function GET(request: NextRequest) {
       return fail('ERR_PAY_001');
     }
 
-    // Fetch registration with related data
+    // Scope the lookup so unknown and cross-event registrations share the same denial.
     const registration = await prisma.registration.findUnique({
-      where: { id: registrationId },
+      where: { id: registrationId, event: { slug: eventSlug } },
       include: {
         event: true,
         ticketType: true,
         discountCode: true,
+        ticketOrder: INVENTORY_RESERVATION_SELECT.ticketOrder,
       },
     });
 
     if (!registration) {
       return fail('ERR_REG_001', 'Registration not found. Please register again.');
-    }
-
-    if (registration.event.slug !== eventSlug) {
-      return fail('ERR_REG_001', 'Registration does not match this event.');
     }
 
     // Use the persisted Event.demoMode flag to prevent demo registrations from opening Stripe Checkout
@@ -122,6 +120,10 @@ export async function GET(request: NextRequest) {
         'ERR_REG_002',
         'Mutations are not permitted in Demo Mode.'
       );
+    }
+
+    if (registration.status === 'PENDING' && registration.ticketOrderId) {
+      return fail('ERR_REG_002', 'Use the invoice to pay for this registration.');
     }
 
     // Refuse native checkout when the event uses external ticketing.

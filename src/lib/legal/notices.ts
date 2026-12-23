@@ -15,7 +15,7 @@ export const COPYRIGHT_NOTICE = "© 2026 Mark R. Hinkle";
 export const LICENSE_NAME = "GNU AGPLv3";
 export const LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.html";
 
-export const DEFAULT_SOURCE_CODE_URL = "https://conferenceos.io";
+export const DEFAULT_SOURCE_CODE_URL = "https://github.com/The-AIE/Conference-OS";
 
 export function sourceCodeUrl(): string {
   const configured = process.env.NEXT_PUBLIC_SOURCE_CODE_URL?.trim();

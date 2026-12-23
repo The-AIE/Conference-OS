@@ -21,7 +21,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   headersGet: vi.fn(),
+  cookiesGet: vi.fn(),
   clerkWrapperProps: [] as Array<Record<string, unknown>>,
+  testModeBannerProps: [] as Array<Record<string, unknown>>,
   profile: null as { id: string } | null,
 }));
 
@@ -42,6 +44,9 @@ vi.mock("next/cache", () => ({
 vi.mock("next/headers", () => ({
   headers: async () => ({
     get: mocks.headersGet,
+  }),
+  cookies: async () => ({
+    get: mocks.cookiesGet,
   }),
 }));
 
@@ -71,7 +76,12 @@ vi.mock("@/components/clerk-provider-wrapper", () => ({
 vi.mock("@/components/demo-discovery", () => ({
   SitewideDemoIndicator: () => null,
 }));
-vi.mock("@/components/test-mode-banner", () => ({ TestModeBanner: () => null }));
+vi.mock("@/components/test-mode-banner", () => ({
+  TestModeBanner: (props: Record<string, unknown>) => {
+    mocks.testModeBannerProps.push(props);
+    return null;
+  },
+}));
 vi.mock("@/components/error-boundary", () => ({
   AppErrorBoundary: ({ children }: { children?: ReactNode }) =>
     createElement("div", { "data-error-boundary": "1" }, children),
@@ -123,8 +133,9 @@ describe("root layout Clerk nonce plumbing (#1166)", () => {
     } finally { await act(async () => mounted.unmount()); }
   });
   beforeEach(() => {
-    mocks.headersGet.mockReset(); vi.mocked(readDemoSessionCookies).mockClear();
+    mocks.headersGet.mockReset(); mocks.cookiesGet.mockReset(); vi.mocked(readDemoSessionCookies).mockClear();
     mocks.clerkWrapperProps.length = 0;
+    mocks.testModeBannerProps.length = 0;
     mocks.profile = null;
   });
 
@@ -173,6 +184,18 @@ describe("root layout Clerk nonce plumbing (#1166)", () => {
     expect(mocks.clerkWrapperProps).toHaveLength(1);
     expect(mocks.clerkWrapperProps[0].nonce).toBeUndefined();
     expect(mocks.clerkWrapperProps[0]).not.toHaveProperty("nonce");
+  });
+
+  it("passes the current display cookie value to the refresh-preserved Test Mode banner", async () => {
+    mocks.headersGet.mockReturnValue(null);
+    mocks.cookiesGet.mockReturnValue({ value: "speaker" });
+
+    await renderRootLayout();
+
+    expect(mocks.cookiesGet).toHaveBeenCalledWith("cos-test-mode-active");
+    expect(mocks.testModeBannerProps).toEqual([
+      { serverCookieValue: "speaker" },
+    ]);
   });
 });
 

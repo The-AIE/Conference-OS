@@ -4,9 +4,23 @@
  */
 
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+
+// Static data, never executed: the inventory is parsed as JSON so a later edit to
+// it cannot run code inside the review-evidence or merge-on-green jobs.
+const WORKFLOW_INVOKED_SCRIPTS = readWorkflowInvokedScripts();
+function readWorkflowInvokedScripts() {
+  const parsed = JSON.parse(
+    readFileSync(new URL("./pr-risk-workflow-scripts.json", import.meta.url), "utf8")
+  );
+  if (!Array.isArray(parsed) || !parsed.every((file) => typeof file === "string")) {
+    throw new Error("scripts/pr-risk-workflow-scripts.json must be an array of paths");
+  }
+  return Object.freeze(parsed);
+}
 
 const execFileAsync = promisify(execFile);
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/i;
@@ -43,7 +57,17 @@ const TIER_C_DELEGATED_CONTROL_FILES = new Set([
   ".github/workflows/dependabot-risk-triage.yml",
   ".github/workflows/pr-risk-triage.yml",
   "scripts/pr-review-carryover.mjs",
+  "scripts/pr-risk-workflow-scripts.json",
+  "scripts/pr-risk-workflow-scripts.test.mjs",
 ]);
+// Every workflow, every local action a workflow can call, and every script a
+// workflow runs. They execute with the repository's tokens and secrets, so none
+// of them travels the routine lane. They are delegated, not owner-only: a file
+// already named on the Owner list above stays there, because the stronger gate
+// wins. The script list is derived from the workflow files and held to them by
+// scripts/pr-risk-workflow-scripts.test.mjs.
+const WORKFLOW_CONTROL_ROOTS = [".github/workflows/", ".github/actions/"];
+const WORKFLOW_INVOKED_SCRIPT_FILES = new Set(WORKFLOW_INVOKED_SCRIPTS);
 const SCHEMA_GATE_LABEL = "owner-gate-schema";
 const TIER_C_GATE_LABEL = "owner-gate-tierc";
 const OWNER_REQUIRED_GATE_LABEL = "owner-gate-sensitive";
@@ -138,6 +162,8 @@ export function classifyPullRequestRisk(files, metadata = {}) {
     (file) =>
       !tierCSensitiveFiles.includes(file) &&
       (TIER_C_DELEGATED_CONTROL_FILES.has(file) ||
+        WORKFLOW_INVOKED_SCRIPT_FILES.has(file) ||
+        WORKFLOW_CONTROL_ROOTS.some((root) => file.startsWith(root)) ||
         TIER_C_DELEGATED_PATTERNS.some((pattern) => pattern.test(file)))
   );
   const tierCFiles = normalized.filter(

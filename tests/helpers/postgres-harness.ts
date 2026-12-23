@@ -596,6 +596,56 @@ export function describeWithPostgres(
   });
 }
 
+/** Run an unwrapped production worker and promptly release its connection pool. */
+export async function withPostgresClient<T>(
+  db: ThrowawayPostgres,
+  worker: (client: PrismaClient) => Promise<T>,
+): Promise<T> {
+  const client = db.newClient();
+  try {
+    return await worker(client);
+  } finally {
+    await client.$disconnect();
+  }
+}
+
+/** Bounded observation, including a stuck probe; callers release SQL locks in finally. */
+export async function waitForPostgresCondition(
+  description: string,
+  probe: () => Promise<boolean>,
+  options: { timeoutMs?: number; intervalMs?: number; signal?: AbortSignal } = {},
+): Promise<void> {
+  const { timeoutMs = 2_000, intervalMs = 25, signal } = options;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let delay: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let abort!: () => void;
+  const failure = new Promise<never>((_, reject) => {
+    abort = () => reject(new Error(`PostgreSQL observation aborted: ${description}`));
+    timer = setTimeout(() => reject(new Error(
+      `PostgreSQL observation timed out after ${timeoutMs}ms: ${description}`,
+    )), timeoutMs);
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+  });
+  try {
+    await Promise.race([failure, (async () => {
+      while (!stopped) {
+        if (await Promise.race([probe(), failure])) return;
+        await Promise.race([
+          new Promise<void>((resolve) => { delay = setTimeout(resolve, intervalMs); }),
+          failure,
+        ]);
+      }
+    })()]);
+  } finally {
+    stopped = true;
+    clearTimeout(timer);
+    clearTimeout(delay);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
 export async function runConcurrentTransactions<T>(
   db: ThrowawayPostgres,
   count: number,
@@ -1023,9 +1073,38 @@ async function spawnChecked(
   return runner(input);
 }
 
-function defaultRunChild(input: ChildProcessRequest): Promise<ChildProcessResult> {
+export function createDefaultChildProcessRunner(
+  executor: typeof execFile = execFile,
+): ChildProcessRunner {
+  return async (input) => (await executeChildProcess(executor, input)).result;
+}
+
+export function createSetsidPostgresRunner(
+  executor: typeof execFile = execFile,
+): ChildProcessRunner {
+  return async (input) => {
+    if (!input.command.endsWith("/pg_ctl") || !input.args.includes("start")) {
+      return (await executeChildProcess(executor, input)).result;
+    }
+
+    const grouped = await executeChildProcess(executor, {
+      ...input,
+      command: "setsid",
+      args: [input.command, ...input.args],
+    });
+    if (grouped.spawnErrorCode === "ENOENT") {
+      return (await executeChildProcess(executor, input)).result;
+    }
+    return grouped.result;
+  };
+}
+
+function executeChildProcess(
+  executor: typeof execFile,
+  input: ChildProcessRequest,
+): Promise<{ result: ChildProcessResult; spawnErrorCode?: string }> {
   return new Promise((resolve) => {
-    execFile(
+    executor(
       input.command,
       input.args,
       {
@@ -1039,15 +1118,20 @@ function defaultRunChild(input: ChildProcessRequest): Promise<ChildProcessResult
       (error, stdout, stderr) => {
         const timedOut = Boolean(error && error.killed);
         resolve({
-          code: exitCode(error),
-          stdout: typeof stdout === "string" ? stdout : "",
-          stderr: typeof stderr === "string" ? stderr : "",
-          timedOut,
+          result: {
+            code: exitCode(error),
+            stdout: typeof stdout === "string" ? stdout : "",
+            stderr: typeof stderr === "string" ? stderr : "",
+            timedOut,
+          },
+          ...(typeof error?.code === "string" ? { spawnErrorCode: error.code } : {}),
         });
       },
     );
   });
 }
+
+const defaultRunChild = createDefaultChildProcessRunner();
 
 function exitCode(error: ExecFileException | null): number {
   if (!error) return 0;

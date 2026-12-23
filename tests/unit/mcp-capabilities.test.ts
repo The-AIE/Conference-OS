@@ -138,6 +138,7 @@ describe("listMcpCapabilities", () => {
         "create_session",
         "update_session",
         "update_track",
+        "create_track",
         "upsert_faq",
         "update_event_page_config",
         "upload_event_image",
@@ -207,6 +208,7 @@ describe("listMcpCapabilities", () => {
     expect(readOnly).toContain("get_event_info");
     expect(readOnly).toContain("list_tracks");
     expect(readOnly).not.toContain("update_track");
+    expect(readOnly).not.toContain("create_track");
     expect(readOnly).not.toContain("update_speaker");
     expect(readOnly).not.toContain("create_event");
     expect(readOnly).not.toContain("get_site_footer");
@@ -217,12 +219,17 @@ describe("listMcpCapabilities", () => {
     expect(speaker).toContain("set_cfp_status");
     expect(speaker).not.toContain("create_session");
     expect(speaker).not.toContain("update_track");
+    expect(speaker).not.toContain("create_track");
     expect(speaker).not.toContain("update_event_page_config");
     expect(speaker).not.toContain("upload_event_image");
     expect(speaker).not.toContain("update_event_travel_content");
     expect(speaker).not.toContain("update_event");
 
     const event = toolsForRole("event_admin").map((t) => t.name);
+    expect(event).toContain("list_projects");
+    expect(event).toContain("get_project");
+    expect(event).toContain("list_project_templates");
+    expect(event).toContain("get_event_plan");
     // update_event (now with startDate/endDate) stays event tier.
     expect(event).toContain("update_event");
     expect(
@@ -236,6 +243,7 @@ describe("listMcpCapabilities", () => {
     );
     expect(event).toContain("create_session");
     expect(event).toContain("update_track");
+    expect(event).toContain("create_track");
     expect(event).toContain("update_event_page_config");
     expect(event).toContain("upload_event_image");
     expect(event).toContain("update_event_travel_content");

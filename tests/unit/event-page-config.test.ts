@@ -24,6 +24,7 @@ const FALLBACK = {
 
 const FULL_DATA = buildEventPageDataAvailability({
   hasAboutBody: true,
+  hasExploreDestinations: true,
   hasFeaturedSessions: true,
   hasFeaturedSpeakers: true,
   hasSponsors: true,
@@ -69,6 +70,7 @@ describe('parseSectionConfig', () => {
       // remaining defaults, in default order
       'schedule',
       'speakers',
+      'explore',
       'tickets',
       'cfp',
       'scholarships',

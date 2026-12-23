@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { hasMarketingConsent, parseMarketingConsent } from "@/lib/marketing-consent-contract";
-import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { NextResponse } from "next/server";
 import {
@@ -178,10 +177,6 @@ it.each([
   ["__Host-cos_consent=granted; __Host-cos_consent=", false],
 ] as const)("reads the exact raw consent cookie in %s (#529)", (header, expected) => {
   expect(hasMarketingConsent(header)).toBe(expected);
-});
-
-it("preserves exact declaration and mutation-subject entries (#529)", () => {
-  expect(execFileSync(process.execPath, ["--test", "scripts/check-middleware-split.test.mjs"], { encoding: "utf8" })).toContain("# fail 0");
 });
 
 it.each([

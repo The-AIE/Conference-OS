@@ -53,6 +53,35 @@ Code of Conduct, and Accessibility information before sending people to a live
 registration flow. Policy and legal content remain the operator's
 responsibility.
 
+### Attendee organization logos
+
+In event settings, add or edit organizations shown beneath the public event hero.
+Upload a PNG, JPG, or WebP, paste an allowed HTTPS image URL, or use an existing
+static image path starting with one `/`, including `/org-marks/<filename>.svg`.
+Paths must end in lowercase `.jpg`, `.jpeg`, `.webp`, `.png`, `.gif`, `.svg`, or
+`.ico`. Application/API routes, encoded path characters, backslashes, whitespace,
+control characters, and directory traversal are rejected. Upload MIME and size limits still apply; SVG uploads are not accepted.
+
+New or changed URLs must use public, credential-free HTTPS hosts allowed by the
+site’s image policy. Logos copied from this install or the current public serving
+origin become portable paths when the effective origin and port match. A stored
+custom domain alone does not qualify. Nonportable URLs, including mapped event
+routes and uppercase or mixed-case extensions, remain absolute only if the image
+policy allows them on the install, current serving origin, and stored event
+custom domain. Otherwise they are rejected. Nonportable site paths are rejected.
+Other external `/org-marks/` URLs must pass the image policy and remain absolute.
+The saved site path can be edited (including its query string) or reused in Add.
+After saving, the row shows the normalized values and Save becomes disabled
+until another edit. Other allowed external URLs stay absolute, including URLs
+whose path starts with two slashes. Portable paths cannot start with two slashes.
+A rejected URL keeps your draft, removes its preview, and shows its validation
+message beside the logo field. Re-pasting the same URL or changing only surrounding
+whitespace keeps the error and preview suppressed. Enter a genuinely different
+URL to clear the error and save again.
+Name errors appear beside the name. Unexpected save failures show a safe retry
+message and keep your draft. Clear the field to remove a logo. Saving unrelated fields
+preserves an unchanged legacy URL, but does not repair it or guarantee it loads.
+
 ## Public navigation
 
 Open `/organizer/events/<event-slug>/navigation` to rename, reorder, group,
@@ -126,7 +155,14 @@ an EventSponsor relationship.
 - Registrations are managed inside the event workspace. Capacity and ticket availability must be checked before changing inventory.
 - Ticket sale windows are optional. A missing start makes a ticket available as soon as event sales are open; a missing end leaves it available until another availability rule closes it. For standalone tickets, the server checks both dates when reserving a single ticket, group order, or invoice order, including requests from an older page. The start and end instants are inclusive. Administrative registrations, comp grants, scholarship approvals, and transfers do not gain a public sale-window restriction.
 - Closing a ticket sale window does not shorten an existing checkout session. A single-ticket reservation created inside the window can still open Stripe checkout after sales end if its original checkout expiry is at least 30 minutes away. A new group checkout requires at least 32 minutes remaining; an already-open session remains usable until its checkout expiry. Expired holds cannot start checkout.
-- Unpaid invoice and group orders hold seats for up to **60 minutes**, including older orders with longer stored deadlines. Invoice payment terms remain 30 days and do not extend the hold. After expiry, recording invoice payment must recheck available capacity; paid and unclaimed group seats remain reserved. A new reservation releases stale holds in its serializable transaction, and an Inngest sweep cancels expired pending invoice and group registrations every five minutes when Inngest is running. Expired single-card holds remain pending for late payment capacity and discount checks; explicit cancellations remain terminal. Live capacity queries exclude expired holds even if the sweep is delayed; cached public remaining counts can lag by up to 60 seconds.
+- Before Stripe invoicing begins, unpaid invoice and group orders hold seats for up to **60 minutes**, including older orders with longer stored deadlines. Invoice payment terms remain 30 days and do not extend the hold. After expiry, recording invoice payment must recheck available capacity; paid and unclaimed group seats remain reserved. A new reservation releases stale holds in its serializable transaction, and an Inngest sweep cancels expired pending invoice and group registrations every five minutes when Inngest is running. Expired single-card holds remain pending for late payment capacity and discount checks; explicit cancellations remain terminal. Live capacity queries exclude expired holds even if the sweep is delayed; cached public remaining counts can lag by up to 60 seconds.
+
+Once a Stripe invoice ID is bound to the order, its seats stay held until payment or provider cancellation. A failure before binding keeps the original 60-minute hold and allows local payment or cancellation. A failure during finalization or sending keeps the bound hold for retry or cancellation. Cancelling bound seats first deletes a draft or voids an open or uncollectible invoice; if it is paid, refund the payment instead. Marking an invoice uncollectible keeps its seats held; organizer cancellation must still delete the draft or confirm that Stripe has voided the invoice.
+
+The reservation foundation is default-off. Only `STRIPE_INVOICE_DUE_DATE_HOLDS=true` enables finite invoice reservation reads; other values retain the existing behavior. This foundation does not issue finite invoices or add provider, invoice settlement, or refund machinery. With the flag enabled, an outstanding Stripe-bound order stored with payment method `STRIPE` and a finite seat expiry counts until that exact instant. Legacy `INVOICE` orders, null expiries on outstanding Stripe-bound orders, and sentinel holds retain their protection. Ordinary unpaid holds retain their 60-minute ceiling, and legacy rows without an expiry retain 45 minutes. Checkout, discount counts, inventory queries, and deferred sponsor grants read the owning order; individual invoice-owned seats still refuse card checkout and matching stale card captures follow the existing refund path.
+
+A draft with a mismatched total or currency is rejected before binding. A mismatched finalized or open invoice is left open without being sent.
+
 - Stripe checkout is available only when valid Stripe configuration is present. Do not advertise live payments on an installation that still uses test or placeholder keys.
 - Use **Check-in** for attendee lookup and QR scanning. The checked-in state is the attendance record used by attendance-dependent features.
 - Use reports and exports only for the event you are operating, and handle attendee data according to your privacy and retention policy.
@@ -231,6 +267,17 @@ acceptance history. A saved program also blocks deleting the event. Do not
 delete profiles or waiver evidence to remove an event.
 
 Give onsite staff the narrow `checkin` role when they need only `/checkin`.
+A global administrator must also open the event’s **Check-in** page and use
+**Check-in staff assignments** to assign the staff member’s immutable user ID
+from the identity provider. Enter the same ID and choose **Revoke** to remove
+access for that event. Email addresses are not assignment identifiers.
+After upgrading, existing install-wide check-in staff must be assigned per
+event; otherwise they receive “Not assigned to this event”.
+
+Check-in assignments and their actor IDs are retained as access-control audit
+configuration during subject erasure and are excluded from subject export.
+Revoke check-in access explicitly using the event’s assignment control.
+
 Test QR scanning and manual lookup, document exception handling, and keep an
 organizer available for payment, inventory, transfer, badge, and identity
 questions. See the [staff guide](./staff.md) and
@@ -260,6 +307,10 @@ A tokenized report link grants access to the report without an organizer sign-in
   scoped to this event.
 
 ## After the event
+
+On the event reviews page, status and highlight changes appear after a confirmed save. Highlight controls in the site-wide reviews workspace also reflect the confirmed value. If page refresh fails after a highlight is saved, the control keeps the saved value and shows “Highlight saved, but pages could not refresh.” Repeating the same request preserves that value. If the write fails or conflicts with another update, the page shows an error and keeps the previous local value.
+
+The shared public feedback readers include approved session reviews only when the session and schedule are published. Completed-event pull quotes still require a reachable public speaker profile and a session within the event window. Public testimonial and pull-quote rows omit internal moderation, consent, and pagination timestamps; moderation readers retain those fields.
 
 - Reconcile attendance and unresolved support work.
 - Complete sponsor benefits and consent-governed lead handling.
@@ -292,4 +343,52 @@ A captured group card payment is settled as a whole order. If all seats and any 
 
 Opening a new group card checkout requires at least 32 minutes left on the hold (Stripe requires 30 minutes, plus a transport margin). An existing open checkout can be reopened until the hold expires; refusing a new checkout does not release a valid hold.
 
-For invoices, the organizer's **Mark paid** action rechecks capacity for every seat, even during an active hold, and rechecks released discount uses. If capacity is unavailable, it cancels all order seats; an unavailable discount also prevents settlement. The invoice stays outstanding and the action explains why. This action records payment; it does not charge or refund a bank transfer. Reconcile any money received outside ConferenceOS before retrying.
+Before Stripe invoicing begins, the organizer's **Mark paid** action rechecks capacity for every seat, even during an active hold, and rechecks released discount uses. If capacity is unavailable, it cancels all order seats; an unavailable discount also prevents settlement. The invoice stays outstanding and the action explains why. This action records payment; it does not charge or refund a bank transfer. Reconcile any money received outside ConferenceOS before retrying.
+
+If a previously issued card Checkout Session is paid for an invoice registration, ConferenceOS requires its ID to match the stored session and requests a refund through payment reconciliation. The invoice and its seats remain unchanged. A pending or failed refund still needs reconciliation; replaying a successful refund does not refund twice. For an invoice-owned group, both the stored Checkout Session and payment identity must match, together with the group amount and currency; missing or mismatched evidence is refused without changing seats or requesting a refund.
+
+Stripe invoice settlement divides the validated invoice total equally among its seats in whole cents, assigning any remainder one cent at a time by ascending registration ID. These amounts are stored with the shared PaymentIntent and remain unchanged on replay. Bulk refunds use each selected seat's stored amount; a seat allocated zero cents is refused without a provider refund.
+
+When `STRIPE_INVOICE_DUE_DATE_HOLDS=true`, Stripe invoice settlement also validates the exact PaymentIntent and charge and saves capture ownership atomically with the paid invoice and seat allocations. A replay does not claim ownership of a previously paid legacy invoice. Missing charge identity or paid time cannot create ownership; captured money enters defensive refund reconciliation, with a durable manual-review record. A concurrent successful settlement prevents a stale delivery from refunding that invoice.
+
+Amount or currency drift leaves seats unchanged and never triggers an automatic refund. The first `invoice.capture_review` audit retains validated provider identifiers, observed and expected amounts/currencies, and internal invoice, order, event, and seat identifiers. Its fixed reason and evidence remain available for manual reconciliation, including after later matching evidence settles the invoice. Rejected nonpending seats use the existing idempotent refund path; pending or failed refunds still require reconciliation. Refund retry workers and sweeps remain separate work. Unset, false, and other flag values retain the existing settlement path.
+
+With that exact opt-in, refunds for a captured Stripe invoice are recorded from validated individual refund objects. Charge-level refund totals alone cannot confirm a refund. Distinct succeeded partial refunds accumulate in the captured currency; pending refunds do not erase a previously complete refund. Failed or canceled refunds retain a fixed reconciliation reason, and retries do not create duplicate outcomes. These immutable refund outcomes do not themselves change seats. A separate transactional claim requires an inventory proven closed through commit before it can restore an owned cancellation after an exact refund failure or cancellation. Stripe list snapshots cannot provide that guarantee, so webhook deliveries currently leave these seats cancelled for reconciliation. Refunds with missing capture ownership or invalid refund identity remain retryable and require reconciliation. Missing or malformed restoration-only evidence does not roll back a valid refund observation; it stays in manual review. Existing refund-application reviews remain available. Exact tracked refunds for rejected payments still reconcile their terminal status and activity, including a later payment on a cancelled registration and rejected group or invoice-owned Checkout payments. They do not create invoice refund outcomes or change seats. An invoice payment that should have capture evidence remains retryable when that evidence is missing. Historical non-invoice payments retain their existing refund handling.
+
+
+If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
+
+Rooms and venue booth templates are shared across events. Updating or deleting a
+shared room or booth template, or archiving a booth template, requires a site
+administrator. Event ownership or event-admin membership alone does not grant
+these permissions. Demo access remains read-only.
+
+Required venue and room names and address fields are trimmed,
+capacities must be positive integers or unset,
+and soft capacity cannot exceed a set hard capacity. Changed rows and their
+audit entries commit together; unchanged retries do not create audit entries.
+Unchanged legacy text can be resubmitted without shortening it; newly edited text
+must fit the field limits. A room capacity edit preserves an unchanged legacy name
+or notes, even when that text exceeds the current length limit.
+Blank optional text saves as unset, and blank or omitted
+organizer country defaults to USA. Agent updates preserve omitted fields.
+Organizer venue controls retain Wi-Fi editing, with Wi-Fi and emergency contact
+values excluded from audit diffs. Existing equipment arrays and objects survive
+unrelated room edits. Legacy scalar equipment is preserved until a checkbox is
+changed, which replaces it with the selected equipment flags.
+
+With the same default-off opt-in, a failed or cancelled refund webhook records the exact refund observation and a durable `restoration_evidence` manual-review item only when matching cancelled inventory and an exact outcome identity exist. The immutable observation commits before review-only reads; malformed optional evidence cannot undo it. Seats stay unchanged. The review identifies the capture, exact refund outcome, amount, status, revision, affected registrations, cancellation history, recorded sibling states, and canonical and audited dispute vetoes. Replays check the terminal outcome review before rereading seats or history. Stripe list snapshots cannot prove that an undelivered sibling refund will not appear; no approved provider-closure protocol exists, and a local database lock does not establish provider closure.
+
+A cancelled seat whose audited predecessor was `CHECKED_IN` is always manual-only, even if a closure protocol is approved later. The closed-inventory proof exists only in a Vitest-only helper outside production code; its fixtures control the complete refund source through commit. Its `restoration_capacity` result is test-only. It checks capture-owned cancellation history, prior exact succeeded coverage, current refund totals, dispute vetoes, event and ticket capacity, group revocation and cancellation ownership, and discount expiry and usage. Organizer cancellation supersedes refund ownership even when the group order remains PAID.
+
+Each blocked outcome has its own permanent manual disposition. Replay and later free capacity cannot restore it. A separately authorized successful resolution on a new eligible outcome can close earlier reviews while retaining their evidence and recording the resolving outcome. No such resolution is exposed through today's webhook. Committed transitions publish ticket-count invalidation once; if publication fails, the committed result stands and the cache's normal 60-second expiry remains the fallback. This does not add automatic cancellation on succeeded refunds or enable the feature flag.
+
+Legacy non-invoice registration restoration remains independent of group-order reactivation. It restores the registration and clears only its own seat revocation. Reactivating a cancelled group requires a paid order and audited refund cancellation ownership; later organizer cancellation takes precedence. Ambiguous ownership leaves the group cancelled and records a durable `registration.restoration_review`. Benign group edits do not invalidate audited ownership. An open dispute freezes the seat without cancelling the active group or recording refund cancellation provenance.
+
+With `STRIPE_INVOICE_DUE_DATE_HOLDS=true`, invoice dispute deliveries save exact capture-owned `invoice.dispute_opened` and `invoice.dispute_closed` history even when seats are already frozen or cancelled. A lost close cancels eligible seats even if the open delivery was missed. A won close while another recorded dispute remains open saves history and keeps seats frozen without creating that close's manual-review row. Once all recorded disputes are won, a close with blocked seats creates a bounded manual-review item: clean provider snapshots and absent local refund rows cannot prove every funding capture refund-safe through commit. No approved closure authority exists, so dispute webhooks never restore seats. Appeals freeze access unless local state is already won. Local won is terminal: later reopening observations, including appeals and prevention, save history and durable manual review without changing canonical state or refreezing seats. Prevention otherwise freezes access and records manual review. History actions follow the delivered event type while canonical provider status determines state and seat effects. Cancelled seats, checked-in predecessors, and ambiguous ownership remain manual-only. Refund evidence keeps access blocked for reconciliation even after a failed refund; no automatic refund-inventory restoration or retry worker is enabled. Check-in, transfer, workshop access, and group claims remain unavailable while the seat is frozen or cancelled.
+
+Unless the local dispute is already won, a later lost close with the stored dispute amount and currency cancels eligible seats; the group order is cancelled once all its seats are cancelled. A later amount or currency mismatch is an observation for manual review, never authority to refund or change the canonical dispute state. The delivery history retains the observed values; one linked `dispute_amount_drift` or `dispute_currency_drift` review retains the previous canonical state and leaves seats and orders unchanged. Replaying that delivery adds no history, review, or access effects. An initial dispute currency mismatch remains rejected.
+
+Capture-owned dispute observations also retain history and a linked `dispute_seat_effects_blocked` manual-review item when registrations are missing, exceed the 500-seat bound, have mismatched payment identities, or the invoice or order is no longer paid. Those deliveries acknowledge replay without changing seats or order state. Ownership still requires valid durable capture and invoice funding evidence. Unknown ownership records a bounded manual-review item with the exact canonical dispute, charge, and PaymentIntent identifiers; it does not assign invoice ownership.
+
+The owner may enable or roll back the invoice due-date dark flag only when every webhook worker runs the same build. Enabling remains an owner step after Stripe test-mode verification. Capture settlement, refund application, and disputes share the transaction advisory lock on the Stripe invoice ID (namespace 665), with local ownership revalidation and Serializable retries.

@@ -671,7 +671,7 @@ describe('upload_event_image apply (#2278)', () => {
     expect(txState.auditCreates).toBe(1);
     expect(mocks.auditLogCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        actorType: 'API_KEY',
+        actorType: 'AGENT',
         actorId: ctx.keyId,
         action: 'MCP_UPLOAD_EVENT_IMAGE',
         entityType: 'event_page_config',

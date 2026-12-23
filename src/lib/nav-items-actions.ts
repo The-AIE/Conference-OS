@@ -10,9 +10,10 @@
  * action calls cannot move a row across sections or create colliding sibling order values.
  */
 
+import { AppError } from '@/lib/errors';
 import { revalidatePath } from 'next/cache';
 import type { NavPlacement, NavScope, Prisma } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { requireAdmin } from '@/lib/auth';
 import { validateNavHref } from '@/lib/nav-href-validate';
 import {
@@ -63,11 +64,6 @@ export interface UpsertNavItemInput {
 }
 
 const MAX_LABEL_LENGTH = NAV_LABEL_MAX_LENGTH;
-/**
- * Retry Prisma transaction conflicts on P2034, the mapped client error, rather than the underlying
- * PostgreSQL 40001 code.
- */
-const SERIALIZATION_FAILURE_CODE = 'P2034';
 const RECORD_NOT_FOUND_CODE = 'P2025';
 
 function hasPrismaErrorCode(error: unknown, code: string): boolean {
@@ -79,9 +75,6 @@ function hasPrismaErrorCode(error: unknown, code: string): boolean {
   );
 }
 
-function isSerializationFailure(error: unknown): boolean {
-  return hasPrismaErrorCode(error, SERIALIZATION_FAILURE_CODE);
-}
 
 type TxResult =
   | { ok: true; scope: NavScope; eventSlug: string | null }
@@ -102,14 +95,13 @@ export async function upsertNavItem(
   const href = input.href.trim();
 
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         if (input.id) {
           return updateExisting(tx, input.id, { label, href, external: input.external, visible: input.visible });
         }
         return createNew(tx, input, { label, href });
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -117,11 +109,8 @@ export async function upsertNavItem(
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -282,7 +271,7 @@ export async function deleteNavItem(
 ): Promise<NavItemActionResult> {
   await requireAdmin();
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         const item = await tx.navItem.findUnique({
           where: { id },
@@ -296,8 +285,7 @@ export async function deleteNavItem(
         // Cascades to children via the schema's parentId FK (onDelete: Cascade).
         await tx.navItem.delete({ where: { id } });
         return { ok: true, scope: item.scope, eventSlug };
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -308,11 +296,8 @@ export async function deleteNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -366,7 +351,7 @@ export async function materializeEventHeaderNav(input: {
   }
 
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         const event = await tx.event.findUnique({
           where: { id: input.eventId },
@@ -495,8 +480,7 @@ export async function materializeEventHeaderNav(input: {
         }
 
         return { ok: true, scope: 'EVENT', eventSlug: event.slug };
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
 
     if (result.ok) {
@@ -505,11 +489,8 @@ export async function materializeEventHeaderNav(input: {
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }
@@ -522,7 +503,7 @@ export async function moveNavItem(
   await requireAdmin();
 
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         // Read and reorder navigation siblings in the same transaction so concurrent opposite moves cannot
         // create duplicate order values.
@@ -555,8 +536,7 @@ export async function moveNavItem(
 
         const eventSlug = await resolveEventSlug(tx, item.scope, item.eventId);
         return { ok: true, scope: item.scope, eventSlug };
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
@@ -567,7 +547,7 @@ export async function moveNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -596,7 +576,7 @@ export async function reorderNavSiblings(
   }
 
   try {
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx): Promise<TxResult> => {
         const items = await tx.navItem.findMany({
           where: { id: { in: orderedIds } },
@@ -661,8 +641,7 @@ export async function reorderNavSiblings(
 
         const eventSlug = await resolveEventSlug(tx, first.scope, first.eventId);
         return { ok: true, scope: first.scope, eventSlug };
-      },
-      { isolationLevel: 'Serializable' }
+      }, { exhaustion: "typed" }
     );
 
     if (result.ok) {
@@ -674,7 +653,7 @@ export async function reorderNavSiblings(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -817,18 +796,15 @@ async function commitFooterMaterialization(
   run: (tx: TxClient) => Promise<TxResult>
 ): Promise<NavItemActionResult> {
   try {
-    const result = await prisma.$transaction(run, { isolationLevel: 'Serializable' });
+    const result = await withSerializableRetry(run, { exhaustion: "typed" });
     if (result.ok) {
       await revalidateFor({ scope: result.scope, eventSlug: result.eventSlug });
       return { ok: true };
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
-      return {
-        ok: false,
-        error: 'Someone else just changed this navigation — please retry.',
-      };
+    if (error instanceof AppError && error.code === 'ERR_API_006') {
+      return { ok: false, error: 'Someone else just changed this navigation — please retry.' };
     }
     throw error;
   }

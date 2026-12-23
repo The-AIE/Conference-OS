@@ -93,6 +93,9 @@ function jsonRow(
 }
 
 export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
+  row("EventCheckinAssignment", "userId", "credential", "Event-scoped check-in authority. Never transfer or collapse; an organizer must explicitly re-grant access."),
+  row("EventCheckinAssignment", "createdBy", "immutable", "Actor who created the current check-in grant. Account merge must preserve attribution."),
+  row("EventCheckinAssignment", "revokedBy", "immutable", "Actor who revoked the check-in grant. Account merge must preserve attribution."),
   row("Registration", "clerkUserId", "financial", "Payment-bearing registration. Also stores synthetic placeholders (media_, scholarship_, group_, invite_claim_, sponsor_comp_, anon_transfer_), not only Clerk ids. Planner decides; do not blindly reassign."),
   row("ScholarshipApplication", "referredBy", "not-a-clerk-id", "Applicant free text from the scholarship form (who referred you), not a Clerk user id."),
   row("ScholarshipApplication", "reviewedBy", "not-a-clerk-id", "No writer assigns this column (approve/deny update status only) and the apply form does not submit it. Unlike MediaRegistration.reviewedBy, nothing stores a Clerk user id here."),
@@ -657,7 +660,8 @@ export function checkRegistryCompleteness(schemaText: string): string[] {
       if (
         inUnique &&
         entry.policy !== "unique-collapse" &&
-        entry.policy !== "not-a-clerk-id"
+        entry.policy !== "not-a-clerk-id" &&
+        !(entry.model === "EventCheckinAssignment" && entry.field === "userId" && entry.policy === "credential")
       ) {
         problems.push(
           `${key} is part of a unique key but policy is ${entry.policy}; expected unique-collapse`,

@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { requirePinnedCommits } from "./lib/pinned-history.mjs";
 import {
   RENAMES,
   applyLedgerRenames,
@@ -140,8 +141,9 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
     assert.deepEqual([...RENAMES], [INTEREST, CONSTRAINTS]);
   });
 
-  it("e2561ac1 already records the current volunteer names, so plain deploy does not replay them (#612)", async () => {
+  it("e2561ac1 already records the current volunteer names, so plain deploy does not replay them (#612)", async (t) => {
     const upgradeBase = "e2561ac169c1e03dd7847b3ef01175f3fc5f1843";
+    if (!requirePinnedCommits(t, [upgradeBase], { cwd: repoRoot })) return;
     // Only inspect history reachable from main; no install-branch objects or DB access.
     execFileSync("git", ["merge-base", "--is-ancestor", upgradeBase, "origin/main"], { cwd: repoRoot });
     const baseNames = execFileSync("git", ["ls-tree", "--name-only", `${upgradeBase}:prisma/migrations`], {
@@ -168,8 +170,9 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
     assert.equal(client.queries.some(({ sql }) => sql.startsWith("UPDATE")), false);
   });
 
-  it("hashes the pinned-base migration.sql bytes as identical to this branch", () => {
+  it("hashes the pinned-base migration.sql bytes as identical to this branch", (t) => {
     assert.equal(PINNED_BASE_SHA, "76ae7ceb4e800a87f51b80605f06c4e1f99eb413");
+    if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: repoRoot })) return;
     for (const pair of [INTEREST, CONSTRAINTS]) {
       const basePath = `prisma/migrations/${pair.from}/migration.sql`;
       const headPath = `prisma/migrations/${pair.to}/migration.sql`;

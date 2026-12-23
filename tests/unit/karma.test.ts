@@ -3,9 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  transaction: vi.fn(),
   karmaActivityFindUnique: vi.fn(),
   karmaLedgerFindFirst: vi.fn(),
   karmaLedgerCreate: vi.fn(),
@@ -16,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: mocks.transaction,
     karmaActivity: {
       findUnique: mocks.karmaActivityFindUnique,
       upsert: mocks.karmaActivityUpsert,
@@ -29,6 +32,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
+import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
   awardKarma,
   DEFAULT_KARMA_ACTIVITIES,
@@ -316,4 +320,45 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
     // Re-seed must not overwrite organizer edits.
     expect(firstCall.update).toEqual({});
   });
+});
+
+
+it('propagates a one-time unique collision from an interactive transaction', async () => {
+  const error = new Prisma.PrismaClientKnownRequestError('private duplicate detail', { code: 'P2002', clientVersion: 'test' });
+  const tx = {
+    karmaActivity: { findUnique: vi.fn().mockResolvedValue({ key: 'refer_click', points: 5, isActive: true, isOneTime: true }) },
+    karmaLedgerEntry: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockRejectedValue(error) },
+  };
+  await expect(awardKarma('referrer', 'refer_click', {}, tx as unknown as Prisma.TransactionClient)).rejects.toBe(error);
+  expect(tx.karmaLedgerEntry.create).toHaveBeenCalledTimes(1);
+});
+
+
+it.each(['retry', 'exhausted', 'unique', 'unrelated'] as const)('transactional karma preserves the %s policy and committed effects', async scenario => {
+  const error = scenario === 'unrelated' ? new Error('private unrelated detail')
+    : new Prisma.PrismaClientKnownRequestError('private conflict detail', { code: scenario === 'unique' ? 'P2002' : 'P2034', clientVersion: 'test' });
+  const current = vi.fn().mockResolvedValue({ key: 'refer_click', points: 5, isActive: true, isOneTime: true });
+  const create = vi.fn().mockRejectedValue(error);
+  if (scenario === 'retry') {
+    current.mockResolvedValueOnce({ key: 'refer_click', points: 1, isActive: true, isOneTime: true });
+    create.mockRejectedValueOnce(error).mockResolvedValueOnce({ id: 'committed', points: 5 });
+  }
+  const tx = { karmaActivity: { findUnique: current }, karmaLedgerEntry: { findFirst: vi.fn().mockResolvedValue(null), create } };
+  mocks.transaction.mockImplementation(async run => run(tx));
+  const effect = vi.fn();
+  const attempts = scenario === 'retry' ? 2 : scenario === 'exhausted' ? 3 : 1;
+  const pending = withSerializableRetry(client => awardKarma('referrer', 'refer_click', {}, client));
+  if (scenario === 'retry') {
+    const result = await pending;
+    effect(result);
+    expect(result).toEqual({ awarded: true, entryId: 'committed', points: 5, activityKey: 'refer_click' });
+    expect(create.mock.calls.map(([arg]) => arg.data.points)).toEqual([1, 5]);
+    expect(effect).toHaveBeenCalledTimes(1);
+  } else {
+    await expect(pending).rejects.toBe(error);
+    expect(effect).not.toHaveBeenCalled();
+  }
+  expect(current).toHaveBeenCalledTimes(attempts);
+  expect(create).toHaveBeenCalledTimes(attempts);
+  expect(mocks.transaction).toHaveBeenCalledTimes(attempts);
 });

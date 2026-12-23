@@ -453,3 +453,12 @@ describe("crmUnrenewedSponsors handler requires year or event selectors", () => 
     ).rejects.toThrow(/priorYear|priorEventId/i);
   });
 });
+
+it('crm_get_subject preserves both sponsor invoice read fields and remains read-only', async () => {
+  const tool = MCP_CRM_TOOLS.find(candidate => candidate.name === 'crm_get_subject')!;
+  const bundle = { subject: { kind: 'EVENT_SPONSOR', id: 'deal', extra: { paid: 'no', invoiceSentDate: '2026-12-17', invoiceReference: 'ref 😀' } }, notes: [], tasks: [], tags: [], activities: [], timeline: [] };
+  mockGetCrmSubjectBundle.mockResolvedValue(bundle);
+  expect(await tool.handler({ subjectKind: 'EVENT_SPONSOR', subjectId: 'deal' }, eventAdmin, 'evt_2026')).toEqual({ eventId: 'evt_2026', ...bundle });
+  expect(tool.write).toBe(false);
+  expect(MCP_CRM_TOOLS.filter(candidate => candidate.write && candidate.name.includes('invoice'))).toEqual([]);
+});

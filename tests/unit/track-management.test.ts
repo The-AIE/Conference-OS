@@ -34,3 +34,19 @@ describe('track management guards', () => {
     );
   });
 });
+
+
+describe("canonical track names (#105)", () => {
+  it.each([["zero width space", "\u200b"], ["word joiner", "\u2060"], ["embedded format", "A\u200bB"], ["control", "A\u0001B"], ["newline", "A\nB"]])("rejects %s", async (_label, name) => {
+    const { readTrackName } = await import("@/lib/track-management");
+    expect(() => readTrackName(name)).toThrow();
+  });
+  it("normalizes accents before storage, collision and code-point length checks", async () => {
+    const { readTrackName, normalizeTrackName } = await import("@/lib/track-management");
+    expect(readTrackName(" Cafe\u0301 ")).toBe("Café");
+    expect(normalizeTrackName(" Cafe\u0301 ")).toBe(normalizeTrackName("CAFÉ"));
+    expect(readTrackName("e\u0301".repeat(120))).toBe("é".repeat(120));
+    expect(() => readTrackName("e\u0301".repeat(121))).toThrow();
+    expect(readTrackName("日本語 العربية 😀")).toBe("日本語 العربية 😀");
+  });
+});

@@ -39,6 +39,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { describe } from "node:test";
 import { dump, load } from "js-yaml";
 import ts from "typescript";
+import { requirePinnedCommits } from "./lib/pinned-history.mjs";
 
 import {
   COW_CALLER_ALLOWLIST,
@@ -72,7 +73,7 @@ const FIXTURES = join(repoRoot, "tests/fixtures/neon-rehearsal-trust");
 
 // Three-clause strengthening (#1536): schema-true AND same-repo AND not
 // Dependabot. A lockfile or action bump must not provision a live Neon COW
-// branch. REFUSE_FORK_IF and DELETE_IF are unchanged.
+// branch. Cleanup shares that exclusion and requires an attempted rehearsal.
 export const REHEARSAL_IF =
   "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'";
 
@@ -80,7 +81,7 @@ export const REFUSE_FORK_IF =
   "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name != github.repository";
 
 export const DELETE_IF =
-  "always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository";
+  "always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && needs.detect-prisma-paths.result == 'success' && needs.neon-schema-rehearsal.result != 'skipped'";
 
 // GitHub workflow syntax: ./ and $/ use the caller commit, without @ref.
 // Only owner/repository names are case-insensitive; paths remain exact.
@@ -440,6 +441,7 @@ export function assertCallerTrustBoundary(doc) {
   );
 
   const rehearsal = jobs?.["neon-schema-rehearsal"];
+  assert.equal(rehearsal.needs, "detect-prisma-paths");
   assert.equal(
     /** @type {{ if?: unknown }} */ (rehearsal).if,
     REHEARSAL_IF,
@@ -453,6 +455,7 @@ export function assertCallerTrustBoundary(doc) {
   );
 
   const del = jobs?.["neon-cow-delete"];
+  assert.deepEqual(del.needs, ["detect-prisma-paths", "neon-schema-rehearsal"]);
   assert.equal(
     /** @type {{ if?: unknown }} */ (del).if,
     DELETE_IF,
@@ -5036,8 +5039,9 @@ test("mutation: skipping empty jobId re-opens fail-open (empty accepted)", async
 });
 }
 
-test("v2 pin accepts only the exact path and preserves main-reachable byte equality", () => {
+test("v2 pin accepts only the exact path and preserves main-reachable byte equality", (t) => {
   const sha = "bd07602f3ebb36c821bc3001009face9e1d440ac";
+  if (!requirePinnedCommits(t, [sha], { cwd: repoRoot })) return;
   const prefix = "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml";
   execFileSync("git", ["merge-base", "--is-ancestor", sha, "origin/main"], { cwd: repoRoot });
   const currentCallee = readFileSync(join(repoRoot, ".github/workflows/neon-rehearsal-cow-v2.yml"));
@@ -5426,7 +5430,7 @@ test("complete callee preserves immutable actions, runners and least permissions
   }
 });
 
-test("complete callee pin admits only its exact path and a full SHA without bypassing byte equality", () => {
+test("complete callee pin admits only its exact path and a full SHA without bypassing byte equality", (t) => {
   const path = `${TRUSTED_REPOSITORY}/.github/workflows/${COMPLETE_CALLEE}`, sha = "a".repeat(40);
   assert.doesNotThrow(() => assertShaPinnedCowUses(`${path}@${sha}`));
   for (const wrong of [path + ".extra", path.replace(".yml", ".yaml"), path.replace("-complete", "-completed"), path.replace("The-AIE", "other")]) {
@@ -5442,6 +5446,7 @@ test("complete callee pin admits only its exact path and a full SHA without bypa
     if (ref !== sha) assert.throws(() => assertPinnedCalleeMatchesTree({ uses, currentCallee: "", cwd: repoRoot }), /mutable ref|40-hex/);
   }
   const main = "4ee434012fd6a04b7865fd5d1b128891ad8468b4";
+  if (!requirePinnedCommits(t, [main], { cwd: repoRoot })) return;
   execFileSync("git", ["merge-base", "--is-ancestor", main, "origin/main"], { cwd: repoRoot });
   assert.throws(() => assertPinnedCalleeMatchesTree({ uses: `${path}@${main}`, currentCallee: readFileSync(join(WORKFLOWS_DIR, COMPLETE_CALLEE)), cwd: repoRoot }), /not at that revision/, "unmerged content cannot pass a main-reachable pin");
 });

@@ -10,8 +10,8 @@ import 'server-only';
  * firstResponseAt only for the first human response.
  */
 
-import { randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db';
+import { hashIdempotencyPayload } from '@/lib/idempotency';
 import { senderDomain, sendEmail } from '@/lib/resend';
 import {
   MAX_REPLY_BODY,
@@ -59,10 +59,9 @@ export {
 } from '@/lib/support/outbound-core';
 
 /** Generate a stable unique RFC 5322 Message-ID for an outbound reply. */
-function generateOutboundMessageId(caseId: string, domain: string): string {
-  const rand = randomBytes(8).toString('hex');
+function generateOutboundMessageId(caseId: string, domain: string, replyHash: string): string {
   const safeCase = caseId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'case';
-  return `support-${safeCase}-${rand}@${domain}`;
+  return `support-${safeCase}-${replyHash}@${domain}`;
 }
 
 /**
@@ -217,7 +216,22 @@ export async function sendSupportCaseReply(
 
   const domain = senderDomain(from);
   if (!domain) return { ok: false, error: "Email is not configured", code: "ERR_EMAIL_001" };
-  const outboundMessageId = generateOutboundMessageId(supportCase.id, domain);
+  const delivery = {
+    to: recipients.to,
+    cc: recipients.cc.length > 0 ? [...recipients.cc].sort() : undefined,
+    subject,
+    html: prepared.html,
+    text: prepared.bodyText || undefined,
+    from,
+    replyTo: supportCase.queue.inboundAddress?.trim() || undefined,
+  };
+  // The same draft at the same thread position must retain its provider key,
+  // including after an ambiguous response. A new reply has a new thread position.
+  const replyHash = hashIdempotencyPayload({
+    ...delivery, eventId: input.eventId, caseId: supportCase.id,
+    lastMessageId: lastMessage?.id ?? null, inReplyToHeader, referencesHeader,
+  });
+  const outboundMessageId = generateOutboundMessageId(supportCase.id, domain, replyHash);
   const outboundAngle = formatAngleMessageId(outboundMessageId);
   const headers: Record<string, string> = {
     'Message-ID': outboundAngle,
@@ -230,13 +244,7 @@ export async function sendSupportCaseReply(
   }
 
   const sendResult = await sendEmail({
-    to: recipients.to,
-    cc: recipients.cc.length > 0 ? recipients.cc : undefined,
-    subject,
-    html: prepared.html,
-    text: prepared.bodyText || undefined,
-    from,
-    replyTo: supportCase.queue.inboundAddress?.trim() || undefined,
+    ...delivery,
     headers,
     idempotencyKey: `support-reply-${supportCase.id}-${outboundMessageId}`,
   });
@@ -244,7 +252,9 @@ export async function sendSupportCaseReply(
   if (!sendResult.success) {
     return {
       ok: false,
-      error: sendResult.error || 'Failed to send email.',
+      error: 'outcome' in sendResult && sendResult.outcome === 'unknown'
+        ? 'Email delivery outcome unknown. Check delivery before taking manual action.'
+        : sendResult.error || 'Failed to send email.',
       code: sendResult.code || 'send_failed',
     };
   }

@@ -3,20 +3,27 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { appError, type ActionResult } from "./errors";
 import type { Prisma } from "@prisma/client";
+import { auditedWriteResult, type ChangedRow, type PersistedAudit, type AuditedWriteResult } from "./services/audited-write";
 import { prisma } from "@/lib/db";
 import {
   lockSessionForSpeakerLinkSql,
   normalizeSpeakerPersonName,
+  strictSpeakerNameKey,
   writeSessionWithSpeakerLinkGuard,
+  accountUnlinkedBySpeakerNameChange,
   type SpeakerLinkClear,
 } from "@/lib/speaker-account-link";
+import { assertPresenterConfirmedForPublish, lockSessionsForPublish } from "@/lib/session-publish-guard";
+import { runSessionLockWaiter } from "@/lib/session-lock-tx";
 import {
   findPrimarySpeakerRow,
   normalizeCoSpeakers,
   primaryRowUpdateData,
   SESSION_PRIMARY_BEFORE_SELECT,
   SessionSpeakerInputError,
+  syncSessionSpeakerRows,
   type CoSpeaker,
   type SessionPrimaryBefore,
 } from "@/lib/session-speakers";
@@ -92,7 +99,7 @@ export type AuditWriter = (
   tx: Prisma.TransactionClient,
   entityId: string,
   diff: Record<string, unknown>,
-) => Promise<void>;
+) => Promise<PersistedAudit | void>;
 
 type PersonFields = Omit<CoSpeaker, "id">;
 
@@ -227,14 +234,14 @@ export async function createSessionSpeaker(input: {
   source: SpeakerSource;
   dryRun: boolean;
   audit: AuditWriter;
-}): Promise<CreateSessionSpeakerResult> {
+}): Promise<AuditedWriteResult<CreateSessionSpeakerResult>> {
   const { eventId, sessionId, dryRun } = input;
   await loadSessionInEvent(sessionId, eventId);
   const person = await personFromSource(input.source, eventId, sessionId);
   const personKey = normalizeSpeakerPersonName(person.name);
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    return await runSessionLockWaiter(async (tx) => {
       await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
       const session = await tx.session.findUnique({
         where: { id: sessionId },
@@ -262,9 +269,9 @@ export async function createSessionSpeaker(input: {
         (row) => normalizeSpeakerPersonName(row.name) === personKey,
       );
       if (existing) {
-        return dryRun
+        return auditedWriteResult(dryRun
           ? { dryRun: true as const, created: false as const, ...existing }
-          : { dryRun: false as const, created: false, primaryCreated: false, ...existing };
+          : { dryRun: false as const, created: false, primaryCreated: false, ...existing });
       }
 
       // The first row on a session with a named primary who is someone else:
@@ -290,25 +297,28 @@ export async function createSessionSpeaker(input: {
       };
 
       if (dryRun) {
-        return { dryRun: true as const, wouldCreate: next, wouldCreatePrimary: primaryRow };
+        return auditedWriteResult({ dryRun: true as const, wouldCreate: next, wouldCreatePrimary: primaryRow });
       }
 
+      const changed: ChangedRow[] = [];
       if (primaryRow) {
-        await tx.sessionSpeaker.create({ data: primaryRow, select: { id: true } });
+        const savedPrimary = await tx.sessionSpeaker.create({ data: primaryRow, select: { id: true } });
+        changed.push({ entityType: "session_speaker", entityId: savedPrimary.id, data: primaryRow });
       }
       const created = await tx.sessionSpeaker.create({ data: next, select: ROW_SELECT });
-      await input.audit(tx, created.id, {
+      changed.push({ entityType: "session_speaker", entityId: created.id, data: next });
+      const audit = await input.audit(tx, created.id, {
         eventId,
         sessionId,
         created,
         primaryRowCreated: primaryRow,
       });
-      return {
+      return auditedWriteResult({
         dryRun: false as const,
         created: true,
         primaryCreated: primaryRow !== null,
         ...created,
-      };
+      }, { audit, changed });
     });
   } catch (error) {
     wrapInternal(error);
@@ -330,16 +340,16 @@ export async function deleteSessionSpeaker(input: {
   sessionSpeakerId: string;
   dryRun: boolean;
   audit: AuditWriter;
-}): Promise<DeleteSessionSpeakerResult> {
+}): Promise<AuditedWriteResult<DeleteSessionSpeakerResult>> {
   const { eventId, sessionSpeakerId, dryRun } = input;
   const found = await prisma.sessionSpeaker.findUnique({
     where: { id: sessionSpeakerId },
     select: { sessionId: true, session: { select: { eventId: true } } },
   });
   if (!found) {
-    return dryRun
-      ? { dryRun: true, wouldDelete: null }
-      : { dryRun: false, deleted: false, sessionSpeakerId };
+    return auditedWriteResult(dryRun
+      ? { dryRun: true as const, wouldDelete: null }
+      : { dryRun: false as const, deleted: false, sessionSpeakerId });
   }
   if (found.session.eventId !== eventId) {
     throw new SessionSpeakerServiceError("not_found", "Session speaker not found for this event.");
@@ -347,7 +357,7 @@ export async function deleteSessionSpeaker(input: {
   const sessionId = found.sessionId;
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    return await runSessionLockWaiter(async (tx) => {
       await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
       const session = await tx.session.findUnique({
         where: { id: sessionId },
@@ -360,9 +370,9 @@ export async function deleteSessionSpeaker(input: {
       });
       const row = rows.find((r) => r.id === sessionSpeakerId);
       if (!row) {
-        return dryRun
+        return auditedWriteResult(dryRun
           ? { dryRun: true as const, wouldDelete: null }
-          : { dryRun: false as const, deleted: false, sessionSpeakerId };
+          : { dryRun: false as const, deleted: false, sessionSpeakerId });
       }
       if (row.clerkUserId) {
         throw new SessionSpeakerServiceError(
@@ -377,11 +387,12 @@ export async function deleteSessionSpeaker(input: {
           "This row is the session's primary speaker. Change the primary speaker in the session editor first.",
         );
       }
-      if (dryRun) return { dryRun: true as const, wouldDelete: row };
+      if (dryRun) return auditedWriteResult({ dryRun: true as const, wouldDelete: row });
 
       await tx.sessionSpeaker.delete({ where: { id: row.id } });
-      await input.audit(tx, row.id, { eventId, sessionId, deleted: row });
-      return { dryRun: false as const, deleted: true, sessionSpeakerId };
+      const changed = [{ entityType: "session_speaker", entityId: row.id, data: null }];
+      const audit = await input.audit(tx, row.id, { eventId, sessionId, deleted: row });
+      return auditedWriteResult({ dryRun: false as const, deleted: true, sessionSpeakerId }, { audit, changed });
     });
   } catch (error) {
     wrapInternal(error);
@@ -443,21 +454,25 @@ export async function syncPrimarySpeakerRow(
     select: ROW_SELECT,
     orderBy: [{ displayOrder: "asc" }, { id: "asc" }],
   });
+  const previousRow = findPrimarySpeakerRow(rows, before?.speakerName)
+    ?? (before?.speakerClerkUserId ? findPersonRow(
+      rows.filter((other) => other.clerkUserId === before.speakerClerkUserId), before.speakerName,
+    ) : null);
   const primaryName = session.speakerName?.trim();
   if (!primaryName) {
     // The primary was cleared: take the previous primary's row off the
     // lineup, as the organizer editor does, so public pages stop showing
-    // them. Other rows stay. The link guard has already unlinked them.
-    const previousRow = findPersonRow(rows, before?.speakerName);
+    // them. Other rows stay; the guard clears remaining owned links after synchronization.
     if (previousRow) {
       await tx.sessionSpeaker.deleteMany({ where: { id: previousRow.id, sessionId } });
     }
     return;
   }
-  const row = findPersonRow(rows, before?.speakerName) ?? findPersonRow(rows, primaryName);
-  const primaryKey = normalizeSpeakerPersonName(primaryName);
+  const primaryKey = strictSpeakerNameKey(primaryName);
+  const samePrimary = strictSpeakerNameKey(before?.speakerName) === primaryKey;
+  // Only the previous exact identity or its proven account association can depart.
+  const row = previousRow ?? findPrimarySpeakerRow(rows, primaryName);
   if (!row) {
-    const samePrimary = normalizeSpeakerPersonName(before?.speakerName ?? "") === primaryKey;
     if (rows.length > 0 && !samePrimary) {
       const firstOrder = Math.min(...rows.map((other) => other.displayOrder));
       await tx.sessionSpeaker.create({
@@ -468,9 +483,9 @@ export async function syncPrimarySpeakerRow(
     return;
   }
   const clash = rows.find(
-    (other) => other.id !== row.id && normalizeSpeakerPersonName(other.name) === primaryKey,
+    (other) => other.id !== row.id && strictSpeakerNameKey(other.name) === primaryKey,
   );
-  if (clash) {
+  if (clash && !samePrimary) {
     // Renaming the primary's row would list this person twice; the throw
     // rolls back the Session write in the same transaction.
     throw new SessionSpeakerServiceError(
@@ -483,7 +498,7 @@ export async function syncPrimarySpeakerRow(
     where: { id: row.id, sessionId },
     data: primaryRowUpdateData(
       row,
-      primaryName,
+      samePrimary && strictSpeakerNameKey(row.name) !== primaryKey ? row.name : primaryName,
       {
         title: session.speakerTitle,
         company: session.speakerCompany,
@@ -498,9 +513,15 @@ export async function syncPrimarySpeakerRow(
         linkedin: previous.speakerLinkedin,
         bio: previous.speakerBio,
       },
-      normalizeSpeakerPersonName(row.name) === primaryKey,
+      strictSpeakerNameKey(row.name) === primaryKey ||
+        (samePrimary && Boolean(session.speakerClerkUserId) && row.clerkUserId === session.speakerClerkUserId),
     ),
   });
+}
+
+/** Fields whose writes synchronize the primary lineup row, shared with action response hydration. */
+export function touchesSessionSpeakerFields(patch: Record<string, unknown>): boolean {
+  return Object.keys(patch).some((key) => Object.hasOwn(SESSION_PRIMARY_BEFORE_SELECT, key));
 }
 
 /**
@@ -513,26 +534,72 @@ export async function syncPrimarySpeakerRow(
 export async function writeSessionPrimaryWithLineupSync<T>(
   sessionId: string,
   nextSpeakerName: string | null | undefined,
-  touchesSpeakerFields: boolean,
+  patch: Record<string, unknown>,
   write: (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => Promise<T>,
+  coSpeakers?: readonly CoSpeaker[],
 ): Promise<T> {
-  if (!touchesSpeakerFields) {
+  const touchesSpeakerFields = touchesSessionSpeakerFields(patch);
+  // A write that publishes runs in one transaction that locks the Session row
+  // and its linked submission before the write, including the publish-only
+  // path that otherwise writes without a lock (#819).
+  if (patch.isPublished === true) {
+    return runSessionLockWaiter(async (tx) => {
+      await lockSessionsForPublish(tx, [sessionId]);
+      const [locked] = await tx.$queryRaw<
+        { speakerName: string | null; speakerClerkUserId: string | null }[]
+      >(lockSessionForSpeakerLinkSql(sessionId));
+      const unlinked = locked
+        ? accountUnlinkedBySpeakerNameChange(locked, nextSpeakerName)
+        : null;
+      const clear: SpeakerLinkClear = unlinked ? { speakerClerkUserId: null } : {};
+      await assertPresenterConfirmedForPublish(tx, sessionId);
+      let result: T;
+      if (!touchesSpeakerFields && coSpeakers === undefined) {
+        result = await write(tx, clear);
+      } else {
+        const before = await tx.session.findUnique({
+          where: { id: sessionId },
+          select: { ...SESSION_PRIMARY_BEFORE_SELECT, speakerClerkUserId: true },
+        });
+        result = await write(tx, clear);
+        if (coSpeakers === undefined) await syncPrimarySpeakerRow(tx, sessionId, before);
+        else await syncSessionSpeakerRows(tx, sessionId, coSpeakers, before);
+      }
+      if (unlinked) {
+        await tx.sessionSpeaker.updateMany({
+          where: { sessionId, clerkUserId: unlinked },
+          data: { clerkUserId: null },
+        });
+      }
+      return result;
+    });
+  }
+  if (!touchesSpeakerFields && coSpeakers === undefined) {
     return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, write);
   }
   const writeAndSync = async (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => {
     const before = await tx.session.findUnique({
       where: { id: sessionId },
-      select: SESSION_PRIMARY_BEFORE_SELECT,
+      select: { ...SESSION_PRIMARY_BEFORE_SELECT, speakerClerkUserId: true },
     });
     const result = await write(tx, clear);
-    await syncPrimarySpeakerRow(tx, sessionId, before);
+    if (coSpeakers === undefined) await syncPrimarySpeakerRow(tx, sessionId, before);
+    else await syncSessionSpeakerRows(tx, sessionId, coSpeakers, before);
     return result;
   };
   if (nextSpeakerName !== undefined) {
     return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, writeAndSync);
   }
-  return prisma.$transaction(async (tx) => {
+  return runSessionLockWaiter(async (tx) => {
     await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
     return writeAndSync(tx, {});
   });
+}
+
+/** Expected organizer conflict, serialized without names or account identifiers. */
+export function sessionSpeakerActionError(error: unknown): Extract<ActionResult<never>, { success: false }> {
+  if (error instanceof SessionSpeakerServiceError && error.code === "conflict") {
+    return { success: false, ...appError("ERR_API_006", { message: "This speaker is already on the session lineup. Remove that row before making them the primary speaker." }).toPublicJSON() };
+  }
+  throw error;
 }

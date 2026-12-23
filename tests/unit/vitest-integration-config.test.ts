@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { globSync } from "node:fs";
 import baseConfig from "../../vitest.config";
 import integrationConfig from "../../vitest.integration.config";
 import {
@@ -29,6 +30,31 @@ describe("vitest integration config", () => {
     const includeText = JSON.stringify(integrationConfig.test?.include);
     expect(includeText).not.toContain("tests/unit");
     expect(includeText).not.toContain("tests/spec");
+  });
+
+  it("collects the seven-writer PostgreSQL proof in the mandatory integration lane", () => {
+    const files = globSync(integrationConfig.test!.include!, { exclude: integrationConfig.test!.exclude });
+    expect(files).toContain("tests/integration/mcp-write-receipts-postgres.test.ts");
+  });
+
+  it.each(["skipped", "pending"])("rejects a silently %s seven-writer proof even with other passing integration tests", state => {
+    const plugins = integrationConfig.plugins as InstalledPlugin[];
+    const reporters: unknown[] = [["verbose", {}]];
+    plugins[0].configureVitest!({ vitest: { config: { reporters } } });
+    const reporter = reporters[1] as { onTestRunEnd: (modules: unknown[]) => void };
+    const exitCode = process.exitCode;
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      expect(() => reporter.onTestRunEnd([{ children: { allTests: () => [
+        { fullName: "another integration proof", options: { mode: "run" }, result: () => ({ state: "passed" }) },
+        { fullName: "Seven published MCP writers resolve to PostgreSQL audits (#224)", options: { mode: "run" }, result: () => ({ state }) },
+      ] } }])).toThrow(`integration run failed:`);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = exitCode;
+      stdout.mockRestore(); stderr.mockRestore();
+    }
   });
 
   it("excludes the volunteer proof scripts that exit on import", () => {

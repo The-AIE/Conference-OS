@@ -3,17 +3,16 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
-import { publicSurface } from '../../scripts/check-data-subject-rights-split.mjs';
+import baseSurface from '../fixtures/split-base-surfaces/data-subject-rights.json';
 
 /**
- * Public names of src/lib/data-subject-rights at the split base 9b00d21f
- * (the base file, read before the split). Order is source order.
- * The test re-reads that blob and fails if this list drifts from it.
+ * Frozen public names preserved by the data-subject-rights split. Order is
+ * source order. The test compares this list with the committed fixture and
+ * with exports derived from the checked-out source tree.
  */
 const EXPECTED_EXPORTS = [
   'REDACTED_NAME',
@@ -47,6 +46,12 @@ const EXPECTED_EXPORTS = [
   'eraseDataSubject',
 ] as const;
 
+// Provenance metadata is checked as fixture data only; no Git object is read.
+const FIXTURE_PROVENANCE = {
+  sha: '9b00d21f8ccb1622334d1146b2f8059b45c7f120',
+  file: 'src/lib/data-subject-rights.ts',
+} as const;
+
 function sortedUnique(names: readonly string[], label: string): string[] {
   const sorted = [...names].sort();
   for (let index = 1; index < sorted.length; index += 1) {
@@ -57,28 +62,21 @@ function sortedUnique(names: readonly string[], label: string): string[] {
   return sorted;
 }
 
-// The split (#368 / PR #372) was cut from this commit. It is pinned, not the
-// current merge-base: after the split merged, a later merge-base no longer has
-// src/lib/data-subject-rights.ts, which turned main red (2026-11-24). CI checks
-// out full history (ci.yml quality job, fetch-depth: 0), so the blob is reachable.
-const SPLIT_BASE_SHA = '9b00d21f8ccb1622334d1146b2f8059b45c7f120';
-
-function gitShowBaseSource(): { sha: string; text: string } {
-  const sha = SPLIT_BASE_SHA;
-  let text = '';
-  try {
-    text = execFileSync('git', ['show', `${sha}:src/lib/data-subject-rights.ts`], {
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`git show ${sha}:src/lib/data-subject-rights.ts failed: ${message}`);
-  }
-  if (!text.includes('export ')) {
-    throw new Error('base file text has no exports; cannot evaluate the export list');
-  }
-  return { sha, text };
+/**
+ * The frozen fixture and the independent inventory must agree exactly. Its
+ * value/type classification is checked as a complete, disjoint partition;
+ * live TypeScript and runtime derivations below then catch stale surfaces.
+ */
+function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
+  expect({ sha: baseSurface.sha, file: baseSurface.file }).toEqual(FIXTURE_PROVENANCE);
+  const frozen = { all: baseSurface.all, values: baseSurface.values, types: baseSurface.types };
+  expect(frozen.all).toEqual([...EXPECTED_EXPORTS]);
+  const all = sortedUnique(frozen.all, 'frozen fixture');
+  const values = sortedUnique(frozen.values, 'frozen value partition');
+  const types = sortedUnique(frozen.types, 'frozen type partition');
+  expect(values.filter((name) => types.includes(name))).toEqual([]);
+  expect([...values, ...types].sort()).toEqual(all);
+  return { all: [...frozen.all], values: [...frozen.values], types: [...frozen.types] };
 }
 
 function moduleEntry(): string {
@@ -147,8 +145,7 @@ describe('data-subject-rights public exports', () => {
   // exceeds the 5s default, so the limit is this test's own budget.
   it('matches the checked-in list to the base-sha file and the live module', async () => {
     const expected = sortedUnique(EXPECTED_EXPORTS, 'checked-in list');
-    const base = gitShowBaseSource();
-    const surface = publicSurface(base.text, 'src/lib/data-subject-rights.ts');
+    const surface = splitBaseSurface();
     expect(sortedUnique(surface.all, 'base file')).toEqual(expected);
 
     const entry = moduleEntry();

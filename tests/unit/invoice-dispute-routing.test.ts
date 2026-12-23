@@ -1,0 +1,68 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { afterEach, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import type * as Logger from "@/lib/logger";
+import type * as Lifecycle from "@/lib/registration-payment-state";
+const seam = vi.hoisted(() => ({ legacy: vi.fn(), log: vi.fn() }));
+vi.mock("@/lib/db", () => ({ get prisma(): never { throw new Error("Root forbidden"); } }));
+vi.mock("@/lib/stripe", () => ({ get stripe(): never { throw new Error("Provider forbidden"); } }));
+vi.mock("@/lib/registration-payment-state", async original => ({ ...await original<typeof Lifecycle>(), handlePaymentLifecycleEvent: seam.legacy }));
+vi.mock("@/lib/logger", async original => ({ ...await original<typeof Logger>(), createLogger: () => ({ error: seam.log }) }));
+import { handlePaymentLifecycleEvent } from "@/lib/payments/payment-lifecycle";
+afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
+function fixture() {
+  const dispute = { id: "dp_exact", amount: 1000, currency: "usd", status: "won", payment_intent: "pi_exact", charge: "ch_exact" };
+  const stripe = { retrieveDispute: vi.fn(async () => dispute), retrieveCharge: vi.fn(async () => ({ id: "ch_exact", payment_intent: "pi_exact" })), retrieveRefund: vi.fn() };
+  const result = { handled: true, replayed: false, transitions: [], audits: 1 };
+  const invoiceDisputeStore = { classify: vi.fn(async () => "capture" as "capture" | "legacy" | "unknown"), apply: vi.fn(async () => result) };
+  return { dispute, stripe, result, invoiceDisputeStore,
+    event: { id: "evt_exact", type: "charge.dispute.closed", data: { object: { id: dispute.id } } } };
+}
+it.each(["", "false", "TRUE"])("keeps the dispute opt-in off for %s", async flag => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", flag);
+  const f = fixture(); seam.legacy.mockResolvedValue(f.result);
+  expect(await handlePaymentLifecycleEvent(f)).toEqual(f.result);
+  expect(seam.legacy).toHaveBeenCalledWith(f); expect(f.stripe.retrieveDispute).not.toHaveBeenCalled();
+  expect(f.invoiceDisputeStore.apply).not.toHaveBeenCalled();
+});
+it("acknowledges an opted-in dispute only after its durable store completes", async () => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
+  f.invoiceDisputeStore.apply.mockRejectedValueOnce(new Error("private provider detail"));
+  await expect(handlePaymentLifecycleEvent(f)).rejects.toThrow("Invoice dispute processing failed");
+  expect(seam.legacy).not.toHaveBeenCalled();
+  expect(await handlePaymentLifecycleEvent(f)).toEqual(f.result);
+  expect(f.invoiceDisputeStore.apply).toHaveBeenLastCalledWith(f.dispute, { id: "ch_exact", payment_intent: "pi_exact" }, "evt_exact", "charge.dispute.closed", null);
+});
+it.each(["dispute", "charge", "status", "reader"])("rejects %s evidence before writing history", async mode => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
+  if (mode === "dispute") f.dispute.id = "dp_foreign";
+  if (mode === "charge") f.dispute.charge = "private text";
+  if (mode === "status") f.dispute.status = "private text";
+  if (mode === "reader") f.stripe.retrieveDispute.mockRejectedValue(new Error("private text"));
+  await expect(handlePaymentLifecycleEvent(f)).rejects.toThrow("Invoice dispute processing failed");
+  expect(f.invoiceDisputeStore.apply).not.toHaveBeenCalled(); expect(seam.legacy).not.toHaveBeenCalled();
+});
+it("documents the exact default-off dispute and manual-restoration policy", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("With `STRIPE_INVOICE_DUE_DATE_HOLDS=true`, invoice dispute deliveries save exact capture-owned `invoice.dispute_opened` and `invoice.dispute_closed` history even when seats are already frozen or cancelled. A lost close cancels eligible seats even if the open delivery was missed. A won close while another recorded dispute remains open saves history and keeps seats frozen without creating that close's manual-review row. Once all recorded disputes are won, a close with blocked seats creates a bounded manual-review item: clean provider snapshots and absent local refund rows cannot prove every funding capture refund-safe through commit. No approved closure authority exists, so dispute webhooks never restore seats. Appeals freeze access unless local state is already won. Local won is terminal: later reopening observations, including appeals and prevention, save history and durable manual review without changing canonical state or refreezing seats. Prevention otherwise freezes access and records manual review. History actions follow the delivered event type while canonical provider status determines state and seat effects. Cancelled seats, checked-in predecessors, and ambiguous ownership remain manual-only. Refund evidence keeps access blocked for reconciliation even after a failed refund; no automatic refund-inventory restoration or retry worker is enabled. Check-in, transfer, workshop access, and group claims remain unavailable while the seat is frozen or cancelled.");
+});
+
+it("wraps asynchronous legacy failure without exposing diagnostics", async () => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); const f = fixture();
+  f.invoiceDisputeStore.classify.mockResolvedValue("legacy");
+  f.invoiceDisputeStore.apply.mockResolvedValue(null as never);
+  seam.legacy.mockRejectedValue(new Error("private database diagnostics"));
+  await expect(handlePaymentLifecycleEvent(f)).rejects.toThrow(/^Invoice dispute processing failed$/);
+  expect(seam.log).toHaveBeenCalledWith("Invoice dispute processing failed", undefined, { code: "PAY_INVOICE_DISPUTE_FAILED" });
+  expect(JSON.stringify(seam.log.mock.calls)).not.toContain("private database diagnostics");
+});
+
+it("pins the uniform-worker rollout and shared funding-lock contract", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("The owner may enable or roll back the invoice due-date dark flag only when every webhook worker runs the same build. Enabling remains an owner step after Stripe test-mode verification. Capture settlement, refund application, and disputes share the transaction advisory lock on the Stripe invoice ID (namespace 665), with local ownership revalidation and Serializable retries.");
+});
+
+it("pins capture-owned ineligible history and unknown correlation policy", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Capture-owned dispute observations also retain history and a linked `dispute_seat_effects_blocked` manual-review item when registrations are missing, exceed the 500-seat bound, have mismatched payment identities, or the invoice or order is no longer paid. Those deliveries acknowledge replay without changing seats or order state. Ownership still requires valid durable capture and invoice funding evidence. Unknown ownership records a bounded manual-review item with the exact canonical dispute, charge, and PaymentIntent identifiers; it does not assign invoice ownership.");
+});

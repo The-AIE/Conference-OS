@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  TERMS_OF_SERVICE_TEMPLATE_TEXT,
+  TERMS_TEMPLATE_DOCUMENT_UPDATED_AT,
+} from '@/lib/terms-template-content';
 
 // ─── Mocks ───────────────────────────────────────────────
 
@@ -11,9 +15,28 @@ const mocks = vi.hoisted(() => ({
   // DB
   eventFindUnique: vi.fn(),
   eventUpdate: vi.fn(),
+  transaction: vi.fn(),
+  queryRaw: vi.fn(),
   registrationCreate: vi.fn(),
+  registrationCount: vi.fn(),
+  registrationUpdateMany: vi.fn(),
   registrationFindFirst: vi.fn(),
+  transactionRegistrationCreate: vi.fn(),
+  transactionRegistrationCount: vi.fn(),
+  transactionRegistrationUpdateMany: vi.fn(),
+  transactionRegistrationFindFirst: vi.fn(),
   ticketTypeFindFirst: vi.fn(),
+  transactionTicketTypeFindFirst: vi.fn(),
+  registrationQuestionFindMany: vi.fn(),
+  registrationAnswerCreateMany: vi.fn(),
+  transactionRegistrationAnswerCreateMany: vi.fn(),
+  organizationFindFirst: vi.fn(),
+  organizationLegalDocumentFindUnique: vi.fn(),
+  termsAcceptanceCreate: vi.fn(),
+  transactionTermsAcceptanceCreate: vi.fn(),
+  auditLogFindFirst: vi.fn(),
+  transactionAuditLogCreate: vi.fn(),
+  transferRelatedMutation: vi.fn(),
   discountCodeFindFirst: vi.fn(),
   cfpSubmissionFindUnique: vi.fn(),
   cfpSubmissionCreate: vi.fn(),
@@ -37,6 +60,27 @@ const mocks = vi.hoisted(() => ({
   // Slack
   notifySlackCfpSubmission: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  recordActivity: vi.fn(),
+  tryAttributeReferralOnRegistration: vi.fn(),
+  readReferralCookieCode: vi.fn(),
+  onRegistrationConfirmedForWebinarSync: vi.fn(),
+  issueAndSendContactVerification: vi.fn(),
+  linkPublicRegistrationToCrmSafe: vi.fn(),
+  claimImportedRegistrationsForCurrentUser: vi.fn(),
+  captureSponsorConsentAfterRegistration: vi.fn(),
+  captureCommunityOptInAfterRegistration: vi.fn(),
+  validateRegistrationAnswers: vi.fn(),
+  toRegistrationAnswerCreateRows: vi.fn(),
+  issueConfirmationToken: vi.fn(),
+  badgeScanReferenceAtSubmit: vi.fn(),
+  confirmationCookieSet: vi.fn(),
+  hashTransferToken: vi.fn(),
+  issueTransferToken: vi.fn(),
+  isTransferTokenUnexpired: vi.fn(),
+  transferUnavailableReason: vi.fn(),
+  validateTransferIdentity: vi.fn(),
+  auditFingerprint: vi.fn(),
   // Misc
   resolveAvatarUrl: vi.fn(),
   revalidatePath: vi.fn(),
@@ -44,14 +88,18 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: mocks.transaction,
     event: {
       findUnique: mocks.eventFindUnique,
       update: mocks.eventUpdate,
     },
     registration: {
       create: mocks.registrationCreate,
+      count: mocks.registrationCount,
+      updateMany: mocks.registrationUpdateMany,
       findFirst: mocks.registrationFindFirst,
     },
+    auditLog: { findFirst: mocks.auditLogFindFirst },
     ticketType: {
       findFirst: mocks.ticketTypeFindFirst,
     },
@@ -80,8 +128,13 @@ vi.mock('@/lib/db', () => ({
       create: mocks.sessionReviewCreate,
       findFirst: vi.fn(),
     },
-    registrationQuestion: { findMany: vi.fn().mockResolvedValue([]) },
-    registrationAnswer: { createMany: vi.fn() },
+    registrationQuestion: { findMany: mocks.registrationQuestionFindMany },
+    registrationAnswer: { createMany: mocks.registrationAnswerCreateMany },
+    organization: { findFirst: mocks.organizationFindFirst },
+    organizationLegalDocument: {
+      findUnique: mocks.organizationLegalDocumentFindUnique,
+    },
+    termsAcceptance: { create: mocks.termsAcceptanceCreate },
   },
 }));
 
@@ -99,11 +152,20 @@ vi.mock('@/lib/test-mode-server', () => ({
 vi.mock('next/cache', () => ({
   revalidatePath: mocks.revalidatePath,
 }));
+vi.mock('next/headers', () => ({
+  headers: vi.fn(async () => ({ get: () => null })),
+  cookies: vi.fn(async () => ({ set: mocks.confirmationCookieSet })),
+}));
 
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
 vi.mock('@/lib/person-avatar', () => ({
   resolveAvatarUrl: mocks.resolveAvatarUrl,
-  snapshotRegistrationIdentity: vi.fn().mockReturnValue({}),
+  snapshotRegistrationIdentity: vi.fn(
+    (user: { id: string; imageUrl?: string | null } | null, anonymousClerkUserId: string) => ({
+      clerkUserId: user?.id ?? anonymousClerkUserId,
+      avatarUrl: user?.imageUrl?.trim() || null,
+    })
+  ),
 }));
 vi.mock('@/lib/registration-contact', () => ({
   parseRegistrationSmsPreferences: vi.fn().mockReturnValue({
@@ -112,7 +174,10 @@ vi.mock('@/lib/registration-contact', () => ({
   }),
 }));
 vi.mock('@/lib/registration-questions', () => ({
-  validateRegistrationAnswers: vi.fn().mockReturnValue({ ok: true, values: [] }),
+  validateRegistrationAnswers: mocks.validateRegistrationAnswers,
+}));
+vi.mock('@/lib/registration-answer-encryption', () => ({
+  toRegistrationAnswerCreateRows: mocks.toRegistrationAnswerCreateRows,
 }));
 vi.mock('@/lib/marketing-attribution-server', () => ({
   registrationAttributionData: vi.fn().mockResolvedValue({}),
@@ -133,10 +198,55 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackRegistrationConfirmed: mocks.notifySlackRegistrationConfirmed,
 }));
 vi.mock('@/lib/integrations/discord-notifications', () => ({
-  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordRegistrationConfirmed: mocks.notifyDiscordRegistrationConfirmed,
   notifyDiscordCfpSubmission: vi.fn(),
   notifyDiscordAnnouncement: vi.fn(),
   retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
+vi.mock('@/lib/activity-write-server', () => ({
+  recordActivity: mocks.recordActivity,
+}));
+vi.mock('@/lib/referral', () => ({
+  tryAttributeReferralOnRegistration: mocks.tryAttributeReferralOnRegistration,
+}));
+vi.mock('@/lib/referral-click-server', () => ({
+  readReferralCookieCode: mocks.readReferralCookieCode,
+}));
+vi.mock('@/lib/esp/webinar-registrant-dispatch', () => ({
+  enqueueBeehiivRegistrantPush: vi.fn().mockResolvedValue(undefined),
+  enqueueBeehiivRegistrantReconcile: vi.fn().mockResolvedValue(undefined),
+  onRegistrationConfirmedForWebinarSync:
+    mocks.onRegistrationConfirmedForWebinarSync,
+}));
+vi.mock('@/lib/registration-verify-server', () => ({
+  issueAndSendContactVerification: mocks.issueAndSendContactVerification,
+}));
+vi.mock('@/lib/crm/contact-spine', () => ({
+  linkPublicRegistrationToCrmSafe: mocks.linkPublicRegistrationToCrmSafe,
+}));
+vi.mock('@/lib/registration-claim', () => ({
+  claimImportedRegistrationsForCurrentUser:
+    mocks.claimImportedRegistrationsForCurrentUser,
+}));
+vi.mock('@/lib/sponsor-consent-server', () => ({
+  badgeScanReferenceAtSubmit: mocks.badgeScanReferenceAtSubmit,
+  captureSponsorConsentAfterRegistration:
+    mocks.captureSponsorConsentAfterRegistration,
+  loadEventSponsorTierScope: vi.fn().mockResolvedValue([]),
+  resolveConsentSourceIp: vi.fn().mockResolvedValue(null),
+}));
+vi.mock('@/lib/community-opt-in', () => ({
+  captureCommunityOptInAfterRegistration:
+    mocks.captureCommunityOptInAfterRegistration,
+}));
+vi.mock('@/lib/consent-event-name', () => ({
+  eventNameForConsent: vi.fn().mockResolvedValue('Normal Conf'),
+}));
+vi.mock('@/lib/confirmation-token', () => ({
+  issueConfirmationToken: mocks.issueConfirmationToken,
+  confirmationCapabilityCookieName: (registrationId: string) =>
+    `cos_confirm_${registrationId.trim()}`,
+  CONFIRMATION_TOKEN_TTL_MS: 30 * 24 * 60 * 60 * 1000,
 }));
 vi.mock('@/lib/cfp-validation', () => ({
   cfpEventIdSchema: { safeParse: (v: unknown) => ({ success: true, data: v }) },
@@ -154,14 +264,15 @@ vi.mock('@/lib/url-validation', () => ({
   })),
 }));
 vi.mock('@/lib/ticket-transfer', () => ({
-  auditFingerprint: vi.fn(),
+  auditFingerprint: mocks.auditFingerprint,
   escapeEmailHtml: (s: string) => s,
-  hashTransferToken: vi.fn(),
+  hashTransferToken: mocks.hashTransferToken,
   isTransferTokenShape: (v: string) => v.length > 10,
-  issueTransferToken: vi.fn(),
+  issueTransferToken: mocks.issueTransferToken,
+  isTransferTokenUnexpired: mocks.isTransferTokenUnexpired,
   TRANSFER_LINK_COOLDOWN_MS: 60_000,
-  transferUnavailableReason: vi.fn().mockReturnValue(null),
-  validateTransferIdentity: vi.fn().mockResolvedValue({ ok: true }),
+  transferUnavailableReason: mocks.transferUnavailableReason,
+  validateTransferIdentity: mocks.validateTransferIdentity,
 }));
 vi.mock('@/lib/services/sponsorship', () => ({
   sponsorForUser: mocks.sponsorForUser,
@@ -181,6 +292,37 @@ const DEMO_EVENT_ID = 'evt-demo';
 const NORMAL_EVENT_ID = 'evt-normal';
 const DEMO_SLUG = 'demo-conf';
 const NORMAL_SLUG = 'normal-conf';
+const CONFIRMATION_TOKEN = 'confirmation-token-sentinel';
+const BADGE_SCAN_REFERENCE = { consentId: 'consent-before-submit' };
+const EXPECTED_REGISTRATION_ID = 'inventory-registration-result';
+const EXPECTED_TRANSFER_COUNT = 0;
+const INVENTORY_REGISTRATION_RESULT = {
+  id: EXPECTED_REGISTRATION_ID,
+  eventId: NORMAL_EVENT_ID,
+  ticketTypeId: 'tt-1',
+  firstName: 'Jane',
+  lastName: 'Doe',
+  email: 'jane@example.com',
+  organization: null,
+  phone: null,
+  status: 'CONFIRMED',
+  clerkUserId: null,
+  lastTouchUtmContent: null,
+  firstTouchUtmContent: null,
+  transferCount: EXPECTED_TRANSFER_COUNT,
+};
+const REGISTRATION_QUESTION = {
+  id: 'question-1',
+  label: 'Dietary requirements',
+  helpText: null,
+  type: 'TEXT',
+  options: null,
+  required: false,
+  displayOrder: 0,
+  ticketTypeIds: [],
+  conditionalQuestionId: null,
+  conditionalEquals: null,
+};
 
 function mockEventFindUnique(overrides: Record<string, unknown> = {}) {
   return (args: { where: { id?: string; slug?: string }; select?: Record<string, boolean> }) => {
@@ -210,6 +352,139 @@ beforeEach(() => {
   mocks.requireRole.mockResolvedValue('reviewer-id');
   mocks.sendEmail.mockResolvedValue({ success: true });
   mocks.ticketTypeFindFirst.mockResolvedValue({ price: 0 });
+  mocks.queryRaw.mockResolvedValue([]);
+  mocks.registrationQuestionFindMany.mockResolvedValue([REGISTRATION_QUESTION]);
+  mocks.validateRegistrationAnswers.mockImplementation(
+    (questions: Array<{ id: string }>, _ticketTypeId: string, answers: Record<string, unknown>) => ({
+      ok: true,
+      values: questions
+        .filter((question) => answers[question.id] !== undefined)
+        .map((question) => ({ questionId: question.id, value: answers[question.id] })),
+    })
+  );
+  mocks.toRegistrationAnswerCreateRows.mockImplementation(
+    (registrationId: string, values: Array<{ questionId: string; value: unknown }>) =>
+      values.map((answer) => ({ registrationId, ...answer }))
+  );
+  mocks.registrationUpdateMany.mockResolvedValue({ count: 0 });
+  mocks.transactionRegistrationUpdateMany.mockResolvedValue({ count: 0 });
+  mocks.transactionTicketTypeFindFirst.mockResolvedValue({
+    id: 'tt-1',
+    name: 'General Admission',
+    quantity: 100,
+    tierGroup: null,
+    tierOrder: null,
+    tierProgressionRule: null,
+    saleStartsAt: null,
+    saleEndsAt: null,
+    event: {
+      id: NORMAL_EVENT_ID,
+      ticketSaleOpen: true,
+      totalCapacity: null,
+    },
+  });
+  mocks.registrationCount.mockResolvedValue(0);
+  mocks.transactionRegistrationCount.mockResolvedValue(0);
+  mocks.registrationCreate.mockResolvedValue(INVENTORY_REGISTRATION_RESULT);
+  mocks.transactionRegistrationCreate.mockResolvedValue(INVENTORY_REGISTRATION_RESULT);
+  mocks.registrationAnswerCreateMany.mockResolvedValue({ count: 1 });
+  mocks.transactionRegistrationAnswerCreateMany.mockResolvedValue({ count: 1 });
+  mocks.organizationFindFirst.mockResolvedValue(null);
+  mocks.organizationLegalDocumentFindUnique.mockResolvedValue(null);
+  mocks.termsAcceptanceCreate.mockResolvedValue({ id: 'terms-acceptance-1' });
+  mocks.transactionTermsAcceptanceCreate.mockResolvedValue({ id: 'terms-acceptance-1' });
+  mocks.transaction.mockImplementation(
+    async (operation: (tx: Record<string, unknown>) => Promise<unknown>) =>
+      operation({
+        $queryRaw: mocks.queryRaw,
+        registration: {
+          create: mocks.transactionRegistrationCreate,
+          count: mocks.transactionRegistrationCount,
+          updateMany: mocks.transactionRegistrationUpdateMany,
+          findFirst: mocks.transactionRegistrationFindFirst,
+        },
+        ticketType: { findFirst: mocks.transactionTicketTypeFindFirst },
+        registrationQuestion: {
+          findMany: mocks.registrationQuestionFindMany,
+        },
+        registrationAnswer: {
+          createMany: mocks.transactionRegistrationAnswerCreateMany,
+          deleteMany: mocks.transferRelatedMutation,
+        },
+        organization: { findFirst: mocks.organizationFindFirst },
+        organizationLegalDocument: {
+          findUnique: mocks.organizationLegalDocumentFindUnique,
+        },
+        termsAcceptance: {
+          create: mocks.transactionTermsAcceptanceCreate,
+          deleteMany: mocks.transferRelatedMutation,
+        },
+        auditLog: { create: mocks.transactionAuditLogCreate },
+        directoryProfile: { deleteMany: mocks.transferRelatedMutation },
+        sessionSignup: { deleteMany: mocks.transferRelatedMutation },
+        virtualRegistration: { deleteMany: mocks.transferRelatedMutation },
+        sessionReview: { deleteMany: mocks.transferRelatedMutation },
+        eventReview: { deleteMany: mocks.transferRelatedMutation },
+        broadcastRecipient: { deleteMany: mocks.transferRelatedMutation },
+        pushSubscription: { deleteMany: mocks.transferRelatedMutation },
+        directoryConnectToken: { deleteMany: mocks.transferRelatedMutation },
+        ceParticipantProfile: { deleteMany: mocks.transferRelatedMutation },
+        sessionAttendanceEvidence: { deleteMany: mocks.transferRelatedMutation },
+        attendanceException: { deleteMany: mocks.transferRelatedMutation },
+        messageReport: { deleteMany: mocks.transferRelatedMutation },
+        messageBlock: { deleteMany: mocks.transferRelatedMutation },
+        attendeeMessage: { deleteMany: mocks.transferRelatedMutation },
+        directoryConnection: { deleteMany: mocks.transferRelatedMutation },
+        groupSeat: { updateMany: mocks.transferRelatedMutation },
+        sponsorCompTicket: { updateMany: mocks.transferRelatedMutation },
+        scholarshipApplication: { updateMany: mocks.transferRelatedMutation },
+        mediaRegistration: { updateMany: mocks.transferRelatedMutation },
+        invitee: { updateMany: mocks.transferRelatedMutation },
+        crmContactLink: { deleteMany: mocks.transferRelatedMutation },
+        crmNote: { deleteMany: mocks.transferRelatedMutation },
+        crmTask: { deleteMany: mocks.transferRelatedMutation },
+        crmTagAssignment: { deleteMany: mocks.transferRelatedMutation },
+        crmActivity: { deleteMany: mocks.transferRelatedMutation },
+        crmDeliverable: { deleteMany: mocks.transferRelatedMutation },
+        crmContactCollision: { deleteMany: mocks.transferRelatedMutation },
+        supportCase: { updateMany: mocks.transferRelatedMutation },
+        espSync: { deleteMany: mocks.transferRelatedMutation },
+        crmSync: { deleteMany: mocks.transferRelatedMutation },
+      })
+  );
+  mocks.auditLogFindFirst.mockResolvedValue(null);
+  mocks.transactionAuditLogCreate.mockResolvedValue({ id: 'transfer-audit' });
+  mocks.transferRelatedMutation.mockResolvedValue({ count: 1 });
+  mocks.linkPublicRegistrationToCrmSafe.mockResolvedValue(undefined);
+  mocks.claimImportedRegistrationsForCurrentUser.mockResolvedValue({ claimed: 0 });
+  mocks.notifySlackRegistrationConfirmed.mockResolvedValue(undefined);
+  mocks.notifyDiscordRegistrationConfirmed.mockResolvedValue(undefined);
+  mocks.recordActivity.mockResolvedValue(undefined);
+  mocks.readReferralCookieCode.mockResolvedValue(null);
+  mocks.tryAttributeReferralOnRegistration.mockResolvedValue(undefined);
+  mocks.onRegistrationConfirmedForWebinarSync.mockResolvedValue(undefined);
+  mocks.issueAndSendContactVerification.mockResolvedValue(undefined);
+  mocks.captureSponsorConsentAfterRegistration.mockResolvedValue(undefined);
+  mocks.captureCommunityOptInAfterRegistration.mockResolvedValue(undefined);
+  mocks.issueConfirmationToken.mockReturnValue(CONFIRMATION_TOKEN);
+  mocks.badgeScanReferenceAtSubmit.mockResolvedValue(BADGE_SCAN_REFERENCE);
+  mocks.hashTransferToken.mockReturnValue('hashed-transfer-token');
+  mocks.issueTransferToken.mockReturnValue({
+    token: 'next-transfer-token-123456',
+    tokenHash: 'next-transfer-token-hash',
+    expiresAt: new Date('2099-12-31T00:00:00.000Z'),
+  });
+  mocks.isTransferTokenUnexpired.mockReturnValue(true);
+  mocks.transferUnavailableReason.mockReturnValue(null);
+  mocks.validateTransferIdentity.mockReturnValue({
+    value: { firstName: 'A', lastName: 'B', email: 'a@b.com' },
+  });
+  mocks.auditFingerprint.mockImplementation((value: string) => `fingerprint:${value}`);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 // ─── Guard module unit tests ──────────────────────────────
@@ -303,6 +578,7 @@ describe('Demo Mode Guard — wired into createRegistration', () => {
     const { createRegistration } = await import(
       '../../src/app/(public)/events/[eventSlug]/register/actions'
     );
+    const { DemoModeMutationError } = await import('@/lib/demo-mode-guard');
     // #1666: the guard rejects before any DB write, and the action returns
     // the normal result shape (a Server Action can't carry a custom HTTP
     // status for a thrown error) rather than throwing.
@@ -315,12 +591,48 @@ describe('Demo Mode Guard — wired into createRegistration', () => {
       termsAccepted: true,
       termsDocumentUpdatedAt: 'template',
     });
-    expect(result.error).toMatch(/Demo Mode/i);
+    expect(result).toEqual({ error: 'Mutations are not permitted in Demo Mode.' });
+    expect(new DemoModeMutationError()).toBeInstanceOf(Error);
+    expect(new DemoModeMutationError().name).toBe('DemoModeMutationError');
+    expect(mocks.badgeScanReferenceAtSubmit).toHaveBeenCalledExactlyOnceWith({
+      eventId: DEMO_EVENT_ID,
+      attendeeEmail: 'attacker@evil.com',
+      badgeScanOptOut: undefined,
+    });
+    expect(mocks.eventFindUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: DEMO_EVENT_ID },
+      select: { demoMode: true },
+    });
+    expect(mocks.badgeScanReferenceAtSubmit.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]
+    );
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.transactionRegistrationCreate).not.toHaveBeenCalled();
+    expect(mocks.transactionRegistrationUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.transactionRegistrationAnswerCreateMany).not.toHaveBeenCalled();
+    expect(mocks.transactionTermsAcceptanceCreate).not.toHaveBeenCalled();
     expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.registrationAnswerCreateMany).not.toHaveBeenCalled();
+    expect(mocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+    // Each retained post-guard boundary is called by the successful sibling below, so these
+    // negatives fail if createRegistration gains a demo-event side effect after the guard.
+    expect(mocks.linkPublicRegistrationToCrmSafe).not.toHaveBeenCalled();
+    expect(mocks.claimImportedRegistrationsForCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+    expect(mocks.notifyDiscordRegistrationConfirmed).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
+    expect(mocks.readReferralCookieCode).not.toHaveBeenCalled();
+    expect(mocks.tryAttributeReferralOnRegistration).not.toHaveBeenCalled();
+    expect(mocks.onRegistrationConfirmedForWebinarSync).not.toHaveBeenCalled();
+    expect(mocks.issueAndSendContactVerification).not.toHaveBeenCalled();
+    expect(mocks.captureSponsorConsentAfterRegistration).not.toHaveBeenCalled();
+    expect(mocks.captureCommunityOptInAfterRegistration).not.toHaveBeenCalled();
+    expect(mocks.issueConfirmationToken).not.toHaveBeenCalled();
+    expect(mocks.confirmationCookieSet).not.toHaveBeenCalled();
   });
 
   it('allows registration on a non-demo event', async () => {
-    mocks.registrationCreate.mockResolvedValueOnce({ id: 'reg-1', eventId: NORMAL_EVENT_ID });
     const { createRegistration } = await import(
       '../../src/app/(public)/events/[eventSlug]/register/actions'
     );
@@ -329,12 +641,107 @@ describe('Demo Mode Guard — wired into createRegistration', () => {
       ticketTypeId: 'tt-1',
       firstName: 'Jane',
       lastName: 'Doe',
-      email: 'jane@example.com',
+      email: '  JANE@EXAMPLE.COM  ',
       termsAccepted: true,
       termsDocumentUpdatedAt: 'template',
+      answers: { 'question-1': 'Vegetarian' },
     });
-    // Should proceed (may fail on later validation, but NOT with demo rejection)
-    expect(result.error === undefined || !result.error?.includes('Demo Mode')).toBe(true);
+    expect(result).toEqual({
+      data: {
+        id: EXPECTED_REGISTRATION_ID,
+        status: 'CONFIRMED',
+        confirmationToken: CONFIRMATION_TOKEN,
+        offerKarmaStep: false,
+      },
+    });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.transactionRegistrationCreate).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        eventId: NORMAL_EVENT_ID,
+        ticketTypeId: 'tt-1',
+        discountCodeId: undefined,
+        firstName: 'Jane',
+        lastName: 'Doe',
+        email: 'jane@example.com',
+        phone: null,
+        smsConsent: false,
+        clerkUserId: 'anon_mock-nanoid',
+        avatarUrl: null,
+        status: 'CONFIRMED',
+        inventoryExpiresAt: null,
+      },
+    });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.validateRegistrationAnswers).toHaveBeenCalledExactlyOnceWith(
+      [REGISTRATION_QUESTION],
+      'tt-1',
+      { 'question-1': 'Vegetarian' }
+    );
+    expect(mocks.toRegistrationAnswerCreateRows).toHaveBeenCalledExactlyOnceWith(
+      EXPECTED_REGISTRATION_ID,
+      [{ questionId: 'question-1', value: 'Vegetarian' }],
+      [REGISTRATION_QUESTION]
+    );
+    expect(mocks.transactionRegistrationAnswerCreateMany).toHaveBeenCalledExactlyOnceWith({
+      data: [
+        {
+          registrationId: EXPECTED_REGISTRATION_ID,
+          questionId: 'question-1',
+          value: 'Vegetarian',
+        },
+      ],
+    });
+    expect(mocks.registrationAnswerCreateMany).not.toHaveBeenCalled();
+    expect(mocks.transactionTermsAcceptanceCreate).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        registrationId: EXPECTED_REGISTRATION_ID,
+        docType: 'TERMS',
+        contentSnapshot: TERMS_OF_SERVICE_TEMPLATE_TEXT,
+        documentUpdatedAt: TERMS_TEMPLATE_DOCUMENT_UPDATED_AT,
+        ip: null,
+        userAgent: null,
+        stripeSessionId: null,
+      },
+    });
+    expect(mocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+    expect(mocks.badgeScanReferenceAtSubmit).toHaveBeenCalledExactlyOnceWith({
+      eventId: NORMAL_EVENT_ID,
+      attendeeEmail: '  JANE@EXAMPLE.COM  ',
+      badgeScanOptOut: undefined,
+    });
+    expect(mocks.linkPublicRegistrationToCrmSafe).toHaveBeenCalledTimes(1);
+    expect(mocks.claimImportedRegistrationsForCurrentUser).toHaveBeenCalledTimes(1);
+    expect(mocks.notifySlackRegistrationConfirmed).toHaveBeenCalledTimes(1);
+    expect(mocks.notifyDiscordRegistrationConfirmed).toHaveBeenCalledTimes(1);
+    expect(mocks.recordActivity).toHaveBeenCalledTimes(1);
+    expect(mocks.readReferralCookieCode).toHaveBeenCalledTimes(1);
+    expect(mocks.tryAttributeReferralOnRegistration).toHaveBeenCalledTimes(1);
+    expect(mocks.onRegistrationConfirmedForWebinarSync).toHaveBeenCalledTimes(1);
+    expect(mocks.issueAndSendContactVerification).toHaveBeenCalledTimes(1);
+    expect(mocks.captureSponsorConsentAfterRegistration).toHaveBeenCalledTimes(1);
+    expect(mocks.captureCommunityOptInAfterRegistration).toHaveBeenCalledTimes(1);
+    await expect(
+      mocks.claimImportedRegistrationsForCurrentUser.mock.results[0].value
+    ).resolves.toEqual({ claimed: 0 });
+    expect(mocks.issueConfirmationToken).toHaveBeenCalledExactlyOnceWith(
+      EXPECTED_REGISTRATION_ID,
+      NORMAL_SLUG,
+      undefined,
+      undefined,
+      undefined,
+      EXPECTED_TRANSFER_COUNT
+    );
+    expect(mocks.confirmationCookieSet).toHaveBeenCalledExactlyOnceWith(
+      `cos_confirm_${EXPECTED_REGISTRATION_ID}`,
+      CONFIRMATION_TOKEN,
+      {
+        httpOnly: true,
+        secure: false,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 2_592_000,
+      }
+    );
   });
 });
 
@@ -558,6 +965,33 @@ describe('Demo Mode Guard — wired into transferTicket', () => {
   });
 
   it('does not reject on non-demo event (proceeds to other validation)', async () => {
+    const now = new Date('2026-12-10T12:00:00.000Z');
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://conference.example');
+    mocks.transactionRegistrationFindFirst.mockResolvedValueOnce({
+      id: 'reg-transfer',
+      eventId: NORMAL_EVENT_ID,
+      ticketTypeId: 'tt-1',
+      firstName: 'Original',
+      lastName: 'Holder',
+      email: 'original@example.com',
+      qrCode: 'old-qr-code',
+      status: 'CONFIRMED',
+      checkInAt: null,
+      transferCount: 2,
+      transferTokenExpiresAt: new Date('2027-01-01T00:00:00.000Z'),
+      event: {
+        id: NORMAL_EVENT_ID,
+        name: 'Normal Conf',
+        slug: NORMAL_SLUG,
+        ticketTransfersEnabled: true,
+        startDate: new Date('2027-06-01T12:00:00.000Z'),
+        timezone: 'UTC',
+      },
+      ticketType: { name: 'General Admission' },
+    });
+    mocks.transactionRegistrationUpdateMany.mockResolvedValueOnce({ count: 1 });
     const { transferTicket } = await import(
       '../../src/app/(public)/events/[eventSlug]/register/transfer/actions'
     );
@@ -568,8 +1002,54 @@ describe('Demo Mode Guard — wired into transferTicket', () => {
       lastName: 'B',
       email: 'a@b.com',
     });
-    // Should NOT contain Demo Mode error — may have other errors from downstream validation.
-    expect(result.error === undefined || !result.error?.includes('Demo Mode')).toBe(true);
+    expect(result).toEqual({
+      data: { completed: true, emailWarning: undefined },
+    });
+    expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Function),
+      { isolationLevel: 'Serializable', timeout: 15_000 }
+    );
+    expect(mocks.transactionRegistrationUpdateMany).toHaveBeenCalledTimes(1);
+    const transferUpdate = mocks.transactionRegistrationUpdateMany.mock.calls[0][0];
+    expect(transferUpdate.where).toEqual({
+      id: 'reg-transfer',
+      eventId: NORMAL_EVENT_ID,
+      transferTokenHash: 'hashed-transfer-token',
+      transferTokenExpiresAt: { gte: now },
+      status: 'CONFIRMED',
+      checkInAt: null,
+    });
+    expect(transferUpdate.data).toMatchObject({
+      firstName: 'A',
+      lastName: 'B',
+      email: 'a@b.com',
+      qrCode: 'transfer_mock-nanoid',
+      transferTokenHash: 'next-transfer-token-hash',
+      transferTokenExpiresAt: new Date('2099-12-31T00:00:00.000Z'),
+      transferCount: 3,
+      transferredAt: now,
+    });
+    expect(mocks.transactionAuditLogCreate).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        actorType: 'HUMAN',
+        actorId: 'transfer:hashed-transfer-token',
+        action: 'REGISTRATION_TRANSFERRED',
+        entityType: 'Registration',
+        entityId: 'reg-transfer',
+        diff: {
+          oldEmailHash: 'fingerprint:original@example.com',
+          newEmailHash: 'fingerprint:a@b.com',
+          oldQrHash: 'fingerprint:old-qr-code',
+          newQrHash: 'fingerprint:transfer_mock-nanoid',
+          firstNameChanged: true,
+          lastNameChanged: true,
+          emailChanged: true,
+          ticketTypeId: 'tt-1',
+          transferCount: 3,
+        },
+      },
+    });
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -4,11 +4,44 @@ ConferenceOS requires Node.js 22. Production baseline is PostgreSQL 16; PostgreS
 
 ## 1. Local PostgreSQL without administrator rights
 
-This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL, and a POSIX shell on Linux or macOS. It keeps the password-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
+This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL, and a POSIX shell on Linux or macOS. Before creating any password or database state, run `initdb --version` and confirm that it reports PostgreSQL 16. On Debian/Ubuntu, server programs are commonly not on `PATH`; run `export PATH="/usr/lib/postgresql/16/bin:$PATH"` in that shell and then re-check with `initdb --version`. The rehearsal keeps the password-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
 
 ### Trusted client addresses and reverse proxies
 
 Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exact number of trusted proxies that append the real socket peer, and only when the origin is reachable only through that complete trusted proxy chain. A bypass or shorter path lets a caller supply the `X-Forwarded-For` value used for rate limits and request attribution. Follow the [rate-limiting proxy rule](../runbooks/rate-limiting.md#trusted-client-ip).
+
+For public-origin detection and custom-domain routing, `VERCEL=1` or a positive
+`TRUSTED_PROXY_HOPS` also enables `X-Forwarded-Host` and `X-Forwarded-Proto`.
+Every trusted proxy must preserve the edge's single public host (including any
+non-default port) and `http`/`https` protocol values; the edge must overwrite
+client-supplied values. Header lists and malformed values fail closed. With no
+trusted proxy configured, these forwarded headers are ignored and the request
+Host and protocol are used. For example, a trusted proxy terminating public
+`https://www.example.org` must send these headers even when its upstream uses HTTP:
+`X-Forwarded-Host: www.example.org` and `X-Forwarded-Proto: https`.
+
+**Upgrade behavior change:** previously, custom-domain routing used
+`X-Forwarded-Host` unconditionally. With the default `TRUSTED_PROXY_HOPS=0`,
+nginx/Caddy/ALB installations whose public host exists only in that header can
+now lose custom-domain routing. After TLS termination, the direct protocol may
+also be HTTP even when Host is preserved; the derived HTTP origin cannot classify
+a public HTTPS logo as CSP `self`. The application keeps ignoring untrusted
+forwarding and emits the non-fatal `untrusted_forwarding_ignored` configuration
+warning at most once per process when either forwarded host or protocol header
+arrives. The warning contains no request values or identifiers.
+
+For an origin isolated behind exactly one trusted proxy, set
+`TRUSTED_PROXY_HOPS=1`; for exactly two, set `TRUSTED_PROXY_HOPS=2`; for a longer
+chain, use its exact positive hop count. Apply the overwrite/preserve rules above
+for a single public host and protocol, and ensure each trusted proxy appends the
+real socket peer to `X-Forwarded-For`. Setting this value does not make a
+bypassable origin safe: first block direct access and shorter paths around the
+complete trusted chain. See the [upgrade note](../../CHANGELOG.md#unreleased).
+
+Middleware overwrites CSP origin metadata on matched requests. Logo actions
+ignore that raw header and recompute from Host and explicitly trusted forwarding;
+missing authority/protocol inputs fall back to the configured install origin.
+This uses the same isolated-origin trust requirement above.
 
 1. `npm ci`
 
@@ -27,8 +60,7 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
    install -m 600 /dev/null "$LOCAL_PGPASSFILE"
    LOCAL_PG_PASSWORD="$(openssl rand -hex 32)"
    printf '%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PG_PASSWORD_FILE"
-   printf '127.0.0.1:55432:postgres:conference_os:%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PGPASSFILE"
-   printf '127.0.0.1:55432:conference_os_local:conference_os:%s\n' "$LOCAL_PG_PASSWORD" >> "$LOCAL_PGPASSFILE"
+   printf '127.0.0.1:55432:*:conference_os:%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PGPASSFILE"
    initdb -D "$LOCAL_PG_DIR/data" -A scram-sha-256 --pwfile="$LOCAL_PG_PASSWORD_FILE" --username=conference_os
    export PGPASSFILE="$LOCAL_PGPASSFILE"
    LOCAL_DATABASE_URL="postgresql://conference_os:${LOCAL_PG_PASSWORD}@127.0.0.1:55432/conference_os_local"
@@ -43,7 +75,7 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
 
 6. `cp .env.example .env`
 
-7. Edit `.env` and set `DATABASE_URL="postgresql://conference_os:LOCAL_DATABASE_PASSWORD@127.0.0.1:55432/conference_os_local"`, replacing `LOCAL_DATABASE_PASSWORD` with the value in the protected `LOCAL_PG_PASSWORD_FILE`. Also set `NEXT_PUBLIC_APP_URL` and the other required settings from `.env.example`. Do not display the password while transferring it, and never commit `.env`.
+7. Edit `.env` and set `DATABASE_URL="postgresql://conference_os:LOCAL_DATABASE_PASSWORD@127.0.0.1:55432/conference_os_local"`, replacing `LOCAL_DATABASE_PASSWORD` with the value in the protected `LOCAL_PG_PASSWORD_FILE`. Set `PGPASSFILE="ABSOLUTE_PATH_TO_LOCAL_PGPASSFILE"` to the protected file created in step 3 so every maintenance terminal can authenticate without putting the password in client arguments. Also set `NEXT_PUBLIC_APP_URL` and the other required settings from `.env.example`. Do not display the password while transferring it, and never commit `.env`.
 
 8. `unset DATABASE_URL && npx prisma migrate deploy`
 
@@ -83,6 +115,139 @@ Use the existing-data path only for a fixture database you have verified is disp
    The implemented success line is exactly `Clerk import boundary: PASS`.
 
 Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` before removing its private temporary directory, which also removes both local password files.
+
+## Upgrade and restore a local install
+
+1. Stop the development server with Ctrl-C before changing the checkout or database.
+
+Keep environment files unchanged throughout these steps. Each phase rejects libpq selectors in all Next.js environment-file variants before application or Prisma reloads; `PGPASSFILE` remains the explicitly selected private password file. No environment file is edited by these checks.
+
+2. Load the local settings, create a private backup directory outside the checkout, and write a custom-format dump:
+
+   ```bash
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   test -n "${DATABASE_URL:-}" || exit 1
+   LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
+   LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
+   test -r "$PGPASSFILE" || exit 1
+   install -d -m 700 ../conference-os-local-backup || exit 1
+   pg_dump --format=custom --dbname="$LOCAL_LIBPQ_URL" --file=../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1
+   ```
+
+3. Preserve Next.js's generated `AGENTS.md` update, fetch and check out the target commit, install its locked dependencies, and load the same local settings:
+
+   ```bash
+   git diff --quiet -- AGENTS.md || git stash push -- AGENTS.md || exit 1
+   git fetch origin || exit 1
+   git checkout --detach TARGET_COMMIT || exit 1
+   npm ci || exit 1
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   test -n "${DATABASE_URL:-}" || exit 1
+   ```
+
+   `npm run seed` and `npm run bootstrap` do not load `.env` themselves; the explicit shell export above supplies their settings.
+
+4. Clear ambient libpq selectors and recheck environment files in this terminal, then run the migration-ledger rename preflight against the complete application URL, deploy the committed migrations only if it succeeds, then start the upgraded development server. Run these commands in one terminal:
+
+   ```bash
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   DATABASE_URL="$DATABASE_URL" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);' || exit 1
+   npx prisma migrate deploy || exit 1
+   EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
+   SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev -- --hostname 127.0.0.1
+   ```
+
+   Then run these checks from a second terminal in the same checkout:
+
+   ```bash
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   test -n "${DATABASE_URL:-}" || exit 1
+   LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
+   test -r "$PGPASSFILE" || exit 1
+   EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
+   STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3111/api/status)" || exit 1
+   printf '%s\n' "$STATUS_JSON" | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
+   test "$(psql --no-psqlrc --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
+   ```
+
+   `/api/status` reports the running commit only when the server was started with the `SOURCE_COMMIT` shown in these upgrade steps; otherwise it reports the package version.
+
+5. Stop the upgraded development server with Ctrl-C, restore the dump into a separate local database, and start the application against that restore on port `3112`:
+
+   An existing cluster needs the same `*` database entry in its local password file.
+
+   ```bash
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   test -n "${DATABASE_URL:-}" || exit 1
+   LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
+   LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
+   test -r "$PGPASSFILE" || exit 1
+   if test "$(psql --no-psqlrc --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi
+   createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1
+   LOCAL_RESTORE_URL="$(node --input-type=module -e 'import { resolveLocalRestoreUrl } from "./scripts/lib/local-restore-contract.mjs"; try { process.stdout.write(resolveLocalRestoreUrl(process.env.DATABASE_URL)); } catch { process.exit(1); }')" || exit 1
+   DATABASE_URL="$LOCAL_RESTORE_URL" node --input-type=module -e 'import { createPrismaClient } from "./scripts/lib/prisma-client.mjs"; const db = createPrismaClient(process.env.DATABASE_URL); try { const [target] = await db.$queryRawUnsafe("SELECT current_database() AS database, current_user AS username, host(inet_server_addr()) AS hostname, inet_server_port()::text AS port"); if (target?.hostname !== "127.0.0.1" || target?.port !== "55432" || target?.username !== "conference_os" || target?.database !== "conference_os_restore_test") process.exitCode = 1; } finally { await db.$disconnect(); }' || exit 1
+   test "$(psql --no-psqlrc --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database(), current_user, host(inet_server_addr()), inet_server_port();')" = 'conference_os_restore_test|conference_os|127.0.0.1|55432' || exit 1
+   pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1
+   SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1
+   ```
+
+   In a second terminal, confirm the running commit and restored registration while port `3112` is live:
+
+   ```bash
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   test -n "${DATABASE_URL:-}" || exit 1
+   LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
+   test -r "$PGPASSFILE" || exit 1
+   EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
+   STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3112/api/status)" || exit 1
+   printf '%s\n' "$STATUS_JSON" | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
+   test "$(psql --no-psqlrc --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
+   ```
+
+   After both checks succeed, return to the restore-server terminal and stop it with Ctrl-C. Wait for that command to exit, then run this cleanup block in the second terminal. It first confirms port `3112` is closed and then drops exactly the disposable restore database. After a failed restore, inspect the partial restore and use this same recovery block before retrying step 5; it never drops `conference_os_local`:
+
+   ```bash
+   node --input-type=module -e 'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));' || exit 1
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGTARGETSESSIONATTRS PGSSLROOTCERT PGSSLCERTMODE PGGSSDELEGATION PGSSLCERT PGSSLKEY PGSSLCRL PGSSLCRLDIR PGREQUIRESSL PGGSSENCMODE PGSSLNEGOTIATION PGCHANNELBINDING PGREQUIREAUTH PGSYSCONFDIR PGCONNECT_TIMEOUT PGAPPNAME PGSSLCOMPRESSION PGSSLSNI PGSSLMINPROTOCOLVERSION PGSSLMAXPROTOCOLVERSION PGGSSLIB PGKRBSRVNAME PGREQUIREPEER PGCLIENTENCODING PGDATESTYLE PGTZ PGGEQO PGLOCALEDIR PGLOADBALANCEHOSTS PGOAUTHISSUER PGOAUTHCLIENTID PGOAUTHCLIENTSECRET PGOAUTHSCOPE
+   node --input-type=module -e 'import { readFileSync } from "node:fs"; import { assertLocalEnvironment, assertLocalEnvironmentText } from "./scripts/lib/local-restore-contract.mjs"; assertLocalEnvironment(process.env); for (const mode of ["", ".development", ".production", ".test"]) for (const local of ["", ".local"]) { try { assertLocalEnvironmentText(readFileSync(`.env${mode}${local}`, "utf8")); } catch (error) { if (error.code !== "ENOENT") process.exit(1); } }' || exit 1
+   test -n "${DATABASE_URL:-}" || exit 1
+   LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
+   test -r "$PGPASSFILE" || exit 1
+   test "$(psql --no-psqlrc --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_local' || exit 1
+   dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1
+   ```
+
+6. The following managed-production section is for a service-managed production installation and does not apply to this local path.
 
 ## 3. Upgrade a self-hosted install
 

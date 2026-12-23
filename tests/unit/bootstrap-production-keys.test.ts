@@ -7,6 +7,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest'; import template from '../../config/install-database-map.json'; import { identifiers as example } from '../fixtures/operator-identifiers.mjs'; import { resendConfigCases } from '../fixtures/resend-config'; import { resolveOperatorIdentifiers } from '../../scripts/lib/operator-identifiers.mjs'; import { isResendConfigured, sendEmail } from '@/lib/resend'; const delivery = vi.hoisted(() => ({ send: vi.fn() })); vi.mock('resend', () => ({ Resend: class { emails = { send: delivery.send }; } })); vi.mock('@/lib/resend-rate-limit', () => ({ waitForResendSendSlot: vi.fn() })); afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const repoRoot = path.resolve(__dirname, '../..');
+// Most tests launch the doctor through tsx (about 0.7s per launch on an idle
+// CPU), and some launch it several times.
+vi.setConfig({ testTimeout: 30_000 });
 
 function runDoctorResult(
   args: string[],

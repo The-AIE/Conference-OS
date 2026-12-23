@@ -5,8 +5,8 @@
  */
 
 import { useState } from 'react';
-import type { Room } from '@prisma/client';
-import { type RoomType } from '@prisma/client';
+import type { Prisma, Room } from '@prisma/client';
+import { RoomType } from '@prisma/client';
 import { validateRoomCapacityField } from '@/lib/room-capacity';
 import { createRoom, updateRoom } from './actions';
 
@@ -17,17 +17,7 @@ interface RoomFormProps {
   onCancel: () => void;
 }
 
-// Must match prisma RoomType enum exactly.
-const ROOM_TYPES: RoomType[] = [
-  'MAIN_STAGE',
-  'BREAKOUT',
-  'WORKSHOP',
-  'KEYNOTE',
-  'EXPO',
-  'NETWORKING',
-  'GREEN_ROOM',
-  'REGISTRATION',
-];
+const ROOM_TYPES = Object.values(RoomType);
 
 const AV_EQUIPMENT_OPTIONS = [
   'PROJECTOR',
@@ -39,6 +29,11 @@ const AV_EQUIPMENT_OPTIONS = [
   'LIGHTING',
   'SOUND_SYSTEM',
 ];
+
+function equipmentEnabled(value: Prisma.JsonValue, equipment: string): boolean {
+  return Array.isArray(value) ? value.includes(equipment)
+    : value !== null && typeof value === 'object' && value[equipment] === true;
+}
 
 export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) {
   const [formData, setFormData] = useState({
@@ -52,18 +47,23 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
     accessibleEntrance: room?.accessibleEntrance || false,
     notes: room?.notes || '',
     isActive: room?.isActive ?? true,
-    avEquipment: (room?.avEquipment as string[]) || [],
+    avEquipment: (room?.avEquipment ?? null) as Prisma.JsonValue,
   });
 
+  const [equipmentChanged, setEquipmentChanged] = useState(false);
+  const [softCapacityChanged, setSoftCapacityChanged] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleEquipmentToggle = (equipment: string) => {
+    setEquipmentChanged(true);
     setFormData((prev) => ({
       ...prev,
-      avEquipment: prev.avEquipment.includes(equipment)
-        ? prev.avEquipment.filter((e) => e !== equipment)
-        : [...prev.avEquipment, equipment],
+      avEquipment: Array.isArray(prev.avEquipment)
+        ? prev.avEquipment.includes(equipment)
+          ? prev.avEquipment.filter((e) => e !== equipment)
+          : [...prev.avEquipment, equipment]
+        : { ...(prev.avEquipment !== null && typeof prev.avEquipment === 'object' && Object.getPrototypeOf(prev.avEquipment) === Object.prototype ? prev.avEquipment : {}), [equipment]: !equipmentEnabled(prev.avEquipment, equipment) },
     }));
   };
 
@@ -91,15 +91,15 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
           id: room.id,
           venueId,
           name: formData.name.trim(),
-          roomType: formData.roomType as "MAIN_STAGE" | "BREAKOUT" | "WORKSHOP" | "KEYNOTE" | "EXPO" | "NETWORKING" | "GREEN_ROOM" | "REGISTRATION",
+          roomType: formData.roomType as RoomType,
           capacity: formData.capacity,
-          softCapacity: formData.softCapacity || undefined,
+          ...(softCapacityChanged ? { softCapacity: formData.softCapacity ?? null } : {}),
           floor: formData.floor.trim() || undefined,
           building: formData.building.trim() || undefined,
           accessibleEntrance: formData.accessibleEntrance,
           notes: formData.notes.trim() || undefined,
           isActive: formData.isActive,
-          avEquipment: Object.fromEntries(AV_EQUIPMENT_OPTIONS.map(eq => [eq, formData.avEquipment.includes(eq)])),
+          ...(equipmentChanged ? { avEquipment: formData.avEquipment as Prisma.JsonObject | Prisma.JsonArray | null } : {}),
         });
 
         if (!result.success) {
@@ -110,7 +110,7 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
         const result = await createRoom({
           venueId,
           name: formData.name.trim(),
-          roomType: formData.roomType as "MAIN_STAGE" | "BREAKOUT" | "WORKSHOP" | "KEYNOTE" | "EXPO" | "NETWORKING" | "GREEN_ROOM" | "REGISTRATION",
+          roomType: formData.roomType as RoomType,
           capacity: formData.capacity,
           softCapacity: formData.softCapacity || undefined,
           floor: formData.floor.trim() || undefined,
@@ -118,7 +118,7 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
           accessibleEntrance: formData.accessibleEntrance,
           notes: formData.notes.trim() || undefined,
           isActive: formData.isActive,
-          avEquipment: Object.fromEntries(AV_EQUIPMENT_OPTIONS.map(eq => [eq, formData.avEquipment.includes(eq)])),
+          ...(equipmentChanged ? { avEquipment: formData.avEquipment as Prisma.JsonObject | Prisma.JsonArray | null } : {}),
         });
 
         if (!result.success) {
@@ -216,7 +216,10 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
             type="number"
             id="softCapacity"
             value={formData.softCapacity || ''}
-            onChange={(e) => setFormData((prev) => ({ ...prev, softCapacity: e.target.value ? parseInt(e.target.value) : undefined }))}
+            onChange={(e) => {
+              setSoftCapacityChanged(true);
+              setFormData((prev) => ({ ...prev, softCapacity: e.target.value === '' ? undefined : e.target.valueAsNumber }));
+            }}
             placeholder="80"
             min="1"
             className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
@@ -269,7 +272,7 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
             <label key={equipment} className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
-                checked={formData.avEquipment.includes(equipment)}
+                checked={equipmentEnabled(formData.avEquipment, equipment)}
                 onChange={() => handleEquipmentToggle(equipment)}
                 disabled={isLoading}
                 className="rounded border-gray-600 bg-gray-700 text-blue-600 focus:ring-blue-500"

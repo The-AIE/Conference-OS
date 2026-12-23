@@ -8,6 +8,8 @@ import { useState } from 'react';
 import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { urlFieldError } from '@/lib/url-field-guard';
+import { isAttendeeOrgLogoPath } from '@/lib/attendee-org-logo-path';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import { HostedImageField } from '@/components/hosted-image-field';
 import {
   createAttendeeOrganization,
@@ -25,6 +27,8 @@ interface AttendeeOrganizationsSectionProps {
   initialOrgs: AttendeeOrganizationDto[];
 }
 
+const LOGO_HINT = 'Upload a PNG, JPG, or WebP (max 4MB), paste an allowed HTTPS image URL, or use an existing site path starting with one / (including /org-marks/<filename>.svg). SVG uploads are not accepted.';
+
 /**
  * Manage public hero logos through the shared hosted-image upload or HTTPS URL field, validating
  * before the server action and storing either result in logoUrl. Omit the marquee when the list is
@@ -40,6 +44,12 @@ export default function AttendeeOrganizationsSection({
   const [isBusy, setIsBusy] = useState(false);
   const [newName, setNewName] = useState('');
   const [newLogoUrl, setNewLogoUrl] = useState('');
+  const [newLogoError, setNewLogoError] = useState<string | null>(null);
+  const [newNameError, setNewNameError] = useState<string | null>(null);
+  const [newStatus, setNewStatus] = useState<string | null>(null);
+  const [nameErrors, setNameErrors] = useState<Record<string, string | null>>({});
+  const [statuses, setStatuses] = useState<Record<string, string | null>>({});
+  const [logoErrors, setLogoErrors] = useState<Record<string, string | null>>({});
   const [pendingDelete, setPendingDelete] =
     useState<AttendeeOrganizationDto | null>(null);
 
@@ -70,34 +80,45 @@ export default function AttendeeOrganizationsSection({
   };
 
   const handleAdd = async () => {
+    setNewNameError(null);
+    setNewStatus(null);
     const name = newName.trim();
     if (!name) {
-      toast.error('Organization name is required');
+      setNewNameError('Organization name is required.');
+      toast.error('Organization name is required.');
       return;
     }
     // Validate the organization logo URL before invoking the server action.
     const logoError = urlFieldError(newLogoUrl, {
       label: 'Organization logo URL',
-      allowSiteRelativePath: false,
+      allowSiteRelativePath: isAttendeeOrgLogoPath(newLogoUrl.trim()),
     });
     if (logoError) {
+      setNewLogoError(logoError);
       toast.error(logoError);
       return;
     }
     setIsBusy(true);
     try {
-      const row = await createAttendeeOrganization(eventId, {
+      const result = await createAttendeeOrganization(eventId, {
         name,
-        logoUrl: newLogoUrl.trim() || null,
+        logoUrl: newLogoUrl,
       });
-      setOrgs((prev) => [...prev, row]);
+      if (!result.success) {
+        if (result.field === 'logo') setNewLogoError(result.error);
+        else setNewNameError(result.error);
+        toast.error(result.error);
+        return;
+      }
+      setOrgs((prev) => [...prev, result.organization]);
+      setNewLogoError(null);
       setNewName('');
       setNewLogoUrl('');
       toast.success('Organization added');
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to add organization'
-      );
+    } catch {
+      const message = 'Failed to add organization. Please try again.';
+      setNewStatus(message);
+      toast.error(message);
     } finally {
       setIsBusy(false);
     }
@@ -107,26 +128,38 @@ export default function AttendeeOrganizationsSection({
     org: AttendeeOrganizationDto,
     patch: { name: string; logoUrl: string }
   ) => {
-    const logoError = urlFieldError(patch.logoUrl, {
+    setNameErrors((prev) => ({ ...prev, [org.id]: null }));
+    setStatuses((prev) => ({ ...prev, [org.id]: null }));
+    const logoError = patch.logoUrl.trim() === org.logoUrl ? undefined : urlFieldError(patch.logoUrl, {
       label: 'Organization logo URL',
-      allowSiteRelativePath: false,
+      allowSiteRelativePath: isAttendeeOrgLogoPath(patch.logoUrl.trim()),
     });
     if (logoError) {
+      setLogoErrors((prev) => ({ ...prev, [org.id]: logoError }));
       toast.error(logoError);
       return;
     }
     setIsBusy(true);
     try {
-      const row = await updateAttendeeOrganization(eventId, org.id, {
+      const result = await updateAttendeeOrganization(eventId, org.id, {
         name: patch.name,
-        logoUrl: patch.logoUrl.trim() || null,
+        logoUrl: patch.logoUrl,
       });
+      if (!result.success) {
+        if (result.field === 'logo') setLogoErrors((prev) => ({ ...prev, [org.id]: result.error }));
+        else setNameErrors((prev) => ({ ...prev, [org.id]: result.error }));
+        toast.error(result.error);
+        return;
+      }
+      setLogoErrors((prev) => ({ ...prev, [org.id]: null }));
+      const row = result.organization;
       setOrgs((prev) => prev.map((o) => (o.id === row.id ? row : o)));
       toast.success('Organization updated');
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to update organization'
-      );
+      return row;
+    } catch {
+      const message = 'Failed to update organization. Please try again.';
+      setStatuses((prev) => ({ ...prev, [org.id]: message }));
+      toast.error(message);
     } finally {
       setIsBusy(false);
     }
@@ -187,6 +220,11 @@ export default function AttendeeOrganizationsSection({
               disabled={isBusy}
               onMove={move}
               onSave={handleUpdate}
+              nameError={nameErrors[org.id]}
+              status={statuses[org.id]}
+              onNameChange={() => setNameErrors((prev) => ({ ...prev, [org.id]: null }))}
+              logoError={logoErrors[org.id]}
+              onLogoChange={() => setLogoErrors((prev) => ({ ...prev, [org.id]: null }))}
               onDelete={requestDelete}
             />
           ))}
@@ -207,11 +245,14 @@ export default function AttendeeOrganizationsSection({
               id="attendee-org-new-name"
               type="text"
               value={newName}
-              onChange={(e) => setNewName(e.target.value)}
+              onChange={(e) => { setNewName(e.target.value); setNewNameError(null); }}
+              aria-invalid={newNameError ? true : undefined}
+              aria-describedby={newNameError ? 'attendee-org-new-name-error' : undefined}
               placeholder="Acme Corp"
               className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
               disabled={isBusy}
             />
+            {newNameError && <p id="attendee-org-new-name-error" role="alert" className="text-xs text-red-300">{newNameError}</p>}
           </div>
           <div>
             <HostedImageField
@@ -219,13 +260,19 @@ export default function AttendeeOrganizationsSection({
               kind="logo"
               id="attendee-org-new-logo"
               label="Logo (optional) — upload or paste a URL"
+              hint={LOGO_HINT}
               value={newLogoUrl}
-              onChange={setNewLogoUrl}
+              error={newLogoError}
+              onChange={(value) => {
+                if (value.trim() !== newLogoUrl.trim()) setNewLogoError(null);
+                setNewLogoUrl(value);
+              }}
               placeholder="https://example.com/logo.png"
               disabled={isBusy}
             />
           </div>
         </div>
+        <ErrorBanner error={newStatus} />
         <button
           type="button"
           onClick={handleAdd}
@@ -258,6 +305,11 @@ function AttendeeOrgRow({
   onMove,
   onSave,
   onDelete,
+  logoError,
+  onLogoChange,
+  nameError,
+  status,
+  onNameChange,
 }: {
   org: AttendeeOrganizationDto;
   eventId: string;
@@ -268,8 +320,13 @@ function AttendeeOrgRow({
   onSave: (
     org: AttendeeOrganizationDto,
     patch: { name: string; logoUrl: string }
-  ) => void;
+  ) => Promise<AttendeeOrganizationDto | undefined>;
   onDelete: (org: AttendeeOrganizationDto) => void;
+  nameError?: string | null;
+  status?: string | null;
+  onNameChange: () => void;
+  logoError?: string | null;
+  onLogoChange: () => void;
 }) {
   const [name, setName] = useState(org.name);
   const [logoUrl, setLogoUrl] = useState(org.logoUrl ?? '');
@@ -302,18 +359,27 @@ function AttendeeOrgRow({
         <input
           type="text"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { setName(e.target.value); onNameChange(); }}
+          aria-invalid={nameError ? true : undefined}
+          aria-describedby={nameError ? `attendee-org-name-${org.id}-error` : undefined}
           aria-label={`Name for ${org.name}`}
           className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
           disabled={disabled}
         />
+        {nameError && <p id={`attendee-org-name-${org.id}-error`} role="alert" className="text-xs text-red-300">{nameError}</p>}
+        <ErrorBanner error={status} />
         <HostedImageField
           eventId={eventId}
           kind="logo"
           id={`attendee-org-logo-${org.id}`}
           label={`Logo for ${org.name}`}
+          hint={LOGO_HINT}
           value={logoUrl}
-          onChange={setLogoUrl}
+          error={logoError}
+          onChange={(value) => {
+            if (value.trim() !== logoUrl.trim()) onLogoChange();
+            setLogoUrl(value);
+          }}
           placeholder="https://example.com/logo.png"
           disabled={disabled}
         />
@@ -321,7 +387,13 @@ function AttendeeOrgRow({
       <div className="flex shrink-0 flex-row gap-2 sm:flex-col">
         <button
           type="button"
-          onClick={() => onSave(org, { name, logoUrl })}
+          onClick={async () => {
+            const saved = await onSave(org, { name, logoUrl });
+            if (saved) {
+              setName(saved.name);
+              setLogoUrl(saved.logoUrl ?? '');
+            }
+          }}
           disabled={disabled || !dirty || !name.trim()}
           className="rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-600/30 disabled:opacity-40"
         >

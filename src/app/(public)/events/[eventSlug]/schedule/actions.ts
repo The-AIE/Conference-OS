@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
-import { Prisma } from '@prisma/client';
+import { withSerializableRetry } from '@/lib/prisma-retry';
+import type { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requirePageActor } from '@/lib/auth';
 import { tryAwardEligibleBadges } from '@/lib/badges';
@@ -16,6 +18,7 @@ import {
   DemoModeMutationError,
 } from '@/lib/demo-mode-guard';
 import { tryAwardKarma } from '@/lib/karma';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import {
   cancelSessionReminder,
@@ -45,41 +48,8 @@ export interface SessionSignupActionResult {
   promotedId?: string | null;
 }
 
-const MAX_SERIALIZATION_ATTEMPTS = 5;
-
-function isSerializationFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const msg = error.message.toLowerCase();
-  return (
-    msg.includes('could not serialize') ||
-    msg.includes('serialization failure') ||
-    msg.includes('40001') ||
-    (error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2034')
-  );
-}
-
-async function runSignupTransaction<T>(
-  operation: (tx: Prisma.TransactionClient) => Promise<T>
-): Promise<T> {
-  for (let attempt = 1; attempt <= MAX_SERIALIZATION_ATTEMPTS; attempt += 1) {
-    try {
-      return await prisma.$transaction(operation, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        maxWait: 5_000,
-        timeout: 10_000,
-      });
-    } catch (error) {
-      if (
-        !isSerializationFailure(error) ||
-        attempt === MAX_SERIALIZATION_ATTEMPTS
-      ) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 20));
-    }
-  }
-  throw new Error('Session signup transaction retry loop exited unexpectedly');
+function runSignupTransaction<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return withSerializableRetry(operation, { attempts: 5, classifier: 'driver', maxWait: 5_000, timeout: 10_000 });
 }
 
 function refresh(eventSlug: string, sessionId?: string) {
@@ -105,9 +75,13 @@ export async function signUpForSession(
   input: SessionSignupInput
 ): Promise<SessionSignupActionResult> {
   try {
+    // Charge every attempt before authentication. The shared limiter derives
+    // the address from trusted request headers.
+    const rateLimit = await assertPublicActionRateLimit('public:session-signup', 'publicForm');
     const user = await requirePageActor(`/events/${eventSlug}/schedule`).catch(
       () => null
     );
+    if (!rateLimit.ok) return { success: false, error: rateLimit.error };
     if (!user?.id) {
       return {
         success: false,
@@ -115,8 +89,7 @@ export async function signUpForSession(
       };
     }
 
-    // Bot classification before any database call. It follows the session
-    // gate: a signed-out caller is refused before the classifier or Prisma.
+    // Signed-out callers are refused before bot classification or session lookup.
     const bot = await assertNotBot();
     if (!bot.ok) return { success: false, error: bot.error };
 
@@ -353,7 +326,7 @@ export async function signUpForSession(
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: error.message };
     }
-    log.error('signUpForSession failed:', error);
+    log.error('signUpForSession failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Sign-up failed. Please try again.',
@@ -514,7 +487,7 @@ export async function cancelSessionSignup(
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: error.message };
     }
-    log.error('cancelSessionSignup failed:', error);
+    log.error('cancelSessionSignup failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Could not cancel sign-up. Please try again.',

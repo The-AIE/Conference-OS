@@ -431,6 +431,13 @@ test('fence closers require the same marker, sufficient length, and whitespace-o
 test('an indented fenced example is not parsed as a link', () => inFixture({ 'README.md': `    \`\`\`md\n    [Example](./no-such-file.md)\n    \`\`\`\n${QUICK}`, 'docs/tabbed.md': '\t```md\n\t[Example](./no-such-file.md)\n\t```\n' }, (root) => { const result = checkRepositoryMarkdownLinks(root); assert.equal(result.ok, true, JSON.stringify(result.violations)); }));
 test('four-space code cannot open a fence that masks following prose', () => inFixture({ 'docs/indent.md': '    ~~~md\n    [Example](./no-such.md)\n[Live](./no-such.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])));
 test('four-space paragraph continuations remain scanned', () => inFixture({ 'docs/paragraph.md': 'Paragraph text\n    [Missing](./missing.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])));
+test('four-space block markers cannot mask a following rendered link', () => {
+  for (const marker of ['    # indented hash', '    ---', '    * * *']) {
+    inFixture({ 'docs/paragraph.md': `Paragraph text\n${marker}\n    [Missing](./missing.md)\n` }, (root) => {
+      assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], marker);
+    });
+  }
+});
 test('blank-line-separated top-level indented code remains unscanned', () => inFixture({ 'docs/code.md': 'Paragraph text\n\n    [Example](./missing.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [])));
 test('four-space nested-list links remain scanned', () => inFixture({ 'docs/list.md': '- Parent\n    - [Missing](./missing.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])));
 test('tab-indented nested-list repo paths remain scanned', () => inFixture({ 'DOCUMENTATION.md': '- Parent\n\t- See `scripts/missing.mjs`.\n', 'scripts/existing.mjs': '' }, (root) => assert.ok(codes(checkRepositoryMarkdownLinks(root)).includes('missing-repo-path'))));

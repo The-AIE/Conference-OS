@@ -8,7 +8,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import {
-  CFP_NUDGE_EXPIRES_AT,
   buildCfpInvitationCopy,
   cfpCopyUsesPastTense,
   formatCfpCloseDate,
@@ -48,8 +47,23 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/cfp/actions', () => ({
 }));
 
 import CfpPage from '../../src/app/(public)/events/[eventSlug]/cfp/page';
+import EventSpeakersPage from '../../src/app/(public)/events/[eventSlug]/speakers/page';
 
 describe('resolveCfpPublicCopy (#1367)', () => {
+  it.each([
+    new Date('2026-10-31T23:59:59.999Z'),
+    new Date('2026-11-01T00:00:00.000Z'),
+    new Date('2027-01-01T00:00:00.000Z'),
+  ])('uses permanent not-open-yet copy at %s', (now) => {
+    expect(
+      resolveCfpPublicCopy({
+        cfpOpen: false,
+        cfpCloseDate: FUTURE_CLOSE,
+        now,
+      }).body,
+    ).toBe("The call for proposals hasn't opened yet.");
+  });
+
   it('closed with a future close date is not-open-yet (future tense)', () => {
     const copy = resolveCfpPublicCopy({
       cfpOpen: false,
@@ -59,9 +73,7 @@ describe('resolveCfpPublicCopy (#1367)', () => {
     expect(copy.state).toBe('not-open-yet');
     expect(copy.tense).toBe('future');
     expect(copy.heading).toBe('CFP Opens Soon');
-    expect(copy.body).toBe(
-      "The call for proposals hasn't opened yet — check back in October."
-    );
+    expect(copy.body).toBe("The call for proposals hasn't opened yet.");
     expect(copy.showInterestList).toBe(true);
     expect(cfpCopyUsesPastTense(copy)).toBe(false);
     expect(`${copy.heading} ${copy.body}`).not.toMatch(/closed/i);
@@ -91,9 +103,7 @@ describe('resolveCfpPublicCopy (#1367)', () => {
     expect(copy.state).toBe('not-open-yet');
     expect(copy.tense).toBe('future');
     expect(copy.heading).toBe('CFP Opens Soon');
-    expect(copy.body).toBe(
-      "The call for proposals hasn't opened yet — check back in October."
-    );
+    expect(copy.body).toBe("The call for proposals hasn't opened yet.");
     expect(copy.showInterestList).toBe(true);
     expect(cfpCopyUsesPastTense(copy)).toBe(false);
   });
@@ -158,6 +168,126 @@ describe('resolveCfpPublicCopy (#1367)', () => {
     expect(justClosed.body).toBe(
       'The call for proposals closed on 1 February 2027.'
     );
+  });
+});
+
+describe('resolveCfpPublicCopy eligibility preservation (#278)', () => {
+  const futureEnd = new Date('2027-06-01T00:00:00.000Z');
+  const notOpenCopy = {
+    state: 'not-open-yet',
+    tense: 'future',
+    heading: 'CFP Opens Soon',
+    body: "The call for proposals hasn't opened yet.",
+    showInterestList: true,
+  };
+  const openCopy = {
+    state: 'open',
+    tense: 'present',
+    heading: 'CFP Open',
+    body: 'The call for proposals is open. It closes on 1 February 2027.',
+    showInterestList: false,
+  };
+  const closedWithDateCopy = {
+    state: 'closed',
+    tense: 'past',
+    heading: 'CFP Closed',
+    body: 'The call for proposals closed on 1 February 2025.',
+    showInterestList: false,
+  };
+  const closedWithoutDateCopy = {
+    state: 'closed',
+    tense: 'past',
+    heading: 'CFP Closed',
+    body: 'The call for proposals is closed.',
+    showInterestList: false,
+  };
+
+  it.each([
+    {
+      name: 'null close date',
+      input: { cfpOpen: false, cfpCloseDate: null, now: NOW },
+      eligibility: { eligible: false, reason: 'not-open' },
+      copy: notOpenCopy,
+    },
+    {
+      name: 'undefined close date',
+      input: { cfpOpen: false, cfpCloseDate: undefined, now: NOW },
+      eligibility: { eligible: false, reason: 'not-open' },
+      copy: notOpenCopy,
+    },
+    {
+      name: 'invalid close date',
+      input: { cfpOpen: false, cfpCloseDate: 'not-a-date', now: NOW },
+      eligibility: { eligible: false, reason: 'not-open' },
+      copy: notOpenCopy,
+    },
+    {
+      name: 'past close date',
+      input: { cfpOpen: false, cfpCloseDate: PAST_CLOSE, now: NOW },
+      eligibility: { eligible: false, reason: 'closed' },
+      copy: closedWithDateCopy,
+    },
+    {
+      name: 'missing status',
+      input: {
+        cfpOpen: true,
+        cfpCloseDate: FUTURE_CLOSE,
+        endDate: futureEnd,
+        now: NOW,
+      },
+      eligibility: { eligible: true, reason: 'open' },
+      copy: openCopy,
+    },
+    {
+      name: 'missing end date',
+      input: {
+        cfpOpen: true,
+        cfpCloseDate: FUTURE_CLOSE,
+        status: 'PUBLISHED',
+        now: NOW,
+      },
+      eligibility: { eligible: true, reason: 'open' },
+      copy: openCopy,
+    },
+    {
+      name: 'ended event',
+      input: {
+        cfpOpen: true,
+        cfpCloseDate: FUTURE_CLOSE,
+        status: 'PUBLISHED',
+        endDate: new Date('2026-01-01T00:00:00.000Z'),
+        now: NOW,
+      },
+      eligibility: { eligible: false, reason: 'event-ended' },
+      copy: closedWithoutDateCopy,
+    },
+    {
+      name: 'cancelled event',
+      input: {
+        cfpOpen: true,
+        cfpCloseDate: FUTURE_CLOSE,
+        status: 'CANCELLED',
+        endDate: futureEnd,
+        now: NOW,
+      },
+      eligibility: { eligible: false, reason: 'event-cancelled' },
+      copy: closedWithoutDateCopy,
+    },
+    {
+      name: 'open flag after close',
+      input: {
+        cfpOpen: true,
+        cfpCloseDate: PAST_CLOSE,
+        status: 'PUBLISHED',
+        endDate: futureEnd,
+        now: NOW,
+      },
+      eligibility: { eligible: false, reason: 'closed' },
+      copy: closedWithDateCopy,
+    },
+  ])('preserves eligibility and every copy field for $name', ({ input, eligibility, copy }) => {
+    expect(resolveCfpEligibility(input)).toEqual(eligibility);
+    expect(resolveCfpPublicCopy(input)).toEqual(copy);
   });
 });
 
@@ -236,7 +366,7 @@ describe('public CFP page wiring (#1367)', () => {
     expect(markup).toContain('Join the speaker interest list');
     expect(markup).toContain(`/events/${EVENT_SLUG}/speak`);
     expect(markup).toContain(
-      'The call for proposals hasn&#x27;t opened yet — check back in October.'
+      'The call for proposals hasn&#x27;t opened yet.'
     );
     expect(markup).not.toContain('Submit a Talk Proposal');
     expect(markup).not.toContain('name="firstName"');
@@ -244,40 +374,41 @@ describe('public CFP page wiring (#1367)', () => {
     expect(mocks.loadPastTalkExamples).not.toHaveBeenCalled();
   });
 
-  // The "check back in October" nudge is copy, not data — nothing in the
-  // database can retire it, so it retires itself.
-  describe('the check-back nudge expires on its own', () => {
-    it('offers the month while the window is still open', () => {
-      const copy = resolveCfpPublicCopy({
-        cfpOpen: false,
-        cfpCloseDate: FUTURE_CLOSE,
-        now: new Date(CFP_NUDGE_EXPIRES_AT.getTime() - 1),
-      });
-
-      expect(copy.body).toContain('check back in October');
+  it('speakers page renders the permanent body with the existing interest-list fields', async () => {
+    mocks.eventFindUnique.mockResolvedValue({
+      id: 'evt_example_2027',
+      name: 'Example Conf',
+      slug: EVENT_SLUG,
+      scheduleStatus: 'PUBLISHED',
+      startDate: new Date('2027-05-30T00:00:00.000Z'),
+      endDate: new Date('2027-06-01T00:00:00.000Z'),
+      timezone: 'UTC',
+      status: 'PUBLISHED',
+      eventType: 'CONFERENCE',
+      features: null,
+      cfpOpen: false,
+      cfpCloseDate: FUTURE_CLOSE,
+      sessions: [],
     });
 
-    it('drops the month once the window has passed', () => {
-      const copy = resolveCfpPublicCopy({
-        cfpOpen: false,
-        cfpCloseDate: FUTURE_CLOSE,
-        now: CFP_NUDGE_EXPIRES_AT,
-      });
+    const markup = renderToStaticMarkup(
+      await EventSpeakersPage({ params }),
+    );
 
-      expect(copy.body).toBe("The call for proposals hasn't opened yet.");
-      expect(copy.body).not.toContain('October');
-      // Still the same state, still leading with the interest list.
-      expect(copy.state).toBe('not-open-yet');
-      expect(copy.showInterestList).toBe(true);
-    });
-
-    // Deliberate reminder: this fails in CI once real time passes the window,
-    // so the copy gets revisited rather than quietly going stale. If you are
-    // reading this because it went red — decide whether the CFP opened, and
-    // either update the nudge or delete it and CFP_NUDGE_EXPIRES_AT with it.
-    it('is still in the future (revisit the copy when this fails)', () => {
-      expect(Date.now()).toBeLessThan(CFP_NUDGE_EXPIRES_AT.getTime());
-    });
+    expect(markup).toContain('Speakers');
+    expect(markup).toContain('Example Conf');
+    expect(markup).toContain('The 2027 speaker lineup will be announced after selections.');
+    expect(markup).toContain('Speak at Example Conf');
+    expect(markup).toContain(
+      'We want talks from people who have shipped AI at work: what you built, what broke, and what you would do differently.'
+    );
+    expect(markup).toContain(
+      'Create a free speaker account, add your profile, and submit your talk.'
+    );
+    expect(markup).toContain('The call for proposals hasn&#x27;t opened yet.');
+    expect(markup).toContain(`/events/${EVENT_SLUG}/speak`);
+    expect(markup).toContain('Get notified when the CFP opens');
+    expect(markup).not.toContain(`/events/${EVENT_SLUG}/cfp`);
   });
 
   it('open shows the submission form and the closing-date sentence', async () => {

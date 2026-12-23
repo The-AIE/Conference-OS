@@ -8,6 +8,12 @@
 import type { Prisma } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
+import { safeAuditWrite } from '@/lib/services/audited-write';
+import {
+  isPrismaSerializationConflict,
+  SERIALIZABLE_CONFLICT,
+  withSerializableRetry,
+} from '@/lib/prisma-retry';
 import {
   log,
   refreshSupport,
@@ -96,10 +102,9 @@ export async function saveSupportViewAction(
       };
     }
 
-    // Check the owner-scoped saved-view count before creating in the same transaction. Default
-    // isolation does not serialize concurrent counts: two creates at 24 can both pass the 25-view
-    // limit and leave 26 views.
-    const outcome = await prisma.$transaction(async (tx) => {
+    // Retry the count, insert, and required audit together so neither write survives a failed attempt.
+    // Prisma's PostgreSQL adapter can expose a driver conflict when COMMIT fails.
+    const outcome = await withSerializableRetry(async (tx) => {
       const existingCount = await tx.supportSavedView.count({
         where: { eventId: event.id, ownerClerkId: clerkUserId },
       });
@@ -117,8 +122,28 @@ export async function saveSupportViewAction(
         },
         select: { id: true },
       });
+      await safeAuditWrite(() => tx.auditLog.create({
+        data: {
+          actorType: 'HUMAN',
+          actorId: clerkUserId,
+          action: 'support.saved_view.create',
+          entityType: 'SupportSavedView',
+          entityId: view.id,
+          diff: { eventId: event.id, shared: Boolean(input.shared) },
+        },
+      }));
       return { limited: false as const, id: view.id };
+    }, { classifier: 'driver' }).catch((error: unknown) => {
+      if (isPrismaSerializationConflict(error, 'driver')) return { conflict: true as const };
+      throw error;
     });
+    if ('conflict' in outcome) {
+      return {
+        success: false,
+        code: SERIALIZABLE_CONFLICT.code,
+        error: 'Saved view could not be created because another change was in progress. Try again.',
+      };
+    }
     if (outcome.limited) {
       return {
         success: false,
@@ -131,8 +156,9 @@ export async function saveSupportViewAction(
       id: outcome.id,
       message: `Saved view “${name}”`,
     };
-  } catch (error) {
-    log.error('saveSupportViewAction failed:', error);
+  } catch {
+    // Database diagnostics can contain private input; retain only the fixed failure marker.
+    log.error('saveSupportViewAction failed:');
     return { success: false, error: 'Failed to save view' };
   }
 }

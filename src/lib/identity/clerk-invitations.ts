@@ -43,7 +43,7 @@ export type PartnerClerkInvitations = {
     expiresInSeconds: number;
   }): Promise<ClerkSignInTokenResult>;
   revokeSignInToken(tokenId: string): Promise<void>;
-  ensureSponsorRole(userId: string, extraPublicMetadata?: Record<string, string>): Promise<void>;
+  ensureSponsorRole(userId: string, binding: { inviteId: string; sponsorId: string }, extraPublicMetadata?: Record<string, string>): Promise<void>;
 };
 
 function isClerkSecretConfigured(
@@ -110,7 +110,7 @@ export function createClerkInvitations(
       }
     },
 
-    async ensureSponsorRole(userId, extraPublicMetadata) {
+    async ensureSponsorRole(userId, binding, extraPublicMetadata) {
       const clerk = client(env);
       const user = await clerk.users.getUser(userId);
       const existing =
@@ -121,8 +121,10 @@ export function createClerkInvitations(
       await clerk.users.updateUser(userId, {
         publicMetadata: {
           ...existing,
-          role: keepAdmin ? "admin" : "sponsor",
           ...extraPublicMetadata,
+          role: keepAdmin ? "admin" : "sponsor",
+          partnerOnboardingInviteId: binding.inviteId,
+          partnerOnboardingSponsorId: binding.sponsorId,
         },
       });
     },

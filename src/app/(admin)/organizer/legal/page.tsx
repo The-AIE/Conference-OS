@@ -12,7 +12,8 @@ export const dynamic = 'force-dynamic';
 import type { Metadata } from 'next';
 import { requireSiteAdmin } from '@/lib/event-permission';
 import { listLegalDocumentsForAdmin } from '@/lib/legal-documents-db';
-import LegalDocumentsClient, { serializeLegalDocument } from './legal-client';
+import LegalDocumentsClient from './legal-client';
+import { serializeLegalDocument } from './legal-document-list';
 
 export const metadata: Metadata = {
   title: 'Legal documents',

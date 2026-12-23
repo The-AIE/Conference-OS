@@ -505,9 +505,9 @@ describe('portal boundaries (IDOR seeds)', () => {
       join(repoRoot, 'src/app/(public)/speaker/page.tsx'),
       'utf8'
     );
-    expect(speakerSrc).toMatch(/requireRole\('speaker'\)/);
-    expect(speakerSrc).toMatch(/clerkUserId: user\.id/);
-    expect(speakerSrc).toMatch(/prisma\.cfpSubmission\.findMany/);
+    expect(speakerSrc).toMatch(/requirePageActor\('\/speaker'\)/);
+    expect(speakerSrc).toMatch(/loadSpeakerPortalTalks/);
+    expect(speakerSrc).not.toMatch(/claimCfpSubmissionsForCurrentUser/);
   });
 
   // Named EDITOR/LEADER partner-portal roles do not exist; the live gate is
@@ -1105,9 +1105,9 @@ describe('agent/API writes', () => {
     );
 
     const mcpAcl = readFileSync(join(repoRoot, 'src/lib/mcp-acl.ts'), 'utf8');
-    expect(mcpAcl).toMatch(/actorType:\s*"API_KEY"\s*\|\s*"HUMAN"/);
+    expect(mcpAcl).toMatch(/actorType:\s*"AGENT"\s*\|\s*"HUMAN"/);
     expect(mcpAcl).toMatch(/actorType:\s*"HUMAN"/);
-    expect(mcpAcl).toMatch(/actorType:\s*"API_KEY"/);
+    expect(mcpAcl).toMatch(/actorType:\s*"AGENT"/);
   });
 
   // Positive control: proves the discovery scan actually fails when a

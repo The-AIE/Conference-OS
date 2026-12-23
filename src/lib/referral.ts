@@ -16,7 +16,7 @@ import 'server-only';
 import { randomBytes } from 'node:crypto';
 
 import { prisma } from '@/lib/db';
-import { tryAwardKarma } from '@/lib/karma';
+import { awardKarma, tryAwardKarma } from '@/lib/karma';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
   buildPlatformShareIntentUrl,
@@ -404,7 +404,7 @@ async function awardReferClickKarmaIfNeeded(input: {
       });
       if (awardedForEvent >= REFER_CLICK_CAP_PER_EVENT) return false;
 
-      const result = await tryAwardKarma(
+      const result = await awardKarma(
         input.referrerClerkId,
         'refer_click',
         {
@@ -422,7 +422,7 @@ async function awardReferClickKarmaIfNeeded(input: {
   } catch (err) {
     // Best-effort, matching tryAwardKarma's own contract: a karma failure
     // must never block the referral click itself from being counted.
-    log.error(`[karma] refer_click award failed for ${input.referrerClerkId}:`, err);
+    log.error("[karma] refer_click award failed", { error: err instanceof Error ? err.name : "unknown" });
     return false;
   }
 }

@@ -13,7 +13,8 @@ concurrency:
 
 # Repo has outgrown Node's default ~2GB heap: quality (tsc), the separate lint
 # job, and the Next.js build OOM on default runners since the 2026-07-29
-# support/CRM slate merged. Standard GitHub runners have 16GB; 6GB heap headroom.
+# support/CRM slate merged. This private repository's standard runners have
+# 2 vCPUs and 7GB of RAM; the 6GB cap is per Node process, not per job.
 env:
   NODE_OPTIONS: --max-old-space-size=6144
 
@@ -160,7 +161,7 @@ jobs:
         timeout-minutes: 10
         run: npm run typecheck:ci
       # Fast lane (#1686): docs/markdown/non-quality-workflow diffs skip only
-      # this vitest step (~12 min of the job); tests/**-only diffs run the
+      # this vitest step (the longest step in the job); tests/**-only diffs run the
       # changed files plus a fixed smoke set. Every sensor, typecheck,
       # and the repository-script tests above/below still run on every lane —
       # those are the checks that can actually fail for docs/workflow diffs.

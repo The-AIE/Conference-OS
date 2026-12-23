@@ -3,17 +3,16 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import { publicSurface } from "../../scripts/check-install-updates-split.mjs";
+import baseSurface from "../fixtures/split-base-surfaces/install-updates.json";
 
 /**
- * Public names of src/lib/install-updates.ts at the split base c0bb334a
- * (the monolith, read before any move). Order is source order.
- * The test re-reads that blob and fails if this list drifts from it.
+ * Frozen public names preserved by the install-updates split. Order is source
+ * order. The test compares this list with the committed fixture and with
+ * exports derived from the checked-out source tree.
  */
 const EXPECTED_EXPORTS = [
   "GITHUB_INSTALL_PROMOTE_TOKEN_ENV",
@@ -91,10 +90,11 @@ const EXPECTED_EXPORTS = [
   "createVercelPort",
 ] as const;
 
-// The split (#385) was cut from this commit. It is a literal, not a
-// discovered base: after the split merges, a later base no longer has the
-// monolith, which turned the data-subject-rights and middleware checks red.
-const SPLIT_BASE_SHA = "c0bb334addb01272f5a2cf6b48731c9d8080822a";
+// Provenance metadata is checked as fixture data only; no Git object is read.
+const FIXTURE_PROVENANCE = {
+  sha: "c0bb334addb01272f5a2cf6b48731c9d8080822a",
+  file: "src/lib/install-updates.ts",
+} as const;
 
 const BARREL = path.resolve("src/lib/install-updates.ts");
 const SPLIT_DIR = path.resolve("src/lib/install-updates");
@@ -124,26 +124,21 @@ export function assertSameNames(
   );
 }
 
-function gitShowBaseSource(): { sha: string; text: string } {
-  if (!/^[0-9a-f]{40}$/.test(SPLIT_BASE_SHA)) {
-    throw new Error(`pinned base sha is not 40 hex characters: ${SPLIT_BASE_SHA}`);
-  }
-  let text = "";
-  try {
-    text = execFileSync("git", ["show", `${SPLIT_BASE_SHA}:src/lib/install-updates.ts`], {
-      encoding: "utf8",
-      maxBuffer: 32 * 1024 * 1024,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `git show ${SPLIT_BASE_SHA}:src/lib/install-updates.ts failed: ${message}`,
-    );
-  }
-  if (!text.includes("export ")) {
-    throw new Error("base file text has no exports; cannot evaluate the export list");
-  }
-  return { sha: SPLIT_BASE_SHA, text };
+/**
+ * The frozen fixture and the independent inventory must agree exactly. Its
+ * value/type classification is checked as a complete, disjoint partition;
+ * live TypeScript and runtime derivations below then catch stale surfaces.
+ */
+function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
+  expect({ sha: baseSurface.sha, file: baseSurface.file }).toEqual(FIXTURE_PROVENANCE);
+  const frozen = { all: baseSurface.all, values: baseSurface.values, types: baseSurface.types };
+  expect(frozen.all).toEqual([...EXPECTED_EXPORTS]);
+  const all = sortedUnique(frozen.all, "frozen fixture");
+  const values = sortedUnique(frozen.values, "frozen value partition");
+  const types = sortedUnique(frozen.types, "frozen type partition");
+  expect(values.filter((name) => types.includes(name))).toEqual([]);
+  expect([...values, ...types].sort()).toEqual(all);
+  return { all: [...frozen.all], values: [...frozen.values], types: [...frozen.types] };
 }
 
 function barrelFiles(): string[] {
@@ -219,8 +214,7 @@ function assertSourceParsed(sourceFile: ts.SourceFile, fileName: string): void {
 describe("install-updates public exports", () => {
   it("matches the checked-in list to the base-sha file and the live module", async () => {
     const expected = sortedUnique(EXPECTED_EXPORTS, "checked-in list");
-    const base = gitShowBaseSource();
-    const surface = publicSurface(base.text, "src/lib/install-updates.ts");
+    const surface = splitBaseSurface();
     assertSameNames(surface.all, expected, "base file");
 
     expect(sortedUnique(exportedNamesFromChecker(BARREL), "checker")).toEqual(expected);

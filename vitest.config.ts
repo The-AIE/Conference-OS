@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import "./tests/fixtures/operator-identifiers.mjs";
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
+import os from 'os';
 import path from 'path';
+import { isNightlyLane, NIGHTLY_ONLY_FILES } from './tests/lanes.mjs';
 
 // React 19 ships `act` only in its development build (react.production.js has no
 // `act` export). Component tests that `import { act } from 'react'` therefore
@@ -52,14 +54,35 @@ export default defineConfig({
   test: {
     env: {
       TZ: 'UTC',
+      // Fixture repositories must not inherit a developer's global git setup.
+      // A global commit.gpgsign helper made `git commit` in fixtures take
+      // seconds and time out tests that pass on CI, where no global config
+      // exists. Repository-local config (remotes, origin/main) still applies.
+      GIT_CONFIG_GLOBAL: os.devNull,
+      GIT_CONFIG_NOSYSTEM: '1',
       // Test harness only. Production erasure throws when this is unset.
       DATA_SUBJECT_ERASURE_KEY: 'test-only-data-subject-erasure-key-0123456789', // gitleaks:allow
     },
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.mjs', 'tests/spec/**/*.spec.ts'],
+    // PR lane by default; `npm run test:nightly` adds the nightly-only files.
+    exclude: [
+      ...configDefaults.exclude,
+      ...(isNightlyLane() ? [] : NIGHTLY_ONLY_FILES.map(({ file }) => file)),
+    ],
     // Default stays node so action/lib suites do not pick up a DOM. Component
     // tests opt in per file with `/** @vitest-environment jsdom */` and import
     // the RTL harness from tests/helpers/component-render.ts (#1157).
     environment: 'node',
+    // Vitest defaults to one worker per CPU minus one, which is a single
+    // worker on a 2-vCPU CI runner. Workers spend much of each file waiting on
+    // module transforms from the main process, so two workers on two CPUs
+    // cut the suite from ~615s to ~375s (docs/testing-strategy.md). Three
+    // workers were no faster and peaked near the runner's 7 GB of memory.
+    maxWorkers: Math.max(os.availableParallelism() - 1, 2),
+    // Two workers and the main process share two CPUs, and CI runner speed
+    // varies by about 2x between runs. A CPU-bound test that takes 1.5s on an
+    // idle host exceeded the 5s default on a slow runner.
+    testTimeout: 20_000,
     // Spec suites are executable documentation: test.todo entries are the
     // contract agents must implement. CI fails on .only, never on .todo.
     allowOnly: false,

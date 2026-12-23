@@ -16,13 +16,7 @@ import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { CfpStatus } from '@prisma/client';
 import { notifySlackCfpSubmission } from '@/lib/integrations/slack-notifications';
 import { notifyDiscordCfpSubmission } from '@/lib/integrations/discord-notifications';
-import {
-  cfpEventIdSchema,
-  cfpRequestIdSchema,
-  cfpLegacyReplaySchema,
-  cfpSubmissionSchema,
-  matchesCfpRequestId,
-} from '@/lib/cfp-validation';
+import { cfpDecisionOptionsSchema, cfpEventIdSchema, cfpRequestIdSchema, cfpLegacyReplaySchema, cfpSubmissionSchema, matchesCfpRequestId, serializeCfpCoPresenters } from '@/lib/cfp-validation';
 import { normalizeSafeText } from '@/lib/input-security';
 import { recordRecordingPhotoRelease } from '@/lib/recording-release-consent';
 import { subscribeCfpSubmitterToEsp } from '@/lib/esp/cfp-submission-subscribe';
@@ -34,7 +28,8 @@ import { after } from 'next/server';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
-import { notifyCfpReceived, notifyCfpStatusChange } from '@/lib/cfp-comms';
+import { CFP_DELIVERY_UNKNOWN, notifyCfpReceived, notifyCfpStatusChange } from '@/lib/cfp-comms';
+import { decideCfpSubmission, isCfpDecision } from '@/lib/cfp-decision';
 import { cfpIneligibleMessage, resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import { parseCfpCommunicationSettingsInput } from '@/lib/cfp-templates';
 import { sendEmail } from '@/lib/resend';
@@ -237,6 +232,7 @@ export async function submitCfpProposal(
             slidesUrl: input.slidesUrl || null,
             videoUrl: input.videoUrl || null,
             speakerNotes: input.speakerNotes || null,
+            coPresentersJson: serializeCfpCoPresenters(input.coPresenters),
             travelNeeds: input.travelNeeds,
             travelDetails: input.travelDetails || null,
             avNeeds: input.avNeeds || null,
@@ -562,9 +558,11 @@ export async function saveCfpCommunicationSettings(
 
 export async function updateCfpSubmissionStatus(
   submissionId: string,
-  status: string
+  status: string,
+  options?: { notify?: boolean }
 ) {
   try {
+    cfpDecisionOptionsSchema.parse(options);
     const adminId = await requireAdmin().catch(() => null);
     if (!adminId) {
       return { success: false, error: 'Unauthorized' };
@@ -579,12 +577,6 @@ export async function updateCfpSubmissionStatus(
       select: {
         id: true,
         eventId: true,
-        firstName: true,
-        lastName: true,
-        email: true,
-        talkTitle: true,
-        talkFormat: true,
-        talkLevel: true,
         status: true,
         event: {
           select: { name: true, slug: true },
@@ -594,71 +586,34 @@ export async function updateCfpSubmissionStatus(
     if (!existing) return { success: false, error: 'Submission not found' };
 
     await assertNotDemoEvent(existing.eventId);
-    const submission = await prisma.cfpSubmission.update({
-      where: { id: existing.id },
-      data: { status, updatedAt: new Date() },
-      select: {
-        id: true,
-        eventId: true,
-        firstName: true,
-        lastName: true,
-        email: true,
-        talkTitle: true,
-        talkFormat: true,
-        talkLevel: true,
-        status: true,
-        updatedAt: true,
-      },
-    });
-
-    // Record accepted, declined, and waitlisted decisions in the feed. Key activity by submission and
-    // status so repeated saves do not duplicate entries.
-    if (
-      status === 'ACCEPTED' ||
-      status === 'DECLINED' ||
-      status === 'WAITLISTED'
-    ) {
-      const speakerName =
-        `${submission.firstName} ${submission.lastName}`.trim();
-      try {
-        await recordActivity({
-          eventId: submission.eventId,
-          name: ACTIVITY_EVENT_NAMES.cfpDecided,
-          summary: submission.talkTitle
-            ? `CFP ${status.toLowerCase()}: ${submission.talkTitle}`
-            : `CFP ${status.toLowerCase()}`,
-          subject: { kind: 'cfp_submission', id: submission.id },
-          fields: {
-            email: submission.email,
-            speakerName: speakerName || null,
-            talkTitle: submission.talkTitle,
+    const result = isCfpDecision(status)
+      ? await decideCfpSubmission({
+          eventId: existing.eventId, submissionId, status,
+          actor: { actorType: 'HUMAN', actorId: adminId },
+          notify: options?.notify !== false,
+        })
+      : await (async () => {
+          const submission = await prisma.cfpSubmission.update({
+            where: { id: existing.id },
+            data: { status, updatedAt: new Date() },
+            select: {
+              id: true, eventId: true, firstName: true, lastName: true, email: true,
+              talkTitle: true, talkFormat: true, talkLevel: true, status: true, updatedAt: true,
+            },
+          });
+          const email = options?.notify === false ? { emailed: false } : await notifyCfpStatusChange(
+            {
+              submissionId: submission.id, eventId: submission.eventId,
+              eventSlug: existing.event.slug, eventName: existing.event.name,
+              email: submission.email, firstName: submission.firstName, lastName: submission.lastName,
+              talkTitle: submission.talkTitle, talkFormat: submission.talkFormat, talkLevel: submission.talkLevel,
+            },
             status,
-          },
-          actorType: 'HUMAN',
-          actorId: adminId,
-          idempotencyKey: `${ACTIVITY_EVENT_NAMES.cfpDecided}:${submission.id}:${status}`,
-        });
-      } catch (error) {
-        log.error('Failed to record committed CFP decision activity:', error);
-      }
-    }
-
-    const email = await notifyCfpStatusChange(
-      {
-        submissionId: submission.id,
-        eventId: submission.eventId,
-        eventSlug: existing.event.slug,
-        email: submission.email,
-        firstName: submission.firstName,
-        lastName: submission.lastName,
-        talkTitle: submission.talkTitle,
-        talkFormat: submission.talkFormat,
-        talkLevel: submission.talkLevel,
-        eventName: existing.event.name,
-      },
-      status,
-      { triggeredBy: adminId }
-    );
+            { triggeredBy: adminId }
+          );
+          return { submission, email };
+        })();
+    const { submission, email } = result;
 
     revalidatePath(`/organizer/events/${existing.event.slug}/cfp`);
     return {
@@ -673,7 +628,7 @@ export async function updateCfpSubmissionStatus(
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: error.message };
     }
-    log.error('Error updating CFP submission status:', error);
+    log.error('Error updating CFP submission status');
     return { success: false, error: 'Failed to update submission status' };
   }
 }
@@ -685,7 +640,8 @@ export async function updateCfpSubmissionStatus(
  */
 export async function bulkUpdateCfpSubmissionStatus(
   submissionIds: string[],
-  status: string
+  status: string,
+  options?: { notify?: boolean }
 ): Promise<{
   success: boolean;
   error?: string;
@@ -694,6 +650,7 @@ export async function bulkUpdateCfpSubmissionStatus(
   errors?: string[];
 }> {
   try {
+    cfpDecisionOptionsSchema.parse(options);
     const adminId = await requireAdmin().catch(() => null);
     if (!adminId) {
       return { success: false, error: 'Unauthorized' };
@@ -710,13 +667,17 @@ export async function bulkUpdateCfpSubmissionStatus(
     const uniqueIds = [...new Set(submissionIds.filter(Boolean))];
     let updatedCount = 0;
     let emailFailedCount = 0;
+    let emailWarning: string | undefined;
     const errors: string[] = [];
 
     for (const id of uniqueIds) {
-      const result = await updateCfpSubmissionStatus(id, status);
+      const result = await updateCfpSubmissionStatus(id, status, options);
       if (result.success) {
         updatedCount++;
         if (result.emailError) emailFailedCount++;
+        if (result.emailError === CFP_DELIVERY_UNKNOWN) {
+          emailWarning = result.emailError;
+        }
       } else {
         errors.push(`${id}: ${result.error || 'Failed'}`);
       }
@@ -729,11 +690,11 @@ export async function bulkUpdateCfpSubmissionStatus(
       errors: errors.length ? errors : undefined,
       error:
         errors.length > 0
-          ? `${updatedCount} updated, ${errors.length} failed — ${errors[0]}`
-          : undefined,
+          ? `${updatedCount} updated, ${errors.length} failed — ${errors[0]}${emailWarning ? `. ${emailWarning}` : ''}`
+          : emailWarning,
     };
-  } catch (error) {
-    log.error('Error bulk updating CFP statuses:', error);
+  } catch {
+    log.error('Error bulk updating CFP statuses');
     return { success: false, error: 'Failed to update submission statuses' };
   }
 }

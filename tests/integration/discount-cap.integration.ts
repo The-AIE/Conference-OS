@@ -7,6 +7,8 @@
  * that inserts the registration. Occupancy uses the ticket-capacity
  * predicate (sold statuses plus unexpired PENDING), scoped to the code.
  */
+import type { PrismaClient } from "@prisma/client";
+import { privateProof, readBarrier } from "../helpers/transaction-proof";
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import {
@@ -18,7 +20,7 @@ import {
   assertDiscountUsable,
   DiscountNotUsableError,
 } from "@/lib/discount-usage";
-import { describeWithPostgres, type ThrowawayPostgres } from "../helpers/postgres-harness";
+import { createSetsidPostgresRunner, describeWithPostgres, withPostgresClient, type ThrowawayPostgres } from "../helpers/postgres-harness";
 
 function isUsageLimit(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -96,44 +98,43 @@ function registrationInput(
 }
 
 describeWithPostgres("discount code maxUses inside the inventory transaction (#410)", (getDb) => {
-  it("lets one of two concurrent registrations take a maxUses: 1 code", async () => {
+  it("lets one of two concurrent registrations take a maxUses: 1 code", privateProof(async () => {
     const db = getDb();
     const seeded = await seedCappedCode(db, 1);
-    const attempts = await Promise.allSettled(
-      ["ada", "grace"].map((buyer) =>
-        createRegistrationWithInventoryClient(db.client, {
-          requireTicketSalesOpen: true,
-          data: {
-            eventId: seeded.eventId,
-            ticketTypeId: seeded.ticketTypeId,
-            discountCodeId: seeded.discountCodeId,
-            clerkUserId: `${buyer}-${seeded.eventId}`,
-            firstName: buyer === "ada" ? "Ada" : "Grace",
-            lastName: buyer === "ada" ? "Lovelace" : "Hopper",
-            email: `${buyer}-${seeded.eventId}@example.com`,
-            status: "CONFIRMED",
-          },
-        }),
-      ),
-    );
-
-    const fulfilled = attempts.filter((attempt) => attempt.status === "fulfilled");
-    const rejected = attempts.filter((attempt) => attempt.status === "rejected");
-    const rejection =
-      rejected[0]?.status === "rejected" ? rejected[0].reason : undefined;
-    const rejectionDetail =
-      rejection instanceof Error
-        ? `${rejection.name} code=${String((rejection as { code?: unknown }).code)} ${rejection.message}`
-        : String(rejection);
-    expect(fulfilled, rejectionDetail).toHaveLength(1);
-    expect(rejected, rejectionDetail).toHaveLength(1);
-    expect(isUsageLimit(rejection), rejectionDetail).toBe(true);
-    await expect(
-      db.client.registration.count({
+    const gate = readBarrier();
+    let snapshots = 0;
+    const inputs = ["ada", "grace"].map(buyer => registrationInput(seeded, buyer));
+    const attempts = await Promise.allSettled(inputs.map(input => withPostgresClient(db, async client => {
+      let first = true;
+      const observed = client.$extends({ query: { registration: { count: async ({ args, query }) => {
+        const count = await query(args);
+        if (first && args.where?.discountCodeId === seeded.discountCodeId) {
+          first = false; snapshots++; await gate();
+        }
+        return count;
+      } } } }) as unknown as PrismaClient;
+      return createRegistrationWithInventoryClient(observed, input);
+    })));
+    expect(snapshots).toBe(2);
+    const fulfilled = attempts.filter(attempt => attempt.status === "fulfilled");
+    const rejected = attempts.filter(attempt => attempt.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(isUsageLimit(rejected[0].reason)).toBe(true);
+    await withPostgresClient(db, async fresh => {
+      expect(await fresh.registration.count({
         where: { eventId: seeded.eventId, discountCodeId: seeded.discountCodeId },
-      }),
-    ).resolves.toBe(1);
-  });
+      })).toBe(1);
+      const rows = await fresh.registration.findMany({ where: { eventId: seeded.eventId } });
+      expect(rows).toHaveLength(1);
+      const winner = attempts.findIndex(attempt => attempt.status === "fulfilled");
+      expect(rows[0].id === fulfilled[0].value.id).toBe(true);
+      expect(rows[0].email === inputs[winner].data.email).toBe(true);
+      expect(rows[0].clerkUserId === inputs[winner].data.clerkUserId).toBe(true);
+      expect(rows[0].ticketTypeId === seeded.ticketTypeId).toBe(true);
+      expect(rows[0].status).toBe("CONFIRMED");
+    });
+  }));
 
   it("rejects a second registration after the first use has committed", async () => {
     const db = getDb();
@@ -270,4 +271,4 @@ describeWithPostgres("discount code maxUses inside the inventory transaction (#4
       createRegistrationWithInventoryClient(db.client, registrationInput(seeded, "extra")),
     ).rejects.toMatchObject({ code: "USAGE_LIMIT" });
   });
-});
+}, { runChild: createSetsidPostgresRunner() });

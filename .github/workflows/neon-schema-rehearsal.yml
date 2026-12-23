@@ -64,7 +64,7 @@ name: neon-schema-rehearsal
 # Dependabot: a lockfile or action bump must not provision a live Neon
 # COW branch. That is cost with no rehearsal value, and it would run
 # `npm ci` from an untrusted lockfile against a provisioned database.
-# The rehearsal job therefore excludes `dependabot[bot]`. This is not
+# Both rehearsal and cleanup therefore exclude `dependabot[bot]`. This is not
 # because Dependabot cannot see repository secrets (that is a
 # `pull_request` store-routing fact and does not transfer here).
 #
@@ -182,7 +182,7 @@ jobs:
     name: Neon schema rehearsal
     needs: detect-prisma-paths
     if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
-    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@4045280c36ce1f080a55cf70aef9a1e39fabebc4
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@a089aa48413b1654476eb5d7f2d11ae4c86d249a
     with:
       operation: create
     secrets:
@@ -193,8 +193,15 @@ jobs:
   neon-cow-delete:
     name: Delete Neon rehearsal branch
     needs: [detect-prisma-paths, neon-schema-rehearsal]
-    if: always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository
-    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@4045280c36ce1f080a55cf70aef9a1e39fabebc4
+    # A skipped rehearsal never created a branch. Keep cleanup after an eligible
+    # attempt even when the reusable workflow failed or was cancelled.
+    if: >-
+      always() && needs.detect-prisma-paths.outputs.schema == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      needs.detect-prisma-paths.result == 'success' &&
+      needs.neon-schema-rehearsal.result != 'skipped'
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@a089aa48413b1654476eb5d7f2d11ae4c86d249a
     with:
       operation: delete
     secrets:

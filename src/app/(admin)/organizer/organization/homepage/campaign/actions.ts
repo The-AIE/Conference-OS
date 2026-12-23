@@ -5,9 +5,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { AppError } from '@/lib/errors';
 import { revalidatePath } from 'next/cache';
 import { requireAuthorized } from '@/lib/authz';
-import { withSerializableRetry } from '@/lib/prisma-retry';
+import { withSerializableRetry, SERIALIZABLE_CONFLICT } from '@/lib/prisma-retry';
 import {
   CAMPAIGN_PHASE_ADMIN_MAX_ROWS,
   readCampaignPhaseSaveTarget,
@@ -17,6 +18,7 @@ import {
 } from './campaign-phase-core';
 
 export type SaveCampaignPhasesResult =
+  | { ok: false; code: 'ERR_API_006'; status: 409; message: string }
   | { ok: true; rows: CampaignPhaseAdminRow[] }
   | { ok: false; code: 'invalid' | 'not_found' | 'stale'; message: string };
 
@@ -219,7 +221,7 @@ export async function saveCampaignPhases(input: unknown): Promise<SaveCampaignPh
         orderBy: [{ startsAt: 'asc' }, { key: 'asc' }],
       });
       return { ok: true, rows: saved.map(serializeCampaignPhase) };
-    });
+    }, { exhaustion: "typed" });
 
     if (result.ok) {
       revalidatePath('/');
@@ -227,6 +229,7 @@ export async function saveCampaignPhases(input: unknown): Promise<SaveCampaignPh
     }
     return result;
   } catch (error) {
+    if (error instanceof AppError && error.code === 'ERR_API_006') return { ok: false, code: SERIALIZABLE_CONFLICT.code, status: SERIALIZABLE_CONFLICT.status, message: SERIALIZABLE_CONFLICT.error };
     if (error instanceof StaleCampaignPhaseError || databaseErrorCode(error) === 'P2002') {
       return { ok: false, code: 'stale', message: STALE_MESSAGE };
     }

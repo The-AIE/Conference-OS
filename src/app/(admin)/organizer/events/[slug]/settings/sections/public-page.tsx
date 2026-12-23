@@ -43,6 +43,7 @@ import {
 } from '@/lib/event-page-config';
 import { getEventTypeLabel } from '@/lib/event-type';
 import { getReadableTextColor } from '@/lib/theme';
+import { publicCtaHrefError } from '@/lib/external-ticket';
 import { urlFieldError } from '@/lib/url-field-guard';
 import {
   reorderEventPageSections,
@@ -417,10 +418,7 @@ export default function PublicPageSection({
       return;
     }
     // CTA accepts site-relative paths (`/events/…/register`) as well as https.
-    const ctaError = urlFieldError(heroCtaHref, {
-      label: 'Primary CTA link',
-      allowSiteRelativePath: true,
-    });
+    const ctaError = publicCtaHrefError(heroCtaHref, pageConfig?.heroCtaHref);
     if (ctaError) {
       toast.error(ctaError);
       return;

@@ -69,6 +69,8 @@ function deal(): SponsorDealSourceRow {
   return {
     id: "deal-1",
     sponsorId: "sponsor-1",
+    invoiceSentDate: null,
+    invoiceReference: null,
     paid: false,
     pipelineStage: "PROPOSAL",
     pipelineAmountCents: 25_000,

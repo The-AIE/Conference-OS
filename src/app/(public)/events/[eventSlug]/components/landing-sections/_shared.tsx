@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import type { ExploreCard } from "@/lib/event-explore";
+import type { CfpPublicPresentation } from "@/lib/cfp-public-copy";
 import type { CSSProperties, ReactNode } from "react";
 import Link from "next/link";
 import { Calendar, MapPin, Users, Clock } from "lucide-react";
@@ -73,6 +75,7 @@ export type LandingVenue = {
 } | null;
 
 export type EventLandingSectionsProps = {
+  exploreCards?: readonly ExploreCard[];
   eventSlug: string;
   eventId: string;
   eventName: string;
@@ -116,7 +119,9 @@ export type EventLandingSectionsProps = {
   ticketCtaKind?: PublicTicketCta['kind'];
   /** Whether the event has at least one TicketType. */
   hasTicketTypes?: boolean;
-  cfpOpen: boolean;
+  /** @deprecated Pass cfpPresentation. This legacy flag is ignored. */
+  cfpOpen?: boolean;
+  cfpPresentation?: CfpPublicPresentation;
   scholarshipOpen: boolean;
   hasPublishedVolunteerNeeds: boolean;
   /**
@@ -481,7 +486,7 @@ export function CtaBand({
   id: string;
   title: string;
   body: string;
-  href: string;
+  href: string | null;
   label: string;
   icon: ReactNode;
   resolved: ResolvedEventPageConfig;
@@ -510,9 +515,11 @@ export function CtaBand({
         >
           {body}
         </p>
-        <PrimaryCta href={href} resolved={resolved} external={external}>
-          {label}
-        </PrimaryCta>
+        {href && (
+          <PrimaryCta href={href} resolved={resolved} external={external}>
+            {label}
+          </PrimaryCta>
+        )}
       </div>
     </section>
   );

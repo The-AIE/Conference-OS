@@ -168,6 +168,7 @@ const CHECKS: Check[] = [
     validate: validateStripeSecretKey },
   { key: 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Stripe dashboard → Developers → API keys. Use pk_live_ in production; pk_test_ only outside production.',
     validate: validateStripePublishableKey },
+  { key: 'STRIPE_INVOICE_DUE_DATE_HOLDS', level: 'feature', feature: 'Finite Stripe invoice reservation reads', hint: 'Default off. Only exact true enables finite invoice reservation reads; does not enable issuance.' },
   { key: 'STRIPE_WEBHOOK_SECRET', level: 'required-prod', hint: 'Create webhook endpoint for /api/webhooks/stripe, copy signing secret (whsec_...).',
     validate: v => v.startsWith('whsec_') ? null : 'should start with whsec_' },
   { key: 'RESEND_API_KEY', level: 'required-prod', hint: 'resend.com → API Keys; verify sending domain first (see docs/runbooks/email-deliverability.md).',
