@@ -199,7 +199,12 @@ describe("sponsor portal mutation guard (#387)", () => {
         id: ID,
         sponsorId: "sponsor_1",
         event: { id: "event_1", slug: "summit" },
-        sponsor: { id: "sponsor_1" },
+        sponsor: {
+          id: "sponsor_1",
+          clerkUserId: "user_1",
+          contactEmail: "owner@example.com",
+          contacts: [],
+        },
         tier: null,
       };
     });
@@ -248,9 +253,20 @@ describe("sponsor portal mutation guard (#387)", () => {
   );
 
   it("awaits the gate before loading the owned sponsorship, and does not write for a non-owner", async () => {
-    mocks.sponsorForUser.mockImplementation(async () => {
-      stamp("sponsorForUser");
-      return null;
+    mocks.eventSponsorFindFirst.mockImplementation(async () => {
+      stamp("eventSponsor.findFirst");
+      return {
+        id: ID,
+        sponsorId: "sponsor_other",
+        event: { id: "event_1", slug: "summit" },
+        sponsor: {
+          id: "sponsor_other",
+          clerkUserId: "user_other",
+          contactEmail: "other@example.com",
+          contacts: [],
+        },
+        tier: null,
+      };
     });
 
     const result = await toggleBenefitAction(ID, "benefit_1", true);
@@ -259,8 +275,7 @@ describe("sponsor portal mutation guard (#387)", () => {
       success: false,
       error: "You do not have access to this sponsorship.",
     });
-    expect(calls.map((call) => call.name)).toEqual(["guard", "sponsorForUser"]);
-    expect(mocks.eventSponsorFindFirst).not.toHaveBeenCalled();
+    expect(calls.map((call) => call.name)).toEqual(["guard", "eventSponsor.findFirst"]);
     expect(mocks.eventSponsorFindUnique).not.toHaveBeenCalled();
     expect(mocks.setBenefitStatus).not.toHaveBeenCalled();
   });
@@ -271,13 +286,12 @@ describe("sponsor portal mutation guard (#387)", () => {
     expect(result).toEqual({ success: true });
     expect(calls.map((call) => call.name)).toEqual([
       "guard",
-      "sponsorForUser",
       "eventSponsor.findFirst",
       "setBenefitStatus",
     ]);
     expect(mocks.eventSponsorFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: ID, sponsorId: "sponsor_1" },
+        where: { id: ID },
       }),
     );
     expect(mocks.requireAuthOrDemoEventSponsor).toHaveBeenCalledWith(

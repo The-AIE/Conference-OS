@@ -195,6 +195,21 @@ describe('RETIRED is terminal (#992 service mutations)', () => {
     expect(mocks.delete).not.toHaveBeenCalled();
   });
 
+  it('holdBooth refuses a portal write after retirement changes the authorized sponsor', async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: 'es_1',
+      eventId: 'event_1',
+      sponsorId: 'tombstone_1',
+      notes: null,
+      tierId: 'tier_1',
+      tier: { boothSizeOptions: [] as string[] },
+    });
+    await expect(holdBooth('event_1', 'es_1', 'booth_1', 'sp_1')).rejects.toThrow(
+      'Sponsorship not found for this event.',
+    );
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
   it('releaseBooth CAS race: stale AVAILABLE read, updateMany count 0, row now RETIRED', async () => {
     mocks.findFirst
       .mockResolvedValueOnce({ ...RETIRED, status: 'AVAILABLE', eventSponsorId: 'es_1' })

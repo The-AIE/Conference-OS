@@ -41,7 +41,7 @@ beforeEach(() => {
 
 const paths = [
   { name: 'retired booth', call: () => holdBoothAction('sponsor', 'booth'), read: m.booth,
-    message: 'Booth is retired and read-only', reads: 2, authorizations: 2 },
+    message: 'Booth is retired and read-only', reads: 2, authorizations: 1 },
   { name: 'sold-out add-on', call: () => claimAddOnAction('sponsor', 'addon'), read: m.count,
     message: 'This add-on is sold out.', reads: 1, authorizations: 1 },
 ];

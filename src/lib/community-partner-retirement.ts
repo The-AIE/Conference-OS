@@ -49,6 +49,9 @@ type RetirementClient = {
   eventSponsorAddOn: {
     deleteMany: typeof prisma.eventSponsorAddOn.deleteMany;
   };
+  boothSpace: {
+    updateMany: typeof prisma.boothSpace.updateMany;
+  };
 };
 
 /** True when this sponsor still names an affiliate that is no longer an active partner. */
@@ -100,6 +103,8 @@ export async function hidePartnerSponsorKeepingClaimedSeats(
       paid: false,
       pipelineStage: 'PROSPECT',
       logoUrl: null,
+      boothNumber: null,
+      boothLocation: null,
     },
   });
   const revokedAt = new Date();
@@ -113,6 +118,10 @@ export async function hidePartnerSponsorKeepingClaimedSeats(
   });
   await tx.eventSponsorAddOn.deleteMany({
     where: { eventSponsorId },
+  });
+  await tx.boothSpace.updateMany({
+    where: { eventSponsorId, eventId, status: { in: ['HELD', 'ASSIGNED'] } },
+    data: { status: 'AVAILABLE', eventSponsorId: null, heldUntil: null },
   });
 }
 

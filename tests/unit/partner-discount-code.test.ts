@@ -51,6 +51,14 @@ vi.mock("@/lib/db", () => ({
     },
     event: { findUnique: mocks.eventFindUnique },
     ticketType: { findMany: mocks.ticketTypeFindMany },
+    sponsor: {
+      findUnique: async ({ where }: { where: { id: string } }) => ({
+        id: where.id,
+        clerkUserId: where.id === "sp_other" ? "u2" : "u1",
+        contactEmail: where.id === "sp_other" ? "lead@other.org" : "lead@echo.org",
+        contacts: [],
+      }),
+    },
     eventSponsor: {
       findFirst: mocks.eventSponsorFindFirst,
       findUnique: mocks.eventSponsorFindUnique,

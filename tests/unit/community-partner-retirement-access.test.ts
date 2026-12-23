@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   boothTokenUpdateMany: vi.fn(),
   eventSponsorCount: vi.fn(),
   addOnDeleteMany: vi.fn(),
+  boothSpaceUpdateMany: vi.fn(),
   seatCount: vi.fn(),
   seatDeleteMany: vi.fn(),
   seatFindMany: vi.fn(),
@@ -110,6 +111,7 @@ function tx() {
     partnerOnboardingInvite: { updateMany: mocks.inviteUpdateMany },
     boothStaffToken: { updateMany: mocks.boothTokenUpdateMany },
     eventSponsorAddOn: { deleteMany: mocks.addOnDeleteMany },
+    boothSpace: { updateMany: mocks.boothSpaceUpdateMany },
   };
 }
 
@@ -119,6 +121,7 @@ describe('retired community partner reinstatement and access', () => {
     mocks.tierFindFirst.mockResolvedValue({ id: 'tier-1' });
     mocks.eventSponsorCount.mockResolvedValue(0);
     mocks.addOnDeleteMany.mockResolvedValue({ count: 0 });
+    mocks.boothSpaceUpdateMany.mockResolvedValue({ count: 1 });
     mocks.transaction.mockImplementation(async (run: (client: unknown) => unknown) => run(tx()));
     mocks.eventSponsorUpdate.mockResolvedValue({});
     mocks.sponsorUpdate.mockResolvedValue({});
@@ -197,6 +200,44 @@ describe('retired community partner reinstatement and access', () => {
     ).rejects.toThrow('That sponsor is already on this event.');
     expect(mocks.sponsorUpdate).not.toHaveBeenCalled();
     expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the bound account on a replacement sponsor when the contact is unchanged', async () => {
+    mocks.affiliateFindFirst.mockResolvedValue({
+      id: 'org-1',
+      notes: `${withRetiredCommunityPartnerMarker('River Guild')}\n[cos:retiredPartnerSponsor sponsorId=sp-1]`,
+    });
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      { id: 'es-1', sponsorId: 'tombstone-1', notes: partnerNotes },
+    ]);
+    mocks.sponsorFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      where.id === 'sp-1' || where.id === 'sp-replacement'
+        ? { id: where.id, contactEmail: 'pat@example.com', clerkUserId: 'user-1' }
+        : { id: where.id, contactEmail: 'retired-es-1@tombstone.invalid', clerkUserId: null },
+    );
+    mocks.eventSponsorFindFirst.mockResolvedValue(null);
+    mocks.eventSponsorCount.mockResolvedValue(1);
+    mocks.sponsorCreate.mockResolvedValue({ id: 'sp-replacement' });
+
+    await createCommunityPartner('event-1', {
+      name: 'River Guild',
+      contactName: 'Pat',
+      contactEmail: 'pat@example.com',
+      quota: 4,
+      notes: null,
+      logoUrl: null,
+      website: null,
+    });
+
+    expect(mocks.sponsorCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        contactEmail: 'pat@example.com',
+        clerkUserId: 'user-1',
+      }),
+    });
+    expect(mocks.sponsorUpdate).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'sp-1' } }),
+    );
   });
 
   it('reuses an event sponsorship already added for the retained sponsor', async () => {
@@ -292,6 +333,8 @@ describe('retired community partner reinstatement and access', () => {
         paid: false,
         pipelineStage: 'PROSPECT',
         logoUrl: null,
+        boothNumber: null,
+        boothLocation: null,
       },
     });
     expect(mocks.sponsorUpdate).not.toHaveBeenCalled();
@@ -322,7 +365,12 @@ describe('retired community partner reinstatement and access', () => {
       sponsorId: 'sp-1',
       notes: partnerNotes,
       event: { id: 'event-1', slug: 'summit' },
-      sponsor: { id: 'sp-1' },
+      sponsor: {
+        id: 'sp-1',
+        clerkUserId: 'user-1',
+        contactEmail: 'pat@example.com',
+        contacts: [],
+      },
       tier: null,
     });
     mocks.affiliateOrgFindFirst.mockResolvedValue({

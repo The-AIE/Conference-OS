@@ -62,7 +62,7 @@ export async function reinstateCommunityPartner(
     if (retained.sponsorId !== originalSponsorId) {
       const original = await tx.sponsor.findUnique({
         where: { id: originalSponsorId },
-        select: { contactEmail: true },
+        select: { contactEmail: true, clerkUserId: true },
       });
       if (!original || isRetiredPartnerTombstoneEmail(original.contactEmail)) {
         throw new Error('Community partner sponsor is missing');
@@ -89,6 +89,11 @@ export async function reinstateCommunityPartner(
             logoUrl: input.logoUrl,
             contactName: input.contactName,
             contactEmail: input.contactEmail,
+            clerkUserId:
+              original.clerkUserId &&
+              normalizeContactEmail(original.contactEmail) === normalizeContactEmail(input.contactEmail)
+                ? original.clerkUserId
+                : null,
           },
         });
         await tx.eventSponsor.update({
@@ -143,7 +148,7 @@ export async function reinstateCommunityPartner(
     const retainedSponsor = retainedSponsorId
       ? await tx.sponsor.findUnique({
           where: { id: retainedSponsorId },
-          select: { id: true, contactEmail: true },
+          select: { id: true, contactEmail: true, clerkUserId: true },
         })
       : null;
     if (retainedSponsor && isRetiredPartnerTombstoneEmail(retainedSponsor.contactEmail)) {
@@ -179,6 +184,12 @@ export async function reinstateCommunityPartner(
             logoUrl: input.logoUrl,
             contactName: input.contactName,
             contactEmail: input.contactEmail,
+            clerkUserId:
+              retainedSponsor?.clerkUserId &&
+              sharedElsewhere > 0 &&
+              normalizeContactEmail(retainedSponsor.contactEmail) === normalizeContactEmail(input.contactEmail)
+                ? retainedSponsor.clerkUserId
+                : null,
           },
         });
     const existingForSponsor = await tx.eventSponsor.findFirst({

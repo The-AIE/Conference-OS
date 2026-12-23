@@ -43,6 +43,14 @@ vi.mock("@/lib/db", () => ({
     },
     event: { findUnique: mocks.eventFindUnique },
     ticketType: { findMany: mocks.ticketTypeFindMany },
+    sponsor: {
+      findUnique: async ({ where }: { where: { id: string } }) => ({
+        id: where.id,
+        clerkUserId: "u1",
+        contactEmail: "lead@echo.org",
+        contacts: [],
+      }),
+    },
     eventSponsor: {
       findFirst: mocks.eventSponsorFindFirst,
       findUnique: mocks.eventSponsorFindUnique,
@@ -204,7 +212,7 @@ describe("partner portal: claimed / checked-in passes", () => {
   });
 
   it("does not load attendee data for a different partner's user", async () => {
-    mocks.sponsorForUser.mockResolvedValue({ id: "sp_other" });
+    mocks.getCurrentUser.mockResolvedValue({ id: "u2", email: "lead@other.org", role: "sponsor" });
     await expect(renderProps()).rejects.toThrow("REDIRECT:/sponsor");
     expect(mocks.sponsorCompTicketFindMany).not.toHaveBeenCalled();
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();

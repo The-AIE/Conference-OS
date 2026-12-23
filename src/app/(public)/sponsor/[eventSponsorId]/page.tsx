@@ -11,10 +11,8 @@ import {
 import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
 import { isRetiredCommunityPartnerSponsor } from "@/lib/community-partner-retirement";
-import {
-  sponsorForUser,
-  getEffectiveBenefitsForEventSponsor,
-} from "@/lib/services/sponsorship";
+import { getEffectiveBenefitsForEventSponsor } from "@/lib/services/sponsorship";
+import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
 import {
   activeBoothFor,
   getCompTicketUsage,
@@ -151,8 +149,16 @@ export default async function SponsorshipDetailPage({
   if (!demoPreview) {
     if (!user) redirect(buildSignInUrl(returnPath));
     if (user.role !== "admin") {
-      const sponsor = await sponsorForUser(user.id, user.email);
-      if (!sponsor || sponsor.id !== es.sponsorId) {
+      const sponsor = await prisma.sponsor.findUnique({
+        where: { id: es.sponsorId },
+        select: { clerkUserId: true, contactEmail: true, contacts: { select: { email: true } } },
+      });
+      if (
+        !sponsor ||
+        !user.email ||
+        sponsor.clerkUserId !== user.id ||
+        !emailIsOnSponsorRecord(user.email, sponsor, sponsor.contacts)
+      ) {
         redirect("/sponsor");
       }
       if (await isRetiredCommunityPartnerSponsor({ id: es.id })) {

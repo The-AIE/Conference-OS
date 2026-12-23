@@ -12,6 +12,7 @@ import { requireAuthOrDemoEventSponsor } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { prisma } from '@/lib/db';
 import { isRetiredCommunityPartnerSponsor } from '@/lib/community-partner-retirement';
+import { emailIsOnSponsorRecord } from '@/lib/partner-onboarding-core';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { revalidatePath } from 'next/cache';
 import * as sponsorship from '@/lib/services/sponsorship';
@@ -53,16 +54,16 @@ async function authorize(eventSponsorId: string) {
     return { user, es };
   }
 
-  const sponsor = await sponsorship.sponsorForUser(user.id, user.email);
-  if (!sponsor) {
-    throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
-  }
-
   const es = await prisma.eventSponsor.findFirst({
-    where: { id: eventSponsorId, sponsorId: sponsor.id },
-    include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
+    where: { id: eventSponsorId },
+    include: { sponsor: { include: { contacts: true } }, event: { select: { id: true, slug: true } }, tier: true },
   });
-  if (!es) {
+  if (
+    !es ||
+    !user.email ||
+    es.sponsor.clerkUserId !== user.id ||
+    !emailIsOnSponsorRecord(user.email, es.sponsor, es.sponsor.contacts)
+  ) {
     throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
   }
   if (await isRetiredCommunityPartnerSponsor({
@@ -124,9 +125,8 @@ export async function holdBoothAction(eventSponsorId: string, boothId: string): 
   }
 
   try {
-    await authorize(eventSponsorId);
     const { es } = await authorize(eventSponsorId);
-    await sponsorship.holdBooth(es.event.id, eventSponsorId, boothId);
+    await sponsorship.holdBooth(es.event.id, eventSponsorId, boothId, es.sponsorId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -144,9 +144,8 @@ export async function confirmBoothAction(eventSponsorId: string, boothId: string
   }
 
   try {
-    await authorize(eventSponsorId);
     const { es } = await authorize(eventSponsorId);
-    await sponsorship.confirmBooth(es.event.id, eventSponsorId, boothId);
+    await sponsorship.confirmBooth(es.event.id, eventSponsorId, boothId, es.sponsorId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -164,7 +163,6 @@ export async function releaseMyBoothAction(eventSponsorId: string, boothId: stri
   }
 
   try {
-    await authorize(eventSponsorId);
     const { es } = await authorize(eventSponsorId);
     const booth = await prisma.boothSpace.findFirst({
       where: { id: boothId, eventId: es.event.id, eventSponsorId },
@@ -172,7 +170,7 @@ export async function releaseMyBoothAction(eventSponsorId: string, boothId: stri
     if (!booth) {
       throw appError('ERR_API_001', { message: 'That booth is not yours to release.' });
     }
-    await sponsorship.releaseBooth(es.event.id, boothId);
+    await sponsorship.releaseBooth(es.event.id, boothId, { eventSponsorId, sponsorId: es.sponsorId });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {

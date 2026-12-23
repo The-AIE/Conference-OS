@@ -27,6 +27,7 @@ import {
 } from "@/lib/url-validation";
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
 import { ensurePrimaryFromEmbedded } from "@/lib/org-partner-contacts";
+import { isRetiredCommunityPartnerSponsor } from "@/lib/community-partner-retirement";
 import {
   setCompTicketAllotmentOverride as setCompTicketAllotmentOverrideShared,
 } from "@/lib/event-sponsor-custom-benefits";
@@ -116,6 +117,20 @@ export class BoothRetiredError extends Error {
 function throwIfBoothRetired(status: string): void {
   if (status === "RETIRED") {
     throw new BoothRetiredError();
+  }
+}
+
+async function assertPortalBoothWrite(
+  tx: Prisma.TransactionClient,
+  es: { id: string; eventId: string; sponsorId: string; notes: string | null },
+  authorizedSponsorId?: string,
+) {
+  if (!authorizedSponsorId) return;
+  if (es.sponsorId !== authorizedSponsorId) {
+    throw new Error("Sponsorship not found for this event.");
+  }
+  if (await isRetiredCommunityPartnerSponsor({ id: es.id, eventId: es.eventId, notes: es.notes }, tx)) {
+    throw new Error("Sponsorship not found for this event.");
   }
 }
 
@@ -921,7 +936,7 @@ function boothIsClaimable(booth: { status: string; heldUntil: Date | null; event
  * a concurrent claim of the same booth loses. Any prior un-confirmed hold
  * by the same sponsor is released.
  */
-export async function holdBooth(eventId: string, eventSponsorId: string, boothId: string) {
+export async function holdBooth(eventId: string, eventSponsorId: string, boothId: string, authorizedSponsorId?: string) {
   requireEventId(eventId);
   return withSerializableRetry(async (tx) => {
     const es = await tx.eventSponsor.findFirst({
@@ -929,6 +944,7 @@ export async function holdBooth(eventId: string, eventSponsorId: string, boothId
       include: { tier: true },
     });
     if (!es) throw new Error("Sponsorship not found for this event.");
+    await assertPortalBoothWrite(tx, es, authorizedSponsorId);
     const existing = await tx.boothSpace.findFirst({
       where: { eventSponsorId, eventId, status: "ASSIGNED" },
     });
@@ -980,14 +996,15 @@ export async function holdBooth(eventId: string, eventSponsorId: string, boothId
 }
 
 /** Confirm the held booth → ASSIGNED, and denormalize onto EventSponsor. */
-export async function confirmBooth(eventId: string, eventSponsorId: string, boothId: string) {
+export async function confirmBooth(eventId: string, eventSponsorId: string, boothId: string, authorizedSponsorId?: string) {
   requireEventId(eventId);
   return prisma.$transaction(async (tx) => {
     const es = await tx.eventSponsor.findFirst({
       where: { id: eventSponsorId, eventId },
-      select: { id: true },
+      select: { id: true, eventId: true, sponsorId: true, notes: true },
     });
     if (!es) throw new Error("Sponsorship not found for this event.");
+    await assertPortalBoothWrite(tx, es, authorizedSponsorId);
     const updated = await tx.boothSpace.updateMany({
       where: { id: boothId, eventId, eventSponsorId, status: "HELD" },
       data: { status: "ASSIGNED", heldUntil: null },
@@ -1008,12 +1025,21 @@ export async function confirmBooth(eventId: string, eventSponsorId: string, boot
   }).catch(sponsorshipTransactionConflict);
 }
 
-export async function releaseBooth(eventId: string, boothId: string) {
+export async function releaseBooth(eventId: string, boothId: string, portal?: { eventSponsorId: string; sponsorId: string }) {
   requireEventId(eventId);
   return prisma.$transaction(async (tx) => {
     const booth = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
     if (!booth) throw new Error("Booth not found for this event.");
     throwIfBoothRetired(booth.status);
+    if (portal) {
+      if (booth.eventSponsorId !== portal.eventSponsorId) throw new Error("That booth is not yours to release.");
+      const es = await tx.eventSponsor.findFirst({
+        where: { id: portal.eventSponsorId, eventId },
+        select: { id: true, eventId: true, sponsorId: true, notes: true },
+      });
+      if (!es) throw new Error("Sponsorship not found for this event.");
+      await assertPortalBoothWrite(tx, es, portal.sponsorId);
+    }
     const updated = await tx.boothSpace.updateMany({
       where: { id: boothId, eventId, status: { not: "RETIRED" } },
       data: { status: "AVAILABLE", eventSponsorId: null, heldUntil: null },
