@@ -212,6 +212,48 @@ it("redemption refuses a binding after the event sponsorship detaches", async ()
   expect(bound).toBe(false);
 });
 
+it("issuance refuses an invite when retirement detaches the sponsorship before persistence", async () => {
+  let stored = false;
+  m.sponsor.mockResolvedValue({
+    id: "sponsor",
+    companyName: "Partner",
+    contactEmail: "ada@example.com",
+    clerkUserId: null,
+    contacts: [],
+  });
+  m.invites.mockResolvedValue([]);
+  m.create.mockImplementation(async () => {
+    stored = true;
+    return { id: "invite" };
+  });
+  m.transaction.mockImplementation(async (run) =>
+    run({
+      $queryRaw: async () => [{ id: "es" }],
+      eventSponsor: {
+        findUnique: async () => ({ id: "es", eventId: "event", sponsorId: "tombstone", notes: null }),
+      },
+      affiliateOrganization: { findFirst: async () => null },
+      partnerOnboardingInvite: {
+        create: async () => {
+          stored = true;
+          throw new Error("invite should not be stored");
+        },
+      },
+    }),
+  );
+  const ports = createPrismaPartnerOnboardingPorts({
+    clerk: { findUserByEmail: async () => null } as never,
+  });
+  const result = await issuePartnerOnboardingInviteWith(ports, {
+    sponsorId: "sponsor",
+    eventSponsorId: "es",
+    email: "ada@example.com",
+    issuedByUserId: "organizer",
+  });
+  expect(result).toMatchObject({ ok: false, code: "sponsor_not_found" });
+  expect(stored).toBe(false);
+});
+
 it("invite persistence refuses a sponsorship that detached before the insert", async () => {
   m.transaction.mockImplementation(async (run) =>
     run({
