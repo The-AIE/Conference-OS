@@ -372,15 +372,31 @@ export function readSyncState({
   return { changes, state: { commits, files, migrations: [...migrations].sort() } };
 }
 
-function physicalPath(target) {
+function physicalPath(target, hops = 0) {
   // The file may not exist yet (--out): resolve symlinks on its deepest existing ancestor.
+  // lstat, not existsSync: a dangling symlink is an existing entry whose target
+  // may sit inside the public tree, and a later write through it lands there.
+  if (hops > 40) throw new Error("too many symbolic links while resolving " + target);
   let current = path.resolve(target);
   const tail = [];
-  while (!fs.existsSync(current) && path.dirname(current) !== current) {
+  for (;;) {
+    let entry = null;
+    try {
+      entry = fs.lstatSync(current);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    }
+    if (entry) {
+      if (entry.isSymbolicLink()) {
+        const link = path.resolve(path.dirname(current), fs.readlinkSync(current));
+        return path.join(physicalPath(link, hops + 1), ...tail);
+      }
+      return path.join(fs.realpathSync(current), ...tail);
+    }
+    if (path.dirname(current) === current) return path.join(current, ...tail);
     tail.unshift(path.basename(current));
     current = path.dirname(current);
   }
-  return path.join(fs.realpathSync(current), ...tail);
 }
 
 /** Refuse a private input or output that resolves inside a public tree. */

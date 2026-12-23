@@ -398,6 +398,11 @@ test("private inputs and outputs are refused inside the public tree", () => {
     symlinkSync(join(REPO_ROOT, "scripts"), join(root, "link"), "dir");
     assert.throws(() => assertOutsideTree("--out", join(root, "link", "report.json"), REPO_ROOT), /outside the public tree/);
     assert.doesNotThrow(() => assertOutsideTree("--out", join(root, "report.json"), REPO_ROOT));
+    // A dangling --out symlink outside the tree that points into it is refused.
+    symlinkSync(join(REPO_ROOT, "dangling-report.json"), join(root, "dangling.json"));
+    assert.throws(() => assertOutsideTree("--out", join(root, "dangling.json"), REPO_ROOT), /outside the public tree/);
+    symlinkSync(join(root, "elsewhere.json"), join(root, "dangling-outside.json"));
+    assert.doesNotThrow(() => assertOutsideTree("--out", join(root, "dangling-outside.json"), REPO_ROOT));
     assert.doesNotThrow(() => assertOutsideTree("--out", `${REPO_ROOT}-private/report.json`, REPO_ROOT));
 
     const required = ["--label", LABEL, "--last-verified-sync", BASE, "--pin", PIN];
