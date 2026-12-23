@@ -32,6 +32,10 @@ import {
   assertNoActiveRegistration,
   DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE,
 } from '@/lib/registrations/existing';
+import {
+  assertCanApproveScholarshipGrant,
+  PartnerPassBudgetError,
+} from '@/lib/partner-pass-budget';
 
 const log = createLogger("eventslug-scholarships-actions");
 
@@ -320,17 +324,17 @@ async function approveApplication(
         throw new AlreadyApprovedError('Application is already approved');
       }
 
-      if (application.affiliateOrganizationId && application.affiliateOrganization) {
-        const approvedForOrg = await tx.scholarshipApplication.count({
-          where: {
+      if (application.affiliateOrganizationId) {
+        try {
+          await assertCanApproveScholarshipGrant(tx, {
+            eventId: application.eventId,
             affiliateOrganizationId: application.affiliateOrganizationId,
-            status: 'APPROVED',
-          },
-        });
-        if (approvedForOrg >= application.affiliateOrganization.quota) {
-          throw new AffiliateQuotaExceededError(
-            `${application.affiliateOrganization.name} has used its full quota (${application.affiliateOrganization.quota})`
-          );
+          });
+        } catch (error) {
+          if (error instanceof PartnerPassBudgetError) {
+            throw new AffiliateQuotaExceededError(error.message);
+          }
+          throw error;
         }
       }
 

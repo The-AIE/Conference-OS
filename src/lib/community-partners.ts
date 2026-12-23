@@ -12,7 +12,6 @@ import { prisma } from '@/lib/db';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
   PARTNER_KINDS,
-  computePartnerQuotaUsage,
   encodeCommunityPartnerNotes,
   isCommunityPartnerTier,
   parseCommunityPartnerNotes,
@@ -31,6 +30,7 @@ import {
 } from '@/lib/org-partner-contacts';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 import { readPartnerDiscountCodeId } from '@/lib/partner-discount-code';
+import { readAffiliatePartnerPassBudget } from '@/lib/partner-pass-budget';
 
 export type CommunityPartnerRow = {
   /** AffiliateOrganization id — primary handle for quota. */
@@ -101,11 +101,6 @@ export async function listCommunityPartners(
     orderBy: { name: 'asc' },
     include: {
       ...ALL_CONTACTS_INCLUDE,
-      _count: {
-        select: {
-          scholarshipApplications: { where: { status: 'APPROVED' } },
-        },
-      },
     },
   });
 
@@ -132,10 +127,10 @@ export async function listCommunityPartners(
   for (const org of communityOrgs) {
     const meta = parseCommunityPartnerNotes(org.notes);
     const es = meta.eventSponsorId ? esById.get(meta.eventSponsorId) : undefined;
-    const usage = computePartnerQuotaUsage(
-      org.quota,
-      org._count.scholarshipApplications
-    );
+    const usage = await readAffiliatePartnerPassBudget(prisma, {
+      eventId,
+      affiliateOrganizationId: org.id,
+    });
     const primary = primaryFromPartner(org);
     rows.push({
       id: org.id,
@@ -154,7 +149,7 @@ export async function listCommunityPartners(
         isPrimary: c.isPrimary,
         createdAt: c.createdAt,
       })),
-      quota: usage.quota,
+      quota: org.quota,
       used: usage.used,
       remaining: usage.remaining,
       notes: meta.freeText || null,

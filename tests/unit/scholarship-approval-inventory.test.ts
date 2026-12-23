@@ -77,8 +77,16 @@ const application = {
 const fakeTx = {
   scholarshipApplication: {
     findUnique: vi.fn(),
+    findMany: vi.fn(),
     count: vi.fn(),
     update: vi.fn(),
+  },
+  affiliateOrganization: {
+    findFirst: vi.fn(),
+  },
+  eventSponsor: {
+    findFirst: vi.fn(),
+    findUnique: vi.fn(),
   },
   auditLog: {
     create: vi.fn(),
@@ -105,7 +113,17 @@ beforeEach(() => {
     status: 'PENDING',
   });
   fakeTx.scholarshipApplication.count.mockResolvedValue(0);
+  fakeTx.scholarshipApplication.findMany.mockResolvedValue([]);
   fakeTx.scholarshipApplication.update.mockResolvedValue({});
+  fakeTx.affiliateOrganization.findFirst.mockResolvedValue({
+    id: 'org-1',
+    eventId: 'event-1',
+    notes: null,
+    quota: 2,
+    name: 'Acme Partners',
+  });
+  fakeTx.eventSponsor.findFirst.mockResolvedValue(null);
+  fakeTx.eventSponsor.findUnique.mockResolvedValue(null);
   fakeTx.auditLog.create.mockResolvedValue({});
   mocks.runInventoryTransaction.mockImplementation((operation) =>
     operation(fakeTx)
@@ -235,6 +253,95 @@ describe('scholarship approval — atomic inventory enforcement (#495)', () => {
     ).not.toHaveBeenCalled();
     expect(fakeTx.scholarshipApplication.update).not.toHaveBeenCalled();
     expect(mocks.applicationUpdate).not.toHaveBeenCalled();
+  });
+
+  it('counts issued community-partner passes against the same scholarship quota', async () => {
+    const notes =
+      '[cos:communityPartner affiliateOrgId=org-1 eventSponsorId=es-1]';
+    mocks.applicationFindUnique.mockResolvedValue({
+      ...application,
+      affiliateOrganizationId: 'org-1',
+      affiliateOrganization: {
+        id: 'org-1',
+        name: 'Acme Partners',
+        quota: 2,
+        notes,
+      },
+    });
+    fakeTx.affiliateOrganization.findFirst.mockResolvedValue({
+      id: 'org-1',
+      eventId: 'event-1',
+      name: 'Acme Partners',
+      quota: 2,
+      notes,
+    });
+    fakeTx.eventSponsor.findFirst.mockResolvedValue({
+      id: 'es-1',
+      eventId: 'event-1',
+      notes,
+      customBenefits: null,
+      tier: { ticketsIncluded: 0 },
+      compTickets: [{ id: 'seat-1', status: 'ALLOCATED' }],
+    });
+    fakeTx.scholarshipApplication.findMany.mockResolvedValue([
+      { id: 'app-approved', registrationId: 'reg-approved' },
+    ]);
+
+    const result = await updateScholarshipStatus(
+      'app-1',
+      'APPROVED',
+      undefined,
+      'ticket-1'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Acme Partners has used its full quota (2)');
+    expect(
+      mocks.createRegistrationInInventoryTransaction
+    ).not.toHaveBeenCalled();
+  });
+
+  it('rejects approval when the community partner organization link is one-way', async () => {
+    mocks.applicationFindUnique.mockResolvedValue({
+      ...application,
+      affiliateOrganizationId: 'org-1',
+      affiliateOrganization: {
+        id: 'org-1',
+        name: 'Acme Partners',
+        quota: 2,
+        notes: '[cos:communityPartner affiliateOrgId=org-1 eventSponsorId=es-1]',
+      },
+    });
+    fakeTx.affiliateOrganization.findFirst.mockResolvedValue({
+      id: 'org-1',
+      eventId: 'event-1',
+      name: 'Acme Partners',
+      quota: 2,
+      notes: '[cos:communityPartner affiliateOrgId=org-1 eventSponsorId=es-1]',
+    });
+    fakeTx.eventSponsor.findFirst.mockResolvedValue({
+      id: 'es-1',
+      eventId: 'event-1',
+      notes: '[cos:communityPartner eventSponsorId=es-1]',
+      customBenefits: null,
+      tier: { ticketsIncluded: 0 },
+      compTickets: [],
+    });
+
+    const result = await updateScholarshipStatus(
+      'app-1',
+      'APPROVED',
+      undefined,
+      'ticket-1'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain(
+      'Community partner organization link is invalid for this event.'
+    );
+    expect(
+      mocks.createRegistrationInInventoryTransaction
+    ).not.toHaveBeenCalled();
   });
 });
 

@@ -186,12 +186,17 @@ it('redemption retries only database work and revokes the provider invite once a
 it('comp allocation re-reads an override between attempts and cannot overshoot the new cap', async () => {
   let attempts = 0;
   const created: unknown[] = [];
-  const current = vi.fn().mockResolvedValueOnce({ tier: { ticketsIncluded: 3 }, customBenefits: null })
-    .mockResolvedValue({ tier: { ticketsIncluded: 3 }, customBenefits: { compTicketAllotment: 0 } });
+  const current = vi.fn().mockResolvedValueOnce({
+    id: 'sponsor', eventId: 'event', notes: null, tier: { ticketsIncluded: 3 }, customBenefits: null,
+    event: { slug: 'event' }, compTickets: [],
+  }).mockResolvedValue({
+    id: 'sponsor', eventId: 'event', notes: null, tier: { ticketsIncluded: 3 }, customBenefits: { compTicketAllotment: 0 },
+    event: { slug: 'event' }, compTickets: [],
+  });
   m.transaction.mockImplementation(async run => {
     attempts++;
     const pending: unknown[] = [];
-    const result = await run({ eventSponsor: { findFirst: current }, sponsorCompTicket: {
+    const result = await run({ eventSponsor: { findUnique: current }, sponsorCompTicket: {
       findMany: async () => [], create: async ({ data }: { data: unknown }) => { pending.push(data); return { id: 'seat', status: 'ALLOCATED' }; },
     } });
     if (attempts === 1) throw conflict();

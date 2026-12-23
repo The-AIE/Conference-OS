@@ -12,6 +12,7 @@ import { getTicketInventoryCounts } from '@/app/(public)/events/[eventSlug]/regi
 import { aggregateSelfIdField } from '@/lib/scholarship-self-id';
 import { isScholarshipLocation } from '@/lib/scholarship-location';
 import ScholarshipManagementClient from './scholarships-client';
+import { readAffiliatePartnerPassBudget } from '@/lib/partner-pass-budget';
 
 interface ScholarshipsPageProps {
   params: Promise<{
@@ -133,17 +134,24 @@ export default async function ScholarshipsPage({
       id: true,
       name: true,
       quota: true,
-      _count: { select: { scholarshipApplications: { where: { status: 'APPROVED' } } } },
     },
     orderBy: { name: 'asc' },
   });
 
-  const affiliateOrganizations = affiliateOrgRows.map((o) => ({
-    id: o.id,
-    name: o.name,
-    quota: o.quota,
-    approvedCount: o._count.scholarshipApplications,
-  }));
+  const affiliateOrganizations = await Promise.all(
+    affiliateOrgRows.map(async (o) => {
+      const usage = await readAffiliatePartnerPassBudget(prisma, {
+        eventId: event.id,
+        affiliateOrganizationId: o.id,
+      });
+      return {
+        id: o.id,
+        name: o.name,
+        quota: o.quota,
+        approvedCount: usage.used,
+      };
+    }),
+  );
 
   // Aggregate optional self-ID and employment only for organizer reporting, using the full event set
   // so filters do not change the totals.

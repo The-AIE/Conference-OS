@@ -246,7 +246,7 @@ export default function CommunityPartnersManager({
                 className={fieldClass}
               />
               <span className="mt-1 block text-xs text-gray-500">
-                Scholarship approvals tied to this partner count against the quota.
+                Approved scholarships and issued partner passes share this quota.
               </span>
             </label>
             <label className="block text-sm text-gray-300">

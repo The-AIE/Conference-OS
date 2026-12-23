@@ -296,6 +296,7 @@ describe("sponsorship read boundary queries", () => {
       where: { eventId: "event_1" },
       select: {
         id: true,
+        notes: true,
         customBenefits: true,
         tier: { select: { ticketsIncluded: true } },
         compTickets: { select: { status: true } },

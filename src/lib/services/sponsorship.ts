@@ -38,13 +38,12 @@ import {
 import {
   buildCompClaimPath,
   buildCompClaimUrl,
-  computeCompAllotmentUsage,
   hashCompClaimToken,
   isCompClaimTokenShape,
   issueCompClaimToken,
-  resolveCompAllotment,
   compClaimUnavailableReason,
 } from "@/lib/sponsor-comp-tickets";
+import { assertCanConsumeSponsorPasses } from "@/lib/partner-pass-budget";
 import {
   createRegistrationInInventoryTransaction,
   runInventoryTransaction,
@@ -1402,22 +1401,9 @@ export async function allocateCompTickets(
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
   const seats = await withSerializableRetry(
     async (tx) => {
-      const current = await tx.eventSponsor.findFirst({
-        where: { id: es.id, eventId: data.eventId }, select: { customBenefits: true, tier: { select: { ticketsIncluded: true } } },
+      await assertCanConsumeSponsorPasses(tx, {
+        eventId: data.eventId, eventSponsorId: es.id, count: data.count,
       });
-      if (!current) throw new Error("Sponsorship not found for this event.");
-      const existing = await tx.sponsorCompTicket.findMany({
-        where: { eventSponsorId: es.id }, select: { status: true },
-      });
-      const allotment = resolveCompAllotment({
-        tierTicketsIncluded: current.tier.ticketsIncluded, customBenefits: current.customBenefits,
-      });
-      const usage = computeCompAllotmentUsage(allotment, existing);
-      if (!usage.canAllocate(data.count)) {
-        throw new Error(
-          `Allotment exceeded: ${usage.remaining} of ${usage.allotment} remaining; requested ${data.count}.`
-        );
-      }
 
       const created: AllocatedCompTicket[] = [];
       for (let i = 0; i < data.count; i += 1) {

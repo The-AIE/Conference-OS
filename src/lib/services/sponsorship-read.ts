@@ -12,8 +12,11 @@ import {
   computeCompAllotmentUsage,
   hashCompClaimToken,
   isCompClaimTokenShape,
+  readCompAllotmentOverride,
   resolveCompAllotment,
 } from "@/lib/sponsor-comp-tickets";
+import { readSponsorPassBudget } from "@/lib/partner-pass-budget";
+import { parseCommunityPartnerNotes } from "@/lib/community-partners-core";
 
 export type InventoryItemKind = "TIER" | "ADDON";
 
@@ -270,45 +273,27 @@ export type CompTicketUsageSummary = ReturnType<
 /** Load allotment + seat usage for one EventSponsor. */
 export async function getCompTicketUsage(
   eventSponsorId: string,
-  client: Pick<Prisma.TransactionClient, "eventSponsor"> = prisma,
+  client: Pick<
+    Prisma.TransactionClient,
+    "eventSponsor" | "affiliateOrganization" | "scholarshipApplication"
+  > = prisma,
+  options?: { honorOverride?: boolean },
 ): Promise<CompTicketUsageSummary> {
-  const eventSponsor = await client.eventSponsor.findUnique({
-    where: { id: eventSponsorId },
-    select: {
-      id: true,
-      eventId: true,
-      customBenefits: true,
-      tier: { select: { ticketsIncluded: true } },
-      event: { select: { slug: true } },
-      compTickets: { select: { status: true } },
-    },
-  });
-  if (!eventSponsor) throw new Error("Sponsorship not found.");
-
-  const allotment = resolveCompAllotment({
-    tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
-    customBenefits: eventSponsor.customBenefits,
-  });
-  const overrideRaw =
-    eventSponsor.customBenefits &&
-    typeof eventSponsor.customBenefits === "object" &&
-    !Array.isArray(eventSponsor.customBenefits)
-      ? (eventSponsor.customBenefits as Record<string, unknown>)
-          .compTicketAllotment
-      : null;
-  const overrideAllotment =
-    typeof overrideRaw === "number" && Number.isFinite(overrideRaw)
-      ? Math.max(0, Math.floor(overrideRaw))
-      : null;
-
-  const usage = computeCompAllotmentUsage(allotment, eventSponsor.compTickets);
+  const usage = await readSponsorPassBudget(client, eventSponsorId, options);
   return {
-    ...usage,
-    eventSponsorId: eventSponsor.id,
-    eventId: eventSponsor.eventId,
-    eventSlug: eventSponsor.event.slug,
-    tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
-    overrideAllotment,
+    allotment: usage.allotment,
+    used: usage.used,
+    claimed: usage.claimed,
+    open: usage.open,
+    revoked: usage.revoked,
+    remaining: usage.remaining,
+    canAllocate: usage.canAllocate,
+    summaryLabel: usage.summaryLabel,
+    eventSponsorId: usage.eventSponsorId,
+    eventId: usage.eventId,
+    eventSlug: usage.eventSlug,
+    tierTicketsIncluded: usage.tierTicketsIncluded,
+    overrideAllotment: usage.overrideAllotment,
   };
 }
 
@@ -346,6 +331,7 @@ export async function getCompTicketUsageByEvent(eventId: string) {
     where: { eventId },
     select: {
       id: true,
+      notes: true,
       customBenefits: true,
       tier: { select: { ticketsIncluded: true } },
       compTickets: { select: { status: true } },
@@ -359,25 +345,30 @@ export async function getCompTicketUsageByEvent(eventId: string) {
     }
   >();
   for (const eventSponsor of sponsors) {
+    if (parseCommunityPartnerNotes(eventSponsor.notes).isCommunityPartner) {
+      const usage = await getCompTicketUsage(eventSponsor.id);
+      map.set(eventSponsor.id, {
+        allotment: usage.allotment,
+        used: usage.used,
+        claimed: usage.claimed,
+        open: usage.open,
+        revoked: usage.revoked,
+        remaining: usage.remaining,
+        canAllocate: usage.canAllocate,
+        summaryLabel: usage.summaryLabel,
+        tierTicketsIncluded: usage.tierTicketsIncluded,
+        overrideAllotment: usage.overrideAllotment,
+      });
+      continue;
+    }
     const allotment = resolveCompAllotment({
       tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
       customBenefits: eventSponsor.customBenefits,
     });
-    const overrideRaw =
-      eventSponsor.customBenefits &&
-      typeof eventSponsor.customBenefits === "object" &&
-      !Array.isArray(eventSponsor.customBenefits)
-        ? (eventSponsor.customBenefits as Record<string, unknown>)
-            .compTicketAllotment
-        : null;
-    const overrideAllotment =
-      typeof overrideRaw === "number" && Number.isFinite(overrideRaw)
-        ? Math.max(0, Math.floor(overrideRaw))
-        : null;
     map.set(eventSponsor.id, {
       ...computeCompAllotmentUsage(allotment, eventSponsor.compTickets),
       tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
-      overrideAllotment,
+      overrideAllotment: readCompAllotmentOverride(eventSponsor.customBenefits),
     });
   }
   return map;

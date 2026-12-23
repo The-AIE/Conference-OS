@@ -12,9 +12,7 @@ import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
 import {
   sponsorForUser,
-  computeCompAllotmentUsage,
   getEffectiveBenefitsForEventSponsor,
-  resolveCompAllotment,
 } from "@/lib/services/sponsorship";
 import {
   activeBoothFor,
@@ -236,7 +234,7 @@ export default async function SponsorshipDetailPage({
       orderBy: [{ price: "asc" }, { name: "asc" }],
       select: { id: true, name: true, isComped: true, price: true },
     }),
-    getCompTicketUsage(es.id),
+    getCompTicketUsage(es.id, undefined, { honorOverride: !demoPreview }),
     loadPartnerDiscountCodeView(es, { maskCode: demoPreview }),
   ]);
 
@@ -274,15 +272,10 @@ export default async function SponsorshipDetailPage({
     })),
   };
 
-  // Demo viewers receive only the published tier default; sponsor owners may
-  // receive their negotiated custom allotment.
-  const allotment = resolveCompAllotment({
-    tierTicketsIncluded: es.tier.ticketsIncluded,
-    customBenefits: demoPreview ? null : es.customBenefits,
-  });
-  const dashboardCompUsage = demoPreview
-    ? computeCompAllotmentUsage(allotment, passes)
-    : compUsage;
+  // Demo viewers receive only the published default allotment; sponsor owners
+  // may receive their negotiated custom allotment. Remaining matches the writer.
+  const dashboardCompUsage = compUsage;
+  const allotment = dashboardCompUsage.allotment;
 
   const benefitsCompletedCount = effectiveBenefits.filter((b) =>
     effectiveStatuses.some((s) => s.benefitId === b.id && s.completed)
