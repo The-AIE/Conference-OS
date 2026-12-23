@@ -61,7 +61,7 @@ vi.mock("@/lib/db", () => {
   return { prisma: new Proxy({}, { get: (_target, key) => key === "$transaction" ? async (work: (tx: unknown) => Promise<unknown>) => {
     state.attempts++; const pending = structuredClone(state.rows); state.active = true;
     try {
-      const result = await work({ ...client(pending), $queryRaw: async () => [] });
+      const result = await work({ ...client(pending), $queryRaw: async () => [], $executeRaw: async () => 0 });
       if (state.fail === "commit") throw new Error("Commit failed");
       state.rows = pending; state.commits++;
       if (state.fault === "serializer") (result as { outcome: { audit: { createdAt: Date } } }).outcome.audit.createdAt.toISOString = () => { throw new Error("private-format-sentinel"); };
