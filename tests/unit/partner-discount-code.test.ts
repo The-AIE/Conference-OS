@@ -481,6 +481,31 @@ describe("shared customBenefits writer", () => {
     expect(mocks.txEventSponsorFindUnique).not.toHaveBeenCalled();
   });
 
+  it("rejects a non-partner allotment below passes already issued", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: "es_1",
+      customBenefits: null,
+      tier: { name: "Gold", price: 5000, kind: "LEVEL" },
+    });
+    mocks.txEventSponsorFindUnique.mockResolvedValue({
+      id: "es_1",
+      eventId: "event_1",
+      notes: null,
+      customBenefits: null,
+      tier: { ticketsIncluded: 4 },
+      event: { slug: "ata-2027" },
+    });
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { id: "seat-1", status: "CLAIMED" },
+      { id: "seat-2", status: "SENT" },
+    ]);
+
+    await expect(
+      setCompTicketAllotmentOverride("event_1", "es_1", 1),
+    ).rejects.toThrow("Cannot set allotment to 1: 2 pass(es) already allocated.");
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
   it("reads usage on the transaction client when the root pool is occupied", async () => {
     let transactionOpen = false;
     mocks.transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => {

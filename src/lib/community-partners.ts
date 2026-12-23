@@ -9,6 +9,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { reinstateCommunityPartner } from '@/lib/community-partner-reinstate';
 import { isPrismaSerializationConflict, withSerializableRetry } from '@/lib/prisma-retry';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
@@ -35,6 +36,7 @@ import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 import { readPartnerDiscountCodeId } from '@/lib/partner-discount-code';
 import { readAffiliatePartnerPassBudgetsForEvent } from '@/lib/partner-pass-budget-event';
 import {
+  hidePartnerSponsorKeepingClaimedSeats,
   preserveClaimedPartnerRegistrations,
   preserveClaimedRegistrationsForSponsor,
 } from '@/lib/community-partner-retirement';
@@ -284,6 +286,28 @@ export async function createCommunityPartner(
     input.contactEmail?.trim() || syntheticPartnerContactEmail(name, eventId);
 
   return prisma.$transaction(async (tx) => {
+    const existing = await tx.affiliateOrganization.findFirst({
+      where: { eventId, name },
+    });
+    if (existing) {
+      const existingMeta = parseCommunityPartnerNotes(existing.notes);
+      if (existingMeta.isCommunityPartner) {
+        throw new Error('A community partner with this name already exists.');
+      }
+      return reinstateCommunityPartner(tx, {
+        eventId,
+        org: existing,
+        tierId: tier.id,
+        name,
+        contactName,
+        contactEmail,
+        quota: input.quota,
+        notes: input.notes,
+        logoUrl: input.logoUrl,
+        website: input.website ?? null,
+      });
+    }
+
     const org = await tx.affiliateOrganization.create({
       data: {
         eventId,
@@ -497,15 +521,26 @@ export async function removeEventSponsorAndRetirePartnerLink(
   return withSerializableRetry(async (tx) => {
     const existing = await tx.eventSponsor.findFirst({
       where: { id: eventSponsorId, eventId },
-      select: { id: true },
+      select: { id: true, notes: true },
     });
     if (!existing) throw new Error('Sponsorship not found for this event.');
     await preserveClaimedRegistrationsForSponsor(tx, eventId, eventSponsorId);
-    const deleted = await tx.eventSponsor.deleteMany({
-      where: { id: eventSponsorId, eventId },
+    const claimedSeatCount = await tx.sponsorCompTicket.count({
+      where: {
+        eventSponsorId,
+        status: 'CLAIMED',
+        claimedByRegistrationId: { not: null },
+      },
     });
-    if (deleted.count !== 1) {
-      throw new Error('Sponsorship not found for this event.');
+    if (parseCommunityPartnerNotes(existing.notes).isCommunityPartner && claimedSeatCount > 0) {
+      await hidePartnerSponsorKeepingClaimedSeats(tx, eventSponsorId);
+    } else {
+      const deleted = await tx.eventSponsor.deleteMany({
+        where: { id: eventSponsorId, eventId },
+      });
+      if (deleted.count !== 1) {
+        throw new Error('Sponsorship not found for this event.');
+      }
     }
     await retireCommunityPartnerLinkForSponsor(tx, eventId, eventSponsorId);
     return { id: existing.id };
@@ -554,9 +589,13 @@ export async function deleteCommunityPartner(
           meta.eventSponsorId,
           org.id,
         );
-        await tx.eventSponsor.deleteMany({
-          where: { id: meta.eventSponsorId, eventId },
-        });
+        if (claimedSeatCount > 0) {
+          await hidePartnerSponsorKeepingClaimedSeats(tx, meta.eventSponsorId);
+        } else {
+          await tx.eventSponsor.deleteMany({
+            where: { id: meta.eventSponsorId, eventId },
+          });
+        }
       }
       const current = await tx.affiliateOrganization.findFirst({
         where: { id: org.id, eventId },

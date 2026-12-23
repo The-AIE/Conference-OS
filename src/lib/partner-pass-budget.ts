@@ -10,10 +10,7 @@
  */
 
 import type { Prisma } from "@prisma/client";
-import {
-  parseCommunityPartnerNotes,
-  parseRetiredPartnerGrantIds,
-} from "@/lib/community-partners-core";
+import { parseCommunityPartnerNotes } from "@/lib/community-partners-core";
 import {
   computeCompAllotmentUsage,
   readCompAllotmentOverride,
@@ -247,25 +244,31 @@ async function loadActiveScholarshipGrants(
   });
 }
 
-export async function loadRetiredPartnerGrants(
+/** Claimed seats issued by a sponsor whose notes still name this affiliate. */
+export async function loadAffiliateIssuedClaimedSeats(
   client: PartnerPassBudgetClient,
   eventId: string,
-  notes: string | null | undefined,
-): Promise<PartnerPassScholarship[]> {
-  const registrationIds = parseRetiredPartnerGrantIds(notes);
-  if (registrationIds.length === 0) return [];
-  const rows = await client.registration.findMany({
-    where: {
-      id: { in: registrationIds },
-      eventId,
-      status: { in: [...ACTIVE_SCHOLARSHIP_REGISTRATION_STATUSES] },
-    },
-    select: { id: true },
+  affiliateOrganizationId: string,
+): Promise<PartnerPassSeat[]> {
+  const sponsors = await client.eventSponsor.findMany({
+    where: { eventId },
+    select: { id: true, notes: true },
   });
-  return rows.map((row) => ({
-    id: `retired:${row.id}`,
-    registrationId: row.id,
-  }));
+  const sponsorIds = sponsors
+    .filter(
+      (sponsor) =>
+        parseCommunityPartnerNotes(sponsor.notes).affiliateOrgId === affiliateOrganizationId,
+    )
+    .map((sponsor) => sponsor.id);
+  if (sponsorIds.length === 0) return [];
+  return client.sponsorCompTicket.findMany({
+    where: {
+      eventSponsorId: { in: sponsorIds },
+      status: "CLAIMED",
+      claimedByRegistrationId: { not: null },
+    },
+    select: { id: true, status: true, claimedByRegistrationId: true },
+  });
 }
 
 export async function readSponsorPassBudget(
@@ -323,10 +326,7 @@ export async function readSponsorPassBudget(
   });
   const scholarships =
     org && linkStatus === "linked"
-      ? [
-          ...(await loadActiveScholarshipGrants(client, eventSponsor.eventId, org.id)),
-          ...(await loadRetiredPartnerGrants(client, eventSponsor.eventId, org.notes)),
-        ]
+      ? await loadActiveScholarshipGrants(client, eventSponsor.eventId, org.id)
       : [];
   const allotment =
     linkStatus === "linked" && org
@@ -376,16 +376,14 @@ export async function readAffiliatePartnerPassBudget(
 
   const orgMeta = parseCommunityPartnerNotes(org.notes);
   if (!orgMeta.isCommunityPartner) {
-    const approved = await client.scholarshipApplication.count({
-      where: activeScholarshipGrantWhere(input.eventId, org.id),
-    });
-    const retired = await loadRetiredPartnerGrants(client, input.eventId, org.notes);
+    const scholarships = await loadActiveScholarshipGrants(client, input.eventId, org.id);
+    const seats = await loadAffiliateIssuedClaimedSeats(client, input.eventId, org.id);
     const allotment = floorCount(org.quota);
-    const used = floorCount(approved) + retired.length;
+    const used = countActivePartnerGrants({ scholarships, seats });
     return {
       ...usageFromCounts({
         allotment,
-        seats: [],
+        seats,
         used,
         linkStatus: "unlinked",
         overrideAllotment: null,
@@ -414,15 +412,13 @@ export async function readAffiliatePartnerPassBudget(
     affiliateOrg: org,
   });
   if (linkStatus !== "linked" || !eventSponsor) {
-    const scholarships = [
-      ...(await loadActiveScholarshipGrants(client, input.eventId, org.id)),
-      ...(await loadRetiredPartnerGrants(client, input.eventId, org.notes)),
-    ];
+    const scholarships = await loadActiveScholarshipGrants(client, input.eventId, org.id);
+    const seats = await loadAffiliateIssuedClaimedSeats(client, input.eventId, org.id);
     return {
       ...usageFromCounts({
         allotment: 0,
-        seats: [],
-        used: countActivePartnerGrants({ scholarships, seats: [] }),
+        seats,
+        used: countActivePartnerGrants({ scholarships, seats }),
         linkStatus: "invalid",
         overrideAllotment: null,
         tierTicketsIncluded: eventSponsor?.tier.ticketsIncluded ?? 0,
@@ -433,10 +429,7 @@ export async function readAffiliatePartnerPassBudget(
   }
 
   const seats = await loadSponsorCompSeats(client, eventSponsor.id);
-  const scholarships = [
-    ...(await loadActiveScholarshipGrants(client, input.eventId, org.id)),
-    ...(await loadRetiredPartnerGrants(client, input.eventId, org.notes)),
-  ];
+  const scholarships = await loadActiveScholarshipGrants(client, input.eventId, org.id);
   const honorOverride = input.honorOverride !== false;
   const allotment = resolvePartnerPassAllowance({
     orgQuota: org.quota,

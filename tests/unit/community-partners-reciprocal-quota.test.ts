@@ -282,44 +282,44 @@ describe("community partner reciprocal quota (#822)", () => {
     expect(budget.linkStatus).toBe("invalid");
     expect(budget.used).toBe(1);
     expect(budget.canAllocate(1)).toBe(false);
-    expect(mocks.sponsorCompTicketFindMany).not.toHaveBeenCalled();
   });
 
   it("counts a live scholarship registration after the application leaves APPROVED", async () => {
-    mocks.scholarshipFindMany.mockResolvedValue([
-      { id: "sch-denied", registrationId: "reg-live", affiliateOrganizationId: "org-1" },
-    ]);
+    const applications = [
+      {
+        id: "sch-denied",
+        status: "DENIED",
+        registrationId: "reg-live",
+        registrationStatus: "CONFIRMED",
+        affiliateOrganizationId: "org-1",
+      },
+    ];
+    mocks.scholarshipFindMany.mockImplementation(async ({ where }: {
+      where: {
+        status?: string;
+        OR?: Array<{ status?: string; registration?: { status: { in: string[] } } }>;
+      };
+    }) => applications.filter((application) => {
+      if (where.status && application.status !== where.status) return false;
+      const liveStatuses = where.OR?.[1]?.registration?.status.in;
+      if (where.OR && application.status !== "APPROVED") {
+        return Boolean(liveStatuses?.includes(application.registrationStatus));
+      }
+      return true;
+    }).map(({ id, registrationId, affiliateOrganizationId }) => ({
+      id,
+      registrationId,
+      affiliateOrganizationId,
+    })));
+
     const live = await readAffiliatePartnerPassBudget(prisma, {
       eventId: "event-1",
       affiliateOrganizationId: "org-1",
     });
     expect(live.used).toBe(1);
     expect(live.remaining).toBe(1);
-    expect(mocks.scholarshipFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          eventId: "event-1",
-          affiliateOrganizationId: "org-1",
-          OR: expect.arrayContaining([
-            { status: "APPROVED", registrationId: null },
-            {
-              registration: {
-                status: {
-                  in: ["PENDING", "GROUP_RESERVED", "CONFIRMED", "CHECKED_IN", "DISPUTED"],
-                },
-              },
-            },
-          ]),
-        }),
-      }),
-    );
 
-    mocks.scholarshipFindMany.mockImplementation(async ({ where }: { where: { OR: Array<{ registration?: { status: { in: string[] } } }> } }) => {
-      const statuses = where.OR[1]?.registration?.status.in ?? [];
-      return statuses.includes("CANCELLED")
-        ? [{ id: "sch-denied", registrationId: "reg-cancelled", affiliateOrganizationId: "org-1" }]
-        : [];
-    });
+    applications[0].registrationStatus = "CANCELLED";
     const cancelled = await readAffiliatePartnerPassBudget(prisma, {
       eventId: "event-1",
       affiliateOrganizationId: "org-1",
@@ -355,23 +355,32 @@ describe("community partner reciprocal quota (#822)", () => {
       preserveClaimedPartnerRegistrations(tx as never, "event-1", "es-1", "org-1"),
     ).resolves.toBe(1);
     expect(scholarshipCreate).not.toHaveBeenCalled();
-    expect(affiliateUpdate).toHaveBeenCalledWith({
-      where: { id: "org-1" },
-      data: { notes: `${notes}\n[cos:retiredPartnerGrants reg=reg-pass]` },
-    });
+    expect(affiliateUpdate).not.toHaveBeenCalled();
 
     mocks.affiliateFindFirst.mockResolvedValue({
       ...linkedOrg(2),
-      notes: "[cos:retiredPartnerGrants reg=reg-pass]",
+      notes: "[cos:retiredPartnerGrants reg=reg-other]",
     });
-    mocks.scholarshipCount.mockResolvedValue(0);
-    const registrationFindMany = vi.fn().mockResolvedValue([{ id: "reg-pass" }]);
-    const budget = await readAffiliatePartnerPassBudget(
-      { ...prisma, registration: { findMany: registrationFindMany } } as never,
-      { eventId: "event-1", affiliateOrganizationId: "org-1" },
-    );
-    expect(budget.used).toBe(1);
-    expect(budget.remaining).toBe(1);
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      { id: "es-1", notes },
+    ]);
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([]);
+    const notesOnly = await readAffiliatePartnerPassBudget(prisma, {
+      eventId: "event-1",
+      affiliateOrganizationId: "org-1",
+    });
+    expect(notesOnly.used).toBe(0);
+    expect(notesOnly.remaining).toBe(2);
+
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { id: "seat-1", status: "CLAIMED", claimedByRegistrationId: "reg-pass" },
+    ]);
+    const issued = await readAffiliatePartnerPassBudget(prisma, {
+      eventId: "event-1",
+      affiliateOrganizationId: "org-1",
+    });
+    expect(issued.used).toBe(1);
+    expect(issued.remaining).toBe(1);
   });
 
   it("retires only the partner that points at the removed sponsor", async () => {

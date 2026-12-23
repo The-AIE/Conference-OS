@@ -10,11 +10,7 @@
  */
 
 import { prisma } from '@/lib/db';
-import {
-  parseCommunityPartnerNotes,
-  parseRetiredPartnerGrantIds,
-  withRetiredPartnerGrantIds,
-} from '@/lib/community-partners-core';
+import { parseCommunityPartnerNotes } from '@/lib/community-partners-core';
 
 type RetirementClient = {
   sponsorCompTicket: {
@@ -32,7 +28,28 @@ type RetirementClient = {
     findFirst: typeof prisma.affiliateOrganization.findFirst;
     update: typeof prisma.affiliateOrganization.update;
   };
+  eventSponsor: {
+    update: typeof prisma.eventSponsor.update;
+  };
 };
+
+/** Hide a partner sponsor without deleting claimed seats that still occupy the budget. */
+export async function hidePartnerSponsorKeepingClaimedSeats(
+  tx: RetirementClient & {
+    sponsorCompTicket: RetirementClient['sponsorCompTicket'] & {
+      deleteMany: typeof prisma.sponsorCompTicket.deleteMany;
+    };
+  },
+  eventSponsorId: string,
+): Promise<void> {
+  await tx.sponsorCompTicket.deleteMany({
+    where: { eventSponsorId, status: { not: 'CLAIMED' } },
+  });
+  await tx.eventSponsor.update({
+    where: { id: eventSponsorId },
+    data: { paid: false, pipelineStage: 'PROSPECT', logoUrl: null },
+  });
+}
 
 export async function preserveClaimedPartnerRegistrations(
   tx: RetirementClient,
@@ -54,7 +71,6 @@ export async function preserveClaimedPartnerRegistrations(
   });
   if (!org) return 0;
 
-  const retiredIds = new Set(parseRetiredPartnerGrantIds(org.notes));
   let preserved = 0;
   for (const seat of seats) {
     const registrationId = seat.claimedByRegistrationId;
@@ -78,14 +94,7 @@ export async function preserveClaimedPartnerRegistrations(
       select: { status: true },
     });
     if (!registration || registration.status === 'CANCELLED') continue;
-    retiredIds.add(registrationId);
     preserved += 1;
-  }
-  if (retiredIds.size > 0) {
-    await tx.affiliateOrganization.update({
-      where: { id: org.id },
-      data: { notes: withRetiredPartnerGrantIds(org.notes, [...retiredIds]) },
-    });
   }
   return preserved;
 }
