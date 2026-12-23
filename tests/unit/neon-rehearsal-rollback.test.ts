@@ -64,6 +64,7 @@ import {
   runCapture,
   runRestoreLedger,
   runRollback,
+  residualIndexDropStatements,
   safeErrorText,
   sanitizeRollbackSql,
   schemaPrismaChanged,
@@ -3560,5 +3561,48 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         "Delete Neon rehearsal branch",
       ]);
     });
+  });
+});
+
+describe("residualIndexDropStatements (raw-SQL expression indexes)", () => {
+  const pre = {
+    indexes: [
+      { tablename: "AffiliateOrganization", indexname: "AffiliateOrganization_pkey" },
+    ],
+  };
+
+  it("drops live indexes missing from the pre-apply capture", () => {
+    const live = {
+      indexes: [
+        { tablename: "AffiliateOrganization", indexname: "AffiliateOrganization_pkey", backs_constraint: true },
+        { tablename: "AffiliateOrganization", indexname: "AffiliateOrganization_contactEmail_lower_idx", backs_constraint: false },
+      ],
+    };
+    expect(residualIndexDropStatements(pre, live)).toEqual([
+      {
+        tablename: "AffiliateOrganization",
+        indexname: "AffiliateOrganization_contactEmail_lower_idx",
+        sql: 'DROP INDEX IF EXISTS "public"."AffiliateOrganization_contactEmail_lower_idx"',
+      },
+    ]);
+  });
+
+  it("leaves constraint-backed indexes and _prisma_migrations alone", () => {
+    const live = {
+      indexes: [
+        { tablename: "AffiliateOrganization", indexname: "AffiliateOrganization_eventId_name_key", backs_constraint: true },
+        { tablename: "_prisma_migrations", indexname: "_prisma_migrations_extra_idx", backs_constraint: false },
+      ],
+    };
+    expect(residualIndexDropStatements(pre, live)).toEqual([]);
+  });
+
+  it("quotes identifiers safely", () => {
+    const live = { indexes: [{ tablename: "T", indexname: 'we"ird', backs_constraint: false }] };
+    expect(residualIndexDropStatements(pre, live)[0].sql).toBe('DROP INDEX IF EXISTS "public"."we""ird"');
+  });
+
+  it("returns nothing when the catalogs already agree", () => {
+    expect(residualIndexDropStatements(pre, pre)).toEqual([]);
   });
 });
