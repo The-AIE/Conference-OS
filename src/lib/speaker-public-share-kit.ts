@@ -7,6 +7,7 @@ import 'server-only';
 
 import { peopleOnSession } from '@/lib/public-speaker-people';
 import { findPublicSpeakerSessionUncached } from '@/lib/public-speaker-session';
+import { publicSpeakerNameKey } from '@/lib/speaker-display';
 
 export type SpeakerShareKitViewer = {
   id: string;
@@ -19,6 +20,8 @@ export type SpeakerShareKitTalk = {
   status: string;
   clerkUserId?: string | null;
   email?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
   sessionId?: string | null;
   eventSlug: string;
 };
@@ -32,6 +35,12 @@ function emailsMatch(
   return a.length > 0 && a === b;
 }
 
+function talkPresenterName(
+  talk: Pick<SpeakerShareKitTalk, 'firstName' | 'lastName'>,
+): string {
+  return `${talk.firstName ?? ''} ${talk.lastName ?? ''}`.trim();
+}
+
 /** The signed-in viewer owns this CFP talk. Staff role is not ownership. */
 export function viewerOwnsSpeakerTalk(
   viewer: SpeakerShareKitViewer,
@@ -43,7 +52,8 @@ export function viewerOwnsSpeakerTalk(
 
 /**
  * Linked session accounts must include the viewer. An unlinked public session
- * stays eligible only after CFP ownership is already established.
+ * is eligible only when the CFP presenter name still matches a current person
+ * on that session, so a replaced former presenter cannot keep the kit link.
  */
 export function viewerPresentsPublicSession(
   session: {
@@ -52,13 +62,18 @@ export function viewerPresentsPublicSession(
     speakers?: ReadonlyArray<{ name: string; clerkUserId?: string | null }> | null;
   },
   viewerId: string,
+  talkName: string,
 ): boolean {
+  const people = peopleOnSession(session);
   const linkedIds = [
     session.speakerClerkUserId,
-    ...peopleOnSession(session).map((person) => person.clerkUserId),
+    ...people.map((person) => person.clerkUserId),
   ].filter((id): id is string => Boolean(id));
-  if (linkedIds.length === 0) return true;
-  return linkedIds.includes(viewerId);
+  if (linkedIds.length > 0) return linkedIds.includes(viewerId);
+
+  const talkKey = publicSpeakerNameKey(talkName);
+  if (!talkKey) return false;
+  return people.some((person) => publicSpeakerNameKey(person.name) === talkKey);
 }
 
 export function publicSpeakerShareKitPath(eventSlug: string, sessionId: string): string {
@@ -82,7 +97,9 @@ export async function resolvePublicSpeakerShareKitHref(
   const session = await findPublicSpeakerSessionUncached(talk.eventSlug, talk.sessionId);
   if (!session) return null;
   if (session.id !== talk.sessionId || session.event.slug !== talk.eventSlug) return null;
-  if (!viewerPresentsPublicSession(session, viewer.id)) return null;
+  if (!viewerPresentsPublicSession(session, viewer.id, talkPresenterName(talk))) {
+    return null;
+  }
 
   return publicSpeakerShareKitPath(session.event.slug, session.id);
 }

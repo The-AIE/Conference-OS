@@ -6,8 +6,13 @@ import { requireRole, getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { RoleStub } from '@/components/role-stub';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
+import { logError } from '@/lib/logger';
 import { buildSpeakerSuccessChecklist } from '@/lib/success-checklists';
-import { resolvePublicSpeakerShareKitHref } from '@/lib/speaker-public-share-kit';
+import {
+  resolvePublicSpeakerShareKitHref,
+  type SpeakerShareKitTalk,
+  type SpeakerShareKitViewer,
+} from '@/lib/speaker-public-share-kit';
 import { SpeakerHeadshotUploader } from './headshot-uploader';
 
 export const dynamic = 'force-dynamic';
@@ -16,6 +21,23 @@ export const metadata = {
   title: 'Speaker Portal',
   robots: { index: false, follow: false },
 };
+
+/** Optional kit lookup failures omit only that talk's link. */
+async function resolveTalkShareKitHref(
+  viewer: SpeakerShareKitViewer,
+  talk: SpeakerShareKitTalk,
+): Promise<string | null> {
+  try {
+    return await resolvePublicSpeakerShareKitHref(viewer, talk);
+  } catch (error) {
+    logError('Speaker share-kit lookup failed', error, {
+      scope: 'speaker-share-kit',
+      sessionId: talk.sessionId ?? undefined,
+      eventSlug: talk.eventSlug,
+    });
+    return null;
+  }
+}
 
 export default async function SpeakerPage() {
   await requireRole('speaker');
@@ -53,6 +75,8 @@ export default async function SpeakerPage() {
             sessionId: true,
             clerkUserId: true,
             email: true,
+            firstName: true,
+            lastName: true,
             event: { select: { slug: true } },
             session: {
               select: { startTime: true, slidesUrl: true },
@@ -65,10 +89,12 @@ export default async function SpeakerPage() {
     ? await Promise.all(
         submissions.map(async (submission) => ({
           submission,
-          publicShareKitHref: await resolvePublicSpeakerShareKitHref(user, {
+          publicShareKitHref: await resolveTalkShareKitHref(user, {
             status: submission.status,
             clerkUserId: submission.clerkUserId,
             email: submission.email,
+            firstName: submission.firstName,
+            lastName: submission.lastName,
             sessionId: submission.sessionId,
             eventSlug: submission.event.slug,
           }),

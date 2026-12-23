@@ -138,6 +138,8 @@ type SubmissionFixture = {
   sessionId: string | null;
   clerkUserId: string | null;
   email: string;
+  firstName: string;
+  lastName: string;
   event: { slug: string };
   session: { startTime: Date; slidesUrl: string | null } | null;
 };
@@ -205,6 +207,8 @@ function submissionFor(
     sessionId: 'sess-ada',
     clerkUserId: SPEAKER.id,
     email: SPEAKER.email,
+    firstName: SPEAKER.firstName ?? 'Ada',
+    lastName: SPEAKER.lastName ?? 'Lovelace',
     event: { slug: 'example-conf' },
     session: {
       startTime: new Date('2026-03-23T14:00:00Z'),
@@ -248,6 +252,8 @@ function talkInput(submission: SubmissionFixture) {
     status: submission.status,
     clerkUserId: submission.clerkUserId,
     email: submission.email,
+    firstName: submission.firstName,
+    lastName: submission.lastName,
     sessionId: submission.sessionId,
     eventSlug: submission.event.slug,
   };
@@ -441,7 +447,7 @@ describe('public speaker share kit release gate (#820)', () => {
     ];
     expect(await findPublicSpeakerSessionUncached('example-conf', 'sess-ada')).not.toBeNull();
     expect(
-      viewerPresentsPublicSession(sessions[0]!, SPEAKER.id),
+      viewerPresentsPublicSession(sessions[0]!, SPEAKER.id, 'Ada Lovelace'),
     ).toBe(false);
 
     mocks.getCurrentUser.mockResolvedValue(ADMIN);
@@ -470,6 +476,73 @@ describe('public speaker share kit release gate (#820)', () => {
     await expect(
       resolvePublicSpeakerShareKitHref(ADMIN, talkInput(submissionFor())),
     ).resolves.toBeNull();
+  });
+
+  it('does not offer a public kit to a former presenter after an unlinked replacement', async () => {
+    sessions = [
+      sessionFor('example-conf', {
+        speakerClerkUserId: null,
+        speakerName: 'Grace Hopper',
+      }),
+    ];
+    expect(await findPublicSpeakerSessionUncached('example-conf', 'sess-ada')).not.toBeNull();
+    expect(
+      viewerPresentsPublicSession(sessions[0]!, SPEAKER.id, 'Ada Lovelace'),
+    ).toBe(false);
+    await expect(
+      resolvePublicSpeakerShareKitHref(SPEAKER, talkInput(submissionFor())),
+    ).resolves.toBeNull();
+    const html = await renderSpeakerPage();
+    expect(html).toContain('Speaker readiness checklist');
+    expect(html).not.toContain(SHARE_HREF);
+    expect(html).not.toContain('Open your public share kit');
+  });
+
+  it('still offers a public kit when the current unlinked presenter name matches', async () => {
+    sessions = [
+      sessionFor('example-conf', {
+        speakerClerkUserId: null,
+        speakerName: 'Ada Lovelace',
+      }),
+    ];
+    await expect(
+      resolvePublicSpeakerShareKitHref(SPEAKER, talkInput(submissionFor())),
+    ).resolves.toBe(SHARE_HREF);
+    const html = await renderSpeakerPage();
+    expect(html).toContain(SHARE_HREF);
+  });
+
+  it('keeps other talks visible when one optional kit lookup rejects', async () => {
+    submissions = [
+      submissionFor(),
+      submissionFor({
+        id: 'cfp-grace',
+        talkTitle: 'Compilers',
+        sessionId: 'sess-grace',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+      }),
+    ];
+    sessions = [
+      sessionFor('example-conf'),
+      sessionFor('example-conf', {
+        id: 'sess-grace',
+        title: 'Compilers',
+        speakerName: 'Ada Lovelace',
+      }),
+    ];
+    mocks.sessionFindFirst.mockImplementation(
+      async ({ where }: { where: SessionWhere }) => {
+        if (where.id === 'sess-grace') throw new Error('lookup failed');
+        return sessions.find((row) => sessionMatches(row, where)) ?? null;
+      },
+    );
+
+    const html = await renderSpeakerPage();
+    expect(html).toContain('Analytical Engines');
+    expect(html).toContain('Compilers');
+    expect(html).toContain(SHARE_HREF);
+    expect(html).not.toContain('/events/example-conf/speakers/sess-grace/share');
   });
 
   it('does not offer a public kit until participation is confirmed', async () => {
