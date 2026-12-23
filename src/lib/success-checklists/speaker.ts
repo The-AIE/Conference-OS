@@ -13,6 +13,8 @@ import {
 
 export type SpeakerSuccessInput = {
   eventSlug?: string | null;
+  /** Public share-kit path from the released-session lookup; omitted when hidden. */
+  publicShareKitHref?: string | null;
   cfp: {
     status: string;
     bio: string | null;
@@ -109,6 +111,20 @@ export function buildSpeakerSuccessChecklist(
     done: sessionScheduled,
     optional: false,
   });
+
+  const shareKitHref = input.publicShareKitHref?.trim() ?? '';
+  if (shareKitHref) {
+    items.push({
+      id: 'share_kit',
+      title: 'Open your public share kit',
+      description:
+        'Announce this released talk with the public speaker kit for social cards and copy.',
+      href: shareKitHref,
+      phase: 'during',
+      done: false,
+      optional: true,
+    });
+  }
 
   return finalizeChecklist('speaker', items);
 }
