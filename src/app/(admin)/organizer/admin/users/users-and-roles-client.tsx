@@ -19,6 +19,7 @@ import {
   addOrganizerAction,
   changeEventRoleAction,
   deletePersonAccessAction,
+  previewDeletePersonAction,
   refreshAccessDirectoryAction,
   removeEventMembershipAction,
   searchAccessAction,
@@ -45,13 +46,18 @@ type TableScope = "directory" | "search";
 type PendingConfirm =
   | { scope: TableScope; kind: "grant-site-admin"; row: AccessPersonRow }
   | { scope: TableScope; kind: "revoke-site-admin"; row: AccessPersonRow }
-  | { scope: TableScope; kind: "delete-person"; row: AccessPersonRow }
+  | { scope: TableScope; kind: "delete-person"; row: AccessPersonRow; previewVersion?: string }
   | {
       scope: TableScope;
       kind: "remove-membership";
       row: AccessPersonRow;
       membership: AccessMembership;
     };
+
+/** Only an invitation-only row is identified by its emails (case variants sent once). */
+function deleteEmails(row: AccessPersonRow): string[] | undefined {
+  return row.userId ? undefined : [...new Set(row.memberships.map((m) => accessEmailKey(m.email)))];
+}
 
 function EmptyCell({ label }: { label: string }) {
   return (
@@ -168,6 +174,20 @@ export function UsersAndRolesClient({
     }
   }
 
+  // Take the server's preview of the access as the confirm step opens, so the
+  // Delete is bound to what the operator then confirms (#326).
+  async function openDeleteConfirm(scope: TableScope, row: AccessPersonRow) {
+    setError(null);
+    setMessage(null);
+    try {
+      const preview = await previewDeletePersonAction({ userId: row.userId, emails: deleteEmails(row) });
+      if (!preview.success) return setError(preview.error);
+      setPending({ scope, kind: "delete-person", row, previewVersion: preview.previewVersion });
+    } catch {
+      setError("Couldn't read their current access. Try again.");
+    }
+  }
+
   const onSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
@@ -246,10 +266,9 @@ export function UsersAndRolesClient({
                   userId: row.userId,
                   // Only an invitation-only row is identified by its emails (its
                   // grouping keys, so case variants are sent once).
-                  emails: row.userId
-                    ? undefined
-                    : [...new Set(row.memberships.map((membership) => accessEmailKey(membership.email)))],
+                  emails: deleteEmails(row),
                   confirmed: true,
+                  previewVersion: pending?.kind === "delete-person" ? pending.previewVersion : undefined,
                 }),
               { refreshOnFailure: true }
             )
@@ -369,7 +388,7 @@ export function UsersAndRolesClient({
                 disabled={busy}
                 onClick={() => {
                   setEditingKey(null);
-                  setPending({ scope, kind: "delete-person", row });
+                  void openDeleteConfirm(scope, row);
                 }}
                 aria-label={`Delete ${who} from Users & roles`}
                 className={`mt-2 ${DANGER_BUTTON}`}

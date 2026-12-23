@@ -17,6 +17,7 @@ import { getCurrentUser, requireAdminApi } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logger";
 import {
+  getAccessAccount,
   scanSiteAccessAccounts,
   setUserSiteAdmin,
 } from "@/lib/mcp-admin-users";
@@ -41,6 +42,36 @@ export async function authorizeSiteAdmin(): Promise<SiteAdminActor | null> {
   if (denied) return null;
   const actor = await getCurrentUser();
   return { actorId: actor?.id ?? null };
+}
+
+/**
+ * Delete writes MCP access and event memberships after its entry check, and
+ * after the leased site-admin stage. Re-read the operator from Clerk before
+ * each of those writes, so an operator another admin revoked meanwhile stops
+ * there. Null means the operator still holds site admin.
+ */
+export async function operatorAuthorityError(actorId: string): Promise<string | null> {
+  try {
+    if ((await getAccessAccount(actorId))?.role === SITE_ADMIN_ROLE) return null;
+    return "your own site admin access was removed while this ran.";
+  } catch (error) {
+    logError("Users & roles delete operator re-read failed", error, { scope: "users-and-roles" });
+    return "your own site admin access couldn't be confirmed.";
+  }
+}
+
+/** The account's site-admin and MCP state after Delete's writes, or null if it couldn't be read. */
+export async function readAccountAccessAfterDelete(
+  userId: string
+): Promise<{ siteAdmin: boolean; mcpAdmin: boolean } | null> {
+  try {
+    const account = await getAccessAccount(userId);
+    if (!account) return null;
+    return { siteAdmin: account.role === SITE_ADMIN_ROLE, mcpAdmin: account.mcpAdmin === true };
+  } catch (error) {
+    logError("Users & roles delete final account read failed", error, { scope: "users-and-roles" });
+    return null;
+  }
 }
 
 export function forbidden(): { success: false; error: string } {

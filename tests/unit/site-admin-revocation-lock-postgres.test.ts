@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   client: null as unknown,
@@ -172,7 +172,7 @@ function reset(roles: Record<string, string | null>) {
 
 // The only coverage that sees the real lease row; in CI a missing install must fail, not skip.
 it("has PostgreSQL server binaries when running in CI", () => {
-  if (process.env.CI) expect(POSTGRES_BIN, "install PostgreSQL server binaries (pg_config, initdb, pg_ctl)").not.toBeNull();
+  if (process.env.CI || process.env.COS_REQUIRE_POSTGRES === "1") expect(POSTGRES_BIN, "install PostgreSQL server binaries (pg_config, initdb, pg_ctl)").not.toBeNull();
 });
 
 describe.runIf(Boolean(POSTGRES_BIN))("site admin revocation lease (PostgreSQL, #345)", () => {
@@ -181,6 +181,12 @@ describe.runIf(Boolean(POSTGRES_BIN))("site admin revocation lease (PostgreSQL, 
   let serverStarted = false;
   let client: PrismaClient;
   let observer: PrismaClient;
+
+  beforeEach(async () => {
+    // A lease left with an unknown outcome is never taken over by time, so each
+    // test starts with no lease row.
+    if (client) await client.$executeRaw`DELETE FROM "IdempotencyClaim" WHERE scope = 'users-and-roles.site-admin-revocation'`;
+  });
 
   beforeAll(async () => {
     directory = await mkdtemp(join(tmpdir(), "cos-site-admin-lock-"));
@@ -202,7 +208,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("site admin revocation lease (PostgreSQL, 
   const leaseRow = async () =>
     (
       await client.$queryRaw<{ status: string; claimedAt: Date }[]>`
-        SELECT status::text AS status, "claimedAt" FROM "IdempotencyClaim"
+        SELECT status::text AS status, "claimedAt", "lastError" FROM "IdempotencyClaim"
         WHERE scope = 'users-and-roles.site-admin-revocation' AND "idempotencyKey" = 'lease'`
     )[0] ?? null;
 
@@ -332,7 +338,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("site admin revocation lease (PostgreSQL, 
     expect(state.roles).toEqual({ user_ann: "admin", user_bob: null });
   }, 30_000);
 
-  it("holds the lease after an unconfirmed write until it expires, then lets the next one take it", async () => {
+  it("holds the lease after an unconfirmed write even after it expires, so no later revoke races a late write", async () => {
     reset({ user_ann: "admin", user_bob: "admin", user_cy: "admin" });
     state.loseNextWriteResponse = true;
 
@@ -347,8 +353,9 @@ describe.runIf(Boolean(POSTGRES_BIN))("site admin revocation lease (PostgreSQL, 
       WHERE scope = 'users-and-roles.site-admin-revocation'`;
 
     const next = await revokeSiteAdminSerialized({ actorId: "user_cy", userId: "user_ann" });
-    expect(next).toMatchObject({ ok: true, previousRole: "admin" });
-    expect((await leaseRow())?.status).toBe("COMPLETED");
+    expect(next).toMatchObject({ ok: false, outcome: "refused", error: expect.stringMatching(/still running/) });
+    expect(await leaseRow()).toMatchObject({ status: "CLAIMED", lastError: "unknown-outcome" });
+    expect(state.roles).toEqual({ user_ann: "admin", user_bob: null, user_cy: "admin" });
   }, 30_000);
 
   it("keeps the lease when a failed write still reads as admin, so a late landing can't race a mutual revoke", async () => {

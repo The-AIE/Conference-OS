@@ -765,12 +765,12 @@ export async function removeTeamMemberAction(
 
     revalidatePath(`/organizer/events/${slug}/projects/team`);
     revalidatePath('/organizer/admin/users');
+    if (result.removed && result.activityRecorded === false) {
+      return { success: false, error: 'The team member was removed, but the removal could not be recorded in the activity log.' };
+    }
     return { success: true };
   } catch (error) {
     log.error('removeTeamMemberAction failed:', undefined, boundedErrorFields(error));
-    return {
-      success: false,
-      error: 'Failed to remove team member',
-    };
+    return { success: false, error: 'Failed to remove team member' };
   }
 }

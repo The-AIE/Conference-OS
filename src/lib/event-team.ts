@@ -130,6 +130,8 @@ export async function removeEventTeamMember(params: {
   | {
       ok: true;
       removed: boolean;
+      /** False when the removal committed but writing its activity entry failed. */
+      activityRecorded?: boolean;
       /** The row is now linked to a different account; nothing was removed. */
       ownerChanged?: true;
       memberId: string | null;
@@ -146,6 +148,7 @@ export async function removeEventTeamMember(params: {
 
   let existing: { id: string; role: EventMemberRole } | null;
   let removed: boolean;
+  let activityRecorded = true;
   if (params.memberId) {
     const ownerCheck = params.expectedUserId !== undefined;
     const owners = [...new Set([params.expectedUserId ?? null, ...(params.orUserId ? [params.orUserId] : [])])];
@@ -229,6 +232,7 @@ export async function removeEventTeamMember(params: {
       });
     } catch (error) {
       logError("Team member removal activity write failed", error, { scope: "event-team" });
+      activityRecorded = false;
     }
   }
 
@@ -239,6 +243,8 @@ export async function removeEventTeamMember(params: {
     email: email.trim(),
     previousRole: existing?.role ?? null,
     event,
+    // False only when the removal committed but its activity entry did not.
+    activityRecorded,
   };
 }
 
@@ -286,29 +292,27 @@ export async function changeEventTeamMemberRole(params: {
     where: params.memberId
       ? { id: params.memberId, eventId: event.id, status: "ACTIVE" }
       : { eventId: event.id, email: email as string, status: "ACTIVE" },
-    select: { id: true, role: true, email: true },
+    select: { id: true, role: true, email: true, updatedAt: true },
   });
   if (!existing) return notOnTeam;
 
   const role = params.role as EventMemberRole;
-  // The write repeats the role it read, so the audit's previousRole is the
-  // role this write replaced. A role changed by someone else in between is
-  // re-read and the change retried (the operator's choice still wins, as it
-  // would have without the check).
-  let current: { id: string; role: EventMemberRole; email: string } | null = existing;
-  for (let attempt = 0; attempt < WRITE_RACE_ATTEMPTS && current; attempt++) {
-    const result = await prisma.eventMember.updateMany({
-      where: { id: current.id, status: "ACTIVE", role: current.role },
-      data: { role },
-    });
-    if (result.count > 0) {
-      return { ok: true, id: current.id, email: current.email, previousRole: current.role, role, event };
-    }
-    current = await prisma.eventMember.findFirst({
-      where: { id: current.id, eventId: event.id, status: "ACTIVE" },
-      select: { id: true, role: true, email: true },
-    });
+  // The write repeats the role and updatedAt it read, so it applies only to
+  // the grant the operator saw. A row removed and re-added reuses its id, but
+  // every write to it moves updatedAt, so a replacement grant is never
+  // overwritten by a change meant for the earlier one. The audit's
+  // previousRole is the role this write replaced.
+  const result = await prisma.eventMember.updateMany({
+    where: { id: existing.id, status: "ACTIVE", role: existing.role, updatedAt: existing.updatedAt },
+    data: { role },
+  });
+  if (result.count > 0) {
+    return { ok: true, id: existing.id, email: existing.email, previousRole: existing.role, role, event };
   }
+  const current = await prisma.eventMember.findFirst({
+    where: { id: existing.id, eventId: event.id, status: "ACTIVE" },
+    select: { id: true },
+  });
   if (!current) return notOnTeam;
-  return { ok: false, error: "Their role kept changing while this ran, so nothing was changed. Refresh and try again." };
+  return { ok: false, error: "Their access changed while this ran, so nothing was changed. Refresh and try again." };
 }

@@ -89,6 +89,7 @@ export async function revokeSiteAdminSerialized(input: {
     result = unknown();
   }
   if (result.ok || result.outcome === "refused") await releaseLease(lease);
+  else await markLeaseUnknown(lease);
   return result;
 }
 
@@ -184,7 +185,10 @@ async function tryAcquireLease(requestHash: string): Promise<Lease | null> {
   } catch (error) {
     if ((error as { code?: unknown })?.code !== "P2002") throw error;
   }
-  // The row exists: take it only if it was released, or left past its TTL.
+  // The row exists: take it only if it was released, or left past its TTL
+  // without an unknown outcome. A lease whose Clerk write may still land is
+  // never taken over by time alone: a late write after takeover could remove
+  // the last site admin. It stays held until the outcome is reconciled.
   // One UPDATE, so of two callers at most one wins.
   const taken = await prisma.idempotencyClaim.updateMany({
     where: {
@@ -192,7 +196,11 @@ async function tryAcquireLease(requestHash: string): Promise<Lease | null> {
       idempotencyKey: LEASE_KEY,
       OR: [
         { status: { not: "CLAIMED" } },
-        { claimedAt: { lt: new Date(claimedAt.getTime() - REVOCATION_LEASE_TTL_MS) } },
+        {
+          claimedAt: { lt: new Date(claimedAt.getTime() - REVOCATION_LEASE_TTL_MS) },
+          // SQL NOT (lastError = ...) drops NULL rows, so name NULL explicitly.
+          OR: [{ lastError: null }, { lastError: { not: LEASE_UNKNOWN } }],
+        },
       ],
     },
     data: {
@@ -210,6 +218,28 @@ async function tryAcquireLease(requestHash: string): Promise<Lease | null> {
   return row && row.claimedAt.getTime() === claimedAt.getTime()
     ? { id: row.id, claimedAt: row.claimedAt }
     : null;
+}
+
+const LEASE_UNKNOWN = "unknown-outcome";
+
+// Manual recovery for a lease marked unknown-outcome (it is never taken over
+// by time). An operator first checks Clerk: the earlier revocation has landed
+// or not, and at least one site admin remains. Then release the lease:
+//   UPDATE "IdempotencyClaim" SET status = 'COMPLETED', "lastError" = NULL
+//   WHERE scope = 'users-and-roles.site-admin-revocation'
+//     AND "idempotencyKey" = 'lease' AND "lastError" = 'unknown-outcome';
+// Until then, site admin removals stay paused rather than risk the last admin.
+
+/** Record an unknown outcome on the lease, fenced on its claim time, so no TTL takeover follows. */
+async function markLeaseUnknown(lease: Lease): Promise<void> {
+  try {
+    await prisma.idempotencyClaim.updateMany({
+      where: { id: lease.id, status: "CLAIMED", claimedAt: lease.claimedAt },
+      data: { lastError: LEASE_UNKNOWN },
+    });
+  } catch (error) {
+    logError("Users & roles revocation lease unknown-outcome mark failed", error, { scope: "users-and-roles" });
+  }
 }
 
 /** Release the lease, fenced on its claim time so a stale holder can't release another's. */

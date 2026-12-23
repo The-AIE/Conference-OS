@@ -63,6 +63,8 @@ export default function TeamManager({
       const result = await removeTeamMemberAction(slug, eventId, member.email, member.id);
       if (!result.success) {
         setError(result.error || 'Failed to remove team member');
+        // The removal may have committed even when its activity entry failed.
+        router.refresh();
         return;
       }
       router.refresh();

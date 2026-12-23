@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { accessEmailKey, type AccessMembership } from "@/lib/access-directory";
+import { createHash } from "node:crypto";
+import { accessEmailKey, SITE_ADMIN_ROLE, type AccessAccount, type AccessMembership } from "@/lib/access-directory";
 import { listActiveAccessMembershipsFor } from "@/lib/access-directory-server";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
@@ -304,4 +305,30 @@ export function leftInPlaceNote(
   if (notes.length === 0) return "";
   const all = [...linkedElsewhere, ...sharedEmail, ...unconfirmedEmail, ...restored];
   return ` Left in place: ${notes.join("; ")}; remove ${one(all, "it", "them")} from the event's Team page if ${one(all, "it", "they")} should go.`;
+}
+
+/**
+ * A digest of the access Delete would remove, issued by the preview and sent
+ * back on confirm. Delete recomputes it from fresh reads before any write and
+ * refuses when it differs, so a grant added or removed after the confirm step
+ * is shown is never removed without a new confirmation.
+ */
+export function deletePreviewVersion(
+  userId: string | null,
+  invitationKeys: ReadonlySet<string>,
+  account: Pick<AccessAccount, "role" | "mcpAdmin"> | null,
+  found: DeleteMemberships
+): string {
+  const ids = (rows: readonly AccessMembership[]) => rows.map((row) => row.memberId).sort();
+  const inventory = {
+    userId,
+    invitationKeys: [...invitationKeys].sort(),
+    siteAdmin: account?.role === SITE_ADMIN_ROLE,
+    mcpAdmin: account?.mcpAdmin === true,
+    targets: ids(found.targets),
+    linkedElsewhere: ids(found.linkedElsewhere),
+    sharedEmail: ids(found.sharedEmail),
+    unconfirmedEmail: ids(found.unconfirmedEmail),
+  };
+  return createHash("sha256").update(JSON.stringify(inventory)).digest("hex").slice(0, 32);
 }

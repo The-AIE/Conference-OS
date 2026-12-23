@@ -30,6 +30,8 @@ import {
   INVALID_MEMBER_ID,
   teamPath,
   removeMembershipWithAudit,
+  operatorAuthorityError,
+  readAccountAccessAfterDelete,
   pluralize,
   USERS_AND_ROLES_PATH,
 } from "./users-and-roles-support";
@@ -55,6 +57,7 @@ import {
 import {
   addressesVerifiedBy,
   currentDeleteMemberships,
+  deletePreviewVersion,
   lateDeleteTargets,
   leftInPlaceNote,
   ownInvitationError,
@@ -373,6 +376,36 @@ export async function removeEventMembershipAction(input: {
   }
 }
 
+export type DeletePreviewResult =
+  | { success: true; previewVersion: string }
+  | { success: false; error: string };
+
+/**
+ * Issue the server-side version of the access Delete would remove, for the
+ * confirm step. Delete refuses to write unless the same version is sent back
+ * and the access still matches it.
+ */
+export async function previewDeletePersonAction(input: {
+  userId?: string | null;
+  emails?: string[];
+}): Promise<DeletePreviewResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
+  const actor = await authorizeSiteAdmin();
+  if (!actor?.actorId) return forbidden();
+  const parsed = parseDeletePersonInput({ ...(typeof input === "object" && input ? input : {}), confirmed: true, previewVersion: "0".repeat(32) });
+  if (!parsed.ok) return failure("Choose a person first.");
+  const { userId, invitationKeys } = parsed.request;
+  try {
+    const account = userId ? await getAccessAccount(userId) : null;
+    const found = await currentDeleteMemberships(userId, invitationKeys);
+    return { success: true, previewVersion: deletePreviewVersion(userId, invitationKeys, account, found) };
+  } catch (error) {
+    logError("Users & roles delete preview failed", error, { scope: "users-and-roles" });
+    return failure("Couldn't read their current access. Try again.");
+  }
+}
+
 /**
  * Delete a person from Users & roles: revoke site admin, turn off MCP access,
  * and soft-remove every event membership that gives them access, in that
@@ -390,6 +423,8 @@ export async function deletePersonAccessAction(input: {
   /** Only for an invitation-only row: the addresses it was shown with. */
   emails?: string[];
   confirmed?: boolean;
+  /** The version previewDeletePersonAction issued for the access the confirm step showed. */
+  previewVersion?: string;
 }): Promise<UsersAndRolesResult> {
   // The listed gate first, as main's other Users & roles actions
   // take it: a non-admin gets Forbidden before anything is read.
@@ -404,7 +439,7 @@ export async function deletePersonAccessAction(input: {
   if (!parsed.ok) {
     return failure(parsed.error === "unconfirmed" ? "Confirm this change first." : "Choose a person first.");
   }
-  const { userId, invitationKeys } = parsed.request;
+  const { userId, invitationKeys, previewVersion } = parsed.request;
 
   // Without a known actor the self check can't run, so refuse rather than
   // delete on behalf of nobody.
@@ -447,6 +482,11 @@ export async function deletePersonAccessAction(input: {
     return failure("Couldn't read their current access, so nothing was changed. Try again.");
   }
   const { targets } = found;
+  // Bind the confirmation to the preview the operator saw: if the access
+  // changed since, nothing is written and they confirm again.
+  if (deletePreviewVersion(userId, invitationKeys, account, found) !== previewVersion) {
+    return failure("Their access changed since you confirmed. Review it and confirm again. Nothing was changed.");
+  }
 
   const who = accountLabel(account, targets[0]?.email ?? [...invitationKeys][0] ?? userId ?? "this person");
   const done: string[] = [];
@@ -493,6 +533,8 @@ export async function deletePersonAccessAction(input: {
 
   let mcpRevoked = false;
   if (account) {
+    const operatorError = await operatorAuthorityError(actor.actorId);
+    if (operatorError) return stopped("MCP access", operatorError);
     const result = await setUserMcpAdmin(account.id, false);
     if (!result.ok) {
       const unknown = result.reason === "write-failed"; // the write may have landed
@@ -539,6 +581,12 @@ export async function deletePersonAccessAction(input: {
   // later.
   let ownerCheckStale = false;
   const selected = [...targets];
+  // The rows on the confirmed list (removed or left in place). A late row that
+  // was one of them only became removable (for example, they linked it while
+  // Delete ran); a late row that wasn't is access added after the confirmation.
+  const previewedIds = new Set(
+    [...found.targets, ...found.linkedElsewhere, ...found.sharedEmail, ...found.unconfirmedEmail].map((m) => m.memberId)
+  );
   const currentTarget = (membership: AccessMembership) =>
     found.targets.find((target) => target.memberId === membership.memberId);
   // Then one more read: roles still this person's join the list (r4696390820).
@@ -548,6 +596,11 @@ export async function deletePersonAccessAction(input: {
       swept = true;
       const late = await lateDeleteTargets(userId as string, found, selected);
       if (!late) return stopped("every role", "the final check for roles still theirs failed", done, " Check the event Team pages.");
+      // A role that became theirs after the confirmation was not in the
+      // preview: stop before removing it and ask for a new confirmation.
+      if (late.some((m) => !previewedIds.has(m.memberId))) {
+        return stopped("every role", "their access changed since you confirmed; review it and confirm again", done);
+      }
       selected.push(...late);
       ownerCheckStale = true;
       if (index === selected.length) break;
@@ -568,8 +621,17 @@ export async function deletePersonAccessAction(input: {
       if (!membership) continue;
     }
     ownerCheckStale = true;
+    const operatorError = await operatorAuthorityError(actor.actorId);
+    if (operatorError) return stopped(`the ${membership.eventName} role`, operatorError);
     const ownError = userId ? null : await ownInvitationError(actor.actorId, membership);
     if (ownError) return stopped(`the ${membership.eventName} role`, ownError);
+    // The operator and ownership checks above are Clerk calls that take time:
+    // read an unlinked invitation's address owner again right before its write.
+    if (userId && membership.userId === null) {
+      await recheckInvitationOwner(userId, found, [membership]);
+      membership = currentTarget(chosen);
+      if (!membership) continue;
+    }
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;
     try {
       // By row id: the role this delete selected, never another person's row
@@ -634,6 +696,29 @@ export async function deletePersonAccessAction(input: {
   if (siteAdminRevoked) parts.push("site admin");
   if (mcpRevoked) parts.push("MCP access");
   if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
+  // A role this deletion removed that is active again is still theirs, so the
+  // deletion is incomplete: report it for review instead of a completion.
+  if (found.restored?.length) {
+    return failure(
+      `Removed ${parts.join(", ") || "no access"} for ${who}, but the deletion is incomplete.${leftNote} Review their access and confirm again if it should go.`
+    );
+  }
+  // Terminal check: site admin or MCP access granted while the memberships
+  // were being removed means the person still has management access.
+  if (account) {
+    const after = await readAccountAccessAfterDelete(account.id);
+    if (!after) {
+      return failure(
+        `Removed ${parts.join(", ") || "no access"} for ${who}, but their site admin and MCP access couldn't be checked afterwards. Check their access.${leftNote}`
+      );
+    }
+    const back = [after.siteAdmin ? "site admin" : "", after.mcpAdmin ? "MCP access" : ""].filter(Boolean);
+    if (back.length > 0) {
+      return failure(
+        `Removed ${parts.join(", ") || "no access"} for ${who}, but they still have ${back.join(" and ")}. Review their access and confirm again if it should go.${leftNote}`
+      );
+    }
+  }
   return {
     success: true,
     message: `Deleted ${who} from Users & roles (removed ${parts.join(", ")}).${mcpOffNote(done)} Their sign-in account was not deleted.${leftNote}`,

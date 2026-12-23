@@ -14,6 +14,7 @@ import type { AccessPersonRow } from "../../src/lib/access-directory";
 const mocks = vi.hoisted(() => ({
   searchAccessAction: vi.fn(),
   deletePersonAccessAction: vi.fn(),
+  previewDeletePersonAction: vi.fn(),
   refresh: vi.fn(),
 }));
 
@@ -25,6 +26,7 @@ vi.mock("../../src/app/(admin)/organizer/admin/users/actions", () => ({
   addOrganizerAction: vi.fn(),
   changeEventRoleAction: vi.fn(),
   deletePersonAccessAction: mocks.deletePersonAccessAction,
+  previewDeletePersonAction: mocks.previewDeletePersonAction,
   refreshAccessDirectoryAction: vi.fn(),
   removeEventMembershipAction: vi.fn(),
   searchAccessAction: mocks.searchAccessAction,
@@ -52,6 +54,7 @@ function pat(overrides: Partial<AccessPersonRow> = {}): AccessPersonRow {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.previewDeletePersonAction.mockResolvedValue({ success: true, previewVersion: "a".repeat(32) });
 });
 
 describe("Users & roles delete", () => {
@@ -78,6 +81,7 @@ describe("Users & roles delete", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Find" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
 
     await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
@@ -110,6 +114,7 @@ describe("Users & roles delete", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Find" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
 
     await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
@@ -152,21 +157,25 @@ describe("Users & roles delete", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Find" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
     await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(1));
     expect(mocks.deletePersonAccessAction).toHaveBeenLastCalledWith({
       userId: "user_pat",
       emails: undefined,
       confirmed: true,
+      previewVersion: "a".repeat(32),
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "Delete jo@example.org from Users & roles" }));
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
     await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(2));
     expect(mocks.deletePersonAccessAction).toHaveBeenLastCalledWith({
       userId: null,
       emails: ["jo@example.org"],
       confirmed: true,
+      previewVersion: "a".repeat(32),
     });
   });
 
@@ -193,6 +202,7 @@ describe("Users & roles delete", () => {
 
     renderAndOpenDelete();
     fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
 
     await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
@@ -208,6 +218,7 @@ describe("Users & roles delete", () => {
 
     renderAndOpenDelete();
     fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
     await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(1));
 
@@ -235,6 +246,7 @@ describe("Users & roles delete", () => {
 
     renderAndOpenDelete();
     fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
     await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(1));
 
@@ -268,6 +280,7 @@ describe("Users & roles delete", () => {
     await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
 
     fireEvent.click(deleteButton);
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
 
     expect(await screen.findByText(/Deleted Pat Example/)).toBeTruthy();
@@ -288,6 +301,7 @@ describe("Users & roles delete", () => {
     expect(await screen.findByText("Search failed. Try again.")).toBeTruthy();
 
     fireEvent.click(deleteButton);
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
 
     expect(await screen.findByText(/Deleted Pat Example/)).toBeTruthy();
@@ -306,6 +320,7 @@ describe("Users & roles delete", () => {
 
     renderAndOpenDelete();
     fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    await screen.findByRole("button", { name: "Delete access" });
     fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
     await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(1));
 
