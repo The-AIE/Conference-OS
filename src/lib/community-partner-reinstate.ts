@@ -160,25 +160,7 @@ export async function reinstateCommunityPartner(
       select: { id: true, notes: true },
     });
     if (existingForSponsor) {
-      const existingMeta = parseCommunityPartnerNotes(existingForSponsor.notes);
-      if (existingMeta.affiliateOrgId && existingMeta.affiliateOrgId !== input.org.id) {
-        throw new Error('That sponsor is already linked to another community partner.');
-      }
-      await tx.eventSponsor.update({
-        where: { id: existingForSponsor.id },
-        data: {
-          tierId: input.tierId,
-          logoUrl: input.logoUrl,
-          paid: true,
-          pipelineStage: null,
-          notes: encodeCommunityPartnerNotes({
-            affiliateOrgId: input.org.id,
-            eventSponsorId: existingForSponsor.id,
-            freeText: input.notes,
-          }),
-        },
-      });
-      eventSponsorId = existingForSponsor.id;
+      throw new Error('That sponsor is already on this event.');
     } else {
     const eventSponsor = await tx.eventSponsor.create({
       data: {

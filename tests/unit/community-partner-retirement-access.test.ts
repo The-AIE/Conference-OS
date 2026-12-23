@@ -217,12 +217,10 @@ describe('retired community partner reinstatement and access', () => {
         logoUrl: null,
         website: null,
       }),
-    ).resolves.toEqual({ id: 'org-1' });
+    ).rejects.toThrow('That sponsor is already on this event.');
 
     expect(mocks.eventSponsorCreate).not.toHaveBeenCalled();
-    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'es-existing' } }),
-    );
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
   });
 
   it('keeps the duplicate-name errors for an active partner and an ordinary affiliate', async () => {
