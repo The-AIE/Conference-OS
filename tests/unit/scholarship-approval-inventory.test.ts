@@ -91,6 +91,9 @@ const fakeTx = {
     findFirst: vi.fn(),
     findUnique: vi.fn(),
   },
+  sponsorCompTicket: {
+    findMany: vi.fn(),
+  },
   auditLog: {
     create: vi.fn(),
   },
@@ -127,6 +130,7 @@ beforeEach(() => {
   });
   fakeTx.eventSponsor.findFirst.mockResolvedValue(null);
   fakeTx.eventSponsor.findUnique.mockResolvedValue(null);
+  fakeTx.sponsorCompTicket.findMany.mockResolvedValue([]);
   fakeTx.auditLog.create.mockResolvedValue({});
   mocks.runInventoryTransaction.mockImplementation((operation) =>
     operation(fakeTx)
@@ -286,6 +290,9 @@ describe('scholarship approval — atomic inventory enforcement (#495)', () => {
       tier: { ticketsIncluded: 0 },
       compTickets: [{ id: 'seat-1', status: 'ALLOCATED' }],
     });
+    fakeTx.sponsorCompTicket.findMany.mockResolvedValue([
+      { id: 'seat-1', status: 'ALLOCATED' },
+    ]);
     fakeTx.scholarshipApplication.findMany.mockResolvedValue([
       { id: 'app-approved', registrationId: 'reg-approved' },
     ]);

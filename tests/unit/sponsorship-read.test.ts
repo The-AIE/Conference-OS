@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   eventSponsorFindMany: vi.fn(),
   boothSpaceFindMany: vi.fn(),
   sponsorCompTicketFindUnique: vi.fn(),
+  sponsorCompTicketFindMany: vi.fn(),
   openContractUrl: vi.fn(),
 }));
 
@@ -30,7 +31,10 @@ vi.mock("@/lib/db", () => ({
       findMany: mocks.eventSponsorFindMany,
     },
     boothSpace: { findMany: mocks.boothSpaceFindMany },
-    sponsorCompTicket: { findUnique: mocks.sponsorCompTicketFindUnique },
+    sponsorCompTicket: {
+      findUnique: mocks.sponsorCompTicketFindUnique,
+      findMany: mocks.sponsorCompTicketFindMany,
+    },
   },
 }));
 
@@ -238,12 +242,12 @@ describe("sponsorship read boundary queries", () => {
       customBenefits: { compTicketAllotment: 4.9 },
       tier: { ticketsIncluded: 2 },
       event: { slug: "example-conf-2026" },
-      compTickets: [
-        { status: "CLAIMED" },
-        { status: "SENT" },
-        { status: "REVOKED" },
-      ],
     });
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { status: "CLAIMED" },
+      { status: "SENT" },
+      { status: "REVOKED" },
+    ]);
 
     await expect(getCompTicketUsage("event_sponsor_1")).resolves.toMatchObject({
       eventSponsorId: "event_sponsor_1",

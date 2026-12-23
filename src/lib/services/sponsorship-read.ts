@@ -275,7 +275,10 @@ export async function getCompTicketUsage(
   eventSponsorId: string,
   client: Pick<
     Prisma.TransactionClient,
-    "eventSponsor" | "affiliateOrganization" | "scholarshipApplication"
+    | "eventSponsor"
+    | "affiliateOrganization"
+    | "scholarshipApplication"
+    | "sponsorCompTicket"
   > = prisma,
   options?: { honorOverride?: boolean },
 ): Promise<CompTicketUsageSummary> {

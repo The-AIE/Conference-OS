@@ -56,7 +56,10 @@ export type PartnerPassBudgetSnapshot = {
 
 export type PartnerPassBudgetClient = Pick<
   Prisma.TransactionClient,
-  "eventSponsor" | "affiliateOrganization" | "scholarshipApplication"
+  | "eventSponsor"
+  | "affiliateOrganization"
+  | "scholarshipApplication"
+  | "sponsorCompTicket"
 >;
 
 function floorCount(value: number): number {
@@ -179,6 +182,16 @@ function readOverrideAllotment(customBenefits: unknown): number | null {
   return readCompAllotmentOverride(customBenefits);
 }
 
+async function loadSponsorCompSeats(
+  client: PartnerPassBudgetClient,
+  eventSponsorId: string,
+): Promise<PartnerPassSeat[]> {
+  return client.sponsorCompTicket.findMany({
+    where: { eventSponsorId },
+    select: { id: true, status: true, claimedByRegistrationId: true },
+  });
+}
+
 async function loadApprovedScholarships(
   client: PartnerPassBudgetClient,
   eventId: string,
@@ -208,12 +221,10 @@ export async function readSponsorPassBudget(
       customBenefits: true,
       tier: { select: { ticketsIncluded: true } },
       event: { select: { slug: true } },
-      compTickets: {
-        select: { id: true, status: true, claimedByRegistrationId: true },
-      },
     },
   });
   if (!eventSponsor) throw new Error("Sponsorship not found.");
+  const seats = await loadSponsorCompSeats(client, eventSponsor.id);
 
   const honorOverride = options?.honorOverride !== false;
   const overrideAllotment = honorOverride
@@ -226,7 +237,7 @@ export async function readSponsorPassBudget(
       tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
       customBenefits: honorOverride ? eventSponsor.customBenefits : null,
     });
-    const usage = computeCompAllotmentUsage(allotment, eventSponsor.compTickets);
+    const usage = computeCompAllotmentUsage(allotment, seats);
     return {
       ...usage,
       linkStatus: "unlinked",
@@ -265,17 +276,17 @@ export async function readSponsorPassBudget(
     linkStatus === "linked"
       ? countActivePartnerGrants({
           scholarships,
-          seats: eventSponsor.compTickets,
+          seats,
         })
       : countActivePartnerGrants({
           scholarships: [],
-          seats: eventSponsor.compTickets,
+          seats,
         });
 
   return {
     ...usageFromCounts({
       allotment,
-      seats: eventSponsor.compTickets,
+      seats,
       used,
       linkStatus,
       overrideAllotment,
@@ -333,12 +344,12 @@ export async function readAffiliatePartnerPassBudget(
           notes: true,
           customBenefits: true,
           tier: { select: { ticketsIncluded: true } },
-          compTickets: {
-            select: { id: true, status: true, claimedByRegistrationId: true },
-          },
         },
       })
     : null;
+  const seats = eventSponsor
+    ? await loadSponsorCompSeats(client, eventSponsor.id)
+    : [];
   const linkStatus = resolveCommunityPartnerLink({
     eventId: input.eventId,
     eventSponsor,
@@ -348,7 +359,7 @@ export async function readAffiliatePartnerPassBudget(
     return {
       ...usageFromCounts({
         allotment: 0,
-        seats: eventSponsor?.compTickets ?? [],
+        seats,
         used: 0,
         linkStatus: "invalid",
         overrideAllotment: null,
@@ -368,12 +379,12 @@ export async function readAffiliatePartnerPassBudget(
   });
   const used = countActivePartnerGrants({
     scholarships,
-    seats: eventSponsor.compTickets,
+    seats,
   });
   return {
     ...usageFromCounts({
       allotment,
-      seats: eventSponsor.compTickets,
+      seats,
       used,
       linkStatus,
       overrideAllotment: honorOverride

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   eventSponsorFindUnique: vi.fn(),
   scholarshipFindMany: vi.fn(),
   scholarshipCount: vi.fn(),
+  sponsorCompTicketFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -31,6 +32,7 @@ vi.mock("@/lib/db", () => ({
       findMany: mocks.scholarshipFindMany,
       count: mocks.scholarshipCount,
     },
+    sponsorCompTicket: { findMany: mocks.sponsorCompTicketFindMany },
   },
 }));
 
@@ -100,6 +102,7 @@ describe("community partner reciprocal quota (#822)", () => {
     );
     mocks.scholarshipFindMany.mockResolvedValue([]);
     mocks.scholarshipCount.mockResolvedValue(0);
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([]);
   });
 
   it("lets the dashboard and writer share remaining capacity at the exact quota", async () => {
@@ -112,6 +115,9 @@ describe("community partner reciprocal quota (#822)", () => {
     );
     mocks.eventSponsorFindMany.mockResolvedValue([
       linkedSponsor({ seats: [{ id: "seat-1", status: "ALLOCATED" }] }),
+    ]);
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { id: "seat-1", status: "ALLOCATED" },
     ]);
 
     const [partner] = await listCommunityPartners("event-1");
@@ -147,6 +153,7 @@ describe("community partner reciprocal quota (#822)", () => {
     mocks.eventSponsorFindUnique.mockResolvedValue(linkedSponsor({ seats }));
     mocks.eventSponsorFindFirst.mockResolvedValue(linkedSponsor({ seats }));
     mocks.eventSponsorFindMany.mockResolvedValue([linkedSponsor({ seats })]);
+    mocks.sponsorCompTicketFindMany.mockResolvedValue(seats);
 
     const budget = await readAffiliatePartnerPassBudget(prisma, {
       eventId: "event-1",
@@ -158,6 +165,7 @@ describe("community partner reciprocal quota (#822)", () => {
     const released = [{ id: "seat-live", status: "REVOKED" }, { id: "seat-revoked", status: "REVOKED" }];
     mocks.eventSponsorFindUnique.mockResolvedValue(linkedSponsor({ seats: released }));
     mocks.eventSponsorFindFirst.mockResolvedValue(linkedSponsor({ seats: released }));
+    mocks.sponsorCompTicketFindMany.mockResolvedValue(released);
     const after = await readSponsorPassBudget(prisma, "es-1");
     expect(after.used).toBe(1);
     expect(after.remaining).toBe(1);
@@ -215,6 +223,9 @@ describe("community partner reciprocal quota (#822)", () => {
     mocks.eventSponsorFindUnique.mockResolvedValue(gold);
     mocks.eventSponsorFindFirst.mockResolvedValue(gold);
     mocks.scholarshipFindMany.mockResolvedValue([{ id: "sch-other", registrationId: "reg-x" }]);
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { id: "gold-1", status: "CLAIMED" },
+    ]);
 
     const usage = await getCompTicketUsage("es-gold");
     expect(usage.allotment).toBe(3);

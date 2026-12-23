@@ -194,6 +194,7 @@ beforeEach(() => {
         update: mocks.eventSponsorUpdate,
       },
       discountCode: { findFirst: mocks.discountCodeFindFirst },
+      sponsorCompTicket: { findMany: mocks.sponsorCompTicketFindMany },
     })
   );
 });
@@ -490,6 +491,12 @@ describe("shared customBenefits writer", () => {
             findFirst: mocks.eventSponsorFindFirst,
             findUnique: mocks.txEventSponsorFindUnique,
             update: mocks.eventSponsorUpdate,
+          },
+          sponsorCompTicket: {
+            findMany: async () => [
+              { status: "CLAIMED" },
+              { status: "SENT" },
+            ],
           },
         });
       } finally {
