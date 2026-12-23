@@ -28,7 +28,7 @@ function manifest(overrides: Record<string, unknown> = {}) {
     reconciliations: [
       {
         appliedAfter: INSTALL,
-        appliedAfterSha256: sha256Hex(sql[INSTALL]),
+        appliedAfterDigest: sha256Hex(sql[INSTALL]),
         migrations: {
           [UP_A]: sha256Hex(sql[UP_A]),
           [UP_B]: sha256Hex(sql[UP_B]),

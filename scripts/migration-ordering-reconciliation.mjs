@@ -29,7 +29,7 @@
  *     "reconciliations": [
  *       {
  *         "appliedAfter": "<installation migration directory>",
- *         "appliedAfterSha256": "<sha256 of that directory's migration.sql>",
+ *         "appliedAfterDigest": "<sha256 of that directory's migration.sql>",
  *         "migrations": { "<upstream directory>": "<sha256 of its migration.sql>" },
  *         "evidence": "<clean-install and upgrade rehearsal reference>"
  *       }
@@ -93,8 +93,8 @@ export function parseReconciliationManifest(text) {
     if (typeof entry.appliedAfter !== "string" || !entry.appliedAfter) {
       errors.push(where + ".appliedAfter must be a migration directory name.");
     }
-    if (!SHA256_RE.test(entry.appliedAfterSha256 ?? "")) {
-      errors.push(where + ".appliedAfterSha256 must be a lowercase sha256 hex digest.");
+    if (!SHA256_RE.test(entry.appliedAfterDigest ?? "")) {
+      errors.push(where + ".appliedAfterDigest must be a lowercase sha256 hex digest.");
     }
     if (typeof entry.evidence !== "string" || !entry.evidence.trim()) {
       errors.push(where + ".evidence must describe the clean-install and upgrade rehearsal.");
@@ -116,7 +116,7 @@ export function parseReconciliationManifest(text) {
     }
     reconciliations.push({
       appliedAfter: entry.appliedAfter,
-      appliedAfterSha256: entry.appliedAfterSha256,
+      appliedAfterDigest: entry.appliedAfterDigest,
       migrations: { ...migrations },
       evidence: entry.evidence,
     });
@@ -173,7 +173,7 @@ export function evaluateReconciliation({
         if (baseSql !== afterSql) {
           problems.push("declared appliedAfter migration " + q(entry.appliedAfter) + " was edited");
         }
-        if (sha256Hex(baseSql) !== entry.appliedAfterSha256) {
+        if (sha256Hex(baseSql) !== entry.appliedAfterDigest) {
           problems.push(
             "declared appliedAfter migration " + q(entry.appliedAfter) + " does not match its declared sha256",
           );
