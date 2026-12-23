@@ -5,6 +5,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
+import { visibleEventSponsorWhere } from "@/lib/community-partner-retirement";
 import { finalize, QUERY_LIMIT, usd } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
 import type { ReportRunner } from "../runner-types";
@@ -74,11 +75,11 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
       }),
       prisma.eventSponsor.groupBy({
         by: ["tierId"],
-        where: { eventId },
+        where: { eventId, ...visibleEventSponsorWhere() },
         _count: { _all: true },
       }),
       prisma.eventSponsor.findMany({
-        where: { eventId, paid: true },
+        where: { eventId, paid: true, ...visibleEventSponsorWhere() },
         select: { tierId: true, tier: { select: { price: true } } },
       }),
     ]);

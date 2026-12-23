@@ -46,6 +46,7 @@ const mocks = vi.hoisted(() => {
     eventSponsorUpdate,
     eventSponsorFindFirst: vi.fn(),
     eventSponsorUpdateMany: vi.fn(),
+    virtualBoothUpsert: vi.fn(),
     boothSpace,
   };
 });
@@ -61,6 +62,7 @@ vi.mock('@/lib/db', () => ({
     },
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) =>
       fn({
+        $queryRaw: vi.fn().mockResolvedValue([{ id: 'es_1' }]),
         boothSpace: mocks.boothSpace(),
         eventSponsor: {
           findUniqueOrThrow: mocks.eventSponsorFindUniqueOrThrow,
@@ -68,6 +70,7 @@ vi.mock('@/lib/db', () => ({
           update: mocks.eventSponsorUpdate,
           updateMany: mocks.eventSponsorUpdateMany,
         },
+        virtualBooth: { upsert: mocks.virtualBoothUpsert },
       })
     ),
   },
@@ -90,6 +93,7 @@ import {
   holdBooth,
   releaseBooth,
   updateBooth,
+  upsertVirtualBooth,
 } from '@/lib/services/sponsorship';
 
 const RETIRED = {
@@ -193,6 +197,26 @@ describe('RETIRED is terminal (#992 service mutations)', () => {
       where: { id: 'booth_89', eventId: 'event_1', status: { not: 'RETIRED' } },
     });
     expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it('upsertVirtualBooth refuses a portal write after retirement changes the authorized sponsor', async () => {
+    mocks.eventSponsorFindFirst
+      .mockResolvedValueOnce({
+        id: 'es_1',
+        eventId: 'event_1',
+        sponsorId: 'sp_1',
+        notes: null,
+      })
+      .mockResolvedValueOnce({
+        id: 'es_1',
+        eventId: 'event_1',
+        sponsorId: 'tombstone_1',
+        notes: null,
+      });
+    await expect(
+      upsertVirtualBooth('event_1', 'es_1', { headline: 'Late edit', isPublished: true }, 'sp_1'),
+    ).rejects.toThrow('Sponsorship not found for this event.');
+    expect(mocks.virtualBoothUpsert).not.toHaveBeenCalled();
   });
 
   it('holdBooth refuses a portal write after retirement changes the authorized sponsor', async () => {

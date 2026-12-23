@@ -55,6 +55,9 @@ type RetirementClient = {
   boothSpace: {
     updateMany: typeof prisma.boothSpace.updateMany;
   };
+  virtualBooth: {
+    updateMany: typeof prisma.virtualBooth.updateMany;
+  };
 };
 
 /** True when this sponsor still names an affiliate that is no longer an active partner. */
@@ -125,6 +128,10 @@ export async function hidePartnerSponsorKeepingClaimedSeats(
   await tx.boothSpace.updateMany({
     where: { eventSponsorId, eventId, status: { in: ['HELD', 'ASSIGNED'] } },
     data: { status: 'AVAILABLE', eventSponsorId: null, heldUntil: null },
+  });
+  await tx.virtualBooth.updateMany({
+    where: { eventSponsorId },
+    data: { isPublished: false },
   });
 }
 
@@ -197,11 +204,17 @@ export async function preserveClaimedRegistrationsForSponsor(
   }
 }
 
+export function visibleEventSponsorWhere() {
+  return {
+    sponsor: { NOT: { contactEmail: { endsWith: RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX } } },
+  };
+}
+
 export function visibleTierCapacityWhere(eventId: string, tierId: string) {
   return {
     eventId,
     tierId,
-    sponsor: { NOT: { contactEmail: { endsWith: RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX } } },
+    ...visibleEventSponsorWhere(),
   };
 }
 

@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   sponsorUpdateMany: vi.fn(),
   inviteFindMany: vi.fn(),
   inviteUpdateMany: vi.fn(),
+  inviteCreate: vi.fn(),
+  virtualBoothUpdateMany: vi.fn(),
   boothTokenUpdateMany: vi.fn(),
   eventSponsorCount: vi.fn(),
   addOnDeleteMany: vi.fn(),
@@ -111,7 +113,12 @@ function tx() {
       update: vi.fn(),
       create: vi.fn(),
     },
-    partnerOnboardingInvite: { findMany: mocks.inviteFindMany, updateMany: mocks.inviteUpdateMany },
+    partnerOnboardingInvite: {
+      findMany: mocks.inviteFindMany,
+      updateMany: mocks.inviteUpdateMany,
+      create: mocks.inviteCreate,
+    },
+    virtualBooth: { updateMany: mocks.virtualBoothUpdateMany },
     boothStaffToken: { updateMany: mocks.boothTokenUpdateMany },
     eventSponsorAddOn: { deleteMany: mocks.addOnDeleteMany },
     boothSpace: { updateMany: mocks.boothSpaceUpdateMany },
@@ -130,6 +137,8 @@ describe('retired community partner reinstatement and access', () => {
     mocks.sponsorUpdate.mockResolvedValue({});
     mocks.affiliateUpdate.mockResolvedValue({});
     mocks.inviteFindMany.mockResolvedValue([]);
+    mocks.inviteCreate.mockResolvedValue({ id: 'invite-copied' });
+    mocks.virtualBoothUpdateMany.mockResolvedValue({ count: 1 });
     mocks.contactFindFirst.mockResolvedValue({
       id: 'contact-1',
       name: 'Pat',
@@ -352,6 +361,14 @@ describe('retired community partner reinstatement and access', () => {
         clerkUserId: 'user-1',
       }),
     });
+    expect(mocks.inviteCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        sponsorId: 'sp-replacement',
+        email: 'pat@example.com',
+        clerkUserId: 'user-1',
+        status: 'REDEEMED',
+      }),
+    });
     expect(mocks.sponsorUpdate).not.toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'sp-1' } }),
     );
@@ -469,6 +486,48 @@ describe('retired community partner reinstatement and access', () => {
       where: { eventSponsorId: 'es-1' },
     });
     expect(mocks.eventSponsorDeleteMany).not.toHaveBeenCalled();
+    expect(mocks.virtualBoothUpdateMany).toHaveBeenCalledWith({
+      where: { eventSponsorId: 'es-1' },
+      data: { isPublished: false },
+    });
+  });
+
+  it('leaves a later replacement unbound after the copied binding owner is no longer primary', async () => {
+    mocks.affiliateFindFirst.mockResolvedValue({
+      id: 'org-1',
+      notes: `${withRetiredCommunityPartnerMarker('River Guild')}\n[cos:retiredPartnerSponsor sponsorId=sp-replacement]`,
+    });
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      { id: 'es-1', sponsorId: 'tombstone-1', notes: partnerNotes },
+    ]);
+    mocks.sponsorFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      where.id === 'sp-replacement'
+        ? { id: 'sp-replacement', contactEmail: 'new@example.com', clerkUserId: 'user-1' }
+        : { id: where.id, contactEmail: 'retired-es-1@tombstone.invalid', clerkUserId: null },
+    );
+    mocks.eventSponsorFindFirst.mockResolvedValue(null);
+    mocks.eventSponsorCount.mockResolvedValue(1);
+    mocks.inviteFindMany.mockResolvedValue([
+      { email: 'pat@example.com', clerkUserId: 'user-1', status: 'REDEEMED' },
+    ]);
+    mocks.sponsorCreate.mockResolvedValue({ id: 'sp-next' });
+
+    await createCommunityPartner('event-1', {
+      name: 'River Guild',
+      contactName: 'New Pat',
+      contactEmail: 'new@example.com',
+      quota: 4,
+      notes: null,
+      logoUrl: null,
+      website: null,
+    });
+
+    expect(mocks.sponsorCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        contactEmail: 'new@example.com',
+        clerkUserId: null,
+      }),
+    });
   });
 
   it('rejects a retired partner portal write before allocating passes', async () => {

@@ -6,7 +6,7 @@
 import { prisma } from '@/lib/db';
 import { isRetiredCommunityPartnerSponsor } from '@/lib/community-partner-retirement';
 import { emailIsOnSponsorRecord } from '@/lib/partner-onboarding-core';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 export type PortalSponsorActor = {
   sponsorId: string;
@@ -43,13 +43,20 @@ export async function assertPortalBoothWrite(
 ) {
   const authorizedSponsorId = typeof authorized === 'string' ? authorized : authorized?.sponsorId;
   if (!authorizedSponsorId) return;
-  if (es.sponsorId !== authorizedSponsorId) {
+  // Hold the sponsorship row until this writer commits, then re-read it. A
+  // retirement that commits after an earlier check cannot slip in before the write.
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "EventSponsor" WHERE "id" = ${es.id} AND "eventId" = ${es.eventId} FOR UPDATE`);
+  const current = await tx.eventSponsor.findFirst({
+    where: { id: es.id, eventId: es.eventId },
+    select: { id: true, eventId: true, sponsorId: true, notes: true },
+  });
+  if (!current || current.sponsorId !== authorizedSponsorId) {
     throw new Error('Sponsorship not found for this event.');
   }
   if (authorized && typeof authorized !== 'string' && !(await portalActorStillBound(tx, authorized))) {
     throw new Error('Sponsorship not found for this event.');
   }
-  if (await isRetiredCommunityPartnerSponsor({ id: es.id, eventId: es.eventId, notes: es.notes }, tx)) {
+  if (await isRetiredCommunityPartnerSponsor({ id: current.id, eventId: current.eventId, notes: current.notes }, tx)) {
     throw new Error('Sponsorship not found for this event.');
   }
 }

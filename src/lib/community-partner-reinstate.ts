@@ -82,6 +82,12 @@ export async function reinstateCommunityPartner(
         where: { sponsorId: originalSponsorId, eventId: { not: input.eventId } },
       });
       if (sharedElsewhere > 0) {
+        const copiedClerkUserId =
+          original.clerkUserId &&
+          normalizeContactEmail(original.contactEmail) === normalizeContactEmail(input.contactEmail) &&
+          (await primaryContactOwnsBinding(tx, originalSponsorId, original.clerkUserId, input.contactEmail))
+            ? original.clerkUserId
+            : null;
         const replacement = await tx.sponsor.create({
           data: {
             companyName: input.name,
@@ -89,18 +95,16 @@ export async function reinstateCommunityPartner(
             logoUrl: input.logoUrl,
             contactName: input.contactName,
             contactEmail: input.contactEmail,
-            clerkUserId:
-              original.clerkUserId &&
-              normalizeContactEmail(original.contactEmail) === normalizeContactEmail(input.contactEmail) &&
-              (await primaryContactOwnsBinding(tx, originalSponsorId, original.clerkUserId, input.contactEmail))
-                ? original.clerkUserId
-                : null,
+            clerkUserId: copiedClerkUserId,
           },
         });
         await tx.eventSponsor.update({
           where: { id: retained.id },
           data: { sponsorId: replacement.id },
         });
+        if (copiedClerkUserId) {
+          await recordCopiedBinding(tx, replacement.id, retained.id, input.contactEmail, copiedClerkUserId);
+        }
         retained.sponsorId = replacement.id;
       } else {
         await tx.eventSponsor.update({
@@ -129,6 +133,10 @@ export async function reinstateCommunityPartner(
         contactName: input.contactName,
         contactEmail: input.contactEmail,
       },
+    });
+    await tx.virtualBooth.updateMany({
+      where: { eventSponsorId: retained.id },
+      data: { isPublished: false },
     });
     await tx.eventSponsor.update({
       where: { id: retained.id },
@@ -176,6 +184,13 @@ export async function reinstateCommunityPartner(
     ) {
       await revokeSponsorContactInvites(tx, retainedSponsor.id, retainedSponsor.contactEmail ?? '');
     }
+    const copiedClerkUserId =
+      retainedSponsor?.clerkUserId &&
+      sharedElsewhere > 0 &&
+      normalizeContactEmail(retainedSponsor.contactEmail) === normalizeContactEmail(input.contactEmail) &&
+      (await primaryContactOwnsBinding(tx, retainedSponsor.id, retainedSponsor.clerkUserId, input.contactEmail))
+        ? retainedSponsor.clerkUserId
+        : null;
     const sponsor = retainedSponsor && sharedElsewhere === 0
       ? await tx.sponsor.update({
           where: { id: retainedSponsor.id },
@@ -194,15 +209,12 @@ export async function reinstateCommunityPartner(
             logoUrl: input.logoUrl,
             contactName: input.contactName,
             contactEmail: input.contactEmail,
-            clerkUserId:
-              retainedSponsor?.clerkUserId &&
-              sharedElsewhere > 0 &&
-              normalizeContactEmail(retainedSponsor.contactEmail) === normalizeContactEmail(input.contactEmail) &&
-              (await primaryContactOwnsBinding(tx, retainedSponsor.id, retainedSponsor.clerkUserId, input.contactEmail))
-                ? retainedSponsor.clerkUserId
-                : null,
+            clerkUserId: copiedClerkUserId,
           },
         });
+    if (copiedClerkUserId) {
+      await recordCopiedBinding(tx, sponsor.id, null, input.contactEmail, copiedClerkUserId);
+    }
     const existingForSponsor = await tx.eventSponsor.findFirst({
       where: { eventId: input.eventId, sponsorId: sponsor.id },
       select: { id: true, notes: true },
@@ -267,6 +279,28 @@ export async function reinstateCommunityPartner(
     }
   }
   return { id: input.org.id };
+}
+
+async function recordCopiedBinding(
+  tx: Prisma.TransactionClient,
+  sponsorId: string,
+  eventSponsorId: string | null,
+  email: string,
+  clerkUserId: string,
+) {
+  await tx.partnerOnboardingInvite.create({
+    data: {
+      sponsorId,
+      eventSponsorId,
+      email: normalizeContactEmail(email) ?? email,
+      clerkKind: 'INVITATION',
+      clerkUserId,
+      status: 'REDEEMED',
+      expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+      redeemedAt: new Date(),
+      issuedByUserId: clerkUserId,
+    },
+  });
 }
 
 async function primaryContactOwnsBinding(

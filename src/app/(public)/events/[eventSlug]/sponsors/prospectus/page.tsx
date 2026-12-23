@@ -5,6 +5,7 @@
 import { PackProspectus } from "@/components/pack-prospectus";
 import { prisma } from "@/lib/db";
 import { boothAvailability } from "@/lib/services/sponsorship-read";
+import { visibleEventSponsorWhere } from "@/lib/community-partner-retirement";
 import {
   buildBenefitMatrix,
   isMatrixIncluded,
@@ -102,7 +103,7 @@ export default async function ProspectusPage({
         orderBy: { displayOrder: "asc" },
         include: {
           benefitItems: { orderBy: { displayOrder: "asc" } },
-          _count: { select: { eventSponsors: true } },
+          _count: { select: { eventSponsors: { where: visibleEventSponsorWhere() } } },
         },
       },
       sponsorAddOns: {

@@ -160,6 +160,14 @@ describe('revenue reports exclude isComped media ticket types (#792)', () => {
       collected: '$150',
       sold: 1,
     });
+    expect(mocks.eventSponsorGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          eventId: 'event_1',
+          sponsor: { NOT: { contactEmail: { endsWith: '@tombstone.invalid' } } },
+        },
+      }),
+    );
   });
 
   it('surfaces isMediaCredential in the registrations list query and badge', () => {

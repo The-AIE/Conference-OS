@@ -107,7 +107,19 @@ describe("public sponsorship prospectus", () => {
     expect(db.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { slug: SLUG },
-        include: expect.any(Object),
+        include: expect.objectContaining({
+          sponsorTiers: expect.objectContaining({
+            include: expect.objectContaining({
+              _count: {
+                select: {
+                  eventSponsors: {
+                    where: { sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } } },
+                  },
+                },
+              },
+            }),
+          }),
+        }),
       }),
     );
   });
@@ -181,6 +193,23 @@ describe("public sponsorship prospectus", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/pdf");
     expect((await response.text()).startsWith("%PDF-")).toBe(true);
+    expect(db.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          sponsorTiers: expect.objectContaining({
+            include: expect.objectContaining({
+              _count: {
+                select: {
+                  eventSponsors: {
+                    where: { sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } } },
+                  },
+                },
+              },
+            }),
+          }),
+        }),
+      }),
+    );
   });
 });
 
