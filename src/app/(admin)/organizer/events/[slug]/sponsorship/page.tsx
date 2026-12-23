@@ -11,6 +11,7 @@ import {
   getCompTicketUsageByEvent,
 } from '@/lib/services/sponsorship-read';
 import { notFound } from 'next/navigation';
+import { isRetiredPartnerTombstoneEmail } from '@/lib/community-partners-core';
 import SponsorshipManager from './sponsorship-manager';
 
 interface SponsorshipPageProps {
@@ -110,7 +111,7 @@ export default async function SponsorshipPage({ params }: SponsorshipPageProps) 
       tiers={event.sponsorTiers}
       addOns={event.sponsorAddOns}
       booths={event.boothSpaces}
-      eventSponsors={event.sponsors}
+      eventSponsors={event.sponsors.filter((row) => !isRetiredPartnerTombstoneEmail(row.sponsor.contactEmail))}
       inventoryItems={inventory.items}
       inventoryKpis={inventory.kpis}
       showProspectusAvailability={event.showProspectusAvailability === true}

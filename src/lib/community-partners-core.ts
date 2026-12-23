@@ -48,6 +48,15 @@ const RETIRED_GRANT_LINE_RE = /^\[cos:retiredPartnerGrants((?:\s+reg=[^\s\]]+)*)
 const RETIRED_PARTNER_LINE_RE = /^\[cos:retiredCommunityPartner\]\s*$/m;
 const RETIRED_SPONSOR_LINE_RE = /^\[cos:retiredPartnerSponsor\s+sponsorId=([^\s\]]+)\]\s*$/m;
 export const RETIRED_COMMUNITY_PARTNER_MARKER = '[cos:retiredCommunityPartner]';
+export const RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX = '@tombstone.invalid';
+
+export function retiredPartnerTombstoneEmail(eventSponsorId: string): string {
+  return `retired-${eventSponsorId}${RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX}`;
+}
+
+export function isRetiredPartnerTombstoneEmail(email: string | null | undefined): boolean {
+  return Boolean(email?.endsWith(RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX));
+}
 
 export type CommunityPartnerTierLike = {
   name: string;
@@ -104,7 +113,7 @@ function stripRetiredPartnerGrantLines(notes: string | null | undefined): string
     .split('\n')
     .filter((line) => {
       const trimmed = line.trim();
-      return trimmed !== '' && !RETIRED_GRANT_LINE_RE.test(trimmed) && !RETIRED_PARTNER_LINE_RE.test(trimmed);
+      return trimmed !== '' && !RETIRED_GRANT_LINE_RE.test(trimmed) && !RETIRED_PARTNER_LINE_RE.test(trimmed) && !RETIRED_SPONSOR_LINE_RE.test(trimmed);
     })
     .join('\n')
     .trim();

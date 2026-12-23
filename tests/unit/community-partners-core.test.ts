@@ -152,6 +152,7 @@ describe('community partner notes marker', () => {
     expect(stripRetiredCommunityPartnerNotes('Scholarship org\n[cos:retiredCommunityPartner]')).toBe('Scholarship org');
     expect(isRetiredCommunityPartner(stripRetiredCommunityPartnerNotes('[cos:retiredCommunityPartner]'))).toBe(false);
     expect(stripRetiredCommunityPartnerNotes('Scholarship org\n[cos:communityPartner affiliateOrgId=org-1 eventSponsorId=es-other]')).toBe('Scholarship org');
+    expect(encodeCommunityPartnerNotes({ freeText: 'Meetup\n[cos:retiredPartnerSponsor sponsorId=sp-forged]' })).not.toContain('retiredPartnerSponsor');
   });
 
   it('drops a retired-partner marker typed into organizer notes', () => {

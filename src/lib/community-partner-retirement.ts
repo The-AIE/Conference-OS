@@ -13,6 +13,7 @@ import { prisma } from '@/lib/db';
 import {
   isRetiredCommunityPartner,
   parseCommunityPartnerNotes,
+  retiredPartnerTombstoneEmail,
 } from '@/lib/community-partners-core';
 
 type RetirementClient = {
@@ -32,8 +33,18 @@ type RetirementClient = {
     update: typeof prisma.affiliateOrganization.update;
   };
   eventSponsor: {
+    findFirst: typeof prisma.eventSponsor.findFirst;
     update: typeof prisma.eventSponsor.update;
     updateMany: typeof prisma.eventSponsor.updateMany;
+  };
+  sponsor: {
+    create: typeof prisma.sponsor.create;
+  };
+  partnerOnboardingInvite: {
+    updateMany: typeof prisma.partnerOnboardingInvite.updateMany;
+  };
+  boothStaffToken: {
+    updateMany: typeof prisma.boothStaffToken.updateMany;
   };
 };
 
@@ -70,9 +81,31 @@ export async function hidePartnerSponsorKeepingClaimedSeats(
   await tx.sponsorCompTicket.deleteMany({
     where: { eventSponsorId, eventId, status: { not: 'CLAIMED' } },
   });
+  const tombstone = await tx.sponsor.create({
+    data: {
+      companyName: 'Retired partner',
+      contactName: 'Retired partner',
+      contactEmail: retiredPartnerTombstoneEmail(eventSponsorId),
+      clerkUserId: null,
+    },
+  });
   await tx.eventSponsor.updateMany({
     where: { id: eventSponsorId, eventId },
-    data: { paid: false, pipelineStage: 'PROSPECT', logoUrl: null },
+    data: {
+      sponsorId: tombstone.id,
+      paid: false,
+      pipelineStage: 'PROSPECT',
+      logoUrl: null,
+    },
+  });
+  const revokedAt = new Date();
+  await tx.partnerOnboardingInvite.updateMany({
+    where: { eventSponsorId, status: { in: ['PENDING', 'REDEEMED'] } },
+    data: { status: 'REVOKED', revokedAt },
+  });
+  await tx.boothStaffToken.updateMany({
+    where: { eventSponsorId, revokedAt: null },
+    data: { revokedAt },
   });
 }
 

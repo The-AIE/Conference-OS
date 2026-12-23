@@ -621,7 +621,7 @@ export async function deleteCommunityPartner(
               currentMeta.freeText,
               parseRetiredPartnerGrantIds(current?.notes),
             ),
-            claimedSeatCount > 0 ? null : linkedSponsor?.sponsorId,
+            linkedSponsor?.sponsorId,
           ),
         },
       });

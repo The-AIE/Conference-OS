@@ -12,6 +12,7 @@ import type { Prisma } from '@prisma/client';
 import {
   encodeCommunityPartnerNotes,
   parseCommunityPartnerNotes,
+  isRetiredPartnerTombstoneEmail,
   parseRetiredPartnerSponsorId,
 } from '@/lib/community-partners-core';
 import {
@@ -44,6 +45,34 @@ export async function reinstateCommunityPartner(
   );
   let eventSponsorId = retained?.id ?? null;
   if (retained) {
+    const storedSponsorId = parseRetiredPartnerSponsorId(input.org.notes);
+    const currentSponsor = await tx.sponsor.findUnique({
+      where: { id: retained.sponsorId },
+      select: { contactEmail: true },
+    });
+    const originalSponsorId =
+      storedSponsorId &&
+      (retained.sponsorId !== storedSponsorId ||
+        isRetiredPartnerTombstoneEmail(currentSponsor?.contactEmail))
+        ? storedSponsorId
+        : retained.sponsorId;
+    if (isRetiredPartnerTombstoneEmail(currentSponsor?.contactEmail) && !storedSponsorId) {
+      throw new Error('Community partner sponsor is missing');
+    }
+    if (retained.sponsorId !== originalSponsorId) {
+      const original = await tx.sponsor.findUnique({
+        where: { id: originalSponsorId },
+        select: { contactEmail: true },
+      });
+      if (!original || isRetiredPartnerTombstoneEmail(original.contactEmail)) {
+        throw new Error('Community partner sponsor is missing');
+      }
+      await tx.eventSponsor.update({
+        where: { id: retained.id },
+        data: { sponsorId: originalSponsorId },
+      });
+      retained.sponsorId = originalSponsorId;
+    }
     const sponsor = await tx.sponsor.findUnique({
       where: { id: retained.sponsorId },
       select: { contactEmail: true },
@@ -86,6 +115,9 @@ export async function reinstateCommunityPartner(
           select: { id: true, contactEmail: true },
         })
       : null;
+    if (retainedSponsor && isRetiredPartnerTombstoneEmail(retainedSponsor.contactEmail)) {
+      throw new Error('Community partner sponsor is missing');
+    }
     if (
       retainedSponsor &&
       normalizeContactEmail(retainedSponsor.contactEmail) !== normalizeContactEmail(input.contactEmail)
