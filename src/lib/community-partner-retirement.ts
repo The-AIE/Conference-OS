@@ -12,9 +12,12 @@
 import { prisma } from '@/lib/db';
 import {
   isRetiredCommunityPartner,
+  isRetiredPartnerTombstoneEmail,
   parseCommunityPartnerNotes,
   retiredPartnerTombstoneEmail,
+  RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX,
 } from '@/lib/community-partners-core';
+import { sponsorshipPublicError } from '@/lib/services/sponsorship-public-errors';
 
 type RetirementClient = {
   sponsorCompTicket: {
@@ -192,4 +195,44 @@ export async function preserveClaimedRegistrationsForSponsor(
       org.id,
     );
   }
+}
+
+export function visibleTierCapacityWhere(eventId: string, tierId: string) {
+  return {
+    eventId,
+    tierId,
+    sponsor: { NOT: { contactEmail: { endsWith: RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX } } },
+  };
+}
+
+export async function releaseRetiredTierTombstones(
+  tx: {
+    eventSponsor: {
+      findMany: typeof prisma.eventSponsor.findMany;
+      updateMany: typeof prisma.eventSponsor.updateMany;
+    };
+    sponsorTier: { findFirst: typeof prisma.sponsorTier.findFirst };
+  },
+  eventId: string,
+  tierId: string,
+): Promise<void> {
+  const rows = await tx.eventSponsor.findMany({
+    where: { tierId },
+    select: { id: true, eventId: true, sponsor: { select: { contactEmail: true } } },
+  });
+  const blocking = rows.filter(
+    (row) => row.eventId !== eventId || !isRetiredPartnerTombstoneEmail(row.sponsor.contactEmail),
+  );
+  if (blocking.length > 0) throw sponsorshipPublicError.tierAssigned(blocking.length);
+  if (rows.length === 0) return;
+  const replacement = await tx.sponsorTier.findFirst({
+    where: { eventId, id: { not: tierId } },
+    orderBy: { displayOrder: 'asc' },
+    select: { id: true },
+  });
+  if (!replacement) throw sponsorshipPublicError.tierAssigned(rows.length);
+  await tx.eventSponsor.updateMany({
+    where: { id: { in: rows.map((row) => row.id) }, eventId },
+    data: { tierId: replacement.id },
+  });
 }

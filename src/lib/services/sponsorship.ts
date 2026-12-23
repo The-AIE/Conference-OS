@@ -27,7 +27,7 @@ import {
 } from "@/lib/url-validation";
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
 import { ensurePrimaryFromEmbedded } from "@/lib/org-partner-contacts";
-import { isRetiredCommunityPartnerSponsor } from "@/lib/community-partner-retirement";
+import { isRetiredCommunityPartnerSponsor, releaseRetiredTierTombstones, visibleTierCapacityWhere } from "@/lib/community-partner-retirement";
 import {
   setCompTicketAllotmentOverride as setCompTicketAllotmentOverrideShared,
 } from "@/lib/event-sponsor-custom-benefits";
@@ -445,12 +445,7 @@ export async function deleteTier(eventId: string, tierId: string) {
       where: { id: tierId, eventId },
     });
     if (!tier) throw new Error("Sponsorship level not found for this event.");
-    // Count every sponsor on the tier, not only this event: a leftover row
-    // on another event still holds the foreign key and must block deletion.
-    const count = await tx.eventSponsor.count({ where: { tierId } });
-    if (count > 0) {
-      throw sponsorshipPublicError.tierAssigned(count);
-    }
+    await releaseRetiredTierTombstones(tx, eventId, tierId);
     const deleted = await tx.sponsorTier.deleteMany({
       where: { id: tierId, eventId },
     });
@@ -1199,7 +1194,7 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
     // are explicit; a tier owned by another event is not.
     assertTierAttachableToEvent(tier, eventId);
     if (tier.maxSponsors != null) {
-      const taken = await tx.eventSponsor.count({ where: { eventId, tierId: tier.id } });
+      const taken = await tx.eventSponsor.count({ where: visibleTierCapacityWhere(eventId, tier.id) });
       if (taken >= tier.maxSponsors) {
         throw sponsorshipPublicError.tierCapacity(tier.name, tier.maxSponsors);
       }

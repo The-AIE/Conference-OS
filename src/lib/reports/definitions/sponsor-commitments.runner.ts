@@ -34,6 +34,7 @@ const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
   const list = await prisma.eventSponsor.findMany({
     where: {
       eventId,
+      sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } },
       ...(filters.paid ? { paid: filters.paid === "Yes" } : {}),
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],

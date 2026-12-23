@@ -111,7 +111,7 @@ export async function listUnrenewedSponsors(input: {
   const targetIds = new Set(targetEvents.map((e) => e.id));
 
   const priorDeals = await prisma.eventSponsor.findMany({
-    where: { eventId: { in: priorIds } },
+    where: { eventId: { in: priorIds }, sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } } },
     select: {
       id: true,
       eventId: true,
@@ -131,7 +131,7 @@ export async function listUnrenewedSponsors(input: {
   });
 
   const targetDeals = await prisma.eventSponsor.findMany({
-    where: { eventId: { in: Array.from(targetIds) } },
+    where: { eventId: { in: Array.from(targetIds) }, sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } } },
     select: {
       id: true,
       eventId: true,

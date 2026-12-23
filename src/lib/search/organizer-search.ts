@@ -185,6 +185,7 @@ export async function searchOrganizerContent(
     db.eventSponsor.findMany({
       where: {
         eventId,
+        sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } },
         OR: [
           { sponsor: { companyName: contains(q) } },
           { sponsor: { contactEmail: contains(q) } },

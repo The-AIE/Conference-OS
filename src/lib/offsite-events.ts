@@ -50,7 +50,7 @@ export async function listEventSponsorOptions(
   eventId: string
 ): Promise<EventSponsorOption[]> {
   const rows = await prisma.eventSponsor.findMany({
-    where: { eventId },
+    where: { eventId, sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } } },
     select: {
       sponsorId: true,
       logoUrl: true,

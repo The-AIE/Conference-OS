@@ -117,7 +117,7 @@ export async function reinstateCommunityPartner(
       sponsor &&
       normalizeContactEmail(sponsor.contactEmail) !== normalizeContactEmail(input.contactEmail)
     ) {
-      await revokeSponsorContactInvites(tx, retained.sponsorId, sponsor.contactEmail ?? '');
+      await revokeSponsorContactInvites(tx, retained.sponsorId, sponsor.contactEmail ?? '', { clearFormerBinding: true });
     }
     await tx.sponsor.update({
       where: { id: retained.sponsorId },
@@ -154,6 +154,15 @@ export async function reinstateCommunityPartner(
     if (retainedSponsor && isRetiredPartnerTombstoneEmail(retainedSponsor.contactEmail)) {
       throw new Error('Community partner sponsor is missing');
     }
+    const alreadyOnEvent = retainedSponsor
+      ? await tx.eventSponsor.findFirst({
+          where: { eventId: input.eventId, sponsorId: retainedSponsor.id },
+          select: { id: true },
+        })
+      : null;
+    if (alreadyOnEvent) {
+      throw new Error('That sponsor is already on this event.');
+    }
     const sharedElsewhere = retainedSponsor
       ? await tx.eventSponsor.count({
           where: { sponsorId: retainedSponsor.id, eventId: { not: input.eventId } },
@@ -164,7 +173,7 @@ export async function reinstateCommunityPartner(
       sharedElsewhere === 0 &&
       normalizeContactEmail(retainedSponsor.contactEmail) !== normalizeContactEmail(input.contactEmail)
     ) {
-      await revokeSponsorContactInvites(tx, retainedSponsor.id, retainedSponsor.contactEmail ?? '');
+      await revokeSponsorContactInvites(tx, retainedSponsor.id, retainedSponsor.contactEmail ?? '', { clearFormerBinding: true });
     }
     const sponsor = retainedSponsor && sharedElsewhere === 0
       ? await tx.sponsor.update({
@@ -274,7 +283,7 @@ async function syncPrimaryContact(
     parent.kind === 'sponsor' &&
     normalizeContactEmail(primary.email) !== normalizeContactEmail(input.contactEmail)
   ) {
-    await revokeSponsorContactInvites(tx, parent.id, primary.email);
+    await revokeSponsorContactInvites(tx, parent.id, primary.email, { clearFormerBinding: true });
   }
   await tx.orgPartnerContact.update({
     where: { id: primary.id },
