@@ -128,6 +128,13 @@ replace event-level navigation and does not make a protected route public.
 5. Verify the provider-side result without printing or copying credentials.
 6. Document which system is authoritative and how failures are handled.
 
+Saving event integration settings preserves recognized settings from the other
+editors. A partial save also preserves fields it omits; submit an empty value to
+clear a field. Clearing all field mappings stores an empty list, clearing both
+signup flow selections removes routing, and blank CFP tags restore the default.
+Saving configuration does not change whether the integration is enabled; a new
+integration starts disabled.
+
 Credentials stay in the deployment or provider's secret-management surface.
 An unconfigured integration must degrade safely and must not be described as
 active.
@@ -218,7 +225,23 @@ failure rolls back completion. This attests the verified snapshot: it does not b
 later product submissions. Retrying performs fresh discovery; a clean rerun leaves
 product aliases, capability tokens and timestamps unchanged while recording a new
 request and receipts. A crash before a pass commit rolls back that pass. A crash
-after it leaves the committed changes for the next authorized retry to verify.
+after it leaves the committed changes anonymized. Each completion receipt covers
+only rows inspected in its own execution. Rows anonymized in earlier committed
+passes of an interrupted execution may have lost their discovery selectors. Rows
+anonymized by an earlier interrupted execution that are no longer discoverable
+are not listed or re-verified by the completing execution and are absent from its
+in-memory retained list. Rows anonymized in the completing execution's own passes
+remain in its retained list and are re-verified after their selectors are cleared.
+Rows that remain discoverable are inspected again and included in its retained
+list for verification.
+Retrying creates a new request record after the stale claim is retired;
+it does not replay the earlier request ID or restore its in-memory projections.
+
+Every new `data_subject.erasure_verified` audit receipt (`diff.coverageStatement`)
+and matching domain receipt (`payload.coverageStatement`) quotes this statement,
+including uninterrupted executions and no-op completions:
+
+> This receipt covers only rows inspected in this execution. Rows anonymized by an earlier interrupted execution and no longer discoverable are not re-verified or listed here. Rows that remain discoverable are inspected again.
 
 Financial values and relationship links are retained. Orders erase purchaser and
 billing fields independently. Shared and configuration rows remain unchanged except
@@ -485,6 +508,20 @@ Site settings affect the installation, not only the event you most recently
 opened. Secrets, domains, billing, and schema work retain their separate gates.
 
 ## Arrange the home page
+
+With no saved homepage section rows, the public home page uses this order:
+hero, sponsor logos, sizzle reel, tracks, program days, past speakers,
+testimonials, events directory, news, newsletter, contact, and site directory.
+Sponsor logos provide social proof immediately below the hero when available.
+Tracks and program days preview up to 12 rows each from the featured public
+event (or the next upcoming public event when none is featured). Testimonials
+preview up to 6 highlighted, approved, consented quotes from public events.
+These three sections disappear entirely when they have no eligible data.
+
+Saved homepage rows keep their order, visibility, and section configuration;
+omitted sections are not added automatically. Saved tracks and program days
+have a defensive database limit of 100 rows each; saved testimonials retain
+their existing 100-row limit.
 
 1. Open **Site settings → Homepage order and visibility**.
 2. To add a section, scroll to **Add a section**, enter a key (lowercase words

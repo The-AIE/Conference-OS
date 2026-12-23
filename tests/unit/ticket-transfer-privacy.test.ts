@@ -363,3 +363,32 @@ it.each([null, 'old-clerk', 'verified-email-account'])('keeps authorized verific
   expect(names).toContain('ContactVerification');
   expect(names).toContain('RequestTransferLink');
 });
+
+
+it.each([true, false])('transfer keeps three attempts and shared bounded backoff (exhaust=%s)', async exhaust => {
+  const realTransaction = seam.db.$transaction as (run: (tx: unknown) => Promise<unknown>, options: unknown) => Promise<unknown>;
+  const conflict = new Prisma.PrismaClientKnownRequestError('private detail', { code: 'P2034', clientVersion: 'test' });
+  const transaction = vi.fn().mockRejectedValue(conflict);
+  if (!exhaust) transaction.mockRejectedValueOnce(conflict).mockImplementationOnce(realTransaction);
+  seam.db.$transaction = transaction;
+  const timer = vi.spyOn(globalThis, 'setTimeout');
+  const promise = transferTicket(input);
+  await vi.runAllTimersAsync();
+  const result = await promise;
+  expect(transaction).toHaveBeenCalledTimes(exhaust ? 3 : 2);
+  if (exhaust) {
+    expect(result.error).toBe('The ticket could not be transferred. Please try again.');
+    expect(state.auditLog).toHaveLength(0);
+    expect(seam.deliveries).toEqual([]);
+  } else {
+    expect(result.data).toEqual({ completed: true });
+    expect(state.auditLog).toHaveLength(1);
+  }
+  const delays = timer.mock.calls.map(call => call[1]);
+  expect(delays).toHaveLength(exhaust ? 2 : 1);
+  delays.forEach((delay, i) => {
+    expect(delay).toBeGreaterThanOrEqual(25 * (i + 1));
+    expect(delay).toBeLessThanOrEqual(25 * (i + 1) + 25);
+  });
+  for (const [, options] of transaction.mock.calls) expect(options).toEqual({ isolationLevel: 'Serializable', timeout: 15000 });
+});

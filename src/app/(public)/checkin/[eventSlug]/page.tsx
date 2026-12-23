@@ -46,6 +46,8 @@ export default async function CheckinEventPage({ params }: CheckinEventPageProps
     notFound();
   }
 
+  await requireCheckinOrAdmin(`/checkin/${eventSlug}`, event.id);
+
   return (
     <div className="min-h-screen bg-gray-900 text-white">
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">

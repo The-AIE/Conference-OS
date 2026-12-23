@@ -119,6 +119,9 @@ vi.mock('@/lib/referral-click-server', () => ({
   readReferralCookieCode: mocks.readReferralCookieCode,
 }));
 vi.mock('@/lib/sponsor-consent-server', () => ({
+  // #329: the badge-scan reference read at submit; none means the
+  // registration's own choice stands.
+  badgeScanReferenceAtSubmit: vi.fn().mockResolvedValue(undefined),
   captureSponsorConsentAfterRegistration: mocks.captureSponsorConsent,
   loadEventSponsorTierScope: mocks.loadEventSponsorTierScope,
   resolveConsentSourceIp: mocks.resolveConsentSourceIp,

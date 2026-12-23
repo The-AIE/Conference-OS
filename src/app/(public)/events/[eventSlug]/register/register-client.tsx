@@ -17,8 +17,8 @@ import {
 } from './use-linked-discount-code';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { BadgeScanChoice } from './badge-scan-choice';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
-import type { EventStatus } from '@prisma/client';
 import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
   validateDiscountCode,
@@ -45,75 +45,16 @@ import {
 import { isEventRegistrationClosed } from '@/lib/external-ticket';
 import {
   TIER_LADDER_STATUS_LABELS,
-  type TierLadderStatus,
 } from '@/lib/ticket-tiers';
 import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
 
-type AppliedDiscount = {
-  id: string;
-  discountPercent: number | null;
-  discountAmount: number | null;
-};
-
-/**
- * Paid-checkout GET URL. Always includes registrationId and eventSlug so
- * first-time PENDING checkout-initiation still works without a token.
- * Sets `token` only when a non-empty confirmation capability is present.
- */
-export function buildPaidCheckoutHref(
-  registrationId: string,
-  eventSlug: string,
-  confirmationToken?: string | null
-): string {
-  const qs = new URLSearchParams();
-  qs.set('registrationId', registrationId);
-  qs.set('eventSlug', eventSlug);
-  if (typeof confirmationToken === 'string' && confirmationToken.length > 0) {
-    qs.set('token', confirmationToken);
-  }
-  return `/api/checkout?${qs.toString()}`;
-}
-
-export interface RegisterEventDTO {
-  id: string;
-  slug: string;
-  name: string;
-  startDate: Date;
-  endDate: Date;
-  timezone: string;
-  status: EventStatus;
-}
-
-interface RegisterTicketDTO {
-  id: string;
-  name: string;
-  description: string | null;
-  price: number;
-  quantity: number;
-  publishRemainingCount: boolean;
-}
-
-interface RegisterClientProps {
-  event: RegisterEventDTO;
-  ticketTypes: Array<
-    RegisterTicketDTO & {
-      sold: number;
-      held: number;
-      remaining: number;
-      ladderStatus?: TierLadderStatus;
-      purchasable?: boolean;
-    }
-  >;
-  registrationCount: number;
-  totalCapacity: number;
-  questions: PublicRegistrationQuestion[];
-  /**
-   * Submit the loaded TERMS updatedAt ISO value, or template for fallback terms, with clickwrap
-   * acceptance. The server uses it to reject a stale tab.
-   */
-  termsDocumentUpdatedAt: string;
-}
-
+import {
+  buildPaidCheckoutHref,
+  type AppliedDiscount,
+  type RegisterClientProps,
+  type RegisterEventDTO,
+} from './register-client-types';
+export { buildPaidCheckoutHref, type RegisterEventDTO };
 export default function RegisterClient({
   event,
   ticketTypes,
@@ -150,6 +91,8 @@ export default function RegisterClient({
   /** Keep optional sponsor data-sharing consent unchecked until explicitly selected. */
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
+  /** Badge scans share by default; checked means "don't share on scans". */
+  const [badgeScanOptOut, setBadgeScanOptOut] = useState(false);
   /** Keep optional community invitation consent unchecked until explicitly selected. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   /** Terms acceptance is required to register and starts unchecked. */
@@ -307,6 +250,7 @@ export default function RegisterClient({
       phone: phone.trim() || undefined,
       smsConsent,
       sponsorDataSharingConsent,
+      badgeScanOptOut,
       communityInviteConsent,
       termsAccepted,
       termsDocumentUpdatedAt,
@@ -570,6 +514,12 @@ export default function RegisterClient({
                 .
               </span>
             </label>
+            <BadgeScanChoice
+              eventName={event.name}
+              eventSlug={event.slug}
+              optOut={badgeScanOptOut}
+              onOptOutChange={setBadgeScanOptOut}
+            />
             <label className="mt-4 flex items-start gap-2 text-sm text-gray-600">
               <input
                 type="checkbox"

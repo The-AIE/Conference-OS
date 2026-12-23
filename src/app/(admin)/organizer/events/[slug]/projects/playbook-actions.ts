@@ -9,6 +9,7 @@
  * the event start.
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
@@ -343,11 +344,8 @@ export async function createProjectFromPlaybookAction(
       },
     };
   } catch (error) {
-    log.error('createProjectFromPlaybookAction failed:', error);
-    return {
-      success: false,
-      error: 'Failed to create from Playbook',
-    };
+    log.error('createProjectFromPlaybookAction failed:', undefined, boundedErrorFields(error));
+    return { success: false, error: 'Failed to create from Playbook' };
   }
 }
 
@@ -471,7 +469,7 @@ export async function saveProjectAsTemplateAction(
       },
     };
   } catch (error) {
-    log.error('saveProjectAsTemplateAction failed:', error);
+    log.error('saveProjectAsTemplateAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to save project as template' };
   }
 }
@@ -580,7 +578,7 @@ export async function previewPlaybookAction(
       },
     };
   } catch (error) {
-    log.error('previewPlaybookAction failed:', error);
+    log.error('previewPlaybookAction failed:', undefined, boundedErrorFields(error));
     return {
       success: false,
       error: 'Preview failed',
@@ -830,7 +828,7 @@ export async function previewPlaybookReanchorAction(
       data: toPreviewData(computed.proposal),
     };
   } catch (error) {
-    log.error('previewPlaybookReanchorAction failed:', error);
+    log.error('previewPlaybookReanchorAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Re-anchor preview failed' };
   }
 }
@@ -943,7 +941,7 @@ export async function applyPlaybookReanchorAction(
       // event start. A legacy organizer-plan project's fixed anchor is not
       // the event start, and saying so would persist a false audit record.
       const anchorLabel = reanchorEventStart instanceof Date ? 'event start' : 'Playbook anchor';
-      const recorded = await recordActivity(
+      await recordActivity(
         {
           eventId: event.id,
           name: ACTIVITY_EVENT_NAMES.projectReanchored,
@@ -966,11 +964,9 @@ export async function applyPlaybookReanchorAction(
           actorType: 'HUMAN',
           actorId,
         },
-        tx
+        tx,
+        { transactional: true }
       );
-      if (!recorded.ok) {
-        throw new Error(recorded.error);
-      }
 
       return {
         kind: 'ok' as const,
@@ -997,7 +993,7 @@ export async function applyPlaybookReanchorAction(
       },
     };
   } catch (error) {
-    log.error('applyPlaybookReanchorAction failed:', error);
+    log.error('applyPlaybookReanchorAction failed:', undefined, boundedErrorFields(error));
     return { success: false, error: 'Failed to re-anchor Playbook dates' };
   }
 }

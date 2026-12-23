@@ -4,16 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle, ArrowRight } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  createCfpRequestId,
-  cfpSubmissionSchema,
-  type CfpSubmissionFormInput,
-} from '@/lib/cfp-validation';
+import { createCfpRequestId, cfpSubmissionSchema, type CfpSubmissionFormInput } from '@/lib/cfp-validation';
 import {
   CFP_STEP_FIELDS,
   firstStepWithErrors,
@@ -24,6 +20,7 @@ import {
 import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
 import { UploadButton } from '@/lib/uploadthing';
 import { submitCfpProposal } from './actions';
+import { CfpCoPresentersField } from './cfp-co-presenters-field';
 
 /** Preview only https URLs. A typed `javascript:` or `data:` value must not become an img src. */
 function httpsPhotoPreview(value: unknown): string | null {
@@ -103,13 +100,17 @@ export default function CfpForm({
     handleSubmit,
     control,
     trigger,
-    setValue,
-    formState: { errors, isSubmitting },
+    setValue, getValues, unregister, formState: { errors, isSubmitting },
   } = useForm<CfpSubmissionFormInput>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     resolver: zodResolver(cfpSubmissionSchema) as any,
     defaultValues: defaults,
   });
+
+  const pastTalkDrafts = useRef<Pick<CfpSubmissionFormInput, 'videoUrl' | 'slidesUrl'>>({}); const setPastTalksHidden = (hidden: boolean) => {
+    if (hidden) { pastTalkDrafts.current = { videoUrl: getValues('videoUrl'), slidesUrl: getValues('slidesUrl') }; unregister(['videoUrl', 'slidesUrl']); }
+    else { setValue('videoUrl', pastTalkDrafts.current.videoUrl); setValue('slidesUrl', pastTalkDrafts.current.slidesUrl); }
+    setFirstTimeSpeaker(hidden); };
 
   /**
    * Validate the current step before advancing. Allow backward navigation without validation so
@@ -117,10 +118,7 @@ export default function CfpForm({
    */
   const goToStep = async (target: CfpStep) => {
     if (target > step) {
-      const valid = await trigger(
-        CFP_STEP_FIELDS[step] as CfpFieldName[],
-        { shouldFocus: true }
-      );
+      const valid = await trigger(CFP_STEP_FIELDS[step] as CfpFieldName[], { shouldFocus: true });
       if (!valid) {
         setStepError('Please fix the highlighted fields before continuing.');
         return;
@@ -721,6 +719,8 @@ export default function CfpForm({
                 </div>
               )}
 
+              <CfpCoPresentersField control={control} register={register} errors={errors} />
+
               <div>
                 <label htmlFor="cfp-speaker-notes" className="block text-sm font-medium text-gray-700 mb-1">
                   Speaker Notes
@@ -748,7 +748,7 @@ export default function CfpForm({
                   <input
                     type="checkbox"
                     checked={firstTimeSpeaker}
-                    onChange={(e) => setFirstTimeSpeaker(e.target.checked)}
+                    onChange={(e) => setPastTalksHidden(e.target.checked)}
                     className="mt-0.5 rounded border-gray-300"
                   />
                   <span>

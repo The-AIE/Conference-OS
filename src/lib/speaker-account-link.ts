@@ -6,6 +6,7 @@
 import { Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { runSessionLockWaiter } from "@/lib/session-lock-tx";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { findIdsMatchingVerifiedEmails } from "@/lib/identity/verified-email-match";
 import {
@@ -114,7 +115,7 @@ export async function writeSessionWithSpeakerLinkGuard<T>(
   write: (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => Promise<T>,
 ): Promise<T> {
   if (nextSpeakerName === undefined) return write(prisma, {});
-  return prisma.$transaction(async (tx) => {
+  return runSessionLockWaiter(async (tx) => {
     const [session] = await tx.$queryRaw<LockedSession[]>(
       lockSessionForSpeakerLinkSql(sessionId),
     );
@@ -172,7 +173,7 @@ async function linkSessionToAccount(
   expectedSpeakerName: string,
   { requireName }: { requireName: boolean },
 ): Promise<SessionLinkResult> {
-  return prisma.$transaction(async (tx) => {
+  return runSessionLockWaiter(async (tx) => {
     const [session] = await tx.$queryRaw<LockedSession[]>(
       lockSessionForSpeakerLinkSql(sessionId),
     );
@@ -402,7 +403,7 @@ export async function unlinkSessionSpeaker(
 ): Promise<SpeakerAccountLinkOutcome> {
   const eventSlug = await sessionEventSlug(sessionId);
   if (!eventSlug) return { ok: false, error: "Session not found." };
-  const outcome = await prisma.$transaction(async (tx) => {
+  const outcome = await runSessionLockWaiter(async (tx) => {
     const [session] = await tx.$queryRaw<LockedSession[]>(
       lockSessionForSpeakerLinkSql(sessionId),
     );

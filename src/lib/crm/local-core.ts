@@ -172,54 +172,6 @@ export function crmCollisionSourceFingerprint(input: {
 }
 
 /**
- * Fingerprint the reviewed collision snapshot so a refreshed import cannot substitute unreviewed
- * data before approval. This deterministic, non-cryptographic comparison must still match at write
- * time or the decision fails closed and requires a refresh.
- */
-export function crmCollisionSnapshotFingerprint(input: {
-  incomingEmail: string;
-  incomingFirstName?: string | null;
-  incomingLastName?: string | null;
-  incomingCompanyName?: string | null;
-  incomingJobTitle?: string | null;
-  /**
-   * Include the phone in compare-and-set because acceptance reads it after claiming the row.
-   * Otherwise a concurrent phone-only refresh could apply data the reviewer never saw.
-   */
-  incomingPhone?: string | null;
-  /**
-   * Include incomingEventId because an upsert can change it without changing sourceFingerprint.
-   * Acceptance uses it for contact links and PARTNER subject derivation, so it must be covered by the
-   * stale-snapshot check.
-   */
-  incomingEventId?: string | null;
-  incomingTags: string[];
-  incomingRoleHints: string[];
-  existingFirstName?: string | null;
-  existingLastName?: string | null;
-  /** Include source and sourceLabel because both are displayed in the review modal. */
-  source?: string;
-  sourceLabel?: string | null;
-}): string {
-  const parts = [
-    input.incomingEmail,
-    input.incomingFirstName ?? "",
-    input.incomingLastName ?? "",
-    input.incomingCompanyName ?? "",
-    input.incomingJobTitle ?? "",
-    input.incomingPhone ?? "",
-    input.incomingEventId ?? "",
-    [...input.incomingTags].sort().join(","),
-    [...input.incomingRoleHints].sort().join(","),
-    input.existingFirstName ?? "",
-    input.existingLastName ?? "",
-    input.source ?? "",
-    input.sourceLabel ?? "",
-  ];
-  return parts.join("␟");
-}
-
-/**
  * PARTNER self-link identity. Encodes eventId so the same prospect can
  * exist on two events without collapsing under
  * @@unique([contactId, subjectKind, subjectId]).

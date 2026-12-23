@@ -447,7 +447,7 @@ model KbArticle {  // knowledge base backing the support chatbot + help center
 - `Testimonial` gains `speakerProfileId?` / display-on-profile toggle: members can submit a testimonial from their own profile page (same moderation queue as SMS testimonials) and approved ones can render on their public profile.
 - `EventRole` roles list gains `READ_ONLY` — a read-only administrator who can view the entire `/organizer` back-end (including dashboards and logs) but has no mutations; enforced in the service layer, not just UI.
 - **SupportChat escalation** gains: on escalation, generate an email inquiry (Resend, to event support address, full transcript) AND a Monday.com item (board/group configurable per event; env `MONDAY_API_TOKEN`, `MONDAY_BOARD_ID`) with contact info + topic + transcript link. Chatbot grounds on `KbArticle` + `FaqItem` + event data (existing agent context pattern).
-- **Integrations** (per-event settings page): Beehiiv (ESP provider exists — surface list/automation pick in UI), Monday.com (CRM tickets + optional volunteer sync, already referenced in FEATURES.md), Meetup.com (pull the group's upcoming meetups onto the org home / community page; Meetup API access is limited — fall back to ICS/RSS ingestion), generic outbound webhooks (§G) for other CRMs.
+- **Integrations** (per-event settings page): Beehiiv (ESP provider exists — surface list/automation pick in UI), Monday.com (CRM tickets + optional volunteer sync, also specified in `docs/marketing-site-and-profiles-spec.md`), Meetup.com (pull the group's upcoming meetups onto the org home / community page; Meetup API access is limited — fall back to ICS/RSS ingestion), generic outbound webhooks (§G) for other CRMs.
 
 ## U. Speaker notification & social cards
 

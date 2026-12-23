@@ -123,6 +123,7 @@ jobs:
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GH_FETCH_TOKEN
           echo "Ordering base SHA (origin/$BASE_REF tip): ${BASE_SHA}"
+          export ORDERING_BASE_SHA="${BASE_SHA}"
 
           # Path-change precheck: use `git diff --quiet` (no pipe). Under
           # `set -euo pipefail`, `echo "$CHANGED" | grep -q` can false-negative
@@ -155,32 +156,71 @@ jobs:
 
           node --input-type=module <<'EOF'
           import fs from "node:fs";
+          import { execFileSync } from "node:child_process";
           import {
             evaluateMigrationOrdering,
             formatMigrationOrderingErrors,
           } from "./scripts/migration-ordering-guard.mjs";
+          import {
+            RECONCILIATION_PATH,
+            evaluateReconciliation,
+            parseReconciliationManifest,
+          } from "./scripts/migration-ordering-reconciliation.mjs";
 
-          const baseDirs = fs
-            .readFileSync("/tmp/base-migration-dirs.txt", "utf8")
-            .split("\n")
-            .filter(Boolean);
-          const headDirs = fs
-            .readFileSync("/tmp/head-migration-dirs.txt", "utf8")
-            .split("\n")
-            .filter(Boolean);
+          const baseSha = process.env.ORDERING_BASE_SHA;
+          const baseDirs = fs.readFileSync("/tmp/base-migration-dirs.txt", "utf8").split("\n").filter(Boolean);
+          const headDirs = fs.readFileSync("/tmp/head-migration-dirs.txt", "utf8").split("\n").filter(Boolean);
 
           const result = evaluateMigrationOrdering({ baseDirs, headDirs });
-          if (!result.ok) {
-            for (const line of formatMigrationOrderingErrors(result)) {
-              console.error(`::error::${line}`);
+          let outOfOrder = result.outOfOrder;
+          let reconciled = [];
+          let reconciliationErrors = [];
+
+          function gitShow(rev, path) {
+            try {
+              return execFileSync("git", ["show", rev + ":" + path], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+            } catch {
+              return null;
+            }
+          }
+
+          if (outOfOrder.length > 0) {
+            const manifestText = fs.existsSync(RECONCILIATION_PATH) ? fs.readFileSync(RECONCILIATION_PATH, "utf8") : null;
+            if (manifestText !== null) {
+              const manifest = parseReconciliationManifest(manifestText);
+              const evaluation = evaluateReconciliation({
+                baseDirs: result.base,
+                outOfOrder,
+                reconciliations: manifest.reconciliations,
+                manifestErrors: manifest.errors,
+                readHeadSql: (dir) => gitShow("HEAD", "prisma/migrations/" + dir + "/migration.sql"),
+                readBaseSql: (dir) => gitShow(baseSha, "prisma/migrations/" + dir + "/migration.sql"),
+              });
+              reconciled = evaluation.reconciled;
+              outOfOrder = evaluation.rejected;
+              reconciliationErrors = evaluation.errors;
+            }
+          }
+
+          const ok = outOfOrder.length === 0 && result.removed.length === 0 && reconciliationErrors.length === 0;
+          if (!ok) {
+            for (const line of formatMigrationOrderingErrors({ ...result, outOfOrder })) {
+              console.error("::error::" + line);
+            }
+            for (const line of reconciliationErrors) {
+              console.error("::error::" + line);
             }
             process.exit(1);
           }
           console.log(
-            `Migration ordering OK: added=${result.added.length} removed=${result.removed.length} maxBase=${result.maxBase ?? "(none)"}`
+            "Migration ordering OK: added=" + result.added.length + " removed=" + result.removed.length +
+              " reconciled=" + reconciled.length + " maxBase=" + (result.maxBase ?? "(none)"),
           );
+          if (reconciled.length > 0) {
+            console.log("Reconciled out-of-order migrations (declared in " + RECONCILIATION_PATH + "): " + reconciled.join(", "));
+          }
           if (result.added.length > 0) {
-            console.log(`Added: ${result.added.join(", ")}`);
+            console.log("Added: " + result.added.join(", "));
           }
           EOF
 

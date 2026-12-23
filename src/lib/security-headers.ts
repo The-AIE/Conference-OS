@@ -7,6 +7,7 @@ import { parseFragment } from "parse5";
 import type { DefaultTreeAdapterTypes, ParserError } from "parse5";
 import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";
 import { trackerCspSources } from "./tracker-hosts";
+import { imageSourceAllowsUrl, isAllowedHttpsSrc, isIPv4Literal } from "./csp-url";
 
 /**
  * Set allowlist-based security headers for known ConferenceOS dependencies without unsafe-eval
@@ -18,6 +19,9 @@ export type SecurityHeader = { key: string; value: string };
 
 /** Request header middleware sets so Server Components can read the nonce. */
 export const CSP_NONCE_HEADER = "x-nonce";
+
+/** Middleware overwrites this request header; action payloads cannot select CSP self. */
+export const CSP_REQUEST_ORIGIN_HEADER = "x-csp-request-origin";
 
 /** Standalone consent has no scripts; form-action would also block its validated OAuth redirect. */
 export const MCP_OAUTH_CONSENT_CSP =
@@ -33,17 +37,6 @@ export type ContentSecurityPolicyOptions = {
    */
   nonce: string;
 };
-
-/**
- * Detect IPv4 literals in Edge code without node:net, treating leading-zero octets as IP-like
- * because URL implementations disagree on their interpretation. Callers reject these ambiguous
- * hosts. Define the check early because module-load Clerk host derivation also uses it.
- */
-function isIPv4Literal(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4) return false;
-  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
-}
 
 /**
  * Hosts allowed to load scripts (fallback for browsers without strict-dynamic).
@@ -72,10 +65,11 @@ export const SCRIPT_SRC_HOSTS = [
 /** Base script hosts plus tracker hosts for vendors enabled in `env`. */
 export function effectiveScriptSrcHosts(
   env: NodeJS.ProcessEnv = process.env,
+  trackerScripts = trackerCspSources(env).script,
 ): string[] {
   return [
     ...SCRIPT_SRC_BEFORE_TRACKERS,
-    ...trackerCspSources(env).script,
+    ...trackerScripts,
     ...SCRIPT_SRC_AFTER_TRACKERS,
   ];
 }
@@ -384,40 +378,6 @@ function scriptRejectedByParserFacts(
   return !rawSrcIsQuoted(html, loc.attrs?.src);
 }
 
-function hostPatternMatches(hostname: string, entry: string): boolean {
-  const prefix = "https://";
-  if (!entry.startsWith(prefix)) return false;
-  const pattern = entry.slice(prefix.length).toLowerCase();
-  if (pattern.startsWith("*.")) {
-    const suffix = pattern.slice(1);
-    return hostname.endsWith(suffix) && hostname.length > suffix.length;
-  }
-  return hostname === pattern;
-}
-
-function isAllowedHttpsSrc(
-  src: string,
-  allowedHosts: readonly string[],
-): boolean {
-  if (!src || /[\s<>"'\\]/.test(src) || /[\u0000-\u001F]/.test(src)) {
-    return false;
-  }
-  let url: URL;
-  try {
-    url = new URL(src);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== "https:") return false;
-  if (url.username !== "" || url.password !== "") return false;
-  if (url.port !== "" && url.port !== "443") return false;
-  const hostname = url.hostname.toLowerCase();
-  if (!hostname || isIPv4Literal(hostname) || hostname.includes(":")) {
-    return false;
-  }
-  return allowedHosts.some((entry) => hostPatternMatches(hostname, entry));
-}
-
 function acceptAllowedScript(
   element: HtmlElement,
   html: string,
@@ -693,6 +653,35 @@ export function mediaSrcAllowsUrl(url: string): boolean {
   return isAllowedHttpsSrc(url, mediaSrcHostSources());
 }
 
+/** The exact img-src list emitted in the CSP; no separate organizer allowlist. */
+function imgSrcSources(trackerImages = trackerCspSources().img): string[] {
+  return [
+    "'self'",
+    "data:",
+    "blob:",
+    "https://api.dicebear.com",
+    "https://img.clerk.com",
+    "https://*.clerk.com",
+    "https://*.clerk.accounts.dev",
+    // Allow image hosts only for configured analytics vendors.
+    ...trackerImages,
+    "https://*.public.blob.vercel-storage.com",
+    "https://utfs.io",
+    "https://*.ufs.sh",
+    "https://images.unsplash.com",
+    // Allow YouTube thumbnail images used by recording embeds.
+    "https://i.ytimg.com",
+    ...imageRemoteHostSources(),
+    // Clerk serves user avatars from the Frontend API host on custom domains.
+    ...withOptionalHost([], CLERK_FRONTEND_API_HOST, "https"),
+  ];
+}
+
+/** Match a canonically validated image against the emitted img-src sources. */
+export function imgSrcAllowsUrl(value: URL, currentOrigin: string): 'self' | 'host' | false {
+  return imageSourceAllowsUrl(value, currentOrigin, imgSrcSources());
+}
+
 /** Content-Security-Policy value for HTML/document responses (nonce required). */
 export function buildContentSecurityPolicy(
   options: ContentSecurityPolicyOptions,
@@ -720,7 +709,7 @@ export function buildContentSecurityPolicy(
       "'self'",
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
-      ...withOptionalHost(effectiveScriptSrcHosts(), clerkFapi, "https"),
+      ...withOptionalHost(effectiveScriptSrcHosts(process.env, trackers.script), clerkFapi, "https"),
     ].join(" "),
     // Allow inline styles for Tailwind and runtime theme tags; script policy remains the primary XSS
     // boundary.
@@ -730,27 +719,7 @@ export function buildContentSecurityPolicy(
       "'unsafe-inline'",
       "https://fonts.googleapis.com",
     ].join(" "),
-    [
-      "img-src",
-      "'self'",
-      "data:",
-      "blob:",
-      "https://api.dicebear.com",
-      "https://img.clerk.com",
-      "https://*.clerk.com",
-      "https://*.clerk.accounts.dev",
-      // Allow image hosts only for configured analytics vendors.
-      ...trackers.img,
-      "https://*.public.blob.vercel-storage.com",
-      "https://utfs.io",
-      "https://*.ufs.sh",
-      "https://images.unsplash.com",
-      // Allow YouTube thumbnail images used by recording embeds.
-      "https://i.ytimg.com",
-      ...imageRemoteHostSources(),
-      // Clerk serves user avatars from the Frontend API host on custom domains.
-      ...withOptionalHost([], clerkFapi, "https"),
-    ].join(" "),
+    ["img-src", ...imgSrcSources(trackers.img)].join(" "),
     ["media-src", "'self'", ...mediaSrcHostSources()].join(" "),
     [
       "font-src",

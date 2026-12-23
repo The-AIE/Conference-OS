@@ -390,8 +390,10 @@ export async function awardKarma(
   } catch (error) {
     // Two first-time requests can both pass the historical ledger lookup.
     // The nullable unique claim is the database-enforced arbiter; the loser
-    // gets the same idempotent result as a later retry.
-    if (oneTime && isPrismaUniqueConstraintError(error)) {
+    // gets the same idempotent result as a later retry only on the root client.
+    // An interactive transaction is aborted after P2002: propagate the original
+    // failure so its caller cannot continue or mistake a rollback for a commit.
+    if (client === prisma && oneTime && isPrismaUniqueConstraintError(error)) {
       return { awarded: false, reason: 'already_awarded', activityKey: key };
     }
     throw error;

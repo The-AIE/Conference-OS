@@ -88,7 +88,7 @@ describe('MCP dynamic sponsor pipeline contract', () => {
         },
       ],
       deals: [
-        { id: 'deal-1', stage: 'legacy-only', stageConfigured: false },
+        { id: 'deal-1', stage: 'legacy-only', stageConfigured: false, paid: false, invoiceSentDate: '2026-12-17', invoiceReference: 'ref 😀' },
       ],
     });
     const tool = MCP_CRM_TOOLS.find(
@@ -118,7 +118,7 @@ describe('MCP dynamic sponsor pipeline contract', () => {
         },
       ],
       deals: [
-        { id: 'deal-1', stage: 'legacy-only', stageConfigured: false },
+        { id: 'deal-1', stage: 'legacy-only', stageConfigured: false, paid: false, invoiceSentDate: '2026-12-17', invoiceReference: 'ref 😀' },
       ],
     });
     expect(tool!.behaviorSummary).toContain('flat deals array');

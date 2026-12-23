@@ -1,14 +1,36 @@
-# Runbook: isolated ConferenceOS demo refresh (#1061)
+# Runbook: `conference-os-demo` compatibility-install refresh (#1061)
 
-Use this runbook to provision or deliberately refresh the persistent demo
-shop window. The demo is a separate Vercel project (`conference-os-demo`)
-with its own Neon database. It must never use the canonical production
-endpoint or the canonical install's nonproduction preview pool. The public
-origin is the alias that project serves. It is not stored in this file.
+## Served-demo stop
+
+The recorded 1.0 release decision says `dev.conferenceos.io` is served from
+Vercel project `conference-os-vercel` and `release`; it is not the
+`conference-os-demo` install-map key addressed by this runbook. Repository
+automation still actively consumes that compatibility key, but the repository
+does not prove what provider project or domain, if any, it currently binds.
+
+There is no supported destructive refresh path in this tree for the served
+demo at `dev.conferenceos.io`. **Do not use any command below to refresh it.**
+Do not relink a checkout, deploy, change environment variables, rotate
+credentials, migrate, purge, or seed based on the recorded release context or
+the install-map label alone.
+
+The remaining procedures are retained only for the active compatibility
+install. Before creating a Neon resource, an operator must resolve the exact
+team, Vercel project, domain, intended Neon project and branch, and environment
+scope from authoritative provider settings; verify that the target is a
+deliberately isolated compatibility install; and record authorization for that
+exact target. An existing resource also requires its resolved database
+fingerprint to be compared with every protected-install fingerprint before any
+use. For a new resource, make the same comparison once its endpoint fingerprint
+exists and before any migration, purge, seed, or other use of its `DATABASE_URL`.
+An unknown value, an `@operator/` placeholder, a protected fingerprint match,
+or any claim that the target is `dev.conferenceos.io` is a hard stop before the
+first hosted or destructive action.
 
 ## Safety boundaries
 
-- Canonical Production is the `conference-os-vercel` install. Its endpoint
+- The canonical Production automation key is the `conference-os-vercel`
+  install. Its endpoint
   fingerprint is that install's `neon.production.endpointFingerprint` in the
   committed install map. The sample sentinel `ep-example-prod` is not that
   host. Do not change the canonical install in this runbook. A missing or
@@ -18,8 +40,11 @@ origin is the alias that project serves. It is not stored in this file.
 - Never paste a connection string, password, Clerk secret, or payment secret in
   git, chat, logs, screenshots, or an issue comment. Record hostnames and
   endpoint fingerprints only.
-- Demo accepts Clerk development keys (`pk_test_` / `sk_test_`) only. Payment
-  setup is tracked separately in #1072 and is not part of this refresh.
+- If the verified compatibility install is deliberately operated as a
+  non-contacting demo, it accepts Clerk development keys (`pk_test_` /
+  `sk_test_`) only. This does not authorize changing Clerk keys or adding
+  `ALLOW_CLERK_TEST_KEYS=1` on an unverified target. Payment setup is tracked
+  separately in #1072 and is not part of this refresh.
 - `scripts/seed-ai-space-jam.ts` is operator-run. Agents must not execute it
   against a database. The script changes only the `ai-space-jam` event, but it
   is still a destructive refresh of that event's child rows.
@@ -44,16 +69,18 @@ origin is the alias that project serves. It is not stored in this file.
   SEED_FORCE=1 npm run purge:demo -- --apply
   ```
 
-## One-time owner provisioning (completed 2026-08-05)
+## Recorded compatibility provisioning (2026-08-05; not current provider evidence)
 
 This is an Owner control-plane step because it creates credentials and may
 affect Neon billing.
 
-1. In the Vercel team that owns **`conference-os-demo`**, open that project
-   → **Storage**. The team slug is not stored in this file. If you cannot
-   read it from the Vercel project, stop. Do not guess a team.
-2. Create a new Neon Postgres resource and connect it to
-   **`conference-os-demo` only**, **Production** environment only. For
+1. Only after the served-demo stop above is satisfied, open the provider
+   project independently verified as the target corresponding to
+   **`conference-os-demo`** → **Storage**. The team slug is not stored in this
+   file. If you cannot resolve it from the provider, stop. Do not guess a team
+   or infer the project from the install key.
+2. Create a new Neon Postgres resource and connect it to that verified
+   compatibility project only, **Production** environment only. For
    Preview, use a separate resource with Preview scope only. Do not select
    `conference-os-vercel` or the deprecated duplicate project. Do not copy a
    project name or region from `config/install-database-map.example.json`.
@@ -62,7 +89,8 @@ affect Neon billing.
    map (`conference-os-demo` → `neon.production.endpointFingerprint`). Do not
    write the host into this file or into `docs/DEPLOYMENT.md`. Never record
    the URL.
-4. In `conference-os-demo` → **Settings → Environment Variables**, verify:
+4. In the independently verified compatibility project → **Settings →
+   Environment Variables**, verify:
 
    - `DATABASE_URL` is the dedicated pooled demo URL in Production only;
    - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` begins `pk_test_`;
@@ -74,9 +102,9 @@ affect Neon billing.
 
 5. Only after the dedicated resource is attached and `DATABASE_URL` points to
    its endpoint, disconnect the canonical install's nonproduction Neon
-   resource from **`conference-os-demo` only**. Re-list integrations and prove
-   `conference-os-vercel` still has its intended Production and nonproduction
-   resources.
+   resource from the independently verified compatibility project only.
+   Re-list integrations and prove no other provider project or environment was
+   changed. The install map cannot provide this proof.
 
 Stop if the demo endpoint equals Production or the default Preview endpoint.
 Do not deploy, migrate, or seed an ambiguous target.

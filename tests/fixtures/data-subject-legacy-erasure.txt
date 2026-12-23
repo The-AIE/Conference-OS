@@ -303,6 +303,7 @@ export async function eraseDataSubject(
               youtubeUrl: null,
               websiteUrl: null,
               speakerNotes: null,
+              coPresentersJson: null,
               travelDetails: null,
               avNeeds: null,
               shirtSize: null,

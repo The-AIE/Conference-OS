@@ -195,13 +195,17 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}, policy = {}) {
   }
   for (const field of ["host", "hostaddr", "port", "user", "password"]) parsed.searchParams.delete(field);
   parsed.port = target.port;
+  // pg treats an empty options value as permission to inherit PGOPTIONS. A
+  // truthy whitespace value supplies no server switches and prevents fallback.
+  const startupOptions = parsed.searchParams.getAll("options").at(-1) || options.options || " ";
+  if (parsed.searchParams.has("options")) parsed.searchParams.set("options", startupOptions);
   // Serialize decoded credentials once, without passing escapes through a URL
   // credential setter or retaining query fields that pg can reinterpret.
   const credentials = encodeURIComponent(target.user)
     + (target.password ? `:${encodeURIComponent(target.password)}` : "");
   const connectionString = `${parsed.protocol}//${credentials}@${parsed.host}${parsed.pathname}${parsed.search}`;
   return {
-    ...options, connectionString, ssl,
+    ...options, connectionString, ssl, options: startupOptions,
     ...(sslnegotiation !== null ? { sslnegotiation } : {}),
   };
 }

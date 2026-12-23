@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
+import { sponsorshipActionFailure, type SponsorshipActionResult as ActionResult } from '@/lib/services/sponsorship-action-result';
 import { createLogger } from "@/lib/logger";
 import { getCurrentUser } from '@/lib/auth';
 import { requireEventPermission } from '@/lib/event-permission';
@@ -19,17 +21,10 @@ import {
 
 const log = createLogger("slug-sponsorship-actions");
 
-interface ActionResult {
-  success: boolean;
-  error?: string;
-}
 
 function fail(error: unknown): ActionResult {
-  log.error('Sponsorship action failed:', error);
-  return {
-    success: false,
-    error: error instanceof Error ? error.message : 'Something went wrong',
-  };
+  log.error('Sponsorship action failed:', undefined, boundedErrorFields(error));
+  return sponsorshipActionFailure(error);
 }
 
 function refresh(slug: string) {
@@ -50,8 +45,7 @@ async function resolveEventBySlug(slug: string) {
 /** Slug is the route's event. A missing slug is not a wildcard. */
 async function eventForSlug(slug: string) {
   const event = await resolveEventBySlug(slug);
-  if (!event) return null;
-  return event;
+  return event ?? null;
 }
 
 // ─── Levels ───────────────────────────────────────────────
@@ -628,7 +622,7 @@ export async function allocateCompTicketsAction(
     };
   } catch (error) {
     const failed = fail(error);
-    return { success: false, error: failed.error };
+    return failed;
   }
 }
 

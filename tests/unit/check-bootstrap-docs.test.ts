@@ -133,6 +133,20 @@ describe("findBootstrapDocDrift", () => {
     expect(isDriftFree(drift)).toBe(false);
   });
 
+  it.each([
+    ['# STRIPE_INVOICE_DUE_DATE_HOLDS="false"', true],
+    ['STRIPE_INVOICE_DUE_DATE_HOLDS="false"', false],
+  ])("requires a parseable assignment for a tracked feature: %s", (source, missing) => {
+    const key = "STRIPE_INVOICE_DUE_DATE_HOLDS";
+    const drift = findBootstrapDocDrift({
+      catalog: [{ key, level: "feature" }],
+      envKeys: parseEnvExampleKeys(source),
+      runbookText: "",
+    });
+    expect(drift.missingFromEnvExample).toEqual(missing ? [key] : []);
+    expect(isDriftFree(drift)).toBe(!missing);
+  });
+
   it("detects a registered .env.example key missing from the catalog", () => {
     const drift = findBootstrapDocDrift({
       catalog,

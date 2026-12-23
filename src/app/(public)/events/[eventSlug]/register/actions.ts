@@ -38,6 +38,7 @@ import { issueAndSendContactVerification } from '@/lib/registration-verify-serve
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { readReferralCookieCode } from '@/lib/referral-click-server';
 import {
+  badgeScanReferenceAtSubmit,
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from '@/lib/sponsor-consent-server';
@@ -45,7 +46,7 @@ import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
 import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
-import { settleWithin } from '@/lib/settle-within';
+import { runValidateDiscountCode, type ValidateDiscountCodeResult } from './validate-discount-helper';
 import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
@@ -57,6 +58,7 @@ import {
 import { respondToDuplicateRegistration } from '@/lib/registrations/duplicate-response';
 import { headers } from 'next/headers';
 import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
+import { eventNameForConsent } from '@/lib/consent-event-name';
 import {
   assertTermsAccepted,
   createTermsAcceptanceInTransaction,
@@ -82,6 +84,8 @@ interface CreateRegistrationInput {
   smsConsent?: boolean;
   /** Optional sponsor data-sharing consent starts unchecked. */
   sponsorDataSharingConsent?: boolean;
+  /** \"Don't share my details when sponsors scan my badge\" (badge scans share by default). */
+  badgeScanOptOut?: boolean;
   /**
    * Optional community invitation consent starts unchecked. Only explicit true records the
    * email-by-community CommPreference.
@@ -231,76 +235,12 @@ function discountedPrice(
   return applyDiscountCents(price, discount);
 }
 
-type ValidateDiscountCodeResult = {
-  data?: Pick<DiscountCode, 'id' | 'discountPercent' | 'discountAmount'>;
-  error?: string;
-};
-
-/**
- * A code check answers within this server-side deadline (below the form's own
- * 15s wait). Server Actions run one at a time in the browser, so a check that
- * never answered would hold registration behind it.
- */
-const VALIDATE_DISCOUNT_DEADLINE_MS = 8_000;
-const VALIDATE_DISCOUNT_TIMEOUT_ERROR =
-  "We couldn't check that code. Try again, or register without it.";
-
 // server-action-guard: public — /events/[eventSlug]/register rate-limits public:register-validate-discount (publicBurst)
 export async function validateDiscountCode(
   input: ValidateDiscountCodeInput
 ): Promise<ValidateDiscountCodeResult> {
-  return settleWithin(
-    (signal) => checkDiscountCode(input, signal),
-    VALIDATE_DISCOUNT_DEADLINE_MS,
-    { error: VALIDATE_DISCOUNT_TIMEOUT_ERROR },
-    {
-      onTimeout: () =>
-        log.warn('validateDiscountCode timed out', {
-          eventId: input.eventId,
-          deadlineMs: VALIDATE_DISCOUNT_DEADLINE_MS,
-        }),
-    }
-  );
+  return runValidateDiscountCode(input);
 }
-
-async function checkDiscountCode(
-  input: ValidateDiscountCodeInput,
-  signal: AbortSignal
-): Promise<ValidateDiscountCodeResult> {
-  const rl = await assertPublicActionRateLimit(
-    'public:register-validate-discount',
-    'publicBurst'
-  );
-  if (!rl.ok) return { error: rl.error };
-  // The caller already answered; a slow limiter must not start the lookup.
-  if (signal.aborted) return { error: VALIDATE_DISCOUNT_TIMEOUT_ERROR };
-
-  try {
-    const discountCode = await assertDiscountUsable(prisma, {
-      eventId: input.eventId,
-      code: input.code,
-      seats: 1,
-    });
-    if (!discountCode) {
-      return { error: 'Discount code not found' };
-    }
-
-    return {
-      data: {
-        id: discountCode.id,
-        discountPercent: discountCode.discountPercent,
-        discountAmount: discountCode.discountAmount,
-      },
-    };
-  } catch (error) {
-    if (error instanceof DiscountNotUsableError) {
-      return { error: error.message };
-    }
-    log.error('Error validating discount code:', error);
-    return { error: 'Failed to validate discount code' };
-  }
-}
-
 // server-action-guard: public — /events/[eventSlug]/register rate-limits public:register and calls assertNotBot
 export async function createRegistration(
   input: CreateRegistrationInput
@@ -320,9 +260,19 @@ export async function createRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // Classify bots before database writes.
+  // Classify bots before database writes and before any consent lock.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
+
+  // Take the submit time and the badge-scan reference before any write. A badge-scan choice stamped
+  // after the reference was made after this submit, and consent capture dates a lost opt-out's retry
+  // from submittedAt.
+  const submittedAt = new Date();
+  const choicesBefore = await badgeScanReferenceAtSubmit({
+    eventId: input.eventId,
+    attendeeEmail: input.email,
+    badgeScanOptOut: input.badgeScanOptOut,
+  });
 
   // Reject demo-event mutations before writes using the server-side demoMode flag rather than client
   // input. Return the normal action-result shape so Next.js does not mask the reason as a generic
@@ -571,18 +521,19 @@ export async function createRegistration(
     }
 
     // Capture sponsor consent after registration; evidence-capture failures must not invalidate the
-    // completed registration.
-    const eventForConsent = await prisma.event.findUnique({
-      where: { id: input.eventId },
-      select: { name: true },
-    });
+    // completed registration. The registration has committed, so nothing here may skip the capture: a
+    // failed event-name lookup falls back to generic wording.
     const tierScope = await loadEventSponsorTierScope(input.eventId);
     await captureSponsorConsentAfterRegistration({
       eventId: input.eventId,
-      eventName: eventForConsent?.name ?? 'this event',
+      eventName: await eventNameForConsent(input.eventId),
       attendeeEmail: email,
       clerkUserId: registration.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+      badgeScanOptOut: input.badgeScanOptOut,
+      registrationId: registration.id,
+      submittedAt,
+      choicesBefore,
       sponsorTierIds: tierScope,
     });
 
@@ -668,10 +619,18 @@ export async function requestInvoiceRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // Classify bots before creating invoice orders or reserving inventory. The client challenge for
-  // /register also requires this server-side enforcement.
+  // Classify bots before creating invoice orders, reserving inventory or taking a consent lock. The
+  // client challenge for /register also requires this server-side enforcement.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
+
+  // Take the submit time and the badge-scan reference before any write, as createRegistration does.
+  const submittedAt = new Date();
+  const choicesBefore = await badgeScanReferenceAtSubmit({
+    eventId: input.eventId,
+    attendeeEmail: input.email,
+    badgeScanOptOut: input.badgeScanOptOut,
+  });
 
   // Reject demo-event mutations and return their reason through the normal action-result shape.
   // Uncaught Server Action errors would be masked as generic server failures.
@@ -927,23 +886,18 @@ export async function requestInvoiceRegistration(
 
     // Capture consent evidence only on first creation; requestKey replays must not duplicate it.
     if (createdFresh) {
-      const eventForConsent = await prisma.event.findUnique({
-        where: { id: input.eventId },
-        select: { name: true },
-      });
+      // Use the account this insert wrote, not a lookup that can fail after the commit.
       const tierScope = await loadEventSponsorTierScope(input.eventId);
-      const reg = result.registrationId
-        ? await prisma.registration.findUnique({
-            where: { id: result.registrationId },
-            select: { clerkUserId: true },
-          })
-        : null;
       await captureSponsorConsentAfterRegistration({
         eventId: input.eventId,
-        eventName: eventForConsent?.name ?? 'this event',
+        eventName: await eventNameForConsent(input.eventId),
         attendeeEmail: email,
-        clerkUserId: reg?.clerkUserId,
+        clerkUserId: identity.clerkUserId,
         sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+        badgeScanOptOut: input.badgeScanOptOut,
+        registrationId: result.registrationId ?? null,
+        submittedAt,
+        choicesBefore,
         sponsorTierIds: tierScope,
       });
 
@@ -952,7 +906,7 @@ export async function requestInvoiceRegistration(
         attendeeEmail: email,
         communityInviteConsent: input.communityInviteConsent === true,
         phone: smsPreferences.value.phone,
-        clerkUserId: reg?.clerkUserId,
+        clerkUserId: identity.clerkUserId,
       });
     }
 

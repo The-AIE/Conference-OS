@@ -1,14 +1,23 @@
 # Runbook: Replace Clerk development keys in Production (#120)
 
-**Audience:** the Vercel team Owner for `conference-os-vercel` and the Clerk
-Production instance admin. The team slug is not stored in this file.  
+**Audience:** Vercel team Owner for a verified real/canonical production
+install and Clerk Production instance admin. The team slug and provider target
+are not stored in this file.
 **Agents:** code guard and documentation only. **Do not** create, rotate, copy,
 or paste real Clerk keys. **Do not** change Vercel Production environment
 variables from an agent session.
 
-**Status:** code guard is live; Production still runs test keys under a
-temporary escape hatch until launch cutover (issue #1348). Evidence table
-below remains empty until live keys are installed.
+**Scope stop:** The recorded 1.0 decision keeps Clerk development keys on the
+served demo at `dev.conferenceos.io`, recorded as Vercel project
+`conference-os-vercel` from `release`. Do not run this live-key cutover against
+that served-demo target and do not infer a target from the repository install
+key. Resolve and verify the provider project, domain, and environment first.
+This runbook applies only to a real/canonical production install; an unknown or
+dual-role target is a hard stop before changing keys.
+
+**Status:** The code guard is live. A real/canonical production install
+requires live keys without the escape hatch. The evidence table below remains
+empty until that cutover is performed on a verified in-scope target.
 
 Related:
 
@@ -35,14 +44,14 @@ Repository guards (this runbook’s code) refuse `pk_test_` / `sk_test_` when
 `VERCEL_ENV=production` or `NEXT_PUBLIC_APP_ENV=production`. They do **not**
 replace secrets for you.
 
-### Temporary pre-launch escape hatch (`ALLOW_CLERK_TEST_KEYS=1`)
+### Scoped served-demo escape hatch (`ALLOW_CLERK_TEST_KEYS=1`)
 
-Canonical Vercel “Production” currently still runs Clerk **development** keys
-because the product is pre-launch and that environment is functionally a
-shared dev site. Merging the #120 hard-assert without an override would fail
-the Production build and take the site down.
+The served-demo Vercel Production target uses Clerk **development** keys under
+the recorded 1.0 exception. The exception prevents the production-key guard
+from failing that served-demo build; it is not an exception for a
+real/canonical production install.
 
-To land the guard safely now and enforce at launch:
+The guard's behavior remains:
 
 | Env var | Effect |
 |---|---|
@@ -65,10 +74,12 @@ keys, that auth is not production-grade, and that issue **#1348** tracks
 removing the override. Live keys under the override produce **no** warning
 (nothing to warn about). Non-production environments never emit this warning.
 
-**This is temporary.** Issue #1348
-tracks the launch step: install matched `pk_live_` / `sk_live_` keys in
-Vercel Production, remove `ALLOW_CLERK_TEST_KEYS` from Production (and
-Preview if set), redeploy, and confirm the assert passes without the hatch.
+For a verified real/canonical production install, issue #1348 tracks installing
+matched `pk_live_` / `sk_live_` keys, removing `ALLOW_CLERK_TEST_KEYS` from
+Production (and from any Preview set), redeploying, and confirming the guard
+passes without the hatch. That instruction does not apply to the recorded 1.0
+served-demo exception. Never remove keys or add/remove the hatch on an
+unverified target.
 
 Agents must **not** set or clear this env var on Vercel. Owner-only.
 
@@ -99,7 +110,10 @@ from a separate Clerk development instance; see [Preview authentication](../DEPL
 ## 2. Preconditions
 
 - [ ] Clerk dashboard access for the ConferenceOS application
-- [ ] Vercel team Owner (or env-var write) on project **`conference-os-vercel`**.
+- [ ] Vercel team Owner (or env-var write access) on the independently verified
+  real/canonical production project. If you cannot resolve the project and
+  prove it is not the served-demo target, stop; do not infer it from an
+  install-map key.
   The team slug is not stored in this file. If you cannot read it from the
   Vercel project, stop. Do not guess a team.
 - [ ] Production origin known: the public origin that project serves, plus any
@@ -127,7 +141,7 @@ from a separate Clerk development instance; see [Preview authentication](../DEPL
 
 ### 3.2 Set Vercel Production env (atomic)
 
-1. Vercel → the team that owns **conference-os-vercel** → that project → Settings → Environment
+1. Vercel → the team that owns the independently verified real/canonical production project → Settings → Environment
    Variables.
 2. For **Production** scope only (leave Preview/Development on test keys):
    - Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` = `pk_live_…`
@@ -160,9 +174,9 @@ Expected:
 
 If the build fails with `Production refuses Clerk development keys (issue #120)`:
 
-- Production env still has `pk_test_` / `sk_test_` and `ALLOW_CLERK_TEST_KEYS`
-  is not `1` — either install live keys (preferred) or, only as the documented
-  pre-launch hatch, set `ALLOW_CLERK_TEST_KEYS=1` (see §0 and issue #1348)
+- A verified real/canonical Production env still has `pk_test_` / `sk_test_`:
+  install matched live keys. Do not set `ALLOW_CLERK_TEST_KEYS=1`; that hatch
+  is reserved for the separately provider-verified served-demo exception in §0.
 - Do **not** bypass by unsetting keys to “green the build”; missing keys fail
   closed to `/setup-required` and leave Production without auth
 
@@ -223,8 +237,8 @@ If Production auth breaks after cutover:
 2. Confirm Allowed origins include the live hostname.
 3. Re-deploy the last known-good SHA only after keys are corrected — rolling
    back code while leaving test keys will fail the build assert on current
-   `main` **unless** `ALLOW_CLERK_TEST_KEYS=1` is still set (pre-launch only;
-   tracked by #1348).
+   `main`. Do not add `ALLOW_CLERK_TEST_KEYS=1` to a real/canonical production
+   install; it is scoped to the separately verified served-demo target.
 4. Restoring `pk_test_` to Production without the override is **not** a
    supported rollback on builds that include the #120 guard.
 

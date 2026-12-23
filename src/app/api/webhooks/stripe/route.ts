@@ -2,9 +2,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { invoiceLifecycleFailureContext } from '@/lib/payments/dispute-failure';
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
+import { handleTicketInvoiceEvent } from '@/lib/payments/ticket-invoice';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import {
@@ -22,7 +25,8 @@ import {
 } from '@/lib/integrations/discord-notifications';
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
-import { isNextControlFlowError } from '@/lib/api-validation';
+import { z } from 'zod';
+import { isNextControlFlowError, parseValue } from '@/lib/api-validation';
 import { createLogger } from '@/lib/logger';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import {
@@ -36,7 +40,7 @@ import {
   handlePaymentLifecycleEvent,
   isKnownStripeWebhookEventType,
   isPaymentLifecycleEventType,
-} from '@/lib/registration-payment-state';
+} from '@/lib/payments/payment-lifecycle';
 import {
   rejectedActivityKey,
   rejectedRefundScope,
@@ -46,6 +50,7 @@ import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usa
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger('stripe-webhook');
+const deliveredInvoiceSchema = z.object({ id: z.string().min(1), metadata: z.record(z.string(), z.string()).optional() });
 
 /**
  * Log charged totals above the displayed subtotal plus disclosed Stripe tax without interrupting
@@ -146,14 +151,13 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       select: {
         id: true,
         eventId: true,
-        status: true,
+        ...INVENTORY_RESERVATION_SELECT,
         stripePaymentId: true,
         paidAmountCents: true,
         stripeCheckoutSessionId: true,
         ticketTypeId: true,
+        ticketOrderId: true,
         discountCodeId: true,
-        createdAt: true,
-        inventoryExpiresAt: true,
         ticketType: { select: { quantity: true } },
         event: { select: { totalCapacity: true, demoMode: true } },
       },
@@ -161,6 +165,11 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
 
     if (!registration || registration.eventId !== eventId) {
       throw new Error('Checkout Session does not match a registration');
+    }
+    if (registration.ticketOrderId) {
+      if (registration.stripeCheckoutSessionId !== session.id) throw new Error('Registration is linked to a different Checkout Session');
+      // Invoice settlement owns these seats; a legacy Checkout capture cannot change them.
+      return { registration, newlyConfirmed: false, invoiceOwned: true as const };
     }
     if (registration.status === 'CONFIRMED') {
       if (registration.stripePaymentId !== stripePaymentId) {
@@ -369,11 +378,9 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
             registration: {
               select: {
                 id: true,
-                status: true,
+                ...INVENTORY_RESERVATION_SELECT,
                 ticketTypeId: true,
                 discountCodeId: true,
-                inventoryExpiresAt: true,
-                createdAt: true,
                 ticketType: { select: { name: true, quantity: true } },
               },
             },
@@ -382,6 +389,14 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       },
     });
     if (!order || order.eventId !== eventId) throw new Error('Checkout Session does not match a group order');
+    if (order.ticketOrderId) {
+      if (!order.stripeCheckoutSessionId || order.stripeCheckoutSessionId !== session.id || order.stripePaymentId !== stripePaymentId ||
+        session.amount_total !== order.amountCents || session.currency !== order.currency) {
+        throw new Error('Checkout Session does not match the invoice-owned group payment');
+      }
+      // Invoice settlement owns the seats. Reconcile this exact legacy capture after commit.
+      return { order, newlyConfirmed: false, invoiceOwned: true as const };
+    }
     if (order.paymentStatus === 'PAID') {
       if (order.stripePaymentId !== stripePaymentId) throw new Error('Group order was paid by a different payment');
       return { order, newlyConfirmed: false };
@@ -563,20 +578,26 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_PAY_003');
     }
 
+    if (['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'].includes(event.type)) {
+      const delivered = parseValue(deliveredInvoiceSchema, event.data.object);
+      if (delivered instanceof Response) return delivered;
+      await handleTicketInvoiceEvent({ type: event.type, data: { object: delivered } });
+      return NextResponse.json({ received: true });
+    }
+
     if (isPaymentLifecycleEventType(event.type)) {
       try {
-        const lifecycle = await handlePaymentLifecycleEvent({ event });
-        if (lifecycle.transitions.length > 0) {
-          invalidatePublicTicketRemainingCounts();
-        }
-      } catch (error) {
-        log.error('Failed to apply Stripe payment lifecycle event', error, {
-          code: 'ERR_API_004',
-          eventType: event.type,
-          eventId: event.id,
+        await handlePaymentLifecycleEvent({
+          event,
+          onTransitionsCommitted: () => { invalidatePublicTicketRemainingCounts(); },
         });
-        return errorResponse('ERR_API_004', {
-          message: 'Failed to apply payment lifecycle event',
+      } catch (error) {
+        log.error('Failed to apply Stripe payment lifecycle event', process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? undefined : error, {
+          ...(process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? invoiceLifecycleFailureContext(event.type, error) : { code: 'ERR_API_004' }),
+          eventType: event.type,
+          ...(process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true' ? {} : { eventId: event.id }),
+        });
+        return errorResponse('ERR_API_004', { message: 'Failed to apply payment lifecycle event',
         });
       }
       return NextResponse.json({ received: true });
@@ -591,6 +612,12 @@ export async function POST(request: NextRequest) {
           return errorResponse('ERR_PAY_002');
         }
         const confirmation = await confirmPaidGroupOrder(session);
+        if (confirmation.invoiceOwned) {
+          await refundCapturedPayment(session,
+            rejectedRefundScope(`group-order-${confirmation.order.id}`, false, paymentIntentId(session)!),
+            { kind: 'GROUP_ORDER', id: confirmation.order.id, eventId: confirmation.order.eventId, reason: 'invoice_owned' });
+          return NextResponse.json({ received: true });
+        }
         observeAllInPricingAndTaxSnapshot(session, {
           kind: 'group_order',
           id: confirmation.order.id,
@@ -715,6 +742,13 @@ export async function POST(request: NextRequest) {
 
       try {
         const confirmation = await confirmPaidRegistration(session);
+
+        if (confirmation.invoiceOwned) {
+          await refundCapturedPayment(session,
+            rejectedRefundScope(`registration-${confirmation.registration.id}`, false, paymentIntentId(session)!),
+            { kind: 'REGISTRATION', id: confirmation.registration.id, eventId: confirmation.registration.eventId, reason: 'invoice_owned' });
+          return NextResponse.json({ received: true });
+        }
 
         if (confirmation.demoModeRejected) {
           // Refund captured payments after the rejection commits, whether caused by demo mode or an ordinary
@@ -992,11 +1026,11 @@ export async function POST(request: NextRequest) {
           // Seats first: the seat predicate reads the pre-expiry order.
           await tx.registration.updateMany({
             where: {
-              status: 'PENDING',
+              status: 'PENDING', ticketOrderId: null,
               groupSeat: {
                 groupOrderId,
                 groupOrder: {
-                  status: 'PENDING',
+                  status: 'PENDING', ticketOrderId: null,
                   OR: [
                     { stripeCheckoutSessionId: session.id },
                     { stripeCheckoutSessionId: null },
@@ -1009,7 +1043,7 @@ export async function POST(request: NextRequest) {
           await tx.groupOrder.updateMany({
             where: {
               id: groupOrderId,
-              status: 'PENDING',
+              status: 'PENDING', ticketOrderId: null,
               OR: [
                 { stripeCheckoutSessionId: session.id },
                 { stripeCheckoutSessionId: null },
@@ -1025,7 +1059,7 @@ export async function POST(request: NextRequest) {
         const cancelled = await prisma.registration.updateMany({
           where: {
             id: registrationId,
-            status: 'PENDING',
+            status: 'PENDING', ticketOrderId: null,
             OR: [
               { stripeCheckoutSessionId: session.id },
               { stripeCheckoutSessionId: null },

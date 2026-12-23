@@ -12,6 +12,7 @@
  * returning nothing when no background is configured.
  */
 
+import { useReducedMotion } from '@/lib/hooks/use-reduced-motion';
 import { Pause, Play } from 'lucide-react';
 import {
   useCallback,
@@ -42,39 +43,8 @@ export type HeroBackgroundMediaProps = {
   overlayClassName?: string;
 };
 
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
-
-function subscribeToReducedMotion(onChange: () => void): () => void {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return () => undefined;
-  }
-  const query = window.matchMedia(REDUCED_MOTION_QUERY);
-  if (typeof query.addEventListener === 'function') {
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-  }
-  query.addListener(onChange);
-  return () => query.removeListener(onChange);
-}
-
-function reducedMotionSnapshot(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return true;
-  }
-  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
-}
-
-/**
- * Shared live preference for every hero motion source. The server snapshot is
- * deliberately still so SSR/no-JS always exposes a stable poster/first slide.
- */
-export function useHeroReducedMotion(): boolean {
-  return useSyncExternalStore(
-    subscribeToReducedMotion,
-    reducedMotionSnapshot,
-    () => true,
-  );
-}
+// Hero SSR and missing-media-query environments retain their static poster.
+export function useHeroReducedMotion(): boolean { return useReducedMotion(true); }
 
 export function HeroMotionControl({
   paused,

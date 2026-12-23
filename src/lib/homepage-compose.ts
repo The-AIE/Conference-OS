@@ -62,14 +62,15 @@ export function shownSectionTypes(
 export function planHomepage(
   sections: readonly ResolvedSection[],
   renderable: ReadonlySet<string>,
-): ReadonlyArray<Pick<ResolvedSection, 'key' | 'type' | 'config'>> {
-  const plan: Array<Pick<ResolvedSection, 'key' | 'type' | 'config'>> = [];
+): ReadonlyArray<Pick<ResolvedSection, 'key' | 'type' | 'config' | 'isDefault'>> {
+  const plan: Array<Pick<ResolvedSection, 'key' | 'type' | 'config' | 'isDefault'>> = [];
   for (const section of sections) {
     if (!renderable.has(section.type)) continue;
     plan.push({
       key: section.key,
       type: section.type,
       config: section.config,
+      isDefault: section.isDefault,
     });
   }
   return plan;

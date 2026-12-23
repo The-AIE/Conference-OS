@@ -3,19 +3,26 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  access: vi.fn(),
   eventFindUnique: vi.fn(),
+  queryRaw: vi.fn(),
   sessionFindFirst: vi.fn(),
   sessionFindMany: vi.fn(),
   userProfileFindMany: vi.fn(),
 }));
 
+vi.mock('@/lib/public-event-access', async (original) => ({
+  ...await original<typeof PublicAccess>(), resolvePublicEventAccess: mocks.access,
+}));
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     event: { findUnique: mocks.eventFindUnique },
     session: { findFirst: mocks.sessionFindFirst, findMany: mocks.sessionFindMany },
     userProfile: { findMany: mocks.userProfileFindMany },
@@ -41,10 +48,12 @@ vi.mock('@/components/speaker-card', () => ({
 }));
 
 import EventSpeakersPage from '../../src/app/(public)/events/[eventSlug]/speakers/page';
-import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
+import type * as PublicAccess from '@/lib/public-event-access';
+import { findAccessibleSpeakerSessionUncached, findPublicSpeakerSessionUncached, findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import {
   directorySpeakerIdentities,
   peopleOnSession,
+  orderedSpeakerRows,
 } from '@/lib/public-speaker-people';
 import { slugify } from '@/lib/slug';
 import type { LinkedSpeakerProfile } from '@/lib/speaker-display';
@@ -87,6 +96,9 @@ type SpeakerRow = {
 };
 
 type EventFixture = {
+  visibility?: string;
+  id: string;
+  status: string;
   name: string;
   slug: string;
   hashtag: null;
@@ -98,6 +110,7 @@ type EventFixture = {
 };
 
 type SessionFixture = {
+  eventId: string;
   id: string;
   title: string;
   description: null;
@@ -123,6 +136,8 @@ function eventFor(
   scheduleStatus: EventFixture['scheduleStatus'] = 'PUBLISHED',
 ): EventFixture {
   return {
+    id: slug,
+    status: 'PUBLISHED',
     name: 'Example Conf 2026',
     slug,
     hashtag: null,
@@ -139,6 +154,7 @@ function session(
   overrides: Partial<SessionFixture> & Pick<SessionFixture, 'id'>,
 ): SessionFixture {
   return {
+    eventId: slug,
     title: 'Talk',
     description: null,
     sessionType: 'TALK',
@@ -201,6 +217,7 @@ let table: SessionFixture[] = [];
 beforeEach(() => {
   vi.clearAllMocks();
   table = [];
+  mocks.queryRaw.mockImplementation(async (query) => publicSpeakerPeerFake(query, table, table.map(({ event }) => event)));
   mocks.sessionFindFirst.mockImplementation(
     async ({ where }: { where: Where }) => table.find((row) => matches(row, where)) ?? null,
   );
@@ -253,7 +270,7 @@ describe('speaker people (#2258)', () => {
     ).toHaveLength(1);
   });
 
-  it('keeps CFP title and organization on a flat directory card', () => {
+  it('keeps owned snapshot title and organization before CFP on a flat directory card', () => {
     expect(
       directorySpeakerIdentities({
         speakerName: 'Grace Hopper',
@@ -266,8 +283,8 @@ describe('speaker people (#2258)', () => {
       {
         name: 'Grace Hopper',
         photo: 'https://cdn.example.com/grace.jpg',
-        jobTitle: 'CFP Title',
-        organization: 'Navy',
+        jobTitle: 'Rear Admiral',
+        organization: 'US Navy',
         clerkUserId: null,
       },
     ]);
@@ -420,9 +437,9 @@ describe('public speaker resolution (#2258)', () => {
     const linked = await findPublicEventSpeaker('linked-event', 'ada-lovelace');
     expect(linked?.display).toMatchObject({
       photo: adaProfile.avatarUrl,
-      company: 'Own Company',
-      jobTitle: 'Own Title',
-      bio: 'Own bio',
+      company: 'Row Co',
+      jobTitle: 'Row Title',
+      bio: 'Row bio',
       xHandle: 'ada_own',
     });
 
@@ -582,6 +599,7 @@ describe('event speaker directory (#2258)', () => {
     mocks.eventFindUnique.mockResolvedValue({
       slug,
       name: 'Example Conf 2026',
+      status: 'PUBLISHED',
       scheduleStatus: 'PUBLISHED',
       startDate: EVENT_START,
       endDate: EVENT_END,
@@ -598,7 +616,7 @@ describe('event speaker directory (#2258)', () => {
   const cards = (markup: string) =>
     [...markup.matchAll(/data-card="([^"]*)"/g)].map((match) => match[1]);
 
-  it('shows one card for a flat-name session and keeps the CFP title', async () => {
+  it('shows one card for a flat-name session and keeps the owned title', async () => {
     const markup = await renderDirectory('flat-dir', [
       {
         id: 'sess-grace',
@@ -617,7 +635,7 @@ describe('event speaker directory (#2258)', () => {
       },
     ]);
     expect(cards(markup)).toEqual([
-      'Grace Hopper|https://cdn.example.com/grace.jpg|CFP Title|Navy',
+      'Grace Hopper|https://cdn.example.com/grace.jpg|Rear Admiral|US Navy',
     ]);
     expect(markup).toContain('data-talks="Compilers"');
     expect(mocks.eventFindUnique).toHaveBeenCalledWith(
@@ -720,7 +738,7 @@ describe('event speaker directory (#2258)', () => {
       },
     ]);
     expect(cards(linked)).toEqual([
-      `Ada Lovelace|${adaProfile.avatarUrl}|Own Title|Own Company`,
+      'Ada Lovelace|https://cdn.example.com/ada.jpg|Row Title|Row Co',
     ]);
 
     const conflict = await renderDirectory('conflict-dir', [
@@ -938,10 +956,10 @@ describe('speakers page CFP invitation (#2079)', () => {
       expect(markup).not.toContain('Get notified when the CFP opens');
       expect(markup).not.toContain('opens soon');
       expect(markup).not.toContain('announced after selections');
-      if (_name === 'past endDate') {
+      if (_name === 'past endDate' || _name === 'CANCELLED') {
         expect(markup).not.toContain('data-card=');
         expect(markup).toContain('No speakers are listed for this event.');
-      } else if (_name === 'COMPLETED' || _name === 'CANCELLED') {
+      } else if (_name === 'COMPLETED') {
         expect(markup).toContain('data-card="Ada Lovelace');
         expect(markup).not.toContain('No speakers are listed for this event.');
       } else {
@@ -1087,9 +1105,14 @@ describe('speakers page CFP invitation (#2079)', () => {
             sessions: [reason === 'event-ended' ? pastTalk : talk],
           });
           expect(withSessions).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
-          expect(withSessions).toContain('data-card="Ada Lovelace');
+          if (reason === 'event-cancelled') {
+            expect(withSessions).not.toContain('data-card="Ada Lovelace');
+            expect(withSessions).toContain('No speakers are listed for this event.');
+          } else {
+            expect(withSessions).toContain('data-card="Ada Lovelace');
+            expect(withSessions).not.toContain('No speakers are listed for this event.');
+          }
           expect(withSessions).not.toContain('announced after selections');
-          expect(withSessions).not.toContain('No speakers are listed for this event.');
 
           const empty = await renderSpeakers({ ...overrides, broadside, sessions: [] });
           expect(empty).not.toContain('announced after selections');
@@ -1100,4 +1123,70 @@ describe('speakers page CFP invitation (#2079)', () => {
       },
     );
   });
+});
+
+
+it('orders equal display orders by UTF-8 bytes regardless of input or locale order', () => {
+  const ids = ["\u{10000}", "\uE000", "a", "B"];
+  const rows = ids.map((id) => ({ id, name: "Ada", title: id, displayOrder: 0 }));
+  for (const input of [rows, [...rows].reverse(), [...rows].sort((a, b) => a.id.localeCompare(b.id))]) {
+    expect(orderedSpeakerRows(input).map((row) => row.title)).toEqual(["B", "a", "\uE000", "\u{10000}"]);
+    expect(peopleOnSession({ speakers: input })[0]?.jobTitle).toBe("B");
+  }
+  expect(rows.map((row) => row.id)).toEqual(ids);
+  expect(orderedSpeakerRows([{ ...rows[0]!, displayOrder: -1 }, ...rows.slice(1)])[0]?.title).toBe("\u{10000}");
+});
+
+
+it('normalizes each loaded lineup once across every identity consumer without mutating direct session rows', async () => {
+  const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+  const sort = vi.spyOn(Array.prototype, 'sort');
+  const sources = Array.from({ length: 80 }, (_, index) => session('bounded', { id: `session-${index}`,
+    speakers: ['\u{10000}', '\uE000', 'a', 'B'].map((id) => ({ id, name: id === 'B' ? 'Ada' : `Person ${id}`, displayOrder: 0 })) }));
+  const before = structuredClone(sources);
+  for (let pass = 0; pass < 4; pass++) for (const source of sources) {
+    expect(peopleOnSession(source).map(({ name }) => name)).toEqual(['Ada', 'Person a', 'Person \uE000', 'Person \u{10000}']);
+    expect(directorySpeakerIdentities(source).map(({ name }) => name)).toEqual(peopleOnSession(source).map(({ name }) => name));
+  }
+  expect(encode).toHaveBeenCalledTimes(3840);
+  expect(sort).toHaveBeenCalledTimes(960);
+  encode.mockRestore(); sort.mockRestore();
+  expect(sources).toEqual(before);
+  table = [session('complete', { id: 'complete', speakers: [{ name: '---', displayOrder: -1 }, { name: 'Grace', displayOrder: 2 }, { name: 'Ada', displayOrder: 1 }] })];
+  const selected = structuredClone(table[0].speakers);
+  const direct = await findPublicSpeakerSessionUncached('complete', 'complete');
+  expect(direct?.speakers).toEqual(selected);
+  expect(peopleOnSession(direct!).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+  expect(directorySpeakerIdentities(direct!).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+  table[0].event.visibility = 'PRIVATE';
+  mocks.access.mockResolvedValue({ ok: true, event: { id: 'complete', visibility: 'PRIVATE' } });
+  const accessible = await findAccessibleSpeakerSessionUncached('complete', 'complete', 'fixture');
+  expect(accessible?.speakers).toEqual(selected);
+  expect(peopleOnSession(accessible!).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+  expect(await findPublicSpeakerSessionUncached('complete', 'complete')).toBeNull();
+});
+
+
+it('handles missing IDs explicitly and invalidates derived order after caller edits', () => {
+  const rows = [{ name: 'Missing' }, { id: 'a', name: 'Ada' }, { id: 'B', name: 'Grace' }];
+  expect(orderedSpeakerRows(rows).map(({ name }) => name)).toEqual(['Missing', 'Grace', 'Ada']);
+  orderedSpeakerRows(rows).reverse();
+  expect(orderedSpeakerRows(rows).map(({ name }) => name)).toEqual(['Missing', 'Grace', 'Ada']);
+  rows[2].id = 'z'; rows[0].name = '---';
+  expect(orderedSpeakerRows(rows).map(({ name }) => name)).toEqual(['Ada', 'Grace']);
+});
+
+it('observes every current lineup eligibility and ordering input immediately', () => {
+  const rows = [{ id: 'a', name: 'Ada', displayOrder: 0 }, { id: 'B', name: 'Grace', displayOrder: 0 }];
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1], rows[0]]);
+  rows[0].displayOrder = -1;
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
+  rows[0].name = '---';
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1]]);
+  rows[0] = { id: '0', name: 'Ada', displayOrder: 0 };
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
+  rows[1].id = '!';
+  expect(orderedSpeakerRows(rows)).toEqual([rows[1], rows[0]]);
+  rows.pop();
+  expect(orderedSpeakerRows(rows)).toEqual(rows);
 });

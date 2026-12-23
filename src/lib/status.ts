@@ -45,6 +45,8 @@ export type SystemStatusReport = {
   checkedAt: string;
   /** Optional build / release identifier when present. */
   version: string | null;
+  /** Format-validated full commit supplied by the deployment, or null. */
+  commitSha: string | null;
   components: StatusComponent[];
 };
 
@@ -69,6 +71,8 @@ export type StatusEnv = {
   INNGEST_EVENT_KEY?: string;
   INNGEST_SIGNING_KEY?: string;
   VERCEL_GIT_COMMIT_SHA?: string;
+  /** Self-hosted full Git SHA at runtime; used only when VERCEL_GIT_COMMIT_SHA is unset. */
+  SOURCE_COMMIT?: string;
   VERCEL_GIT_COMMIT_REF?: string;
   VERCEL_PROJECT_NAME?: string;
   VERCEL_ENV?: string;
@@ -123,8 +127,18 @@ export function isTwilioEnvConfigured(env: StatusEnv = process.env): boolean {
   return Boolean(sid && token && (messaging || from));
 }
 
+/**
+ * Accept only a full SHA-1 commit, never a ref, path, dirty marker, or free text.
+ * Vercel takes precedence even when invalid/empty: do not disguise a broken
+ * primary identity with a secondary one. This validates format, not provenance.
+ */
+function resolveStatusCommit(env: StatusEnv): string | null {
+  const sha = env.VERCEL_GIT_COMMIT_SHA ?? env.SOURCE_COMMIT;
+  return sha?.length === 40 && /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
+}
+
 export function resolveStatusVersion(env: StatusEnv = process.env): string | null {
-  const sha = env.VERCEL_GIT_COMMIT_SHA?.trim();
+  const sha = resolveStatusCommit(env);
   if (sha) return sha.slice(0, 7);
   const pkg = env.npm_package_version?.trim();
   return pkg || null;
@@ -136,9 +150,9 @@ export function resolveStatusVersion(env: StatusEnv = process.env): string | nul
  * because Vercel does not expose it as a system environment variable.
  */
 export type DeploymentSnapshot = {
-  /** Short version id: 7-char SHA when on Vercel, else package version if set. */
+  /** Short version id: 7-char validated SHA, else package version if set. */
   version: string | null;
-  /** Full git commit SHA when `VERCEL_GIT_COMMIT_SHA` is present. */
+  /** Full validated SHA from VERCEL_GIT_COMMIT_SHA or SOURCE_COMMIT. */
   commitSha: string | null;
   /**
    * Deployment environment label from `VERCEL_ENV`
@@ -152,7 +166,7 @@ export type DeploymentSnapshot = {
 export function resolveDeploymentSnapshot(
   env: StatusEnv = process.env
 ): DeploymentSnapshot {
-  const commitSha = env.VERCEL_GIT_COMMIT_SHA?.trim() || null;
+  const commitSha = resolveStatusCommit(env);
   const environment = env.VERCEL_ENV?.trim() || "local";
   const gitRef = env.VERCEL_GIT_COMMIT_REF?.trim() || null;
   return {
@@ -387,6 +401,7 @@ export async function collectSystemStatus(
     status,
     checkedAt: now.toISOString(),
     version: resolveStatusVersion(env),
+    commitSha: resolveStatusCommit(env),
     components,
   };
 }

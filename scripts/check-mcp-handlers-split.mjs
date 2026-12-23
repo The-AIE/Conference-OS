@@ -15,8 +15,15 @@
  * Every top-level function, const/let/var, type, interface, class, and enum
  * in the before file must appear exactly once in `handlers.ts` plus
  * `handlers/*.ts`, with identical TypeScript-printer output after removing
- * comments. Imports and `export { Name }` lists are not declarations.
+ * comments, except for the exact complete-declaration hash pairs below.
+ * Imports and `export { Name }` lists are not declarations.
  * `export *` and renamed exports fail closed: their names cannot be checked.
+ * The four literal #104 entries below permit the shared track extraction and
+ * create_track surface. The extracted update body is derived from the pinned
+ * declaration; its existing bounds and all other historical declarations still
+ * compare against that blob. Only the selected shared declarations enter the graph.
+ * The five #105 hash pairs permit only the complete atomic-rename declarations;
+ * they add no declaration names or exports to the allowed surface.
  *
  * A git failure, a parse error, a missing diagnostic list, an empty before
  * file, an unnamed declaration, a multi-declarator statement, a binding
@@ -32,6 +39,7 @@
  * requires the barrel to be declaration-free and at most 500 lines.
  */
 
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -43,6 +51,64 @@ export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 export const BARREL_PATH = "src/lib/mcp-tools/handlers.ts";
 export const MODULE_DIR = "src/lib/mcp-tools/handlers";
 export const MODULE_LINE_CAP = 500;
+
+// #142 and #105: only these complete before/after declarations are accepted.
+// Further cache, write, permission, or directive changes still fail closed.
+const APPROVED_DECLARATION_EDITS = new Map([
+  // #726: couple the existing field table to the client-safe shared type.
+  ["SPEAKER_FIELDS", { before: "dd04cd5456345023940c02d7f49c8087042c0a77422ccfc830b94dab89e591e6", after: "e509bb204635f37564bd16c7c1089b9ef1902679a71368106070f6185374c9ea" }],
+  // #726: forward the actual patch; scope, writes, audit and exports remain pinned.
+  ["updateSpeaker", { before: "300cd86c62b5928537960b4072e6eebe7d6d498b8c9742fed2d5f24c7c0fb49c", after: "4dd25adb53163e4834f2c370407bd1d9c9e0bef4d69c88cd0f101b4415aa45ac" }],
+  ["updateSession", { before: "605fc6807364a7582c4a180da3cc959c5f2284159366504cffbfb6c653dc0f07", after: "2a3c38dee26c3e7a90791c7a14954c0f0fb9aad8a18e0b1221a4dbb586120f1a" }],
+  // #726: only pass the stored CTA to validation; scope, writes, concurrency and audit remain pinned.
+  ["updateEventPageConfigTool", { before: "b39971979ad8f26b4a2c813ac04cc4aa49c19864f1ec35efdb141365fd62ff37", after: "b664262e135e80bd7ec1b8c57eb8699afe93e588efbf32834af023586aa43e08" }],
+  // #483: only the event-scoped decision adapter; no new declarations or exports.
+  ["setCfpStatus", { before: "369d9be957a38b947ae0e841675ebedd36e4737671b6277587e7f2469a3694a8", after: "51b8dd30bb0faae5a61080ec92698c8462162a06363509ecfa7df3c6c15fa0b2" }],
+  // #224: exact shared invalidator success/failure result; paths and rename behavior stay pinned.
+  ["revalidateTrackPages", { before: "afde8877c5cb11e2c64b64bc5f8e2793ce7c5d4c28b2cad64051b980bdb8ce05", after: "827a46f47f4c74ceb6cbf560361eaeb01b8316ec864292413a26706489c4e08e" }],
+  ["updateEvent", { before: "559f771db1643bcad3abb3f4925d551554e6565538bac7a73b803b76c3ce3ebd", after: "516b08cb2d00f57f833b537beaf695963c434ee22dbbd0ec524778eb8e38e62c" }],
+  ["UPDATE_TRACK_KEYS", { before: "936b127f672ccdf7957b11a4a1b4d0737003a7d0da88c16addcbb57e0dc5e3f3", after: "08b8f9a89acba4e1c9ea333fe231a373b69dcd1e6ebd04c8b883852211e55a2b" }],
+  ["TrackPatch", { before: "ab497f7e0eed24cbd3496365c3ed742be1deade943803a689732e075e236f5f6", after: "a655728f2b68d0d96147bc91a013f0ab4c55c975dc85354a7288f32b14c1fca5" }],
+  ["readTrackPatch", { before: "42ed7b382875f990bddf476dea482581a54844e902aebd5bbf1b8abae0f1f499", after: "4b55e3b4c1287cab91b909a5b6759d3efc4d0fa8195ac8640926bc16bf51a8f5" }],
+  ["updateTrack", { before: "af0700f1b93ca84065908034c01c31997b28e2ac918c3360d13a09d94636e4ef", after: "21cae4eecf561b6006ed9fbaf9b98eac5a495c70114196bb5e78acfb8d07785f" }],
+]);
+
+const TRACKS_PATH = `${MODULE_DIR}/tracks.ts`;
+const TRACK_VALIDATOR_PATH = "src/lib/track-management.ts";
+// #104: additive/moved entries, never a replacement for the historical blob.
+export const APPROVED_TRACK_ENTRIES = Object.freeze({
+  TRACK_MARKETING_DESCRIPTION_MAX: TRACK_VALIDATOR_PATH,
+  readTrackPresentation: TRACK_VALIDATOR_PATH,
+  createTrack: TRACKS_PATH,
+  MCP_TRACK_WRITE_TOOLS: TRACKS_PATH,
+});
+export const APPROVED_TRACK_EXPORTS = Object.freeze(["createTrack", "MCP_TRACK_WRITE_TOOLS"]);
+
+/** Derive the exact extraction from the pinned update validator, not live code. */
+function trackExtraction(baseSource) {
+  const tree = ts.createSourceFile(BARREL_PATH, baseSource, ts.ScriptTarget.Latest, true);
+  const patch = tree.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "readTrackPatch");
+  if (!patch?.body) return null;
+  const statements = patch.body.statements;
+  const first = statements[2];
+  const last = statements.at(-3);
+  if (!first || !last) return null;
+  const presentation = baseSource.slice(first.getFullStart(), last.end);
+  const lengthCheck = "trimmed.length > TRACK_MARKETING_DESCRIPTION_MAX";
+  if (!presentation.includes(lengthCheck)) return null;
+  return {
+    wrapper: normalizeDeclarationText(
+      baseSource.slice(patch.getStart(tree), first.getFullStart()) +
+      "\n  const patch = readTrackPresentation(params);" +
+      baseSource.slice(last.end, patch.end),
+    ),
+    presentation: normalizeDeclarationText(
+      'export function readTrackPresentation(params: Record<string, unknown>, lengthUnit: "utf16" | "codePoints" = "utf16"): TrackPatch {' +
+      presentation.replace(lengthCheck, '(lengthUnit === "codePoints" ? [...trimmed].length : trimmed.length) > TRACK_MARKETING_DESCRIPTION_MAX') +
+      "\n  return patch;\n}",
+    ),
+  };
+}
 
 const DECLARATION_KINDS = new Set([
   "function",
@@ -498,6 +564,12 @@ export function evaluateSources(baseSource, afterFiles) {
 
   /** @type {string[]} */
   const problems = [];
+  const extraction = trackExtraction(baseSource);
+  const presentation = afterByName.get("readTrackPresentation");
+  const extracted = extraction && presentation?.count === 1 &&
+    presentation.file === APPROVED_TRACK_ENTRIES.readTrackPresentation &&
+    presentation.text === extraction.presentation;
+  if (presentation && !extracted) problems.push("mismatch: readTrackPresentation is not the pinned validator extraction");
   for (const [name, entry] of afterByName) {
     if (entry.count !== 1) problems.push(`mismatch: ${name} appears ${entry.count} times`);
   }
@@ -511,12 +583,20 @@ export function evaluateSources(baseSource, afterFiles) {
     if (found.kind !== decl.kind) {
       problems.push(`mismatch: ${decl.name} kind ${decl.kind} became ${found.kind}`);
     }
-    if (found.text !== decl.text) {
+    const approved = APPROVED_DECLARATION_EDITS.get(decl.name);
+    const exactEdit = approved &&
+      createHash("sha256").update(decl.text).digest("hex") === approved.before &&
+      createHash("sha256").update(found.text).digest("hex") === approved.after;
+    const expectedText = decl.name === "readTrackPatch" && extracted && found.file === TRACKS_PATH
+      ? extraction.wrapper : decl.text;
+    if (found.text !== expectedText && !exactEdit) {
       problems.push(`mismatch: ${decl.name} text differs (${found.file}: ${firstDifference(decl.text, found.text)})`);
     }
   }
   for (const name of afterByName.keys()) {
-    if (!baseNames.has(name)) problems.push(`mismatch: ${name} is new`);
+    if (!baseNames.has(name) && afterByName.get(name).file !== APPROVED_TRACK_ENTRIES[name]) {
+      problems.push(`mismatch: ${name} is new`);
+    }
   }
 
   return {
@@ -775,6 +855,23 @@ export function loadWorkspaceFiles(root = process.cwd()) {
     if (text.length === 0) throw new Error(`${rel} is empty; cannot evaluate`);
     files.push({ name: rel, source: text });
   }
+  // Read only the two approved shared entries and the existing pinned bound.
+  // The latter still has to match its historical declaration byte-for-byte
+  // after normalization; this is not an allowance for another new name.
+  const sharedSource = readFileSync(path.join(root, TRACK_VALIDATOR_PATH), "utf8");
+  const shared = parseTopLevel(TRACK_VALIDATOR_PATH, sharedSource);
+  if (!shared.ok) throw new Error(shared.error);
+  const selected = shared.declarations.filter((decl) =>
+    APPROVED_TRACK_ENTRIES[decl.name] === TRACK_VALIDATOR_PATH || decl.name === "TRACK_ORDER_INDEX_MAX",
+  );
+  // Preserve original text (including directive comments) for all comparisons.
+  const tree = ts.createSourceFile(TRACK_VALIDATOR_PATH, sharedSource, ts.ScriptTarget.Latest, true);
+  const selectedNames = new Set(selected.map((decl) => decl.name));
+  const source = tree.statements.filter((node) => {
+    const name = ts.isVariableStatement(node) ? node.declarationList.declarations[0]?.name : node.name;
+    return name && ts.isIdentifier(name) && selectedNames.has(name.text);
+  }).map((node) => declarationSourceText(tree, node)).join("\n");
+  files.push({ name: TRACK_VALIDATOR_PATH, source });
   return files;
 }
 

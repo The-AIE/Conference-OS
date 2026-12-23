@@ -38,7 +38,7 @@ export default async function AdminSystemPage() {
         mono: true,
         hint:
           snapshot.commitSha != null
-            ? "Short git SHA from this deployment (VERCEL_GIT_COMMIT_SHA)."
+            ? "Short git SHA from VERCEL_GIT_COMMIT_SHA or SOURCE_COMMIT."
             : "Package version fallback when no commit SHA is present.",
       },
       {
@@ -121,10 +121,7 @@ export default async function AdminSystemPage() {
       </section>
 
       <p className="mt-6 text-xs leading-5 text-gray-500">
-        Version resolution prefers the short git SHA on Vercel, then falls back
-        to the process package version. Package version alone can lag behind
-        hotfix tags — the commit SHA is the accurate runtime identity when
-        present. To compare against the blessed release and apply it, open{" "}
+        {"Version resolution uses VERCEL_GIT_COMMIT_SHA when set, otherwise SOURCE_COMMIT. Only a full 40-character hexadecimal commit is accepted; invalid or missing values fall back to the process package version. The commit is operator-supplied metadata, not proof that the running files match it. To compare against the blessed release and apply it, open "}
         <Link
           href="/organizer/admin/updates"
           className="text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"

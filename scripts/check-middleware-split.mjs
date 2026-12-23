@@ -47,10 +47,14 @@ const APPROVED_DECLARATION_EDITS = new Map([
     before: "7ec8af60410c9dd8782c1ccef77e776645c07ee30ce49def211c163da0228499",
     after: "f575962b11f26260477d2bd81a71377846568b13df157623010df17b49e24939",
   }],
-  ["nextWithCsp", {
-    before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",
-    after: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
-  }],
+  ["nextWithCsp", [
+    {
+      before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",
+      after: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
+    },
+    // #144: derive public origin using the explicit trusted-proxy model.
+    { before: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82", after: "aa6a7bddab8b9c26ebf9a7e8abcea822391de91c053c7de0e41b389dc24a4ecb" },
+  ]],
   ["withCspHeader", {
     before: "b6f292575de737aa92ae6a285fc609afaf6062c3ebe09a99079418888e41d44c",
     after: "fcf7ac5660b7b888af446fefc6c36cadf1d2b7f6ad31e58f3d3d010b4e1858d3",
@@ -58,7 +62,11 @@ const APPROVED_DECLARATION_EDITS = new Map([
   // #528: gate event requests and mapped domains before rendering; keep static-file exclusions.
   ["middleware", { before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1", after: "8aee8a6682c3bde6615c75077856327cecbf9c9d1a045636b73bc6dc756bcc20", }],
   ["config", { before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b", after: "b39f6926be23987d1631b0898ba5898dce859305d0f470b6b1d553e1cefbce19", }],
-  ["rewriteCustomDomainHost", { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", }],
+  ["rewriteCustomDomainHost", [
+    { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", },
+    // #144: derive public origin using the explicit trusted-proxy model.
+    { before: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", after: "8a57cd300e1d32189a9d5b7f7b6accc2647858b120385026b87fd736a7cc562a" },
+  ]],
 ]);
 
 const APPROVED_DECLARATION_ADDITIONS = new Map([
@@ -307,10 +315,11 @@ export function evaluateSources(baseSource, afterFiles) {
     const left = normalizeDeclarationText(decl.text);
     const right = normalizeDeclarationText(found.text);
     if (left !== right) {
-      const approved = APPROVED_DECLARATION_EDITS.get(decl.name);
-      if (!approved ||
-          createHash("sha256").update(left).digest("hex") !== approved.before ||
-          createHash("sha256").update(right).digest("hex") !== approved.after) {
+      // Retain historical exact pairs when a declaration gains another approved edit.
+      const approved = [APPROVED_DECLARATION_EDITS.get(decl.name)].flat();
+      if (!approved.some((pair) => pair &&
+          createHash("sha256").update(left).digest("hex") === pair.before &&
+          createHash("sha256").update(right).digest("hex") === pair.after)) {
         problems.push(`mismatch: ${decl.name} text differs`);
       }
     }

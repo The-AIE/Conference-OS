@@ -138,21 +138,7 @@ type DashboardPassesPanel = {
   }>;
 };
 
-type CompUsageView = {
-  allotment: number;
-  claimed: number;
-  open: number;
-  remaining: number;
-  summaryLabel: string;
-  tierTicketsIncluded: number;
-  overrideAllotment?: number | null;
-};
-
-type TicketTypeOption = {
-  id: string;
-  name: string;
-  isComped: boolean;
-};
+import type { CompUsageView, TicketTypeOption } from './sponsor-dashboard-types';
 
 interface Props {
   eventSponsor: EventSponsorDashboardView;

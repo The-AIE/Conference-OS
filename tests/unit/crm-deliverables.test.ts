@@ -572,10 +572,9 @@ describe('crm deliverables #924 hardening', () => {
       expect(JSON.stringify(result)).not.toMatch(
         /Prisma|connection pool|10\.0\.0\.1/i,
       );
-      expect(spy).toHaveBeenCalledWith(
-        'applySpeakerPackTemplateAction failed:',
-        expect.any(Error),
-      );
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(spy.mock.calls[0][0]))).toMatchObject({ message: 'applySpeakerPackTemplateAction failed:' });
+      expect(JSON.stringify(spy.mock.calls)).not.toMatch(/Internal Prisma|10\.0\.0\.1|Raw DB stack|does not exist/);
       spy.mockRestore();
     });
 
@@ -600,10 +599,9 @@ describe('crm deliverables #924 hardening', () => {
       expect(JSON.stringify(result)).not.toMatch(
         /Raw DB stack|does not exist|CrmDeliverable/i,
       );
-      expect(spy).toHaveBeenCalledWith(
-        'generateSponsorDeliverablesAction failed:',
-        expect.any(Error),
-      );
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(spy.mock.calls[0][0]))).toMatchObject({ message: 'generateSponsorDeliverablesAction failed:' });
+      expect(JSON.stringify(spy.mock.calls)).not.toMatch(/Internal Prisma|10\.0\.0\.1|Raw DB stack|does not exist/);
       spy.mockRestore();
     });
   });

@@ -22,8 +22,10 @@ type Row = {
 const { store, prismaMock } = vi.hoisted(() => {
   const store = {
     rows: [] as Row[],
-    sponsors: new Map<string, { id: string; contactName: string; contactEmail: string }>(),
+    invites: [] as { sponsorId: string; email: string; clerkUserId?: string; status: string; revokedAt?: Date }[],
+    sponsors: new Map<string, { id: string; contactName: string; contactEmail: string; clerkUserId?: string | null }>(),
     partners: new Map<string, { id: string; contactName: string | null; contactEmail: string | null }>(),
+    failDelete: false,
     nextId: 1,
   };
 
@@ -58,6 +60,12 @@ const { store, prismaMock } = vi.hoisted(() => {
   }
 
   const prismaMock: Record<string, unknown> = {
+    partnerOnboardingInvite: {
+      findMany: async ({ where }: { where: { sponsorId: string } }) => store.invites.map((row, i) => ({ ...row, id: String(i) })).filter(row => row.sponsorId === where.sponsorId),
+      updateMany: async ({ where, data }: { where: { id: { in: string[] }; status: { in: string[] } }; data: { status: string; revokedAt: Date } }) => {
+        store.invites.forEach((row, i) => { if (where.id.in.includes(String(i)) && where.status.in.includes(row.status)) Object.assign(row, data); });
+      },
+    },
     orgPartnerContact: {
       findMany: async ({ where }: { where: Record<string, unknown> }) =>
         store.rows.filter((r) => matchesWhere(r, where as never)),
@@ -107,13 +115,20 @@ const { store, prismaMock } = vi.hoisted(() => {
         return { count };
       },
       delete: async ({ where }: { where: { id: string } }) => {
+        if (store.failDelete) throw new Error("write failed");
         const idx = store.rows.findIndex((r) => r.id === where.id);
         if (idx < 0) throw new Error("missing");
         const [removed] = store.rows.splice(idx, 1);
         return removed;
       },
     },
+    eventSponsor: { findFirst: async () => ({ id: "es", sponsorId: "s1", sponsor: store.sponsors.get("s1") }), update: async () => ({}) },
     sponsor: {
+      findUnique: async ({ where }: { where: { id: string } }) => store.sponsors.get(where.id),
+      updateMany: async ({ where, data }: { where: { id: string; clerkUserId: string }; data: { clerkUserId: null } }) => {
+        const row = store.sponsors.get(where.id);
+        if (row?.clerkUserId === where.clerkUserId) Object.assign(row, data);
+      },
       update: async ({
         where,
         data,
@@ -128,6 +143,7 @@ const { store, prismaMock } = vi.hoisted(() => {
       },
     },
     affiliateOrganization: {
+      findFirst: async () => ({ ...store.partners.get("p1"), notes: "[cos:communityPartner eventSponsorId=es]" }),
       update: async ({
         where,
         data,
@@ -141,15 +157,19 @@ const { store, prismaMock } = vi.hoisted(() => {
         return row;
       },
     },
-    $transaction: async (fn: (tx: Record<string, unknown>) => unknown) =>
-      fn(prismaMock),
+    $transaction: async (fn: (tx: Record<string, unknown>) => unknown) => {
+      const snapshot = structuredClone({ rows: store.rows, invites: store.invites, sponsors: store.sponsors });
+      try { return await fn(prismaMock); } catch (error) { Object.assign(store, snapshot); throw error; }
+    },
   };
 
   return { store, prismaMock };
 });
 
 function resetStore() {
+  store.failDelete = false;
   store.rows = [];
+  store.invites = [];
   store.sponsors.clear();
   store.partners.clear();
   store.nextId = 1;
@@ -319,4 +339,61 @@ describe("org-partner-contacts db layer (#1221 primary enforcement)", () => {
       await listOrgPartnerContacts({ kind: "partner", id: "p1" })
     ).toHaveLength(1);
   });
+});
+
+it.each(["remove", "replace"])("%s revokes all usable contact invites in the contact transaction", async (operation) => {
+  const parent = { kind: "sponsor" as const, id: "s1" };
+  await addOrgPartnerContact(parent, { name: "Owner", email: "owner@example.com" });
+  const { contact } = await addOrgPartnerContact(parent, { name: "Ada", email: "ada@example.com" });
+  store.invites = ["PENDING", "REDEEMED", "EXPIRED"].map(status => ({ sponsorId: "s1", email: "ada@example.com", status }));
+  store.invites.push({ sponsorId: "other", email: "ada@example.com", status: "REDEEMED" });
+  if (operation === "remove") await deleteOrgPartnerContact(parent, contact.id);
+  else await updateOrgPartnerContact(parent, contact.id, { name: "New", email: "new@example.com" });
+  expect(store.invites.map(row => row.status)).toEqual(["REVOKED", "REVOKED", "EXPIRED", "REDEEMED"]);
+  expect(store.rows.some(row => row.email === "ada@example.com")).toBe(false);
+});
+
+it.each(["remove", "replace"])("%s cannot target another sponsor's contact", async (operation) => {
+  const { contact } = await addOrgPartnerContact({ kind: "sponsor", id: "s1" }, { name: "Owner", email: "owner@example.com" });
+  const other = { kind: "sponsor" as const, id: "other" };
+  await expect(operation === "remove" ? deleteOrgPartnerContact(other, contact.id) : updateOrgPartnerContact(other, contact.id, { name: "Other", email: "other@example.com" })).rejects.toThrow("Contact not found");
+  expect(store.rows[0].email).toBe("owner@example.com");
+});
+
+it("community partner replacement revokes sponsor grants in the same transaction", async () => {
+  const { updateCommunityPartner } = await import("@/lib/community-partners");
+  await addOrgPartnerContact({ kind: "sponsor", id: "s1" }, { name: "Old", email: "old@example.com" });
+  store.invites.push({ sponsorId: "s1", email: "old@example.com", status: "REDEEMED" });
+  await updateCommunityPartner("event", "p1", { name: "New", contactName: "New", contactEmail: "new@example.com", quota: 0, website: null, notes: null, logoUrl: null });
+  expect(store.invites[0].status).toBe("REVOKED");
+  expect(store.rows[0].email).toBe("new@example.com");
+});
+it("contact removal and revocation roll back together when deletion fails", async () => {
+  const parent = { kind: "sponsor" as const, id: "s1" };
+  await addOrgPartnerContact(parent, { name: "Owner", email: "owner@example.com" });
+  const { contact } = await addOrgPartnerContact(parent, { name: "Old", email: "old@example.com" });
+  store.invites.push({ sponsorId: "s1", email: "old@example.com", status: "REDEEMED" });
+  store.failDelete = true;
+  await expect(deleteOrgPartnerContact(parent, contact.id)).rejects.toThrow("write failed");
+  expect(store.invites[0].status).toBe("REDEEMED");
+  expect(store.rows.some(row => row.id === contact.id)).toBe(true);
+});
+
+it("removal clears the bound account so re-adding its email cannot restore portal access", async () => {
+  const parent = { kind: "sponsor" as const, id: "s1" };
+  const { contact } = await addOrgPartnerContact(parent, { name: "Old", email: "old@example.com" });
+  await addOrgPartnerContact(parent, { name: "Next", email: "next@example.com" });
+  store.sponsors.get("s1")!.clerkUserId = "actor";
+  store.invites.push({ sponsorId: "s1", email: " OLD@example.com ", clerkUserId: "actor", status: "REDEEMED" });
+  await deleteOrgPartnerContact(parent, contact.id);
+  await addOrgPartnerContact(parent, { name: "Old", email: "old@example.com" });
+  expect(store.sponsors.get("s1")!.clerkUserId).toBeNull();
+  expect(store.invites[0].status).toBe("REVOKED");
+});
+it("replacing a legacy embedded contact clears its grant and portal binding", async () => {
+  store.sponsors.get("s1")!.clerkUserId = "actor";
+  store.invites.push({ sponsorId: "s1", email: "embedded@acme.com", clerkUserId: "actor", status: "REDEEMED" });
+  await addOrgPartnerContact({ kind: "sponsor", id: "s1" }, { name: "New", email: "new@example.com" });
+  expect(store.sponsors.get("s1")!.clerkUserId).toBeNull();
+  expect(store.invites[0].status).toBe("REVOKED");
 });

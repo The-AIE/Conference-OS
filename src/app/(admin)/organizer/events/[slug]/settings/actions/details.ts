@@ -4,9 +4,10 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { AppError } from '@/lib/errors';
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 import { revalidatePath } from "next/cache";
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import type { EventFormat, EventStatus, EventType } from "@prisma/client";
@@ -22,7 +23,7 @@ import {
 
 export type { ScheduleOnDateChange };
 
-export type UpdateEventDetailsResult =
+export type UpdateEventDetailsResult = { ok: false; code: 'ERR_API_006'; status: 409; message: string }
   | {
       status: 'updated';
       event: {
@@ -206,8 +207,12 @@ export async function updateEventDetails(
       where: { id: eventId },
       data: validatedData,
     });
+  }, { exhaustion: "typed" }).catch((error: unknown) => {
+    if (error instanceof AppError && error.code === 'ERR_API_006') return { ok: false as const, code: SERIALIZABLE_CONFLICT.code, status: SERIALIZABLE_CONFLICT.status, message: SERIALIZABLE_CONFLICT.error };
+    throw error;
   });
 
+  if (result.status === 409) return result;
   if (result.status === 'needs_seeded_confirmation') {
     return result;
   }

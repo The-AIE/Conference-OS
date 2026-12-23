@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { withSerializableRetry } from '@/lib/prisma-retry';
 import { createLogger } from "@/lib/logger";
 import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
@@ -215,9 +216,7 @@ async function performTransfer(input: TransferTicketInput) {
     throw new TransferError('This transfer link is invalid or has expired');
   }
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      return await prisma.$transaction(
+  return withSerializableRetry(
         async (tx) => {
           const now = new Date();
           const registration = await tx.registration.findFirst({
@@ -434,20 +433,8 @@ async function performTransfer(input: TransferTicketInput) {
             nextTransferExpiresAt: next.expiresAt,
           };
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15_000 },
+        { timeout: 15_000 },
       );
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2034' &&
-        attempt < 2
-      ) {
-        continue;
-      }
-      throw error;
-    }
-  }
-  throw new TransferError('This ticket changed while the transfer was submitted');
 }
 
 // server-action-guard: public — /events/[eventSlug]/register/transfer rate-limits public:transfer-ticket, calls assertNotBot, and checks the caller's transfer token

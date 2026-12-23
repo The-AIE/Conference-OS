@@ -59,6 +59,8 @@ export {
   TRACK_MARKETING_DESCRIPTION_MAX,
   listTracks,
   updateTrack,
+  createTrack,
+  MCP_TRACK_WRITE_TOOLS,
 } from "./handlers/tracks";
 
 export {

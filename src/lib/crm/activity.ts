@@ -7,7 +7,7 @@ import "server-only";
 
 import { prisma } from "@/lib/db";
 import { subjectKindWriteFields } from "@/lib/crm/registry";
-import type { CrmSubjectKind } from "@prisma/client";
+import type { CrmSubjectKind, Prisma } from "@prisma/client";
 
 export interface RecordCrmActivityInput {
   eventId: string;
@@ -25,8 +25,11 @@ export interface RecordCrmActivityInput {
  * Authorization and event/organization resolution remain the responsibility
  * of the organizer and MCP entry points that call this function.
  */
-export async function recordCrmActivity(input: RecordCrmActivityInput) {
-  return prisma.crmActivity.create({
+export async function recordCrmActivity(
+  input: RecordCrmActivityInput,
+  client: Pick<Prisma.TransactionClient, "crmActivity"> = prisma,
+) {
+  return client.crmActivity.create({
     data: {
       eventId: input.eventId,
       ...subjectKindWriteFields(input.subjectKind),

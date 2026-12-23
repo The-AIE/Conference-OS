@@ -8,7 +8,7 @@ import { z } from 'zod';
 export const DEFAULT_HTTP_URL_MAX_LENGTH = 2_048;
 
 export class HttpUrlValidationError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly code: 'invalid' | 'whitespace' | 'address' | 'protocol' = 'invalid') {
     super(message);
     this.name = 'HttpUrlValidationError';
   }
@@ -50,17 +50,20 @@ function normalizePublicHostname(url: URL, label: string) {
       `${label} must use a public DNS hostname.`
     );
   }
-  url.hostname = hostname;
+  return hostname;
 }
 
 /**
  * Normalize a user-entered HTTP(S) link without making a network request.
  * Empty values clear the field; invalid or unsafe schemes fail closed.
+ * asUrl returns the validated object for consumers that need its origin or path.
  */
+export function normalizeOptionalHttpUrl(value: unknown, options: HttpUrlValidationOptions & { asUrl: true }): URL | null;
+export function normalizeOptionalHttpUrl(value: unknown, options?: HttpUrlValidationOptions): string | null;
 export function normalizeOptionalHttpUrl(
   value: unknown,
-  options: HttpUrlValidationOptions = {}
-): string | null {
+  options: HttpUrlValidationOptions & { asUrl?: boolean } = {}
+): string | URL | null {
   const {
     label = 'URL',
     maxLength = DEFAULT_HTTP_URL_MAX_LENGTH,
@@ -80,7 +83,7 @@ export function normalizeOptionalHttpUrl(
   if (!trimmed) return null;
   if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(trimmed)) {
     throw new HttpUrlValidationError(
-      `${label} cannot contain whitespace or control characters.`
+      `${label} cannot contain whitespace or control characters.`, 'whitespace'
     );
   }
 
@@ -89,11 +92,11 @@ export function normalizeOptionalHttpUrl(
     url = new URL(trimmed);
   } catch {
     throw new HttpUrlValidationError(
-      `${label} must be a valid HTTP(S) address.`
+      `${label} must be a valid HTTP(S) address.`, 'address'
     );
   }
   if (kind === 'image' && url.protocol !== 'https:') {
-    throw new HttpUrlValidationError(`${label} must use HTTPS.`);
+    throw new HttpUrlValidationError(`${label} must use HTTPS.`, 'protocol');
   }
   if (
     kind === 'link' &&
@@ -105,7 +108,7 @@ export function normalizeOptionalHttpUrl(
   if (url.username || url.password) {
     throw new HttpUrlValidationError(`${label} cannot contain credentials.`);
   }
-  normalizePublicHostname(url, label);
+  url.hostname = normalizePublicHostname(url, label);
 
   const normalized = url.toString();
   if (normalized.length > maxLength) {
@@ -113,7 +116,7 @@ export function normalizeOptionalHttpUrl(
       `${label} must be ${maxLength.toLocaleString()} characters or fewer after normalization.`
     );
   }
-  return normalized;
+  return options.asUrl ? url : normalized;
 }
 
 /**
@@ -140,7 +143,7 @@ export function normalizeOptionalRtmpUrl(
   if (!trimmed) return null;
   if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(trimmed)) {
     throw new HttpUrlValidationError(
-      `${label} cannot contain whitespace or control characters.`
+      `${label} cannot contain whitespace or control characters.`, 'whitespace'
     );
   }
 
@@ -161,7 +164,7 @@ export function normalizeOptionalRtmpUrl(
   if (url.username || url.password) {
     throw new HttpUrlValidationError(`${label} cannot contain credentials.`);
   }
-  normalizePublicHostname(url, label);
+  url.hostname = normalizePublicHostname(url, label);
   const normalized = url.toString();
   if (normalized.length > maxLength) {
     throw new HttpUrlValidationError(

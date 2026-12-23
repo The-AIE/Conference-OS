@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -16,6 +17,7 @@ import {
 import { categoryForEventName } from '@/lib/activity-feed';
 
 const mocks = vi.hoisted(() => ({
+  log: vi.fn(),
   findUnique: vi.fn(),
   update: vi.fn(),
   create: vi.fn(),
@@ -36,8 +38,8 @@ vi.mock('@/lib/logger', () => ({
     scope: 'activity-write',
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
+    warn: mocks.log,
+    error: mocks.log,
   }),
 }));
 
@@ -408,4 +410,21 @@ describe('virtual registration activity (#788 / B3)', () => {
       externalId: 'reg_9',
     });
   });
+});
+
+it('transactional activity propagates P2034 without logging or swallowing it', async () => {
+  mocks.log.mockClear();
+  const conflict = new Prisma.PrismaClientKnownRequestError('private detail', { code: 'P2034', clientVersion: 'test' });
+  const create = vi.fn().mockRejectedValue(conflict);
+  await expect(recordActivity({ eventId: 'event', name: ACTIVITY_EVENT_NAMES.sponsorOnboardingCompleted, summary: 'Partner onboarding completed', subject: { kind: 'sponsor', id: 'sponsor' }, actorType: 'HUMAN', actorId: 'actor' }, { domainEvent: { create } }, { transactional: true })).rejects.toBe(conflict);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(mocks.log).not.toHaveBeenCalled();
+});
+
+
+it('transactional duplicate preserves the original unique error for the runner', async () => {
+  const duplicate = new Prisma.PrismaClientKnownRequestError('private detail', { code: 'P2002', clientVersion: 'test' });
+  const create = vi.fn().mockRejectedValue(duplicate);
+  await expect(recordActivity({ eventId: 'event', name: ACTIVITY_EVENT_NAMES.checkInCompleted,
+    summary: 'Checked in', idempotencyKey: 'same-row' }, { domainEvent: { create } }, { transactional: true })).rejects.toBe(duplicate);
 });

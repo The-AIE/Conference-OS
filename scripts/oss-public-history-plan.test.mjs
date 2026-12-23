@@ -8,6 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasFullHistory } from "./lib/pinned-history.mjs";
 import {
   checkPlan,
   historicalBlobIds,
@@ -387,7 +388,7 @@ test("release guard: nothing on the public strip list is tracked again", () => {
   assert.deepEqual(checkPlan(repoRoot, lists, { rev: "HEAD" }), []);
 });
 
-test("release plan strips every document removed by archive cleanup without matching live review assets", () => {
+test("release plan strips every document removed by archive cleanup without matching live review assets", (t) => {
   const strip = loadLists().strip;
   const historicalRenamePaths = [
     "docs/2026-07-bigger-stuff.md",
@@ -397,6 +398,12 @@ test("release plan strips every document removed by archive cleanup without matc
   for (const path of removed) assert.ok(strip.some((entry) => pathMatches(entry, path)), path);
   for (const path of historicalRenamePaths) {
     assert.ok(strip.includes(path), `${path} must be a literal strip entry`);
+  }
+  for (const path of historicalRenamePaths) {
+    if (!hasFullHistory({ cwd: repoRoot })) {
+      t.skip("public-history proof needs a full clone of origin/main");
+      break;
+    }
     assert.ok(historicalBlobIds(repoRoot, path, { rev: "origin/main" }).length > 0, `${path} must exist in public history`);
   }
   for (const path of ["docs/review/573/README.md", "docs/review/573/group-desktop.png", "docs/review/573/refund-mobile.png"]) assert.equal(strip.some((entry) => pathMatches(entry, path)), false, path);

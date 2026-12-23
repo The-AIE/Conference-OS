@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   class FakePrismaClientKnownRequestError extends Error {
@@ -32,7 +32,7 @@ vi.mock("@prisma/client", () => ({
   },
 }));
 
-import { withSerializableRetry } from "../../src/lib/prisma-retry";
+import { withSerializableRetry, isPrismaSerializationConflict } from "../../src/lib/prisma-retry";
 
 const FakePrismaClientKnownRequestError = mocks.FakePrismaClientKnownRequestError;
 
@@ -160,4 +160,69 @@ describe("withSerializableRetry options (#972 round 10 review, HIGH finding)", (
       timeout: 30_000,
     });
   });
+});
+
+
+describe("bounded backoff (#429)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  it.each([0, 13, 25, -1, 99, Number.NaN])("bounds injected jitter %s and invokes exactly three callbacks", async (jitter) => {
+    const conflict = new FakePrismaClientKnownRequestError("P2034");
+    const fn = vi.fn().mockRejectedValue(conflict);
+    const sleep = vi.spyOn(globalThis, "setTimeout");
+    mocks.transaction.mockImplementation((run) => run("tx"));
+    vi.spyOn(Math, "random").mockReturnValue(jitter / 26);
+    const result = expect(withSerializableRetry(fn)).rejects.toBe(conflict);
+    await vi.runAllTimersAsync();
+    await result;
+    expect(fn).toHaveBeenCalledTimes(3);
+    const bounded = Number.isFinite(jitter) ? Math.max(0, Math.min(25, jitter)) : 0;
+    expect(sleep.mock.calls.map(call => [call[1]])).toEqual([[25 + bounded], [50 + bounded]]);
+  });
+
+  it("commits a retried result before running one outside effect", async () => {
+    const sleep = vi.spyOn(globalThis, "setTimeout");
+    const effect = vi.fn();
+    const fn = vi.fn().mockRejectedValueOnce(new FakePrismaClientKnownRequestError("P2034")).mockResolvedValue("committed");
+    mocks.transaction.mockImplementation((run) => run("tx"));
+    vi.spyOn(Math, "random").mockReturnValue(7 / 26);
+    const pending = withSerializableRetry(fn);
+    await vi.runAllTimersAsync();
+    const result = await pending;
+    effect(result);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(effect.mock.calls).toEqual([["committed"]]);
+    expect(sleep.mock.calls.map(call => [call[1]])).toEqual([[32]]);
+  });
+
+  it.each([new FakePrismaClientKnownRequestError("P2002"), new Error("private database detail"), { code: "P2034" }])("does not retry a non-Prisma-conflict callback", async (error) => {
+    const fn = vi.fn().mockRejectedValue(error);
+    const sleep = vi.spyOn(globalThis, "setTimeout");
+    mocks.transaction.mockImplementation((run) => run("tx"));
+    await expect(withSerializableRetry(fn)).rejects.toBe(error);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+});
+
+
+it('ordinary retry callers cannot redirect transactions to a supplied client', async () => {
+  const other = { $transaction: vi.fn().mockResolvedValue('wrong database') };
+  mocks.transaction.mockImplementation(async run => run('tx'));
+  // @ts-expect-error client injection is not a production option
+  expect(await withSerializableRetry(async () => 'default database', { client: other })).toBe('default database');
+  expect(other.$transaction).not.toHaveBeenCalled();
+});
+
+
+it.each([
+  [new FakePrismaClientKnownRequestError('P2034'), true, true],
+  [{ code: 'P2034' }, false, true], [{ cause: { code: '40001' } }, false, true],
+  [{ code: '40P01' }, false, true], [{ name: 'DriverAdapterError', message: 'TransactionWriteConflict' }, false, true],
+  [new FakePrismaClientKnownRequestError('P2002'), false, false],
+  [new Error('user text mentions 40001 or serialization failure'), false, false],
+  [new Error('connection reset'), false, false],
+])('shared classifier retains strict and driver controls %#', (error, strict, driver) => {
+  expect(isPrismaSerializationConflict(error)).toBe(strict);
+  expect(isPrismaSerializationConflict(error, 'driver')).toBe(driver);
 });

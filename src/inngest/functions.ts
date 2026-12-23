@@ -42,7 +42,9 @@ import {
   projectTaskReminderWatchdogCron,
 } from "./project-task-reminders";
 import { hotelDeadlineReminderCron } from "./hotel-deadline-reminders";
+import { speakerInvitationReminderCron } from "./speaker-invitation-reminders";
 import { dataSubjectRequestWatchdog } from "./data-subject-request-watchdog";
+import { badgeScanOptOutRetry } from "./badge-scan-opt-out-retry";
 import {
   broadcastChunkDelivery,
   broadcastDelivery,
@@ -111,6 +113,8 @@ export const functions = [
   projectTaskReminderWatchdogCron,
   // Scan hotel booking deadlines for attendee reminders.
   hotelDeadlineReminderCron,
+  // Remind unanswered speaker invitations on day 3 and day 6.
+  speakerInvitationReminderCron,
   // Detect data-subject requests stuck in PROCESSING.
   dataSubjectRequestWatchdog,
   // Deliver organizer broadcasts and detect stalled SENDING runs.
@@ -118,4 +122,6 @@ export const functions = [
   broadcastChunkDelivery,
   broadcastStuckSendingReconcile,
   broadcastStuckSendingCron,
+  // #329 durable retry for a badge-scan opt-out lost at registration
+  badgeScanOptOutRetry,
 ];

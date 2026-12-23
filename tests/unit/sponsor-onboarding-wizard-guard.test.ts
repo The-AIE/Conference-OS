@@ -8,9 +8,16 @@
  * requirePageActor before loadOnboardingWizard or any sponsor write.
  * An unsigned caller is refused with the existing sign-in result.
  */
+import { Prisma } from "@prisma/client";
+import { revalidatePath } from "next/cache";
+import type * as OnboardingModule from "@/lib/partner-onboarding-server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  log: vi.fn(),
+  inTransaction: false,
+  attempts: 0,
+  commitFailures: 0,
   requirePageActor: vi.fn(),
   loadOnboardingWizard: vi.fn(),
   saveWizardStep: vi.fn(),
@@ -22,12 +29,14 @@ const mocks = vi.hoisted(() => ({
   recordActivity: vi.fn(),
 }));
 
+vi.mock("@/lib/logger", () => ({ createLogger: () => ({ warn: mocks.log, error: mocks.log }) }));
+
 vi.mock("@/lib/auth", () => ({
   requirePageActor: mocks.requirePageActor,
 }));
 
-vi.mock("@/lib/partner-onboarding-server", () => ({
-  loadOnboardingWizard: mocks.loadOnboardingWizard,
+vi.mock("@/lib/partner-onboarding-server", async (original) => ({
+  ...await original<typeof OnboardingModule>(),
   saveWizardStep: mocks.saveWizardStep,
 }));
 
@@ -41,12 +50,23 @@ vi.mock("@/lib/activity-write-server", () => ({
   recordActivity: mocks.recordActivity,
 }));
 
-vi.mock("@/lib/db", () => ({
-  prisma: {
+vi.mock("@/lib/db", () => {
+  const tx = {
+    partnerOnboardingInvite: { findUnique: mocks.loadOnboardingWizard },
     sponsor: { update: mocks.sponsorUpdate },
     eventSponsor: { update: mocks.eventSponsorUpdate },
-  },
-}));
+  };
+  return { prisma: { $transaction: async (run: (db: typeof tx) => unknown, options: unknown) => {
+    expect(options).toEqual({ isolationLevel: "Serializable" });
+    mocks.inTransaction = true;
+    try {
+      mocks.attempts++;
+      const result = await run(tx);
+      if (mocks.commitFailures-- > 0) throw new Prisma.PrismaClientKnownRequestError("private conflict detail", { code: "P2034", clientVersion: "test" });
+      return result;
+    } finally { mocks.inTransaction = false; }
+  } } };
+});
 
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
@@ -206,7 +226,11 @@ describe("sponsor onboarding wizard guard (#387)", () => {
         email: "ada@example.com",
         sponsorId: "sponsor_1",
         expiresAt: new Date("2099-01-01T00:00:00.000Z"),
-        eventSponsorId: null,
+        clerkUserId: "user_1",
+        completedAt: null, revokedAt: null, wizardStep: "profile",
+        sponsor: { id: "sponsor_1", contactEmail: "ada@example.com", contacts: [] },
+        eventSponsorId: "es_1",
+        eventSponsor: { id: "es_1", sponsorId: "sponsor_1", eventId: "event_1" },
         contactPhone: "555-0199",
       };
     });
@@ -233,4 +257,103 @@ describe("sponsor onboarding wizard guard (#387)", () => {
       mocks.requirePageActor.mock.invocationCallOrder[0],
     );
   });
+});
+
+const bound = () => ({
+  id: INVITE, status: "REDEEMED", clerkUserId: "user_1", email: " ADA@example.com ",
+  sponsorId: "sponsor_1", eventSponsorId: "es_1", expiresAt: new Date("2099-01-01"),
+  completedAt: null, revokedAt: null, wizardStep: "profile",
+  sponsor: { id: "sponsor_1", companyName: "Northstar", contactEmail: "ada@example.com", contacts: [] },
+  eventSponsor: { id: "es_1", sponsorId: "sponsor_1", eventId: "event_1" },
+});
+describe("bound onboarding grant (#532)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.saveWizardStep.mockReset();
+    mocks.requirePageActor.mockResolvedValue({ id: "user_1", email: "ada@example.com", role: "sponsor" });
+    mocks.addOrgPartnerContact.mockResolvedValue({ warning: null });
+    mocks.updateOrgPartnerContact.mockResolvedValue({ warning: null });
+  });
+  const invalid = [
+    { status: "PENDING" }, { status: "EXPIRED" }, { status: "REVOKED" },
+    { expiresAt: new Date(0) }, { completedAt: new Date() }, { wizardStep: "complete" },
+    { revokedAt: new Date() }, { clerkUserId: "other" }, { email: "other@example.com" },
+    { sponsor: { id: "sponsor_1", contactEmail: "removed@example.com", contacts: [] } },
+    { sponsor: { id: "sponsor_1", contactEmail: "ada@example.com", contacts: [{ email: "replacement@example.com" }] } },
+    { eventSponsor: { id: "es_1", sponsorId: "other", eventId: "event_1" } },
+    { eventSponsor: { id: "other_event_sponsor", sponsorId: "sponsor_1", eventId: "other_event" } },
+  ];
+  it.each(actions.flatMap(action => invalid.map(override => ({ ...action, override }))))("$name rejects invalid binding $override without writes", async ({ call, override }) => {
+      mocks.loadOnboardingWizard.mockResolvedValue({ ...bound(), ...override });
+      expect(await call()).toEqual({ success: false, error: "This onboarding session is unavailable." });
+      expect(writesTouched()).toBe(mocks.loadOnboardingWizard.mock.calls.length);
+  });
+  it.each(actions)("$name accepts the current redeemed bound contact", async ({ call }) => {
+    mocks.loadOnboardingWizard.mockResolvedValue(bound());
+    expect(await call()).toMatchObject({ success: true });
+  });
+  it("logo writes target only the invite sponsor and event-sponsor", async () => {
+    mocks.loadOnboardingWizard.mockResolvedValue(bound());
+    expect(await saveOnboardingLogoAction(INVITE, "https://example.com/logo.png")).toEqual({ success: true });
+    expect(mocks.sponsorUpdate).toHaveBeenCalledWith({ where: { id: "sponsor_1" }, data: { logoUrl: "https://example.com/logo.png" } });
+    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith({ where: { id: "es_1" }, data: { logoUrl: "https://example.com/logo.png" } });
+  });
+  it("completion is terminal for subsequent calls", async () => {
+    const invite = bound();
+    mocks.loadOnboardingWizard.mockResolvedValue(invite);
+    mocks.saveWizardStep.mockImplementation(async (_id, step) => { invite.wizardStep = step; });
+    expect(await completeOnboardingAction(INVITE)).toEqual({ success: true });
+    expect(mocks.recordActivity.mock.calls[0][0].summary).toBe("Partner onboarding completed");
+    expect(await saveOnboardingProfileAction(INVITE, { companyName: "Other", website: "", description: "" })).toMatchObject({ success: false });
+    expect(mocks.sponsorUpdate).not.toHaveBeenCalled();
+  });
+});
+
+it("wizard writes run inside a serializable authorization transaction", async () => {
+  mocks.requirePageActor.mockResolvedValue({ id: "user_1", email: "ada@example.com", role: "sponsor" });
+  mocks.loadOnboardingWizard.mockResolvedValue(bound());
+  mocks.sponsorUpdate.mockImplementation(async () => { expect(mocks.inTransaction).toBe(true); });
+  expect(await saveOnboardingProfileAction(INVITE, { companyName: "Northstar", website: "", description: "" })).toEqual({ success: true });
+});
+
+
+describe("onboarding commit retries (#429)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.attempts = 0;
+    mocks.commitFailures = 1;
+    mocks.requirePageActor.mockResolvedValue({ id: "user_1", email: "ada@example.com", role: "sponsor" });
+    mocks.loadOnboardingWizard.mockImplementation(async () => bound());
+    mocks.saveWizardStep.mockReset();
+    mocks.addOrgPartnerContact.mockResolvedValue({ warning: null });
+    mocks.updateOrgPartnerContact.mockResolvedValue({ warning: null });
+    vi.mocked(revalidatePath).mockImplementation(() => { expect(mocks.inTransaction).toBe(false); });
+  });
+  it.each(actions)("$name invalidates each path only once after retried commit", async ({ name, call }) => {
+    expect(await call()).toMatchObject({ success: true });
+    expect(mocks.attempts).toBe(2);
+    expect(vi.mocked(revalidatePath).mock.calls).toEqual(name === "completeOnboardingAction"
+      ? [[`/sponsor/onboarding/${INVITE}`], ["/sponsor"]] : [[`/sponsor/onboarding/${INVITE}`]]);
+  });
+  it.each(actions)("$name returns its fixed unavailable error after three conflicts", async ({ call }) => {
+    mocks.commitFailures = 3;
+    expect(await call()).toEqual({ success: false, error: "This onboarding session is unavailable." });
+    expect(mocks.attempts).toBe(3);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+
+it('completion activity failure emits only a safe classification after rollback', async () => {
+  vi.clearAllMocks();
+  mocks.commitFailures = 0;
+  mocks.requirePageActor.mockResolvedValue({ id: 'user_1', email: 'ada@example.com', role: 'sponsor' });
+  mocks.loadOnboardingWizard.mockResolvedValue(bound());
+  const error = new Error('SENTINEL_PRIVATE_DATABASE ada@example.com inv_1');
+  error.name = 'subject-controlled-name';
+  mocks.recordActivity.mockRejectedValueOnce(error);
+  expect(await completeOnboardingAction(INVITE)).toEqual({ success: false, error: 'This onboarding session is unavailable.' });
+  expect(mocks.inTransaction).toBe(false);
+  expect(mocks.log.mock.calls).toEqual([['Onboarding action failed', { errorClass: 'Error' }]]);
+  expect(revalidatePath).not.toHaveBeenCalled();
 });

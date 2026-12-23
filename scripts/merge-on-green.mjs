@@ -64,7 +64,7 @@ export const REQUIRED_CHECK_WORKFLOW_PATH = new URL(
 
 export function evaluateMergeReviewEvidence(args) {
   const checks = Array.isArray(args.checks) ? args.checks : [];
-  return evaluateReviewEvidence({
+  const evidence = evaluateReviewEvidence({
     ...args,
     checks,
     ownerAttestationPrerequisites: evaluateOwnerAttestationPrerequisites({
@@ -73,6 +73,39 @@ export function evaluateMergeReviewEvidence(args) {
       checks,
     }),
   });
+  // Keep the shared gate intact. This additional merge-only evaluation must
+  // authenticate the independent app through the same evaluator and policy,
+  // without another provider, owner attestation, or carried head satisfying it.
+  const independent = evaluateReviewEvidence({
+    ...args,
+    checks: [],
+    reviews: [],
+    reviewComments: [],
+    ownerLogin: null,
+    equivalentHeads: [],
+    equivalentHeadActors: {},
+    trustConfig: {
+      trustedCommentProviders: (args.trustConfig?.trustedCommentProviders ?? [])
+        .filter((provider) => provider.actor === "aie-independent-review[bot]"),
+    },
+  });
+  const comment = (args.comments ?? []).find(
+    (item) => String(item.id) === independent.evidenceId
+  );
+  // The existing publisher includes a verdict per reviewer. Every explicit
+  // verdict must pass; a pass marker alone does not establish that verdict.
+  const verdicts = [...String(comment?.body ?? "").matchAll(/^\s*VERDICT:\s*([^\r\n]*)/gim)];
+  return {
+    ...evidence,
+    independentReview: {
+      pass: independent.pass === true &&
+        independent.evidenceType === "trusted-comment" &&
+        independent.separation === "distinct" &&
+        verdicts.length > 0 &&
+        verdicts.every((match) => normalize(match[1]) === "pass"),
+      headSha: normalize(args.headSha),
+    },
+  };
 }
 
 export function ownerLoginFromRequiredCheckWorkflow(workflowText) {
@@ -630,6 +663,14 @@ export function decideMerge({
       evidence?.reason
         ? `review evidence: ${evidence.reason}`
         : `no authenticated review evidence for ${headSha}`
+    );
+  }
+  if (
+    evidence.independentReview?.pass !== true ||
+    evidence.independentReview.headSha !== headSha
+  ) {
+    return block(
+      `independent review requires authenticated aie-independent-review[bot] VERDICT: PASS for the exact current head ${headSha}`
     );
   }
   if (

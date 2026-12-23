@@ -8,6 +8,7 @@
  * action even when capacity is set and the caller hits the action directly.
  */
 
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -84,6 +85,26 @@ describe('signUpForSession (#726 fail-closed product flag)', () => {
       tags: [],
       room: { capacity: 100 },
     });
+  });
+
+  it.each([true, false])('public signup keeps five attempts and bounded shared backoff (exhaust=%s)', async exhaust => {
+    const conflict = new Prisma.PrismaClientKnownRequestError('private detail', { code: 'P2034', clientVersion: 'test' });
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    mocks.transaction.mockRejectedValue(conflict);
+    if (!exhaust) mocks.transaction.mockRejectedValueOnce(conflict).mockResolvedValueOnce({ ok: false, error: 'capacity changed' });
+    try {
+      const result = await signUpForSession('cosmic-2027', INPUT);
+      expect(result.success).toBe(false);
+      expect(mocks.transaction).toHaveBeenCalledTimes(exhaust ? 5 : 2);
+      const delays = timer.mock.calls.map(call => call[1]);
+      expect(delays).toHaveLength(exhaust ? 4 : 1);
+      delays.forEach((delay, i) => {
+        expect(delay).toBeGreaterThanOrEqual(25 * (i + 1));
+        expect(delay).toBeLessThanOrEqual(25 * (i + 1) + 25);
+      });
+      for (const [, options] of mocks.transaction.mock.calls) expect(options).toEqual({ isolationLevel: 'Serializable', maxWait: 5000, timeout: 10000 });
+      expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    } finally { timer.mockRestore(); }
   });
 
   it('rejects when event default is off and session inherits', async () => {

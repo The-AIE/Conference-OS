@@ -3,15 +3,19 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type * as LoggerModule from "@/lib/logger";
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  error: vi.fn(),
   send: vi.fn(),
   findUnique: vi.fn().mockResolvedValue(null),
   findCase: vi.fn(), transaction: vi.fn(),
   create: vi.fn().mockResolvedValue({ id: "message-1" }),
   waitForResendSendSlot: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock("@/lib/logger", async (original) => ({ ...await original<typeof LoggerModule>(), createLogger: () => ({ error: mocks.error }) }));
 
 vi.mock('@/lib/db', () => ({ prisma: {
   supportCaseMessage: { findUnique: mocks.findUnique, create: mocks.create },
@@ -69,6 +73,56 @@ describe('Resend email adapter', () => {
       error: 'Email is not configured',
       code: 'ERR_EMAIL_001',
     });
+  });
+
+  it('rechecks the caller after the send-slot wait and skips a closed send', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null });
+    const order: string[] = [];
+    mocks.waitForResendSendSlot.mockImplementation(async () => {
+      order.push('slot');
+    });
+
+    await expect(
+      sendEmail({
+        to: 'attendee@example.com',
+        subject: 'Event update',
+        html: '<p>Update</p>',
+        beforeProviderSend: async () => {
+          order.push('check');
+          return false;
+        },
+      }),
+    ).resolves.toMatchObject({ success: false, skipped: true, closed: true });
+    expect(order).toEqual(['slot', 'check']);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed pre-send recheck retryable and does not call the provider', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null });
+
+    await expect(
+      sendEmail({
+        to: 'attendee@example.com',
+        subject: 'Event update',
+        html: '<p>Update</p>',
+        beforeProviderSend: async () => {
+          throw new Error('recheck unavailable');
+        },
+      }),
+    ).resolves.toMatchObject({ success: false, skipped: true });
+    const result = await sendEmail({
+      to: 'attendee@example.com',
+      subject: 'Event update',
+      html: '<p>Update</p>',
+      beforeProviderSend: async () => {
+        throw new Error('recheck unavailable');
+      },
+    });
+    expect(result).toMatchObject({ success: false, skipped: true });
+    expect(result).not.toMatchObject({ closed: true });
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('forwards a caller-provided idempotency key to Resend', async () => {
@@ -240,6 +294,16 @@ it('sends event integration and inbound auto-ack senders without a default', asy
   process.env.RESEND_API_KEY = 'test-key'; delete process.env.RESEND_FROM_EMAIL; mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null }); const from = resolveBroadcastFrom('Example', { fromEmail: 'events@example-mail.org' }); expect((await sendEmail({ to: 'a@example.com', subject: 'Update', html: 'Update', from })).success).toBe(true); expect(mocks.send.mock.lastCall?.[0].from).toBe('"Example" <events@example-mail.org>'); const { sendSupportAutoAck } = await import('@/lib/support/auto-ack'); expect(await sendSupportAutoAck({ ...ackInput, queueInboundAddress: 'help@example-mail.org' })).toEqual({ sent: true, messageId: 'support-auto-ack/case-1' }); expect(mocks.send.mock.lastCall?.[0].from).toBe('Example Support <help@example-mail.org>');
 }); it.each(['help@EXAMPLE-MAIL.ORG', 'Support <help@EXAMPLE-MAIL.ORG>', '', 'bad-address', 'help@example.org'])('support reply validates sender and derives Message-ID (%s)', async (sender) => {
   process.env.RESEND_API_KEY = 'test-key'; delete process.env.RESEND_FROM_EMAIL; vi.stubEnv('SUPPORT_FROM_EMAIL', ''); mocks.findCase.mockResolvedValue({ id: 'case-1', number: 1, subject: 'Help', fromEmail: 'a@example.com', messages: [],
-    queue: { name: 'Support', inboundAddress: sender }, event: { name: 'Example' } }); mocks.transaction.mockClear(); mocks.transaction.mockResolvedValue({ id: 'msg-1', messageId: 'outbound-1' }); mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null }); const { sendSupportCaseReply } = await import('@/lib/support/outbound'); const result = await sendSupportCaseReply({ caseId: 'case-1', eventId: 'event-1', body: 'Reply', actorClerkId: 'actor-1' }); expect(result.ok).toBe(sender.includes('EXAMPLE-MAIL')); if (result.ok) expect(mocks.send.mock.lastCall?.[0].headers['Message-ID']).toBe('<support-case-1-0101010101010101@example-mail.org>');
+    queue: { name: 'Support', inboundAddress: sender }, event: { name: 'Example' } }); mocks.transaction.mockClear(); mocks.transaction.mockResolvedValue({ id: 'msg-1', messageId: 'outbound-1' }); mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null }); const { sendSupportCaseReply } = await import('@/lib/support/outbound'); const result = await sendSupportCaseReply({ caseId: 'case-1', eventId: 'event-1', body: 'Reply', actorClerkId: 'actor-1' }); expect(result.ok).toBe(sender.includes('EXAMPLE-MAIL')); if (result.ok) expect(mocks.send.mock.lastCall?.[0].headers['Message-ID']).toBe(sender.includes('<')
+    ? '<support-case-1-092b5832497c8e50598ddb8c8ace35325a17a437eb6b1f3013c551384f59d875@example-mail.org>'
+    : '<support-case-1-a0b26916d2a0e4390caa52399704b2836f8067ce2764b06a3749144c55099dbc@example-mail.org>');
   else { expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.transaction).not.toHaveBeenCalled(); } vi.unstubAllEnvs();
+});
+
+it("delivery failures never log provider payloads or recipient identifiers", async () => {
+  process.env.RESEND_API_KEY = "local-test-only";
+  mocks.error.mockClear();
+  mocks.send.mockRejectedValue(new Error("ada@example.com private sign-in URL"));
+  expect(await sendEmail({ to: "ada@example.com", subject: "Onboarding", html: "private" })).toMatchObject({ success: false });
+  expect(mocks.error.mock.calls).toEqual([["Failed to send email", undefined, { code: "ERR_EMAIL_002" }]]);
 });

@@ -41,7 +41,9 @@ vi.mock('next/navigation', () => ({ notFound: mocks.notFound }));
 import SponsorDetailPage, {
   generateMetadata,
 } from '../../src/app/(public)/events/[eventSlug]/sponsors/[eventSponsorId]/page';
-import PartnerPage from '../../src/app/(public)/events/[eventSlug]/partners/[eventSponsorId]/page';
+import PartnerPage, {
+  generateMetadata as partnerMetadata,
+} from '../../src/app/(public)/events/[eventSlug]/partners/[eventSponsorId]/page';
 
 const ES_ID = 'cpartnerpagetest000000001';
 const COMMUNITY_TIER = { name: 'Community Partner', kind: 'LEVEL', price: 0 };
@@ -131,6 +133,15 @@ describe('partner page Register button', () => {
     expect(meta.robots).toEqual({ index: false, follow: false });
   });
 
+  it('404s at /partners for a paid non-partner sponsor tier', async () => {
+    mocks.eventSponsorFindUnique.mockResolvedValue(
+      row({ tier: { name: 'Gold', kind: 'LEVEL', price: 500000 } })
+    );
+    await expect(renderPage(PartnerPage)).rejects.toThrow('NOT_FOUND');
+    expect(await partnerMetadata({ params: params() })).toEqual({
+      title: 'Partner Not Found',
+    });
+  });
   it('serves the same page and metadata at /partners', async () => {
     expect(await renderPage(PartnerPage)).toContain('register?code=ECHO25');
   });

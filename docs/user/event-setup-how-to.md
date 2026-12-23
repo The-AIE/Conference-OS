@@ -123,6 +123,41 @@ policies._
 order. Hiding a section removes its landing-page presentation; it does not
 delete the underlying records.
 
+The **Explore the event** section is a tour of published content: the schedule,
+speakers, sponsors, venue, FAQ, and available registration. It appears only when
+at least three destinations have content. Default conference pages place it after
+the speaker section. Existing saved layouts keep Explore hidden until you enable
+it in **Public page**; use the same visibility and reorder controls as other
+sections. An adopted organization homepage plan keeps its own sections.
+External Explore ticket cards say “Registration open. View ticket options.” without
+inferring native prices or availability; native cards say “Browse available tickets
+and register for this event.” Ticket bands retain their supplied body and event-type label.
+New or changed primary CTA links require HTTPS or a site path. Existing safe HTTP
+links remain readable and can be kept during unrelated edits.
+
+Featured speakers use a horizontal scroller outside Broadside; Broadside keeps
+its editorial list. Swipe with touch or a trackpad, use Previous/Next, or focus
+the scroller and use Left/Right arrow keys (reversed in right-to-left layouts).
+The decorative bar shows the scroll position. Tab reaches each speaker link and
+brings it into view; clicking a card does not reposition it before the click.
+Paging follows the motion preference below.
+
+Company marquees use one row below 16 usable entries and two counter-scrolling
+rows at 16 or more. People without a photo do not count toward that threshold.
+Pause scrolling stops both rows until Resume scrolling is selected; leaving a
+hovered row does not cancel an explicit pause. Failed portraits disappear and
+failed company logos show the company name in every copy, without changing row
+assignment or loop timing. With reduced motion, the marquee becomes one static,
+wrapping list with every entry shown once and no pause control.
+
+The interaction contract is:
+
+| Setting | Behavior |
+| --- | --- |
+| Reduced-motion paging | instant |
+| Two-row minimum usable entries | 16 |
+| Reduced-motion marquee | static |
+
 ## Configure header and footer navigation
 
 Use **Operations → Navigation** when the event needs links beyond the standard
@@ -309,3 +344,11 @@ the quote and its session are published. Password-protected cards require an
 unlocked browser; an unlocked request forwards only that event's access cookie.
 
 The Orbital Summit sample uses the fictional Lanternwake Orbital Habitat and original room and deck names. Demo and Orbital Summit refreshes reuse a venue only when no other event references it directly or through room sessions or tracks, and it has no booth layouts; otherwise they attach a separate fictional fixture.
+
+When organization identity, campaign phases, or event details cannot be saved after concurrent edits exhaust the automatic retries, the form shows “Request conflicts with current resource state”. Reload the current settings and retry your edit. Validation and campaign stale-snapshot messages still identify those separate outcomes.
+
+Sponsorship management and sponsor portal mutations preserve specific service rejections for assigned tiers or booths, an existing booth assignment, booth size allowances, booths reserved for another level, a booth just taken, unavailable or sold-out add-ons, purchased add-ons, sold-out tiers, an existing event sponsor, and the per-booth offer limit. These messages identify the relevant public booth number, level, company, count or allowance where applicable. A retired booth returns “Booth is retired and read-only”. Explicitly public typed validation and authorization errors retain their public copy.
+
+Sponsorship transaction conflicts (including exhausted retries) and conflicting add-on purchases or sponsor primary-contact writes return “Request conflicts with current resource state” (`ERR_API_006`, status 409). Refresh and retry. Other recognized database failures return fixed registry messages (“Database connection failed”, “Record not found”, or “Database query failed”). Unexpected or private errors and untyped service rejections return “Something went wrong”; raw exception text is never shown.
+
+Deleting an add-on that sponsors have purchased remains blocked. The organizer sees the purchase count, for example: “Cannot delete: 2 sponsor(s) have purchased this add-on.”

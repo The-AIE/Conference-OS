@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { retrySerializationConflict, isDriverSerializationConflict } from '@/lib/serializable-retry-policy';
 import { Prisma, type Registration } from '@prisma/client';
 import {
   inSaleWindow,
@@ -10,14 +11,15 @@ import {
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 
-import { UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
+import { type InventoryReservation, reservationHoldWindows, STRIPE_INVOICE_ORDER_WHERE, STRIPE_INVOICE_OPEN_HOLD_UNTIL, UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
+
+import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 
 export { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
 
 const CHECKOUT_MINIMUM_LIFETIME_MS = 32 * 60 * 1000;
 const CHECKOUT_EXPIRY_BUCKET_MS = 5 * 60 * 1000;
 const WEBHOOK_GRACE_MS = 10 * 60 * 1000;
-const MAX_SERIALIZATION_ATTEMPTS = 4;
 
 export const INVENTORY_SOLD_STATUSES = [
   'GROUP_RESERVED',
@@ -69,6 +71,7 @@ export function hasActiveInventoryReservation(
     status: string;
     createdAt: Date;
     inventoryExpiresAt: Date | null;
+    ticketOrder: InventoryReservation['ticketOrder'];
   },
   now: Date = new Date()
 ): boolean {
@@ -79,12 +82,20 @@ export function hasActiveInventoryReservation(
 }
 
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
+  if (invoiceDueDateHoldsEnabled()) return {
+    status: 'PENDING',
+    OR: reservationHoldWindows(now).map(window => ({
+      ...(window.invoice ? { ticketOrder: { ...STRIPE_INVOICE_ORDER_WHERE, ...(window.paymentMethod ? { paymentMethod: window.paymentMethod as 'INVOICE' } : {}) } } : {}),
+      ...(window.createdAfter ? { createdAt: { gt: window.createdAfter } } : {}),
+      ...(window.expiry === 'any' ? {} : { inventoryExpiresAt: window.expiresAt ?? (window.expiresAfter ? { gt: window.expiresAfter } : null) }),
+    })),
+  };
   return {
     status: 'PENDING',
-    OR: pendingHoldWindows(now).map(window => ({
+    OR: [{ ticketOrder: STRIPE_INVOICE_ORDER_WHERE }, ...pendingHoldWindows(now).map(window => ({
       createdAt: { gt: window.createdAfter },
-      inventoryExpiresAt: window.expiresAfter ? { gt: window.expiresAfter } : null,
-    })),
+      inventoryExpiresAt: window.expiresAt ?? (window.expiresAfter ? { gt: window.expiresAfter } : null),
+    }))],
   };
 }
 
@@ -108,6 +119,7 @@ export function expiredPendingWhere(
   return {
     ...scope,
     status: 'PENDING',
+    AND: [{ NOT: { ticketOrder: STRIPE_INVOICE_ORDER_WHERE } }, { OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }],
     OR: [
       { inventoryExpiresAt: { lte: now } },
       { createdAt: { lte: inventoryHoldCutoffs(now).unpaidHoldCutoff } },
@@ -138,70 +150,9 @@ export async function cleanupExpiredPendingRegistrationsWithClient(
   return result.count;
 }
 
-function serializationCandidate(error: object): {
-  code?: unknown;
-  message?: unknown;
-  name?: unknown;
-  cause?: unknown;
-  kind?: unknown;
-} {
-  return error as {
-    code?: unknown;
-    message?: unknown;
-    name?: unknown;
-    cause?: unknown;
-    kind?: unknown;
-  };
-}
-
-/**
- * Retry serializable inventory conflicts and deadlocks so the losing transaction rechecks capacity
- * instead of surfacing a driver error. Recognize PostgreSQL 40001/40P01 through Prisma 7
- * DriverAdapterError TransactionWriteConflict or wrapped P2034, bound retries by
- * MAX_SERIALIZATION_ATTEMPTS, and exclude unrelated errors.
- */
+/** Inventory also recognizes PostgreSQL and Prisma adapter conflict causes. */
 export function isInventorySerializationFailure(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  for (
-    let depth = 0;
-    depth < 4 && current && typeof current === 'object' && !seen.has(current);
-    depth += 1
-  ) {
-    seen.add(current);
-    if (
-      current instanceof Prisma.PrismaClientKnownRequestError &&
-      current.code === 'P2034'
-    ) {
-      return true;
-    }
-    const candidate = serializationCandidate(current);
-    if (
-      candidate.code === 'P2034' ||
-      candidate.code === '40001' ||
-      candidate.code === '40P01'
-    ) {
-      return true;
-    }
-    if (candidate.kind === 'TransactionWriteConflict') return true;
-    if (
-      candidate.name === 'DriverAdapterError' &&
-      candidate.message === 'TransactionWriteConflict'
-    ) {
-      return true;
-    }
-    if (typeof candidate.message === 'string') {
-      if (candidate.message.includes('could not serialize access')) return true;
-      if (
-        candidate.message ===
-        'Transaction failed due to a write conflict or a deadlock. Please retry your transaction'
-      ) {
-        return true;
-      }
-    }
-    current = candidate.cause;
-  }
-  return false;
+  return isDriverSerializationConflict(error);
 }
 
 interface InventoryTransactionRunner {
@@ -219,25 +170,11 @@ export async function runInventoryTransactionWithClient<T>(
   client: InventoryTransactionRunner,
   operation: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
-  for (let attempt = 1; attempt <= MAX_SERIALIZATION_ATTEMPTS; attempt += 1) {
-    try {
-      return await client.$transaction(operation, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        maxWait: 5_000,
-        timeout: 10_000,
-      });
-    } catch (error) {
-      if (
-        !isInventorySerializationFailure(error) ||
-        attempt === MAX_SERIALIZATION_ATTEMPTS
-      ) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 20));
-    }
-  }
-
-  throw new Error('Inventory transaction retry loop exited unexpectedly');
+  return retrySerializationConflict(() => client.$transaction(operation, {
+    isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    maxWait: 5_000,
+    timeout: 10_000,
+  }), isInventorySerializationFailure, 4);
 }
 
 export interface CreateRegistrationWithInventoryInput {

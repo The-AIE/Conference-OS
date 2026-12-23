@@ -98,7 +98,7 @@ describeWithPostgres("unpaid order inventory holds (#524)", (getDb) => {
       const f = await fixture('invoice', kind === 'ceiling' ? HOUR : kind === 'legacy' ? 45 * 60_000 : 10 * 60_000);
       const discount = await db.discountCode.create({ data: { eventId: f.scope.eventId, code: `BOUNDARY-${randomUUID()}`, discountPercent: 10 } });
       const row = await db.registration.update({ where: { id: f.row.id }, data: { discountCodeId: discount.id,
-        inventoryExpiresAt: kind === 'legacy' ? null : kind === 'explicit' ? f.now : f.row.inventoryExpiresAt } });
+        inventoryExpiresAt: kind === 'legacy' ? null : kind === 'explicit' ? f.now : f.row.inventoryExpiresAt }, include: { ticketOrder: { include: { invoice: true } } } });
       expect(effectiveInventoryExpiresAt(row)).toEqual(f.now);
       for (const offset of [-1, 0, 1]) {
         const now = new Date(f.now.getTime() + offset);

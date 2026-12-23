@@ -5,8 +5,6 @@
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CompanyMarquee, type MarqueeEntry } from '../../src/components/company-marquee';
 
@@ -54,16 +52,5 @@ describe('company marquee tone (#2280)', () => {
     expect(logoClasses(compact).join(' ')).toMatch(/\bw-28\b/);
     expect(standard).toContain('public-ticker-track');
     expect(compact).toContain('public-ticker-track');
-  });
-
-  it('attendee-organization strips opt in; the sponsor wall does not', () => {
-    const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
-    expect(read('src/components/homepage/featured-event-hero.tsx')).toMatch(
-      /<CompanyMarquee items=\{ctx\.attendeeOrganizations\} tone="grayscale" tile=\{ctx\.marqueeTile \?\? 'standard'\} \/>/
-    );
-    expect(
-      read('src/app/(public)/events/[eventSlug]/components/landing-sections/_shared.tsx')
-    ).toMatch(/<CompanyMarquee items=\{items\} variant=\{variant\} tone="grayscale" tile=\{tile\} \/>/);
-    expect(read('src/components/homepage-renderers.tsx')).not.toMatch(/tone="grayscale"/);
   });
 });

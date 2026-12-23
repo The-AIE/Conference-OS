@@ -466,7 +466,7 @@ describe('applyPlaybookReanchorAction', () => {
     // inside the transaction, so a failed feed write must fail the
     // operation and roll the date mutation back.
     seedHappyPath();
-    mocks.recordActivity.mockResolvedValue({ ok: false, error: 'feed down' });
+    mocks.recordActivity.mockRejectedValue(new Error('feed down'));
     const hash = await previewHash();
     const result = await applyPlaybookReanchorAction(
       'ata-2027',

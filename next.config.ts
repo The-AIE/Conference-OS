@@ -13,6 +13,10 @@ import {
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
 } from "./src/lib/security-headers";
+import {
+  PUBLIC_STATIC_ASSET_PREFIXES,
+  publicStaticAssetHeaderRules,
+} from "./src/lib/public-asset-cache";
 
 /**
  * Prisma 7 emits the client as TypeScript under src/generated/prisma.
@@ -252,6 +256,11 @@ const nextConfig: NextConfig = {
           },
         ],
       })),
+      // #221: static brand and event files. Later rules win, so these sit
+      // after the marketing list (to replace its /brand value) and before
+      // the event HTML rules (so a page keeps its own value wherever both
+      // could match).
+      ...PUBLIC_STATIC_ASSET_PREFIXES.flatMap(publicStaticAssetHeaderRules),
       // Public event HTML: short shared cache. Authed variants are excluded
       // by path (no /me, organizer, etc.). Middleware also skips CDN cache
       // when Set-Cookie or demo/ref query params are present.

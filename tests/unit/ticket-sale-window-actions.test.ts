@@ -243,7 +243,7 @@ describe.each(paths)("$name standalone sale window (#523)", ({ run, seats, order
     });
 
     const result = run();
-    await vi.advanceTimersByTimeAsync(20);
+    await vi.runAllTimersAsync();
     expect(await result).toEqual({
       error: "Ticket sales are not open for this ticket type",
     });
@@ -282,7 +282,7 @@ describe("unpaid order reservation attempts (#524)", () => {
       return result;
     });
     const result = run();
-    await vi.advanceTimersByTimeAsync(20);
+    await vi.runAllTimersAsync();
     expect((await result).error).toBeUndefined();
     expect(attempts).toBe(2);
     const attemptTime = Date.now();

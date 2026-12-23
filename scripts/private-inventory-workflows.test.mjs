@@ -13,6 +13,11 @@ const ROOT = resolve(new URL("..", import.meta.url).pathname);
 const WORKFLOWS = resolve(ROOT, ".github", "workflows");
 const PRIVATE_INVENTORY = "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}";
 const INVENTORY_ENV = "CONFERENCEOS_DATABASE_IDENTIFIERS";
+const COMPLETE_PIN = "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@bd92e3231e94c6f738930e532053c948272fa66d";
+const CALLER = "neon-schema-rehearsal.yml";
+const CALLER_JOBS = ["neon-schema-rehearsal", "neon-cow-delete"];
+const REHEARSAL_IF = "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'";
+const DELETE_IF = `always() && ${REHEARSAL_IF} && needs.detect-prisma-paths.result == 'success' && needs.neon-schema-rehearsal.result != 'skipped'`;
 function filesUnder(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = resolve(dir, entry.name);
@@ -22,10 +27,12 @@ function filesUnder(dir) {
 const workflowFiles = readdirSync(WORKFLOWS)
   .filter((entry) => entry.endsWith(".yml") || entry.endsWith(".yaml"));
 const trustedJobs = new Map([
+  [CALLER, new Set(CALLER_JOBS)],
   ["neon-preview-cleanup.yml", new Set(["cleanup"])],
   ["neon-rehearsal-baseline-sync.yml", new Set(["sync-baseline"])],
   ["neon-rehearsal-cow.yml", new Set(["provision", "cleanup"])],
   ["neon-rehearsal-cow-v3.yml", new Set(["provision", "cleanup"])],
+  ["neon-rehearsal-cow-complete.yml", new Set(["provision", "cleanup"])],
   ["production-migrate.yml", new Set(["apply-production-migrations", "cleanup-ephemeral-rehearsal"])],
 ]);
 function workflow(name) {
@@ -38,6 +45,7 @@ function stepByName(job, name) {
   return step;
 }
 function assertTrustedJobs(name, document) {
+  if (name === CALLER) assertCallerInventory(document);
   for (const path of secretReferences(document)) {
     const events = typeof document.on === "string" ? [document.on] : Array.isArray(document.on) ? document.on : Object.keys(document.on ?? {});
     assert.ok(!events.includes("pull_request"), `${name}: pull_request workflow code cannot receive private inventory`);
@@ -78,6 +86,10 @@ const expectedSteps = {
   "neon-rehearsal-baseline-sync.yml": { "sync-baseline": ["Resolve schema-rehearsal-baseline and migrate deploy"] },
   "neon-rehearsal-cow.yml": rehearsalReaders,
   "neon-rehearsal-cow-v3.yml": rehearsalReaders,
+  "neon-rehearsal-cow-complete.yml": {
+    provision: ["Create Neon COW branch off the clean rehearsal baseline", "Initialize rehearsal child from the trusted commit"],
+    cleanup: ["Delete Neon rehearsal branch"],
+  },
   "production-migrate.yml": {
     "apply-production-migrations": [
       "Assert install choice list matches the trusted map", "Resolve the install's controlled apply branch",
@@ -110,17 +122,159 @@ function assertReaderScope(name, document) {
 test("trusted readers receive the private inventory at step scope", () => {
   for (const name of Object.keys(expectedSteps)) assertReaderScope(name, workflow(name));
 });
-test("reusable rehearsal boundary stages the private inventory without changing the active pin", () => {
-  for (const name of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"]) {
+test("complete callee inventory admits only the exact file and three authenticated reader steps", () => {
+  const name = "neon-rehearsal-cow-complete.yml", original = workflow(name);
+  assertTrustedJobs(name, original);
+  assertReaderScope(name, original);
+  for (const other of [name.replace(".yml", ".yaml"), `${name}.extra`, "neon-rehearsal-cow-completed.yml"]) {
+    assert.throws(() => assertTrustedJobs(other, original), /not allowed/);
+  }
+  for (const jobId of Object.keys(original.jobs)) {
+    const doc = structuredClone(original);
+    doc.jobs[jobId].steps.unshift({ name: "Unapproved reader", env: { [INVENTORY_ENV]: PRIVATE_INVENTORY } });
+    assert.throws(() => { assertTrustedJobs(name, doc); assertReaderScope(name, doc); });
+  }
+  for (const [jobId, readers] of Object.entries(expectedSteps[name])) for (const reader of readers) {
+    const doc = structuredClone(original);
+    delete stepByName(doc.jobs[jobId], reader).env[INVENTORY_ENV];
+    assert.throws(() => assertReaderScope(name, doc));
+  }
+});
+function assertCallerInventory(document) {
+  assert.deepEqual(Object.keys(document.on), ["pull_request_target"]);
+  assert.deepEqual(document.on.pull_request_target.branches, ["main", "release"]);
+  assert.equal(document.jobs[CALLER_JOBS[0]].if, REHEARSAL_IF, "create must exclude forks and Dependabot");
+  assert.equal(document.jobs[CALLER_JOBS[1]].if, DELETE_IF, "cleanup requires an eligible attempted rehearsal");
+  assert.equal(document.jobs[CALLER_JOBS[0]].needs, "detect-prisma-paths");
+  assert.deepEqual(document.jobs[CALLER_JOBS[1]].needs, ["detect-prisma-paths", "neon-schema-rehearsal"]);
+  for (const id of CALLER_JOBS) {
+    const job = document.jobs[id];
+    assert.equal(job.uses, COMPLETE_PIN, `${id}: exact complete callee pin required`);
+    assert.equal(job.secrets?.[INVENTORY_ENV], PRIVATE_INVENTORY, `${id}: private inventory must be forwarded`);
+    assert.equal(job.steps, undefined, `${id}: caller must not execute steps`);
+    assert.deepEqual(job.secrets, {
+      NEON_API_KEY: "${{ secrets.NEON_API_KEY }}",
+      NEON_PROJECT_ID: "${{ secrets.NEON_PROJECT_ID }}",
+      [INVENTORY_ENV]: PRIVATE_INVENTORY,
+    }, `${id}: only the three named secrets may cross the guarded boundary`);
+  }
+  assert.deepEqual(secretReferences(document).map(path => path.join(".")).sort(),
+    CALLER_JOBS.map(id => `jobs.${id}.secrets.${INVENTORY_ENV}`).sort(),
+    "private inventory must appear only at the trusted callee boundary");
+}
+// Interpret the caller's deliberately small expression grammar, including the
+// implicit success() GitHub adds when a job has no status-check function.
+function callerJobRuns(job, context) {
+  const clauses = job.if.split(" && ");
+  const dependencies = [job.needs].flat();
+  if (!clauses.includes("always()") && dependencies.some(id => context.needs[id].result !== "success")) return false;
+  const operand = text => text.startsWith("'") ? text.slice(1, -1) : text.split(".").reduce((value, key) => value[key], context);
+  return clauses.every(clause => {
+    if (clause === "always()") return true;
+    const match = clause.match(/^(.+) (==|!=) (.+)$/);
+    assert.ok(match, `unsupported caller clause: ${clause}`);
+    const equal = String(operand(match[1])).toLowerCase() === String(operand(match[3])).toLowerCase();
+    return match[2] === "==" ? equal : !equal;
+  });
+}
+test("caller secret reachability excludes Dependabot and forks across dependency result matrices", () => {
+  const document = workflow(CALLER);
+  const results = ["success", "failure", "cancelled", "skipped"];
+  for (const schema of ["true", "false", ""]) for (const sameRepo of [true, false]) {
+    for (const dependabot of [true, false]) for (const detection of results) for (const rehearsal of results) {
+      const context = {
+        github: { repository: "fixture/repo", event: { pull_request: {
+          head: { repo: { full_name: sameRepo ? "fixture/repo" : "fixture/fork" } },
+          user: { login: dependabot ? "dependabot[bot]" : "fixture-contributor" },
+        } } },
+        needs: {
+          "detect-prisma-paths": { result: detection, outputs: { schema } },
+          "neon-schema-rehearsal": { result: rehearsal },
+        },
+      };
+      const eligible = schema === "true" && sameRepo && !dependabot && detection === "success";
+      const expected = [eligible, eligible && rehearsal !== "skipped"];
+      for (const [index, id] of CALLER_JOBS.entries()) {
+        const job = document.jobs[id];
+        const reachableSecrets = callerJobRuns(job, context) ? Object.keys(job.secrets).sort() : [];
+        assert.deepEqual(reachableSecrets, expected[index] ? [INVENTORY_ENV, "NEON_API_KEY", "NEON_PROJECT_ID"] : [],
+          `${id}: schema=${schema}, sameRepo=${sameRepo}, dependabot=${dependabot}, detection=${detection}, rehearsal=${rehearsal}`);
+      }
+    }
+  }
+});
+test("caller secret boundary rejects eligibility and dependency mutations for both operations", () => {
+  const original = workflow(CALLER);
+  assertCallerInventory(original);
+  for (const id of CALLER_JOBS) {
+    for (const clause of original.jobs[id].if.split(" && ")) {
+      const doc = structuredClone(original);
+      doc.jobs[id].if = doc.jobs[id].if.split(" && ").filter(value => value !== clause).join(" && ");
+      assert.throws(() => assertCallerInventory(doc), undefined, `${id}: removing ${clause}`);
+    }
+    for (const condition of ["always()", "true", `${original.jobs[id].if} || true`]) {
+      const doc = structuredClone(original);
+      doc.jobs[id].if = condition;
+      assert.throws(() => assertCallerInventory(doc));
+    }
+    for (const needs of [[], "detect-prisma-paths", "neon-schema-rehearsal"]) {
+      if (needs === original.jobs[id].needs) continue;
+      const doc = structuredClone(original);
+      doc.jobs[id].needs = needs;
+      assert.throws(() => assertCallerInventory(doc));
+    }
+  }
+  for (const on of [{ pull_request: {} }, { workflow_dispatch: {} }, { pull_request_target: { branches: ["**"] } }]) {
+    const doc = structuredClone(original);
+    doc.on = on;
+    assert.throws(() => assertCallerInventory(doc));
+  }
+});
+test("reusable rehearsal boundary forwards the private inventory to the exact complete pin", () => {
+  for (const name of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml", "neon-rehearsal-cow-complete.yml"]) {
     const declaration = workflow(name).on.workflow_call.secrets[INVENTORY_ENV];
     assert.equal(declaration.required, true, `${name}: reusable secret must be required`);
   }
-  const callerSource = readFileSync(resolve(WORKFLOWS, "neon-schema-rehearsal.yml"), "utf8");
-  assert.match(callerSource, /neon-rehearsal-cow-v2\.yml@[0-9a-f]{40}/);
-  assert.doesNotMatch(callerSource, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
-  const caller = workflow("neon-schema-rehearsal.yml");
-  for (const jobName of ["neon-schema-rehearsal", "neon-cow-delete"]) {
-    assert.equal(caller.jobs[jobName].secrets?.[INVENTORY_ENV], undefined);
+  assertCallerInventory(workflow(CALLER));
+});
+test("caller inventory rejects mutable or wrong pins and omitted forwarding for either operation", () => {
+  const original = workflow(CALLER);
+  assertCallerInventory(original);
+  for (const id of CALLER_JOBS) {
+    for (const pin of ["main", "refs/heads/main", "deadbeef", "a".repeat(40)]) {
+      const doc = structuredClone(original);
+      doc.jobs[id].uses = COMPLETE_PIN.replace(/@.*/, `@${pin}`);
+      assert.throws(() => assertCallerInventory(doc), /exact complete callee pin/);
+    }
+    for (const mutate of [
+      job => { delete job.secrets[INVENTORY_ENV]; },
+      job => { job.secrets = "inherit"; },
+      job => { job.secrets[INVENTORY_ENV] = "${{ secrets.NEON_PROJECT_ID }}"; },
+      job => { job.uses = COMPLETE_PIN.replace("-complete", "-v2"); },
+      job => { job.uses = COMPLETE_PIN.replace("The-AIE", "other"); },
+      job => { job.steps = [{ run: "true" }]; },
+    ]) {
+      const doc = structuredClone(original);
+      mutate(doc.jobs[id]);
+      assert.notDeepEqual(doc, original);
+      assert.throws(() => assertCallerInventory(doc));
+    }
+  }
+});
+test("caller inventory rejects references outside the trusted callee secrets maps", () => {
+  const original = workflow(CALLER);
+  assertCallerInventory(original);
+  for (const mutate of [
+    doc => { doc.env = { [INVENTORY_ENV]: PRIVATE_INVENTORY }; },
+    doc => { doc.jobs[CALLER_JOBS[0]].env = { [INVENTORY_ENV]: PRIVATE_INVENTORY }; },
+    doc => { doc.jobs[CALLER_JOBS[1]].with.inventory = PRIVATE_INVENTORY; },
+    doc => { doc.jobs["detect-prisma-paths"].steps.push({ env: { [INVENTORY_ENV]: PRIVATE_INVENTORY }, run: "true" }); },
+    doc => { doc.on = { pull_request: {} }; },
+  ]) {
+    const doc = structuredClone(original);
+    mutate(doc);
+    assert.notDeepEqual(doc, original);
+    assert.throws(() => assertTrustedJobs(CALLER, doc));
   }
 });
 test("untrusted database setup and build steps use only the fictional inventory", () => {
@@ -314,24 +468,10 @@ test("aggregate script glob never imports another discovered test suite", () => 
   }
 });
 
-test("fictional fixture and Vitest import from main plus the PR diff without the example", async () => {
-  const { execFileSync } = await import("node:child_process"), { symlinkSync } = await import("node:fs"), join = resolve;
-  const root = new URL("../", import.meta.url); const paths = ["config", "tests/fixtures", "scripts", "src", "package.json",
-    "tsconfig.json", "vitest.config.ts", "tests/unit"]; const patch = execFileSync("git", ["diff", "--binary", "origin/main", "--", ...paths], { cwd: root, maxBuffer: 16 * 1024 * 1024 }); const archive = execFileSync("git", ["archive", "origin/main", ...paths], { cwd: root, maxBuffer: 64 * 1024 * 1024 }); mkdirSync(new URL("../tmp/", import.meta.url), { recursive: true }); const isolated = mkdtempSync(new URL("../tmp/fictional-inventory-", import.meta.url)); try {
-    execFileSync("tar", ["-x", "-C", isolated], { input: archive }); execFileSync("git", ["init", "--quiet", isolated]); if (patch.length) execFileSync("git", ["apply"], { cwd: isolated, input: patch }); symlinkSync(new URL("../node_modules", import.meta.url), join(isolated, "node_modules"), "dir"); mkdirSync(join(isolated, "src/generated"), { recursive: true }); symlinkSync(new URL("../src/generated/prisma", import.meta.url), join(isolated, "src/generated/prisma"), "dir"); const env = { PATH: process.env.PATH, NODE_ENV: "test" }; const checkImports = () => {
-      const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
-        import assert from "node:assert/strict";
-        import { identifiers } from "./tests/fixtures/operator-identifiers.mjs";
-        import { loadConfigFromFile } from "vite";
-        assert.ok(Object.keys(identifiers).length > 0);
-        for (const value of Object.values(identifiers)) assert.match(value, /example/);
-        const loaded = await loadConfigFromFile({ command: "serve", mode: "test" }, "vitest.config.ts");
-        assert.ok(loaded.config.test.include.includes("tests/unit/**/*.test.ts"));
-        assert.deepEqual(JSON.parse(process.env.${INVENTORY_ENV}), identifiers);
-      `], { cwd: isolated, env, encoding: "utf8", timeout: 30_000 }); assert.equal(child.status, 0, child.stderr);
-    }; checkImports(); rmSync(join(isolated, "config/database-identifiers.example.json")); checkImports(); const focused = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--maxWorkers=2",
-      "tests/unit/bootstrap-production-keys.test.ts", "tests/unit/status.test.ts",
-      "tests/unit/status-route.test.ts", "tests/unit/resend.test.ts"],
-    { cwd: isolated, env, encoding: "utf8", timeout: 180_000 }); assert.equal(focused.status, 0, focused.stdout + focused.stderr);
-  } finally { rmSync(isolated, { recursive: true, force: true }); }
+test("complete publisher cannot receive private operator inventory", () => {
+  const name = "neon-rehearsal-cow-complete.yml", doc = workflow(name);
+  const publish = stepByName(doc.jobs.provision, "Publish rehearsal database_url");
+  assert.equal(publish.env[INVENTORY_ENV], undefined);
+  publish.env[INVENTORY_ENV] = PRIVATE_INVENTORY;
+  assert.throws(() => assertReaderScope(name, doc), /approved reader-step path/);
 });

@@ -15,6 +15,7 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import type { Prisma, SiteAnnouncement } from '@prisma/client';
+import { withSerializableRetry, isPrismaSerializationConflict, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 import { prisma } from '@/lib/db';
 import {
   EMPTY_SITE_ANNOUNCEMENT,
@@ -71,7 +72,7 @@ export async function commitSiteAnnouncementPatch(
     ) => Promise<void>;
   }
 ): Promise<SiteAnnouncementCommitResult> {
-  const result = await prisma.$transaction(
+  const result = await withSerializableRetry(
     async (tx): Promise<SiteAnnouncementCommitResult> => {
       const before = toView(await tx.siteAnnouncement.findUnique({ where: { id: SITE_ANNOUNCEMENT_ID } }));
       const merged: SiteAnnouncementView = { ...before, ...patch };
@@ -84,9 +85,11 @@ export async function commitSiteAnnouncementPatch(
       });
       await options?.audit?.(tx, { before, after: merged });
       return { ok: true, announcement: merged, before };
-    },
-    { isolationLevel: 'Serializable' }
-  );
+    }
+  ).catch((error): SiteAnnouncementCommitResult => {
+    if (isPrismaSerializationConflict(error)) return { ok: false, error: SERIALIZABLE_CONFLICT.error };
+    throw error;
+  });
   if (result.ok) revalidateSiteAnnouncement();
   return result;
 }

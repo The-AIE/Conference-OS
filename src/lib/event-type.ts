@@ -15,6 +15,7 @@ export const EVENT_TYPE_SECTION_KEYS = [
   'about',
   'schedule',
   'speakers',
+  'explore',
   'sponsors',
   'tickets',
   'cfp',
@@ -208,6 +209,7 @@ const CONFERENCE_SECTION_VISIBILITY: Record<EventTypeSectionKey, boolean> = {
   about: true,
   schedule: true,
   speakers: true,
+  explore: true,
   sponsors: true,
   tickets: true,
   cfp: true,
@@ -299,6 +301,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       tickets: 'Registrations',
     },
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -350,6 +353,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       tickets: 'RSVPs',
     },
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -402,6 +406,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       'about',
       'schedule',
       'speakers',
+      'explore',
       'tickets',
       'cfp',
       'sponsors',
@@ -433,6 +438,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       tickets: 'RSVPs',
     },
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -483,6 +489,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       tickets: 'Enrollment',
     },
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,
@@ -530,6 +537,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
     hideOrganizerNavSegments: ['cfp'],
     organizerNavLabels: {},
     defaultSectionVisibility: {
+      explore: false,
       hero: true,
       about: true,
       schedule: true,

@@ -242,7 +242,7 @@ describe("tools/call", () => {
     const res = await call(cosAdminKey, "add_homepage_section", { key: "home-next-up", type: "NEXT_UP" });
     expect(res.error).toBeUndefined();
     expect(mocks.auditLogCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ actorType: "API_KEY", actorId: "key_cos_admin" }),
+      data: expect.objectContaining({ actorType: "AGENT", actorId: "key_cos_admin" }),
     });
   });
 });

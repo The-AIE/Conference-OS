@@ -13,7 +13,8 @@ concurrency:
 
 # Repo has outgrown Node's default ~2GB heap: quality (tsc), the separate lint
 # job, and the Next.js build OOM on default runners since the 2026-07-29
-# support/CRM slate merged. Standard GitHub runners have 16GB; 6GB heap headroom.
+# support/CRM slate merged. This private repository's standard runners have
+# 2 vCPUs and 7GB of RAM; the 6GB cap is per Node process, not per job.
 env:
   NODE_OPTIONS: --max-old-space-size=6144
 
@@ -160,7 +161,7 @@ jobs:
         timeout-minutes: 10
         run: npm run typecheck:ci
       # Fast lane (#1686): docs/markdown/non-quality-workflow diffs skip only
-      # this vitest step (~12 min of the job); tests/**-only diffs run the
+      # this vitest step (the longest step in the job); tests/**-only diffs run the
       # changed files plus a fixed smoke set. Every sensor, typecheck,
       # and the repository-script tests above/below still run on every lane —
       # those are the checks that can actually fail for docs/workflow diffs.
@@ -209,22 +210,26 @@ jobs:
   # every pull_request and every push to main, no path filter and no
   # fast-lane skip. contents:read only. No secrets and no network database.
   # A missing binary, a zero-test collection, or any skipped/todo/pending
-  # test fails the vitest command. Not a required status check until the
-  # owner adds it to branch protection.
+  # test fails the vitest command. The existing build-e2e-required aggregate
+  # enforces this job, including the exact dispute and isolated mutation proofs.
   integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Step caps total 44 minutes; one further minute covers job overhead.
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 1
         with:
           persist-credentials: false
       - name: Install PostgreSQL 16
+        timeout-minutes: 5
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-16
       - name: PostgreSQL binary preflight
+        timeout-minutes: 1
         run: |
           set -euo pipefail
           if ! command -v pg_config >/dev/null 2>&1; then
@@ -249,12 +254,27 @@ jobs:
             echo "${name}=${path}"
           done
       - uses: actions/setup-node@v7
+        timeout-minutes: 1
         with: { node-version: 22, cache: npm }
       - run: npm ci
+        timeout-minutes: 5
       - run: npx prisma generate
+        timeout-minutes: 1
       - name: Integration tests
-        run: COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose
+        timeout-minutes: 8
+        run: COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose --maxWorkers=2
+      # Separate invocations make zero collection of either exact file fail closed.
+      # GNU timeout plus kill-after bounds blocked children; step caps include that grace.
+      - name: Invoice dispute PostgreSQL proof
+        timeout-minutes: 3
+        run: |
+          COS_REQUIRE_POSTGRES=1 timeout --kill-after=10s 75s npx vitest run --config vitest.integration.config.ts tests/integration/invoice-dispute-history.integration.ts --maxWorkers=2
+          COS_REQUIRE_POSTGRES=1 timeout --kill-after=10s 75s npx vitest run --config vitest.integration.config.ts tests/integration/invoice-capture-index.integration.ts --maxWorkers=2
+      - name: Invoice dispute isolated mutations
+        timeout-minutes: 16
+        run: COS_REQUIRE_POSTGRES=1 timeout --kill-after=10s 900s node tests/integration/invoice-dispute-mutations.mjs
       - name: DSAR coverage planner proof
+        timeout-minutes: 3
         shell: bash
         run: |
           set -euo pipefail
@@ -553,11 +573,19 @@ jobs:
   # `lint` itself to branch protection stays optional hardening.
   build-e2e-required:
     name: build-e2e-required
-    needs: [detect-e2e-paths, build-e2e, lint]
+    needs: [detect-e2e-paths, build-e2e, lint, integration]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Enforce integration result
+        env:
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+        run: |
+          if [ "$INTEGRATION_RESULT" != "success" ]; then
+            echo "::error::build-e2e-required requires successful PostgreSQL integration and dispute proofs"
+            exit 1
+          fi
       - name: Enforce lint result
         env:
           LINT_RESULT: ${{ needs.lint.result }}

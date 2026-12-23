@@ -111,7 +111,8 @@ describe('ticket remaining publication contract (#1832)', () => {
       registrations.indexOf('export async function sendInvoiceWithStripe'),
     );
 
-    expect(action).toContain("data: { status: 'CONFIRMED'");
+    expect(action).toContain("return markInvoicePaidInTransaction(tx, invoiceId, eventId)");
+    expect(source("src/lib/payments/ticket-invoice.ts")).toContain("data: { status: 'CONFIRMED'");
     expect(action).toMatch(
       /const result = await runInventoryTransaction\([\s\S]*?\}\);\s*if \(!result\.alreadyPaid\) invalidatePublicTicketRemainingCounts\(\);/,
     );

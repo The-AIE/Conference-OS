@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   karmaLedgerAggregate: vi.fn(),
   karmaLedgerCount: vi.fn(),
   tryAwardKarma: vi.fn(),
+  awardKarma: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -48,6 +50,7 @@ vi.mock('@/lib/db', () => {
 
 vi.mock('@/lib/karma', () => ({
   tryAwardKarma: mocks.tryAwardKarma,
+  awardKarma: mocks.awardKarma,
 }));
 
 import {
@@ -288,7 +291,7 @@ describe('recordReferralClick', () => {
       data: { clicks: { increment: 1 } },
       select: { id: true, clicks: true },
     });
-    expect(mocks.tryAwardKarma).not.toHaveBeenCalled();
+    expect(mocks.awardKarma).not.toHaveBeenCalled();
   });
 
   it('skips click increment when already counted or invalid', async () => {
@@ -328,7 +331,7 @@ describe('recordReferralClick', () => {
     mocks.referralUpdate.mockResolvedValue({ id: 'ref_1', clicks: 1 });
     mocks.karmaLedgerFindFirst.mockResolvedValueOnce(null);
     mocks.karmaLedgerCount.mockResolvedValueOnce(0);
-    mocks.tryAwardKarma.mockResolvedValue({
+    mocks.awardKarma.mockResolvedValue({
       awarded: true,
       entryId: 'k_click',
       points: 5,
@@ -346,7 +349,7 @@ describe('recordReferralClick', () => {
       clicks: 1,
       karmaAwarded: true,
     });
-    expect(mocks.tryAwardKarma).toHaveBeenCalledWith(
+    expect(mocks.awardKarma).toHaveBeenCalledWith(
       'user_ref',
       'refer_click',
       expect.objectContaining({
@@ -369,7 +372,7 @@ describe('recordReferralClick', () => {
       visitorClerkId: 'user_visitor',
     });
     expect(second.karmaAwarded).toBe(false);
-    expect(mocks.tryAwardKarma).toHaveBeenCalledTimes(1);
+    expect(mocks.awardKarma).toHaveBeenCalledTimes(1);
   });
 
   it('blocks self-referral for refer_click', async () => {
@@ -388,7 +391,7 @@ describe('recordReferralClick', () => {
     });
     expect(result.counted).toBe(true);
     expect(result.karmaAwarded).toBe(false);
-    expect(mocks.tryAwardKarma).not.toHaveBeenCalled();
+    expect(mocks.awardKarma).not.toHaveBeenCalled();
     expect(mocks.karmaLedgerFindFirst).not.toHaveBeenCalled();
   });
 
@@ -402,7 +405,7 @@ describe('recordReferralClick', () => {
     mocks.referralUpdate.mockResolvedValue({ id: 'ref_1', clicks: 10 });
     mocks.karmaLedgerFindFirst.mockResolvedValue(null);
     mocks.karmaLedgerCount.mockResolvedValueOnce(REFER_CLICK_CAP_PER_EVENT - 1);
-    mocks.tryAwardKarma.mockResolvedValue({
+    mocks.awardKarma.mockResolvedValue({
       awarded: true,
       entryId: 'k_10',
       points: 5,
@@ -415,7 +418,7 @@ describe('recordReferralClick', () => {
       visitorClerkId: 'user_v10',
     });
     expect(tenth.karmaAwarded).toBe(true);
-    expect(mocks.tryAwardKarma).toHaveBeenCalledTimes(1);
+    expect(mocks.awardKarma).toHaveBeenCalledTimes(1);
 
     mocks.referralUpdate.mockResolvedValue({ id: 'ref_1', clicks: 11 });
     mocks.karmaLedgerCount.mockResolvedValueOnce(REFER_CLICK_CAP_PER_EVENT);
@@ -425,7 +428,7 @@ describe('recordReferralClick', () => {
       visitorClerkId: 'user_v11',
     });
     expect(eleventh.karmaAwarded).toBe(false);
-    expect(mocks.tryAwardKarma).toHaveBeenCalledTimes(1);
+    expect(mocks.awardKarma).toHaveBeenCalledTimes(1);
   });
 
   it('still tries karma when click cookie already counted (durable identity)', async () => {
@@ -437,7 +440,7 @@ describe('recordReferralClick', () => {
     });
     mocks.karmaLedgerFindFirst.mockResolvedValueOnce(null);
     mocks.karmaLedgerCount.mockResolvedValueOnce(2);
-    mocks.tryAwardKarma.mockResolvedValue({
+    mocks.awardKarma.mockResolvedValue({
       awarded: true,
       entryId: 'k_late',
       points: 5,
@@ -455,7 +458,7 @@ describe('recordReferralClick', () => {
       karmaAwarded: true,
     });
     expect(mocks.referralUpdate).not.toHaveBeenCalled();
-    expect(mocks.tryAwardKarma).toHaveBeenCalledTimes(1);
+    expect(mocks.awardKarma).toHaveBeenCalledTimes(1);
   });
 
   it('wraps refer_click dedupe + cap check + award in one serializable transaction (Codex review, #1134: dedupe/cap were separate non-atomic reads before, racy under concurrent clicks)', async () => {
@@ -468,7 +471,7 @@ describe('recordReferralClick', () => {
     mocks.referralUpdate.mockResolvedValue({ id: 'ref_1', clicks: 1 });
     mocks.karmaLedgerFindFirst.mockResolvedValueOnce(null);
     mocks.karmaLedgerCount.mockResolvedValueOnce(0);
-    mocks.tryAwardKarma.mockResolvedValue({
+    mocks.awardKarma.mockResolvedValue({
       awarded: true,
       entryId: 'k_click',
       points: 5,
@@ -587,4 +590,21 @@ describe('attributeReferralConversion', () => {
     expect(mocks.referralUpdate).not.toHaveBeenCalled();
     expect(mocks.tryAwardKarma).not.toHaveBeenCalled();
   });
+});
+
+it.each([1, 3])("refer_click retries %i conflicts without repeating the click write", async conflicts => {
+  mocks.referralFindUnique.mockResolvedValue({ id: 'ref_1', clicks: 0, referrerClerkId: 'user_ref', eventId: 'evt_1' });
+  mocks.referralUpdate.mockResolvedValue({ id: 'ref_1', clicks: 1 });
+  mocks.karmaLedgerFindFirst.mockResolvedValue(null);
+  mocks.karmaLedgerCount.mockResolvedValue(0);
+  mocks.tryAwardKarma.mockResolvedValue(null);
+  let attempts = 0;
+  mocks.awardKarma.mockImplementation(async () => {
+    if (++attempts <= conflicts) throw new Prisma.PrismaClientKnownRequestError('private detail', { code: 'P2034', clientVersion: 'test' });
+    return { awarded: true };
+  });
+  const result = await recordReferralClick({ code: 'ABC12345', alreadyCounted: false, visitorClerkId: 'user_visitor' });
+  expect(result).toEqual({ counted: true, referralId: 'ref_1', clicks: 1, karmaAwarded: conflicts === 1 });
+  expect(mocks.transaction).toHaveBeenCalledTimes(conflicts === 1 ? 2 : 3);
+  expect(mocks.referralUpdate).toHaveBeenCalledTimes(1);
 });

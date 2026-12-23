@@ -70,7 +70,15 @@ minting on the deployment.
    (question, answer, category, isPublished=false by default unless organizer
    wants public draft FAQs). Confirm the batch, then write one by one.
 8. **Pre-publish checklist.** Walk `launch-checklist.md` with live reads where
-   possible. Every unchecked critical item blocks a recommend-to-publish.
+   possible. Discover `list_projects({eventId?, limit?})` (default 50, maximum
+   200), `get_project({eventId?, projectId})`,
+   `list_project_templates({eventId?})`, and `get_event_plan({eventId?, projectId})`
+   for project, task, milestone, persisted Playbook and resolved plan context.
+   These require event-admin access; system-wide keys must name `eventId` even
+   for global templates. They never seed templates or change planning data.
+   `get_event_plan` returns `{plan: null}` when the authorized project has no plan;
+   it excludes document notes and room diagnostics. Every unchecked critical
+   item blocks a recommend-to-publish.
 9. **Publish gate.** Only if the human explicitly requests publish **and**
    critical checklist items pass, dry-run `update_event` status→PUBLISHED (or
    the deployment's published status enum), confirm again, then write.

@@ -75,6 +75,8 @@ function deal(id: string, createdAt: Date, sponsorId = `sponsor-${id}`) {
   return {
     id,
     sponsorId,
+    invoiceSentDate: null,
+    invoiceReference: null,
     paid: false,
     pipelineStage: "PROPOSAL" as const,
     pipelineAmountCents: 25_000,

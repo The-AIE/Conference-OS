@@ -127,10 +127,9 @@ function neonctl(args, execFn = execFileSync) {
 }
 
 export function createPitrBranch(
-  { projectId, name, parent, timestampIso },
+  { projectId, name, parent },
   execFn = execFileSync,
 ) {
-  const parentArg = parentSpec(parent, timestampIso);
   const raw = neonctl(
     [
       "branches",
@@ -140,7 +139,7 @@ export function createPitrBranch(
       "--name",
       name,
       "--parent",
-      parentArg,
+      parent,
       "--output",
       "json",
     ],
@@ -152,7 +151,6 @@ export function createPitrBranch(
   return {
     id: branch.id ?? branch.branch_id,
     name: branch.name ?? name,
-    parentTimestamp: branch.parent_timestamp ?? timestampIso,
     raw: branch,
   };
 }
@@ -276,7 +274,6 @@ export async function runDrill(opts, deps = {}) {
       projectId: opts.projectId,
       name,
       parent: opts.parent,
-      timestampIso,
     },
     execFn,
   );
@@ -288,6 +285,14 @@ export async function runDrill(opts, deps = {}) {
   let failure = null;
 
   try {
+    // neonctl create accepts a parent OR a timestamp, not parent@timestamp.
+    // Restore only the newly created child, explicitly naming the source.
+    waitBranchReady({ projectId: opts.projectId, nameOrId: branchRef }, execFn, sleepFn);
+    if (!created.id || created.id === opts.parent) throw new Error("invalid restore child id");
+    neonctl([
+      "branches", "restore", created.id, plannedParent,
+      "--project-id", opts.projectId, "--output", "json",
+    ], execFn);
     const ready = waitBranchReady(
       { projectId: opts.projectId, nameOrId: branchRef },
       execFn,
@@ -296,7 +301,7 @@ export async function runDrill(opts, deps = {}) {
     receipt.steps.push({
       step: "ready",
       state: ready.current_state ?? ready.state,
-      logicalSize: ready.logical_size,
+      logicalSize: ready.logical_size ?? "unknown",
     });
 
     if (!opts.skipConnect) {

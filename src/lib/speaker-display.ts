@@ -99,6 +99,25 @@ export function resolveSpeakerDisplay(
   };
 }
 
+/** Public event snapshots own each populated field; only absent fields use the linked account. */
+export function resolvePublicSpeakerDisplay(snapshot: SpeakerDisplay, profile: LinkedSpeakerProfile | null): SpeakerDisplay {
+  const fallback = resolveSpeakerDisplay(speakerSnapshot({}), profile);
+  return Object.fromEntries(Object.entries(snapshot).map(([field, value]) => [
+    field, text(value) ?? fallback[field as keyof SpeakerDisplay],
+  ])) as SpeakerDisplay;
+}
+
+/** Earliest nonblank owned snapshot field across the person's ordered appearances. */
+export function firstPublicSpeakerSnapshot(snapshots: readonly SpeakerDisplay[]): SpeakerDisplay {
+  const result = speakerSnapshot({});
+  for (const snapshot of snapshots) {
+    for (const field of Object.keys(result) as Array<keyof SpeakerDisplay>) {
+      result[field] ??= text(snapshot[field]);
+    }
+  }
+  return result;
+}
+
 /** The profile behind a linked speaker, or null when unlinked or absent. */
 export function linkedSpeakerProfile(
   profiles: LinkedSpeakerProfiles | undefined,
@@ -107,7 +126,20 @@ export function linkedSpeakerProfile(
   return clerkUserId ? (profiles?.get(clerkUserId) ?? null) : null;
 }
 
-/** Strict speaker name key: trimmed, whitespace collapsed, lowercased. */
+// Explicit Latin case pairs keep identity grouping independent of JS/SQL locale or Unicode versions.
+// Other code points remain distinct; in particular accents are never stripped for grouping.
+export const SPEAKER_KEY_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ";
+export const SPEAKER_KEY_LOWER = "abcdefghijklmnopqrstuvwxyzàáâãäåæçèéêëìíîïðñòóôõöøùúûüýþ";
+export const SPEAKER_WHITESPACE = " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
+/** Trim, collapse ECMAScript whitespace, and fold only the explicit shared case pairs. */
+export function publicSpeakerNameKey(name: string | null | undefined): string {
+  return (name ?? "").trim().replace(/[A-ZÀ-ÖØ-Þ]/g, (char) =>
+    SPEAKER_KEY_LOWER[SPEAKER_KEY_UPPER.indexOf(char)]!,
+  ).split(/\s+/u).filter(Boolean).join(" ");
+}
+
+/** Strict account-link name key: trimmed, whitespace collapsed, Unicode lowercased. */
 export function strictSpeakerNameKey(name: string | null | undefined): string {
   return (name ?? "").trim().toLowerCase().split(/\s+/u).filter(Boolean).join(" ");
 }

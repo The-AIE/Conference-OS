@@ -10,11 +10,13 @@ import {
   buildContentSecurityPolicy,
   createCspNonce,
   CSP_NONCE_HEADER,
+  CSP_REQUEST_ORIGIN_HEADER,
 } from "@/lib/security-headers";
 import {
   isPlatformHost,
   mapCustomDomainPath,
   normalizeHostHeader,
+  publicServingOrigin,
 } from "@/lib/custom-domain-core";
 import { nextWithCsp, resolveRequestId, withCspHeader, withRequestId } from "./request-id";
 
@@ -22,11 +24,8 @@ import { nextWithCsp, resolveRequestId, withCspHeader, withRequestId } from "./r
 async function rewriteCustomDomainHost(
   req: NextRequest,
 ): Promise<NextResponse | null> {
-  const host = normalizeHostHeader(
-    req.headers.get("x-forwarded-host") ?? req.headers.get("host"),
-  );
-  if (!host || isPlatformHost(host)) return null;
-
+  // Routing requires an authority header; a request-URL fallback is metadata only.
+  if (!req.headers.has("host") && !req.headers.has("x-forwarded-host")) return null;
   // Never rewrite API, static, or auth surfaces through the event path.
   const { pathname } = req.nextUrl;
   if (
@@ -39,6 +38,20 @@ async function rewriteCustomDomainHost(
   ) {
     return null;
   }
+
+  const servingOrigin = publicServingOrigin(req);
+  if (!servingOrigin) {
+    // Malformed forwarding cannot select a domain. A direct platform request
+    // can still continue without using any of that metadata.
+    const directHeaders = new Headers(req.headers);
+    directHeaders.delete("x-forwarded-host");
+    directHeaders.delete("x-forwarded-proto");
+    const directOrigin = publicServingOrigin({ headers: directHeaders, nextUrl: req.nextUrl });
+    if (directOrigin && isPlatformHost(new URL(directOrigin).hostname)) return null;
+    return withCspHeader(new NextResponse(null, { status: 400 }), req);
+  }
+  const host = normalizeHostHeader(new URL(servingOrigin).host);
+  if (!host || isPlatformHost(host)) return null;
 
   try {
     const slug = await resolveEventAccessReference('domain', host);
@@ -64,6 +77,7 @@ async function rewriteCustomDomainHost(
       request: {
         headers: (() => {
           const h = new Headers(req.headers);
+          h.set(CSP_REQUEST_ORIGIN_HEADER, servingOrigin);
           h.set(CSP_NONCE_HEADER, nonce);
           h.set("Content-Security-Policy", csp);
           h.set("x-event-custom-domain", host);

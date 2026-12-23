@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findUnique: vi.fn().mockResolvedValue({ name: 'Summit', slug: 'summit' }) },
+    groupSeat: { findUnique: vi.fn().mockResolvedValue({ groupOrder: { eventId: 'event-1' } }) },
   },
 }));
 vi.mock('@/lib/bot-protection', () => ({
@@ -56,6 +57,7 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
 }));
 vi.mock('@/lib/sponsor-consent-server', () => ({
   captureSponsorConsentAfterRegistration: vi.fn(),
+  badgeScanReferenceAtSubmit: vi.fn(),
   loadEventSponsorTierScope: vi.fn(),
   resolveConsentSourceIp: vi.fn(),
 }));
@@ -68,7 +70,11 @@ vi.mock('@/lib/confirmation-token', () => ({
 vi.mock('next/headers', () => ({ headers: vi.fn() }));
 
 import { claimGroupSeat } from '@/app/(public)/events/[eventSlug]/register/group/actions';
+import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
+import { assertNotBot } from '@/lib/bot-protection';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { prisma } from '@/lib/db';
 
 const seat = {
   id: 'seat-1',
@@ -161,5 +167,104 @@ describe('claimGroupSeat duplicate registration guard (#2001)', () => {
       expect.objectContaining({ where: { id: 'reg-seat-1', status: 'GROUP_RESERVED' } })
     );
     expect(mocks.scheduleRecovery).not.toHaveBeenCalled();
+  });
+
+  it('dates consent capture from the submit, before the seat claim commits (#329 r4689212152)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const submitted = new Date('2026-11-24T18:00:00.000Z');
+      vi.setSystemTime(submitted);
+      mocks.groupSeatUpdateMany.mockImplementation(async () => {
+        vi.setSystemTime(new Date(Date.now() + 5_000));
+        return { count: 1 };
+      });
+
+      const result = await claimGroupSeat('claim-token', input);
+
+      expect(result.error).toBeUndefined();
+      const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture.mock.calls[0][0].submittedAt).toEqual(submitted);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads an opt-out's badge-scan reference before the claim commits and passes it to capture (#329 r4690143370)", async () => {
+    const reference = { badgeScan: new Date('2026-11-20T00:00:00.000Z'), sponsorSharing: null };
+    vi.mocked(badgeScanReferenceAtSubmit).mockResolvedValue(reference);
+
+    const result = await claimGroupSeat('claim-token', { ...input, badgeScanOptOut: true });
+
+    expect(result.error).toBeUndefined();
+    expect(vi.mocked(badgeScanReferenceAtSubmit)).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      attendeeEmail: 'grace@example.com',
+      badgeScanOptOut: true,
+    });
+    expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.groupSeatUpdateMany.mock.invocationCallOrder[0]
+    );
+    expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].choicesBefore).toBe(reference);
+  });
+
+  it('takes the submit together with the reference read, right after the bot check (#329 r4690457882)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const submitted = new Date('2026-11-24T18:00:01.000Z');
+      vi.setSystemTime(new Date('2026-11-24T18:00:00.000Z'));
+      vi.mocked(assertNotBot).mockImplementationOnce(async () => {
+        vi.setSystemTime(submitted);
+        return { ok: true };
+      });
+      vi.mocked(badgeScanReferenceAtSubmit).mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date(submitted.getTime() + 5_000));
+        return undefined;
+      });
+
+      const result = await claimGroupSeat('claim-token', { ...input, badgeScanOptOut: true });
+
+      expect(result.error).toBeUndefined();
+      const bot = vi.mocked(assertNotBot).mock.invocationCallOrder[0];
+      expect(bot).toBeGreaterThan(vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder[0]);
+      // The seat lookup and the reference read both wait for the bot check.
+      expect(vi.mocked(prisma.groupSeat.findUnique).mock.invocationCallOrder[0]).toBeGreaterThan(bot);
+      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeGreaterThan(bot);
+      expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].submittedAt).toEqual(submitted);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('looks up no seat and reads no reference for a submit the bot check refuses, even with an opt-out and a bad email', async () => {
+    vi.mocked(assertNotBot).mockResolvedValueOnce({ ok: false, error: 'Request blocked' });
+
+    const result = await claimGroupSeat('claim-token', { ...input, email: 'not-an-email', badgeScanOptOut: true });
+
+    expect(result).toEqual({ error: 'Request blocked' });
+    expect(prisma.groupSeat.findUnique).not.toHaveBeenCalled();
+    expect(badgeScanReferenceAtSubmit).not.toHaveBeenCalled();
+    expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('looks up no seat and reads no reference for a well-formed opt-out the bot check refuses', async () => {
+    // With a valid email the lookup would run, so this pins the bot check
+    // ahead of it.
+    vi.mocked(assertNotBot).mockResolvedValueOnce({ ok: false, error: 'Request blocked' });
+
+    const result = await claimGroupSeat('claim-token', { ...input, badgeScanOptOut: true });
+
+    expect(result).toEqual({ error: 'Request blocked' });
+    expect(prisma.groupSeat.findUnique).not.toHaveBeenCalled();
+    expect(badgeScanReferenceAtSubmit).not.toHaveBeenCalled();
+  });
+
+  it('looks up no seat and reads no reference for an opt-out with a bad email that passes the bot check', async () => {
+    const result = await claimGroupSeat('claim-token', { ...input, email: 'not-an-email', badgeScanOptOut: true });
+
+    expect(result).toEqual({ error: 'Enter a valid name and email' });
+    expect(prisma.groupSeat.findUnique).not.toHaveBeenCalled();
+    expect(badgeScanReferenceAtSubmit).not.toHaveBeenCalled();
+    expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
   });
 });

@@ -78,6 +78,7 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
         },
       });
     }
+    if (args[0] === "branches" && args[1] === "restore") return "{}";
     if (args[0] === "branches" && args[1] === "get") {
       return JSON.stringify({
         branch: {
@@ -216,4 +217,66 @@ test("runDrill deletes orphan branch when wait fails", async () => {
   // 30 get calls then throw. That's fine for the unit test.
   assert.ok(calls.some((c) => c[0] === "neonctl" && c.includes("create")));
   assert.ok(calls.some((c) => c[0] === "neonctl" && c.includes("delete")));
+});
+
+test("runDrill restores only its child from the named parent timestamp", async () => {
+  for (const restoreFails of [false, true]) {
+    const calls = [];
+    const execFn = (cmd, args) => {
+      assert.equal(cmd, "neonctl");
+      calls.push(args);
+      if (args[1] === "create") {
+        assert.equal(args[args.indexOf("--parent") + 1], "selected-parent");
+        return JSON.stringify({ branch: { id: "br-child", name: "pitr-drill-test" } });
+      }
+      if (args[1] === "restore") {
+        assert.deepEqual(args, ["branches", "restore", "br-child",
+          "selected-parent@2026-07-23T11:55:00Z",
+          "--project-id", NONPROD_PROJECT_ID(), "--output", "json"]);
+        if (restoreFails) throw new Error("restore failed");
+        return "{}";
+      }
+      if (args[1] === "get") return JSON.stringify({ branch: { current_state: "ready" } });
+      if (args[1] === "delete") return "{}";
+      throw new Error("unexpected command");
+    };
+    const result = runDrill({ ...parseArgs([]), parent: "selected-parent", skipConnect: true },
+      { execFn, sleepFn: () => {}, now: new Date("2026-07-23T12:00:00Z") });
+    if (restoreFails) await assert.rejects(result, /restore failed/);
+    else assert.equal((await result).ok, true);
+    assert.deepEqual(calls.map((args) => args[1]), restoreFails
+      ? ["create", "get", "restore", "delete"]
+      : ["create", "get", "restore", "get", "delete"]);
+  }
+});
+
+test("runDrill renders unknown logical size and preserves kept children", async () => {
+  for (const logicalSize of [undefined, null, 0]) {
+    for (const keep of [false, true]) {
+      let deleted = false;
+      const receipt = await runDrill({ ...parseArgs([]), keep, skipConnect: true }, {
+        execFn: (cmd, args) => {
+          assert.equal(cmd, "neonctl");
+          if (args[1] === "create") return JSON.stringify({ branch: { id: "br-child" } });
+          if (args[1] === "restore") return "{}";
+          if (args[1] === "get") return JSON.stringify({ branch: {
+            current_state: "ready", logical_size: logicalSize,
+          } });
+          if (args[1] === "delete") { deleted = true; return "{}"; }
+          throw new Error("unexpected command");
+        },
+        sleepFn: () => {},
+      });
+      const rendered = JSON.parse(JSON.stringify(receipt));
+      assert.equal(rendered.ok, true);
+      assert.deepEqual(rendered.steps.find((step) => step.step === "ready"), {
+        step: "ready", state: "ready", logicalSize: logicalSize ?? "unknown",
+      });
+      if (keep) {
+        assert.ok(rendered.steps.some((step) => step.step === "kept"));
+        assert.throws(() => JSON.stringify(receipt, () => { throw new Error("render failed"); }), /render failed/);
+      }
+      assert.equal(deleted, !keep);
+    }
+  }
 });

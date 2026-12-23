@@ -11,6 +11,7 @@
 import type { OrgPartnerContact, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
+  normalizeContactEmail,
   decideIsPrimaryOnCreate,
   evaluatePrimaryDeletion,
   findDuplicateEmailWarning,
@@ -86,6 +87,24 @@ function toView(row: OrgPartnerContact): OrgPartnerContactView {
     isPrimary: row.isPrimary,
     createdAt: row.createdAt,
   };
+}
+
+export async function revokeSponsorContactInvites(tx: Tx, sponsorId: string, email: string) {
+  const normalized = normalizeContactEmail(email);
+  if (!normalized) return;
+  const grants = await tx.partnerOnboardingInvite.findMany({
+    where: { sponsorId }, select: { id: true, email: true, clerkUserId: true },
+  });
+  const matching = grants.filter(grant => normalizeContactEmail(grant.email) === normalized);
+  await tx.partnerOnboardingInvite.updateMany({
+    where: { id: { in: matching.map(grant => grant.id) }, status: { in: ["PENDING", "REDEEMED"] } },
+    data: { status: "REVOKED", revokedAt: new Date() },
+  });
+  const sponsor = await tx.sponsor.findUnique({ where: { id: sponsorId }, select: { clerkUserId: true, contactEmail: true } });
+  if (sponsor?.clerkUserId && (matching.some(grant => grant.clerkUserId === sponsor.clerkUserId) ||
+      (!grants.some(grant => grant.clerkUserId === sponsor.clerkUserId) && normalizeContactEmail(sponsor.contactEmail) === normalized))) {
+    await tx.sponsor.updateMany({ where: { id: sponsorId, clerkUserId: sponsor.clerkUserId }, data: { clerkUserId: null } });
+  }
 }
 
 async function clearPrimarySlots(tx: Tx, parent: OrgPartnerParentRef) {
@@ -194,16 +213,21 @@ export async function addOrgPartnerContact(
     email?: string | null;
     role?: string | null;
     isPrimary?: boolean;
-  }
+  },
+  db?: Prisma.TransactionClient
 ): Promise<ContactMutationResult> {
   const parsed = parseOrgPartnerContactInput(input);
   if (!parsed.ok) throw new Error(parsed.error);
 
-  return prisma.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     const existing = await tx.orgPartnerContact.findMany({
       where: parentWhere(parent),
       select: { email: true },
     });
+    if (parent.kind === "sponsor" && existing.length === 0) {
+      const legacy = await tx.sponsor.findUnique({ where: { id: parent.id }, select: { contactEmail: true } });
+      if (legacy && normalizeContactEmail(legacy.contactEmail) !== parsed.value.email) await revokeSponsorContactInvites(tx, parent.id, legacy.contactEmail);
+    }
     const warning = findDuplicateEmailWarning(
       existing.map((c) => c.email),
       parsed.value.email
@@ -231,7 +255,8 @@ export async function addOrgPartnerContact(
       await syncEmbeddedPrimary(tx, parent, parsed.value);
     }
     return { contact: toView(row), warning };
-  });
+  };
+  return db ? run(db) : prisma.$transaction(run);
 }
 
 export async function updateOrgPartnerContact(
@@ -242,16 +267,20 @@ export async function updateOrgPartnerContact(
     email?: string | null;
     role?: string | null;
     isPrimary?: boolean;
-  }
+  },
+  db?: Prisma.TransactionClient
 ): Promise<ContactMutationResult> {
   const parsed = parseOrgPartnerContactInput(input);
   if (!parsed.ok) throw new Error(parsed.error);
 
-  return prisma.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     const current = await tx.orgPartnerContact.findFirst({
       where: { id: contactId, ...parentWhere(parent) },
     });
     if (!current) throw new Error("Contact not found");
+    if (parent.kind === "sponsor" && normalizeContactEmail(current.email) !== parsed.value.email) {
+      await revokeSponsorContactInvites(tx, parent.id, current.email);
+    }
 
     const siblings = await tx.orgPartnerContact.findMany({
       where: { ...parentWhere(parent), NOT: { id: contactId } },
@@ -309,18 +338,21 @@ export async function updateOrgPartnerContact(
       await syncEmbeddedPrimary(tx, parent, parsed.value);
     }
     return { contact: toView(row), warning };
-  });
+  };
+  return db ? run(db) : prisma.$transaction(run);
 }
 
 export async function deleteOrgPartnerContact(
   parent: OrgPartnerParentRef,
-  contactId: string
+  contactId: string,
+  db?: Prisma.TransactionClient
 ): Promise<{ promotedId: string | null }> {
-  return prisma.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     const current = await tx.orgPartnerContact.findFirst({
       where: { id: contactId, ...parentWhere(parent) },
     });
     if (!current) throw new Error("Contact not found");
+    if (parent.kind === "sponsor") await revokeSponsorContactInvites(tx, parent.id, current.email);
 
     const remaining = await tx.orgPartnerContact.findMany({
       where: { ...parentWhere(parent), NOT: { id: contactId } },
@@ -349,7 +381,8 @@ export async function deleteOrgPartnerContact(
 
     await tx.orgPartnerContact.delete({ where: { id: contactId } });
     return { promotedId: null };
-  });
+  };
+  return db ? run(db) : prisma.$transaction(run);
 }
 
 export type { ParsedOrgPartnerContactInput };

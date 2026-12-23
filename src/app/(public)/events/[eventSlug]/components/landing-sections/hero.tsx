@@ -31,7 +31,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
     ticketCtaExternal = false,
     ticketCtaKind,
     hasTicketTypes = false,
-    cfpOpen,
+    cfpPresentation = { featureOff: true },
     attendeeOrganizations = [],
     marqueeTile = 'standard',
     emphasizeVenue = false,
@@ -41,7 +41,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
 
   // Gate ticket CTAs on availability. A configured custom label and href select the organizer's
   // destination, while the visible label remains Get Tickets.
-  const customHeroCta = Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
+  const customHeroCta = !ticketCtaExternal && Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
   const ticketsHref = customHeroCta
     ? resolved.heroCtaHref!
     : ticketCtaHref || `/events/${eventSlug}/register`;
@@ -64,7 +64,9 @@ export function HeroSection(props: EventLandingSectionsProps) {
     hasTicketTypes,
     customHeroCta,
   });
-  const showSubmitTalkCta = shouldShowHeroSubmitTalkCta({ cfpOpen });
+  const showSubmitTalkCta = shouldShowHeroSubmitTalkCta({
+    cfpOpen: !cfpPresentation.featureOff && cfpPresentation.copy.state === "open",
+  });
   const isBroadside = visualTemplate === 'broadside';
 
   // Broadside: typographic / split magazine hero — no wallpaper, light ground.

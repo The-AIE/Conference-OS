@@ -37,7 +37,7 @@ it('allows only the reviewed answer write entries (#534)', () => {
   const files = execFileSync('git', ['ls-files', 'src', 'scripts', 'prisma/seed.ts'], { encoding: 'utf8' }).trim().split('\n');
   expect(files.filter(f => /\.(ts|tsx|mjs|js)$/.test(f) && !f.endsWith('.test.mjs'))
     .flatMap(f => writers(f, readFileSync(f, 'utf8'))).sort()).toEqual([...allowed].sort());
-});
+}, 30_000); // parses every tracked source file
 it.each([
   'db.registrationAnswer.updateMany({data:{value: "[redacted]"}})',
   'db.registrationAnswer.create({data:{value: input}})',

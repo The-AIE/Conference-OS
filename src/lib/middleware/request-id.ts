@@ -3,12 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { publicServingOrigin } from "@/lib/custom-domain-core";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
   buildContentSecurityPolicy,
   createCspNonce,
   CSP_NONCE_HEADER,
+  CSP_REQUEST_ORIGIN_HEADER,
 } from "@/lib/security-headers";
 
 /**
@@ -39,6 +41,7 @@ function nextWithCsp(req: NextRequest): NextResponse {
   const csp = buildContentSecurityPolicy({ nonce, pathname: req.nextUrl.pathname });
   const requestId = resolveRequestId(req);
   const requestHeaders = new Headers(req.headers);
+  requestHeaders.set(CSP_REQUEST_ORIGIN_HEADER, publicServingOrigin(req) ?? "");
   requestHeaders.set(CSP_NONCE_HEADER, nonce);
   // Next reads CSP from the request during render to attach nonces.
   requestHeaders.set("Content-Security-Policy", csp);

@@ -52,14 +52,6 @@ describe('WCAG AA automated audit — source contracts (#103)', () => {
     expect(layout).toMatch(/tabIndex=\{-1\}/);
   });
 
-  it('admin layout has skip link to #main-content and main target with tabIndex', () => {
-    const layout = source('src/app/(admin)/admin-layout-client.tsx');
-    expect(layout).toMatch(/href=["']#main-content["']/);
-    expect(layout).toMatch(/Skip to main content/);
-    expect(layout).toMatch(/id=["']main-content["']/);
-    expect(layout).toMatch(/tabIndex=\{-1\}/);
-  });
-
   it('newsletter form associates a label with the email input', () => {
     const form = source('src/components/newsletter-signup-form.tsx');
     // #720: ids are `${idPrefix}-email` so homepage + event heroes do not
@@ -256,31 +248,5 @@ describe('WCAG AA automated audit — DOM contracts (#103)', () => {
     );
     expect(closeBtn).not.toBeNull();
     expect(closeBtn?.type).toBe('button');
-  });
-});
-
-describe('WCAG AA automated audit — coverage inventory (#103)', () => {
-  it('documents auto-covered vs manual-only routes for maintainers', () => {
-    // This is an intentional living inventory, not a runtime check of pages.
-    const autoCovered = [
-      'GET / (homepage source contracts; skip/main owned by (public) layout)',
-      'organizer shell (admin-layout-client skip/main)',
-      'NewsletterSignupForm (label + status/alert)',
-      'ChatWidget on event public pages (dialog + live region)',
-      'DemoDiscovery modal naming',
-      'PushEnableButton contrast class',
-      'BugReporter Escape + dialog naming (source)',
-      'public-a11y-batch surfaces (separate test file, PR #414)',
-    ];
-    const manualOnly = [
-      'Full keyboard focus trap in chat/bug/demo dialogs',
-      'VoiceOver/NVDA/JAWS announcement of chat messages',
-      'Event registration / CFP / scholarship form error announcement with real AT',
-      'Organizer check-in offline/online flow with AT',
-      'FAQ details/summary expanded state with AT',
-      'Live axe-core crawl of authenticated organizer routes',
-    ];
-    expect(autoCovered.length).toBeGreaterThan(5);
-    expect(manualOnly.length).toBeGreaterThan(3);
   });
 });

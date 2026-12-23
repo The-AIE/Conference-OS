@@ -10,11 +10,15 @@
  * REST, and MCP tools should all call these, never route-level prisma.
  */
 
+import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
+import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
+import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict } from '@/lib/services/sponsorship-public-errors';
 import { z } from "zod";
 import { mediumText } from "@/lib/schemas";
-import { Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import {
   HttpUrlValidationError,
   httpUrlSchema,
@@ -430,14 +434,14 @@ export async function deleteTier(eventId: string, tierId: string) {
     // on another event still holds the foreign key and must block deletion.
     const count = await tx.eventSponsor.count({ where: { tierId } });
     if (count > 0) {
-      throw new Error(`Cannot delete: ${count} sponsor(s) are on this level. Move them first.`);
+      throw sponsorshipPublicError.tierAssigned(count);
     }
     const deleted = await tx.sponsorTier.deleteMany({
       where: { id: tierId, eventId },
     });
     if (deleted.count !== 1) throw new Error("Sponsorship level not found for this event.");
     return tier;
-  });
+  }).catch(sponsorshipTransactionConflict);
 }
 
 // ─── Benefits ─────────────────────────────────────────────
@@ -701,15 +705,14 @@ export async function deleteAddOn(eventId: string, addOnId: string) {
     });
     if (!existing) throw new Error("Add-on not found for this event.");
     const count = await tx.eventSponsorAddOn.count({ where: { addOnId } });
-    if (count > 0) {
-      throw new Error(`Cannot delete: ${count} sponsor(s) have purchased this add-on.`);
-    }
+    if (count > 0)
+      throw sponsorshipPublicError.addonPurchased(count);
     const deleted = await tx.sponsorAddOn.deleteMany({
       where: { id: addOnId, eventId },
     });
     if (deleted.count !== 1) throw new Error("Add-on not found for this event.");
     return existing;
-  });
+  }).catch(sponsorshipTransactionConflict);
 }
 
 /**
@@ -723,7 +726,7 @@ export async function purchaseAddOn(
   addOnId: string,
 ) {
   requireEventId(eventId);
-  const purchase = await prisma.$transaction(async (tx) => {
+  const purchase = await withSerializableRetry(async (tx) => {
     const [addOn, eventSponsor] = await Promise.all([
       tx.sponsorAddOn.findFirst({ where: { id: addOnId, eventId } }),
       tx.eventSponsor.findFirst({
@@ -734,21 +737,19 @@ export async function purchaseAddOn(
     if (!addOn || !eventSponsor) {
       throw new Error("Add-on does not belong to this event.");
     }
-    if (!addOn.isActive) throw new Error("This add-on is no longer available.");
+    if (!addOn.isActive) throw sponsorshipPublicError.addonUnavailable();
     const taken = await tx.eventSponsorAddOn.count({ where: { addOnId } });
-    if (taken >= addOn.inventory) {
-      throw new Error(`${addOn.name} is sold out.`);
-    }
-    return tx.eventSponsorAddOn.create({ data: { eventSponsorId, addOnId } });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    if (taken >= addOn.inventory) throw sponsorshipPublicError.addonSoldOut();
+    return tx.eventSponsorAddOn.create({ data: { eventSponsorId, addOnId } }).catch(sponsorshipUniqueConflict);
+  }, { exhaustion: "typed" });
 
   // Refresh fulfillment checklist so add-on-granted benefits appear immediately.
   // Do not fail the purchase if checklist materialization errors — the claim
   // already committed; organizer can re-open the sponsor row to rebuild rows.
   try {
     await getEffectiveBenefitsForEventSponsor(eventId, eventSponsorId);
-  } catch (err) {
-    log.error("purchaseAddOn: checklist refresh failed after claim", err);
+  } catch (error) {
+    log.error("purchaseAddOn: checklist refresh failed after claim", undefined, boundedErrorFields(error));
   }
   return purchase;
 }
@@ -891,7 +892,7 @@ export async function deleteBooth(eventId: string, boothId: string) {
   if (!booth) throw new Error("Booth not found for this event.");
   throwIfBoothRetired(booth.status);
   if (booth.status === "ASSIGNED") {
-    throw new Error("Cannot delete an assigned booth. Release it first.");
+    throw sponsorshipPublicError.boothAssigned();
   }
   const deleted = await prisma.boothSpace.deleteMany({
     where: { id: boothId, eventId, status: { not: "RETIRED" } },
@@ -901,7 +902,7 @@ export async function deleteBooth(eventId: string, boothId: string) {
     if (!current) throw new Error("Booth not found for this event.");
     throwIfBoothRetired(current.status);
     if (current.status === "ASSIGNED") {
-      throw new Error("Cannot delete an assigned booth. Release it first.");
+      throw sponsorshipPublicError.boothAssigned();
     }
     throw new Error("Booth could not be deleted.");
   }
@@ -922,7 +923,7 @@ function boothIsClaimable(booth: { status: string; heldUntil: Date | null; event
  */
 export async function holdBooth(eventId: string, eventSponsorId: string, boothId: string) {
   requireEventId(eventId);
-  return prisma.$transaction(async (tx) => {
+  return withSerializableRetry(async (tx) => {
     const es = await tx.eventSponsor.findFirst({
       where: { id: eventSponsorId, eventId },
       include: { tier: true },
@@ -932,7 +933,7 @@ export async function holdBooth(eventId: string, eventSponsorId: string, boothId
       where: { eventSponsorId, eventId, status: "ASSIGNED" },
     });
     if (existing) {
-      throw new Error(`You already have booth ${existing.boothNumber}. Release it before picking another.`);
+      throw sponsorshipPublicError.existingBooth(existing.boothNumber);
     }
 
     const booth = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
@@ -940,13 +941,13 @@ export async function holdBooth(eventId: string, eventSponsorId: string, boothId
     throwIfBoothRetired(booth.status);
     if (booth.eventId !== es.eventId) throw new Error("Booth belongs to a different event.");
     if (es.tier.boothSizeOptions.length > 0 && !es.tier.boothSizeOptions.includes(booth.sizeLabel)) {
-      throw new Error(`Your level allows ${es.tier.boothSizeOptions.join(" or ")} booths only.`);
+      throw sponsorshipPublicError.boothAllowance(es.tier.boothSizeOptions);
     }
     if (booth.tierIds.length > 0 && !booth.tierIds.includes(es.tierId)) {
-      throw new Error("This booth is reserved for a different sponsorship level.");
+      throw sponsorshipPublicError.boothReserved();
     }
     if (!boothIsClaimable(booth, eventSponsorId)) {
-      throw new Error(`Booth ${booth.boothNumber} was just taken. Pick another.`);
+      throw sponsorshipPublicError.boothTaken(booth.boothNumber);
     }
 
     // Release any prior hold by this sponsor
@@ -972,10 +973,10 @@ export async function holdBooth(eventId: string, eventSponsorId: string, boothId
       const current = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
       if (!current) throw new Error("Booth not found for this event.");
       throwIfBoothRetired(current.status);
-      throw new Error(`Booth ${booth.boothNumber} was just taken. Pick another.`);
+      throw sponsorshipPublicError.boothTaken(booth.boothNumber);
     }
     return tx.boothSpace.findFirstOrThrow({ where: { id: boothId, eventId } });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, { exhaustion: "typed" });
 }
 
 /** Confirm the held booth → ASSIGNED, and denormalize onto EventSponsor. */
@@ -1004,7 +1005,7 @@ export async function confirmBooth(eventId: string, eventSponsorId: string, boot
     });
     if (sponsor.count !== 1) throw new Error("Sponsorship not found for this event.");
     return booth;
-  });
+  }).catch(sponsorshipTransactionConflict);
 }
 
 export async function releaseBooth(eventId: string, boothId: string) {
@@ -1030,7 +1031,7 @@ export async function releaseBooth(eventId: string, boothId: string) {
       });
     }
     return tx.boothSpace.findFirstOrThrow({ where: { id: boothId, eventId } });
-  });
+  }).catch(sponsorshipTransactionConflict);
 }
 
 // ─── Virtual tradeshow booth ──────────────────────────────
@@ -1050,7 +1051,7 @@ export async function upsertVirtualBooth(
       create: { eventSponsorId, ...clean },
       update: clean,
     });
-  });
+  }).catch(sponsorshipTransactionConflict);
 }
 
 async function requireBooth(db: SponsorshipDb, eventSponsorId: string) {
@@ -1071,12 +1072,12 @@ export async function addOffer(
     const booth = await requireBooth(tx, eventSponsorId);
     const count = await tx.virtualBoothOffer.count({ where: { boothId: booth.id } });
     if (count >= MAX_OFFERS_PER_BOOTH) {
-      throw new Error(`Up to ${MAX_OFFERS_PER_BOOTH} offers per booth. Remove one first.`);
+      throw sponsorshipPublicError.offerAllowance(MAX_OFFERS_PER_BOOTH);
     }
     return tx.virtualBoothOffer.create({
       data: { ...data, boothId: booth.id, displayOrder: count },
     });
-  });
+  }).catch(sponsorshipTransactionConflict);
 }
 
 export async function updateOffer(
@@ -1131,7 +1132,7 @@ export async function addAsset(
     return tx.virtualBoothAsset.create({
       data: { ...data, boothId: booth.id, displayOrder: count },
     });
-  });
+  }).catch(sponsorshipTransactionConflict);
 }
 
 export async function deleteAsset(eventId: string, assetId: string) {
@@ -1165,7 +1166,7 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
     ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
     : undefined;
   const data = parsed.success ? parsed.data : sponsorSignupSchemaForEvent(event).parse(input);
-  return prisma.$transaction(async (tx) => {
+  return withSerializableRetry(async (tx) => {
     const tier = await tx.sponsorTier.findUnique({ where: { id: data.tierId } });
     if (!tier) throw new Error("Sponsorship level not found.");
     // Throws before any sponsor insert. Global catalog tiers (eventId null)
@@ -1174,7 +1175,7 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
     if (tier.maxSponsors != null) {
       const taken = await tx.eventSponsor.count({ where: { eventId, tierId: tier.id } });
       if (taken >= tier.maxSponsors) {
-        throw new Error(`${tier.name} is sold out (${tier.maxSponsors} max).`);
+        throw sponsorshipPublicError.tierCapacity(tier.name, tier.maxSponsors);
       }
     }
     let sponsor = await tx.sponsor.findFirst({
@@ -1196,18 +1197,18 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
       { kind: "sponsor", id: sponsor.id },
       { name: data.contactName, email: data.contactEmail },
       tx
-    );
+    ).catch(sponsorshipUniqueConflict);
     const existing = await tx.eventSponsor.findFirst({
       where: { eventId, sponsorId: sponsor.id },
     });
     if (existing) {
-      throw new Error(`${sponsor.companyName} is already a sponsor of this event.`);
+      throw sponsorshipPublicError.sponsorPresent(sponsor.companyName);
     }
     return tx.eventSponsor.create({
       data: { eventId, sponsorId: sponsor.id, tierId: tier.id },
       include: { sponsor: true, tier: true },
     });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, { exhaustion: "typed" });
 }
 
 export async function setSponsorPaid(eventId: string, eventSponsorId: string, paid: boolean) {
@@ -1307,38 +1308,16 @@ export async function removeSponsorFromEvent(eventId: string, eventSponsorId: st
 
 /**
  * Not event-scoped: Sponsor is a company record shared across events, and linking a Clerk account
- * must work before the caller has chosen an event. Grant portal access through a linked account, a
- * matching contact email that can establish the link, or organizer authorization checked by the
- * caller.
+ * must work before the caller has chosen an event. Require an explicit persisted account binding
+ * and a current contact email; contact creation alone never grants portal or disclosure access.
  */
 export async function sponsorForUser(clerkUserId: string, email?: string | null) {
-  let sponsor = await prisma.sponsor.findFirst({
+  if (!clerkUserId || !email) return null;
+  const sponsor = await prisma.sponsor.findFirst({
     where: { clerkUserId },
     include: { contacts: true },
   });
-  if (!sponsor && email) {
-    sponsor = await prisma.sponsor.findFirst({
-      where: {
-        OR: [
-          { contactEmail: { equals: email, mode: "insensitive" } },
-          {
-            contacts: {
-              some: { email: { equals: email, mode: "insensitive" } },
-            },
-          },
-        ],
-      },
-      include: { contacts: true },
-    });
-    if (sponsor && !sponsor.clerkUserId) {
-      sponsor = await prisma.sponsor.update({
-        where: { id: sponsor.id },
-        data: { clerkUserId },
-        include: { contacts: true },
-      });
-    }
-  }
-  return sponsor;
+  return sponsor && emailIsOnSponsorRecord(email, sponsor, sponsor.contacts) ? sponsor : null;
 }
 
 // Issue sponsor comp-ticket allotments and claim links through the restricted sponsor flow.
@@ -1409,8 +1388,6 @@ export async function allocateCompTickets(
     select: {
       id: true,
       eventId: true,
-      customBenefits: true,
-      tier: { select: { ticketsIncluded: true } },
       event: { select: { id: true, slug: true } },
     },
   });
@@ -1423,15 +1400,17 @@ export async function allocateCompTickets(
   if (!ticketType) throw new Error("Ticket type not found for this event.");
 
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
-  const seats = await prisma.$transaction(
+  const seats = await withSerializableRetry(
     async (tx) => {
+      const current = await tx.eventSponsor.findFirst({
+        where: { id: es.id, eventId: data.eventId }, select: { customBenefits: true, tier: { select: { ticketsIncluded: true } } },
+      });
+      if (!current) throw new Error("Sponsorship not found for this event.");
       const existing = await tx.sponsorCompTicket.findMany({
-        where: { eventSponsorId: es.id },
-        select: { status: true },
+        where: { eventSponsorId: es.id }, select: { status: true },
       });
       const allotment = resolveCompAllotment({
-        tierTicketsIncluded: es.tier.ticketsIncluded,
-        customBenefits: es.customBenefits,
+        tierTicketsIncluded: current.tier.ticketsIncluded, customBenefits: current.customBenefits,
       });
       const usage = computeCompAllotmentUsage(allotment, existing);
       if (!usage.canAllocate(data.count)) {
@@ -1472,8 +1451,7 @@ export async function allocateCompTickets(
         });
       }
       return created;
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    }, { exhaustion: "typed" }
   );
 
   const usage = await getCompTicketUsage(es.id);
