@@ -81,6 +81,14 @@ export async function revokeSiteAdminSerialized(input: {
     );
   }
 
+  // Mark the lease unknown before Clerk is called: if the write's outcome is
+  // never confirmed (including a crash mid-write), no TTL takeover follows.
+  // A confirmed or refused outcome releases it below.
+  if (!(await markLeaseUnknown(lease))) {
+    await releaseLease(lease);
+    return refused("Couldn't start the change, so nothing was changed. Try again.");
+  }
+
   let result: SerializedRevocation;
   try {
     result = await revokeHoldingLease(input, lease);
@@ -89,7 +97,6 @@ export async function revokeSiteAdminSerialized(input: {
     result = unknown();
   }
   if (result.ok || result.outcome === "refused") await releaseLease(lease);
-  else await markLeaseUnknown(lease);
   return result;
 }
 
@@ -231,15 +238,18 @@ const LEASE_UNKNOWN = "unknown-outcome";
 // Until then, site admin removals stay paused rather than risk the last admin.
 
 /** Record an unknown outcome on the lease, fenced on its claim time, so no TTL takeover follows. */
-async function markLeaseUnknown(lease: Lease): Promise<void> {
-  try {
-    await prisma.idempotencyClaim.updateMany({
-      where: { id: lease.id, status: "CLAIMED", claimedAt: lease.claimedAt },
-      data: { lastError: LEASE_UNKNOWN },
-    });
-  } catch (error) {
-    logError("Users & roles revocation lease unknown-outcome mark failed", error, { scope: "users-and-roles" });
-  }
+async function markLeaseUnknown(lease: Lease): Promise<boolean> {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await prisma.idempotencyClaim.updateMany({
+        where: { id: lease.id, status: "CLAIMED", claimedAt: lease.claimedAt },
+        data: { lastError: LEASE_UNKNOWN },
+      });
+      return true;
+    } catch (error) {
+      logError("Users & roles revocation lease unknown-outcome mark failed", error, { scope: "users-and-roles", attempt });
+    }
+  }  return false;
 }
 
 /** Release the lease, fenced on its claim time so a stale holder can't release another's. */

@@ -683,6 +683,33 @@ export async function deletePersonAccessAction(input: {
 
   afterWrite(touchedPaths);
   const leftNote = leftInPlaceNote(found, who);
+  const parts: string[] = [];
+  if (siteAdminRevoked) parts.push("site admin");
+  if (mcpRevoked) parts.push("MCP access");
+  if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
+  // A role this deletion removed that is active again is still theirs, so the
+  // deletion is incomplete: report it for review instead of a completion.
+  if (found.restored?.length) {
+    return failure(
+      `${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} the deletion is incomplete.${leftNote} Review their access and confirm again if it should go.`
+    );
+  }
+  // Terminal check: site admin or MCP access granted while the memberships
+  // were being removed means the person still has management access.
+  if (account) {
+    const after = await readAccountAccessAfterDelete(account.id);
+    if (!after) {
+      return failure(
+        `${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} their site admin and MCP access couldn't be checked afterwards. Check their access.${leftNote}`
+      );
+    }
+    const back = [after.siteAdmin ? "site admin" : "", after.mcpAdmin ? "MCP access" : ""].filter(Boolean);
+    if (back.length > 0) {
+      return failure(
+        `${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} they still have ${back.join(" and ")}. Review their access and confirm again if it should go.${leftNote}`
+      );
+    }
+  }
   if (done.length === 0) {
     // An account's MCP clear always writes, and may have removed a grant
     // made after the read, so it never says there was no access to remove.
@@ -692,33 +719,6 @@ export async function deletePersonAccessAction(input: {
     return { success: true, message: `${message}${leftNote}` };
   }
 
-  const parts: string[] = [];
-  if (siteAdminRevoked) parts.push("site admin");
-  if (mcpRevoked) parts.push("MCP access");
-  if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
-  // A role this deletion removed that is active again is still theirs, so the
-  // deletion is incomplete: report it for review instead of a completion.
-  if (found.restored?.length) {
-    return failure(
-      `Removed ${parts.join(", ") || "no access"} for ${who}, but the deletion is incomplete.${leftNote} Review their access and confirm again if it should go.`
-    );
-  }
-  // Terminal check: site admin or MCP access granted while the memberships
-  // were being removed means the person still has management access.
-  if (account) {
-    const after = await readAccountAccessAfterDelete(account.id);
-    if (!after) {
-      return failure(
-        `Removed ${parts.join(", ") || "no access"} for ${who}, but their site admin and MCP access couldn't be checked afterwards. Check their access.${leftNote}`
-      );
-    }
-    const back = [after.siteAdmin ? "site admin" : "", after.mcpAdmin ? "MCP access" : ""].filter(Boolean);
-    if (back.length > 0) {
-      return failure(
-        `Removed ${parts.join(", ") || "no access"} for ${who}, but they still have ${back.join(" and ")}. Review their access and confirm again if it should go.${leftNote}`
-      );
-    }
-  }
   return {
     success: true,
     message: `Deleted ${who} from Users & roles (removed ${parts.join(", ")}).${mcpOffNote(done)} Their sign-in account was not deleted.${leftNote}`,

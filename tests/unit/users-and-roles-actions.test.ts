@@ -2712,11 +2712,18 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("doesn't audit or report a site-admin revocation another admin already made", async () => {
-    mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : { ...BOB, role: "admin", mcpAdmin: false }));
-    mocks.setUserSiteAdmin.mockResolvedValue({
+    // Another admin revoked it first; like Clerk, later reads show Bob without site admin.
+    let revokedElsewhere = false;
+    mocks.getAccessAccount.mockImplementation(async (id: string) =>
+      id === "user_admin" ? ADMIN_ACCOUNT : { ...BOB, role: revokedElsewhere ? null : "admin", mcpAdmin: false }
+    );
+    mocks.setUserSiteAdmin.mockImplementation(async () => {
+      revokedElsewhere = true;
+      return {
       ok: true,
       account: { ...BOB, role: null, mcpAdmin: false },
       previousRole: null,
+    };
     });
 
     const result = await deletePerson({ userId: "user_bob", confirmed: true });

@@ -99,6 +99,9 @@ export function UsersAndRolesClient({
   const shownSearch = useRef<string | null>(null);
   const latestSearch = useRef<string | null>(null);
   const searchGeneration = useRef(0);
+  // Counts confirm-panel changes, so a Delete preview that resolves late
+  // can't open a panel for a person the operator no longer chose.
+  const confirmGeneration = useRef(0);
 
   /** "ok" when the results now reflect the server; "stale" if superseded. */
   async function runSearch(value: string): Promise<"ok" | "failed" | "stale"> {
@@ -177,14 +180,19 @@ export function UsersAndRolesClient({
   // Take the server's preview of the access as the confirm step opens, so the
   // Delete is bound to what the operator then confirms (#326).
   async function openDeleteConfirm(scope: TableScope, row: AccessPersonRow) {
+    const generation = ++confirmGeneration.current;
+    setBusyKey("delete-preview:" + row.key);
     setError(null);
     setMessage(null);
     try {
       const preview = await previewDeletePersonAction({ userId: row.userId, emails: deleteEmails(row) });
+      if (generation !== confirmGeneration.current) return;
       if (!preview.success) return setError(preview.error);
       setPending({ scope, kind: "delete-person", row, previewVersion: preview.previewVersion });
     } catch {
-      setError("Couldn't read their current access. Try again.");
+      if (generation === confirmGeneration.current) setError("Couldn't read their current access. Try again.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
@@ -206,7 +214,10 @@ export function UsersAndRolesClient({
 
   function renderConfirm(confirm: PendingConfirm) {
     const who = personLabel(confirm.row);
-    const cancel = () => setPending(null);
+    const cancel = () => {
+      confirmGeneration.current += 1;
+      setPending(null);
+    };
     if (confirm.kind === "grant-site-admin" || confirm.kind === "revoke-site-admin") {
       const grant = confirm.kind === "grant-site-admin";
       const key = `site:${confirm.row.userId}`;
@@ -329,9 +340,10 @@ export function UsersAndRolesClient({
                 })
               )
             }
-            onRemove={() =>
-              setPending({ scope, kind: "remove-membership", row, membership })
-            }
+            onRemove={() => {
+              confirmGeneration.current += 1;
+              setPending({ scope, kind: "remove-membership", row, membership });
+            }}
           />
         ) : (
           <button
@@ -359,6 +371,7 @@ export function UsersAndRolesClient({
     const canEditAccount = row.hasAccount && Boolean(row.userId);
     const canDelete = !isSelf && hasAnyAccess(row);
     const openSiteConfirm = (kind: "grant-site-admin" | "revoke-site-admin") => {
+      confirmGeneration.current += 1;
       setEditingKey(null);
       setPending({ scope, kind, row });
     };
