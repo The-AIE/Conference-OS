@@ -183,7 +183,10 @@ describe('listCrmPipelineDeals dynamic board read path', () => {
     ]).toHaveLength(result.deals.length);
     expect(mocks.eventSponsorFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { eventId: 'event-1' },
+        where: {
+          eventId: 'event-1',
+          sponsor: { NOT: { contactEmail: { endsWith: '@tombstone.invalid' } } },
+        },
         select: expect.objectContaining({
           pipelineStageId: true,
           pipelineStageDef: {
