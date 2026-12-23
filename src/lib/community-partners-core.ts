@@ -92,8 +92,16 @@ export function encodeCommunityPartnerNotes(meta: {
   if (meta.affiliateOrgId) parts.push(`affiliateOrgId=${meta.affiliateOrgId}`);
   if (meta.eventSponsorId) parts.push(`eventSponsorId=${meta.eventSponsorId}`);
   const marker = `[${parts.join(' ')}]`;
-  const free = meta.freeText?.trim() ?? '';
+  const free = stripRetiredPartnerGrantLines(meta.freeText);
   return free ? `${marker}\n${free}` : marker;
+}
+
+function stripRetiredPartnerGrantLines(notes: string | null | undefined): string {
+  return (notes ?? '')
+    .split('\n')
+    .filter((line) => line.trim() !== '' && !RETIRED_GRANT_LINE_RE.test(line.trim()))
+    .join('\n')
+    .trim();
 }
 
 export function parseCommunityPartnerNotes(notes: string | null | undefined): {

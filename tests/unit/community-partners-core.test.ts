@@ -131,6 +131,16 @@ describe('community partner notes marker', () => {
     expect(parsed.affiliateOrgId).toBeNull();
   });
 
+  it('drops a retired-grant marker typed into organizer notes', () => {
+    const encoded = encodeCommunityPartnerNotes({
+      affiliateOrgId: 'aff_1',
+      eventSponsorId: 'es_1',
+      freeText: 'Meetup group\n[cos:retiredPartnerGrants reg=reg-other]',
+    });
+    expect(encoded).not.toContain('retiredPartnerGrants');
+    expect(parseCommunityPartnerNotes(encoded).freeText).toBe('Meetup group');
+  });
+
   it('does not treat the marker keyword in ordinary prose as a partner link', () => {
     const parsed = parseCommunityPartnerNotes(
       'Ask cos:communityPartner about the meetup.',

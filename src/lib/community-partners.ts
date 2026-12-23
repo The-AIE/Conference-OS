@@ -9,7 +9,7 @@
  */
 
 import { prisma } from '@/lib/db';
-import { withSerializableRetry } from '@/lib/prisma-retry';
+import { isPrismaSerializationConflict, withSerializableRetry } from '@/lib/prisma-retry';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
   PARTNER_KINDS,
@@ -586,9 +586,12 @@ export async function deleteCommunityPartner(
           where: { sponsorId: es.sponsorId },
         });
         if (other === 0) {
-          await tx.sponsor.delete({ where: { id: es.sponsorId } }).catch(() => {
+          try {
+            await tx.sponsor.delete({ where: { id: es.sponsorId } });
+          } catch (error) {
+            if (isPrismaSerializationConflict(error)) throw error;
             // Sponsor may be referenced elsewhere; ignore cleanup failure.
-          });
+          }
         }
       }
     }
