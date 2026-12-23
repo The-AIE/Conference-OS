@@ -273,59 +273,36 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
   Sponsor: 'Sponsor is a linked/multi-person row — #421. It is a company record: clerkUserId binds the first onboarding invite redeemer, who may differ from the embedded contact. Sponsor is neither erased nor exported.',
   EventTestimonial:
     'Public author name and quote with no email, Clerk id, or registration id. A shared display name would redact the wrong person, so this row is exempt until the model has a subject key.',
-  AttendeeMessage: linkedRow(
-    'One message row names both the sender and the recipient, so erasure and export leave the row unchanged.',
-  ),
-  Broadcast: linkedRow(
-    'A broadcast body and audience name many recipients, so erasure and export leave the row unchanged.',
-  ),
+  AttendeeMessage: linkedRow('One message row names both the sender and the recipient, so erasure and export leave the row unchanged.'),
+  Broadcast: linkedRow('A broadcast body and audience name many recipients, so erasure and export leave the row unchanged.'),
   CfpReviewRecusal: linkedRow(
     'A recusal is a reviewer\'s note on someone else\'s submission, so erasure and export leave the row unchanged.',
   ),
   CfpScore: linkedRow(
     'A score is a reviewer\'s judgment of someone else\'s submission, so erasure and export leave the row unchanged.',
   ),
-  CfpSubmissionNote: linkedRow(
-    'A note is reached through the submission id and may be written by another person, so erasure and export leave the row unchanged.',
-  ),
+  CfpSubmissionNote: linkedRow('A note is reached through the submission id and may be written by another person, so erasure and export leave the row unchanged.'),
   CrmActivity: linkedRow(
     'Activity is reached through another record\'s id and can name more than one person, so erasure and export leave the row unchanged.',
   ),
-  CrmContactCollision: linkedRow(
-    'A collision stores the existing contact and the incoming person together, so erasure and export leave both sides unchanged.',
-  ),
+  CrmContactCollision: linkedRow('A collision stores the existing contact and the incoming person together, so erasure and export leave both sides unchanged.'),
   CrmNote: linkedRow(
     'A note is reached through another record\'s id and may be written by someone else, so erasure and export leave the row unchanged.',
   ),
   CrmTask: linkedRow(
     'A task is reached through another record\'s id and may describe someone else, so erasure and export leave the row unchanged.',
   ),
-  PromoterReport: linkedRow(
-    'A promoter report payload can list many people, so erasure and export leave the row unchanged.',
-  ),
+  PromoterReport: linkedRow('A promoter report payload can list many people, so erasure and export leave the row unchanged.'),
   Referral: linkedRow(
     'A referral is the referrer\'s link rather than the referred person\'s own record, so erasure and export leave the row unchanged.',
   ),
-  SupportCaseMessage: linkedRow(
-    'Case content can quote or address another person, so erasure and export leave the message unchanged.',
-  ),
-  SupportCaseNote: linkedRow(
-    'A case note is content on a shared case and may be written by someone else, so erasure and export leave the row unchanged.',
-  ),
-  SupportMessage: linkedRow(
-    'A chat message is reached through the chat id and can be written by someone other than the visitor, so erasure and export leave the row unchanged.',
-  ),
-  UnroutedInboundEmail: linkedRow(
-    'One inbound row names both the sender and the recipient, so erasure and export leave the row unchanged.',
-  ),
-  BadgeToken:
-    'CONFIG/capability-reference: Opaque revocable badge credential (jti, keyId) with no contact fields; registration deletion cascades removal, and replacedById links only to a successor BadgeToken. Excluded from subject erasure and export.',
-  EventSponsorRep: linkedRow(
-    'Company sponsor-rep membership links a signed-in Clerk user to an EventSponsor with admin and removal provenance and no contact fields; excluded from subject erasure and export.',
-  ),
-  BadgeScanDisclosure: linkedRow(
-    'Audit disclosure links scanner, sponsor company, and optionally scanned registration with no contact fields; retained as disclosure evidence across registration removal and excluded from subject erasure and export.',
-  ),
+  SupportCaseMessage: linkedRow('Case content can quote or address another person, so erasure and export leave the message unchanged.'),
+  SupportCaseNote: linkedRow('A case note is content on a shared case and may be written by someone else, so erasure and export leave the row unchanged.'),
+  SupportMessage: linkedRow('A chat message is reached through the chat id and can be written by someone other than the visitor, so erasure and export leave the row unchanged.'),
+  UnroutedInboundEmail: linkedRow('One inbound row names both the sender and the recipient, so erasure and export leave the row unchanged.'),
+  BadgeToken: 'CONFIG/capability-reference: Opaque revocable badge credential (jti, keyId) with no contact fields; registration deletion cascades removal, and replacedById links only to a successor BadgeToken. Excluded from subject erasure and export.',
+  EventSponsorRep: linkedRow('Company sponsor-rep membership links a signed-in Clerk user to an EventSponsor with admin and removal provenance and no contact fields; excluded from subject erasure and export.'),
+  BadgeScanDisclosure: linkedRow('Audit disclosure links scanner, sponsor company, and optionally scanned registration with no contact fields; retained as disclosure evidence across registration removal and excluded from subject erasure and export.'),
 };
 /** Field-level decisions for token detection; new fields do not inherit these exceptions. */
 export const PII_FIELD_CLASSIFICATIONS: Readonly<Record<string, string>> = {
