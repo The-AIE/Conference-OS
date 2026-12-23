@@ -951,6 +951,7 @@ describe('Demo Mode Guard — wired into sponsor actions (authorize)', () => {
       benefitId: 'ben-1',
       completed: true,
       byUserId: 'admin-1',
+      portal: 'sp-1',
     });
   });
 });
