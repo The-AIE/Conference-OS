@@ -125,7 +125,7 @@
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/register/actions.ts",
-    "lines": 805
+    "lines": 776
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/register/group/actions.ts",
@@ -133,7 +133,7 @@
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/register/register-client.tsx",
-    "lines": 899
+    "lines": 889
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/schedule/schedule-client.tsx",
@@ -141,7 +141,7 @@
   },
   {
     "path": "src/app/(public)/sponsor/[eventSponsorId]/sponsor-dashboard.tsx",
-    "lines": 1057
+    "lines": 1049
   },
   {
     "path": "src/app/api/uploadthing/core.ts",
