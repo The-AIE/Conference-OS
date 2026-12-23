@@ -252,6 +252,7 @@ export default function ScheduleBuilder({
   const handleTogglePublish = async (sessionId: string) => {
     try {
       const updated = await togglePublishSession(sessionId);
+      if ('refused' in updated) return void toast.error(updated.refused);
       setSessions((current) =>
         current.map((s) =>
           s.id === sessionId ? { ...s, isPublished: updated.isPublished } : s
@@ -329,11 +330,10 @@ export default function ScheduleBuilder({
 
     try {
       const updated = await bulkPublishSessions(selectedIds);
+      if ('refused' in updated) return void toast.error(updated.refused);
       setSessions((current) =>
         current.map((s) =>
-          updated.some((u) => u.id === s.id)
-            ? { ...s, isPublished: true }
-            : s
+          updated.some((u) => u.id === s.id) ? { ...s, isPublished: true } : s
         )
       );
       toast.success(`${selectedIds.length} sessions published`);

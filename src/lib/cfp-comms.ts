@@ -5,9 +5,11 @@
 
 import { prisma } from './db';
 import { sendEmail } from './resend';
+import { speakerCommSendTag } from '@/lib/resend-webhooks';
 import { createLogger } from '@/lib/logger';
-import { normalizeEmailSubject, prepareEmailContent } from '@/lib/email-content';
+import { MAX_EMAIL_TEXT_LENGTH, normalizeEmailSubject, prepareEmailContent } from '@/lib/email-content';
 import { publicAppUrl } from '@/lib/public-app-url';
+import { speakerResponsePath } from '@/lib/speaker-invitation';
 import {
   DEFAULT_CFP_COMMUNICATION_SETTINGS,
   formatTalkFormatLabel,
@@ -126,16 +128,65 @@ export function buildCfpReceivedEmail(
   );
 }
 
+/** True when `url` is its own token. A longer path that only shares a prefix does not count. */
+function responseUrlAlreadyPresent(text: string, url: string): boolean {
+  let from = 0;
+  while (from < text.length) {
+    const at = text.indexOf(url, from);
+    if (at < 0) return false;
+    const before = at === 0 ? '' : text.charAt(at - 1);
+    if (!continuesResponsePath(before) && !continuesResponsePathAt(text, at + url.length)) {
+      return true;
+    }
+    from = at + url.length;
+  }
+  return false;
+}
+
+function continuesResponsePath(char: string): boolean {
+  return char !== '' && /[A-Za-z0-9_~%/-]/.test(char);
+}
+
+function continuesResponsePathAt(text: string, index: number): boolean {
+  const next = text.charAt(index);
+  if (continuesResponsePath(next)) return true;
+  return next === '.' && /[A-Za-z0-9_~%]/.test(text.charAt(index + 1));
+}
+
+function includeSpeakerResponseLink(
+  email: RenderedCfpEmail,
+  submissionId: string,
+): RenderedCfpEmail {
+  const url = publicAppUrl(speakerResponsePath(submissionId));
+  if (responseUrlAlreadyPresent(email.text, url)) return email;
+  const suffix = `\n\nRespond to this invitation: ${url}`;
+  // A template that already filled the text limit must still send. Keep the
+  // response link and shorten the preceding copy so the notice stays valid.
+  const room = MAX_EMAIL_TEXT_LENGTH - suffix.length;
+  const marker = '…';
+  const base = email.text.length <= room
+    ? email.text
+    : `${email.text.slice(0, Math.max(0, room - marker.length)).trimEnd()}${marker}`;
+  const prepared = prepareEmailContent(`${base}${suffix}`, 'plain');
+  if (!prepared.ok) {
+    throw new Error(prepared.error);
+  }
+  return { ...email, html: prepared.html, text: prepared.text };
+}
+
 export function buildCfpAcceptedEmail(
   target: CfpNotificationTarget,
   settings: CfpCommunicationSettingsInput = DEFAULT_CFP_COMMUNICATION_SETTINGS
 ): RenderedCfpEmail {
-  return renderEmail(
-    settings.acceptedSubject,
-    settings.acceptedBody,
-    'CFP_ACCEPTED',
-    target,
-    settings
+  return includeSpeakerResponseLink(
+    renderEmail(
+      settings.acceptedSubject,
+      settings.acceptedBody,
+      'CFP_ACCEPTED',
+      target,
+      settings
+    ),
+    target.submissionId,
   );
 }
 
@@ -264,12 +315,14 @@ async function deliverCfpEmail(
 
   let delivery: Awaited<ReturnType<typeof sendEmail>>;
   try {
+    const tag = speakerCommSendTag(deliveryKey);
     delivery = await sendEmail({
       to: target.email,
       subject: email.subject,
       html: email.html,
       text: email.text,
       idempotencyKey: deliveryKey,
+      ...(tag ? { tags: [tag] } : {}),
     });
   } catch {
     log.error('Unexpected CFP email provider failure');
@@ -279,12 +332,21 @@ async function deliverCfpEmail(
   const unknown = !delivery.success && !('skipped' in delivery && delivery.skipped) &&
     (!('outcome' in delivery) || delivery.outcome !== 'refused');
   try {
-    await prisma.speakerComm.updateMany({
+    const recorded = await prisma.speakerComm.updateMany({
       where: { id: deliveryKey, status: { in: ['PENDING'] } },
       data: delivery.success
         ? { status: 'SENT', sentAt: new Date(), subject: email.subject, body: email.text }
         : { status: unknown ? 'PENDING' : 'FAILED', sentAt: null, subject: email.subject, body: email.text },
     });
+    // A tagged bounce can mark the in-flight acceptance BOUNCED before this
+    // write. The provider already accepted the message, so the send time must
+    // still start the response window. Leave the bounce status in place.
+    if (delivery.success && recorded.count === 0) {
+      await prisma.speakerComm.updateMany({
+        where: { id: deliveryKey, status: 'BOUNCED', sentAt: null },
+        data: { sentAt: new Date() },
+      });
+    }
   } catch {
     log.error('Failed to update CFP email delivery log');
     return { emailed: delivery.success, commType: email.commType, error: CFP_DELIVERY_UNKNOWN, outcome: 'unknown' };

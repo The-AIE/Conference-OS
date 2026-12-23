@@ -1,9 +1,8 @@
 # Speaker guide
 
 ConferenceOS supports public CFP submission and organizer-managed review,
-scheduling, speaker cards, slides, and recap material. A universal self-service
-speaker portal is not part of the current contract, so use the event's stated
-communication channel after submission.
+scheduling, speaker cards, slides, and recap material. After a talk is accepted
+or confirmed, sign in and open `/speaker` to review that talk.
 
 ![ConferenceOS public call for proposals](../../public/help/images/1.0/speaker-cfp.jpg)
 
@@ -57,6 +56,27 @@ ConferenceOS reviewers score proposals; only organizers make decisions. Use the
 organizer's contact channel for corrections, changes to the co-presenters you
 listed, availability, accessibility, travel, or AV requirements.
 
+An acceptance email includes a link to `/speaker/respond/<submission-id>` for
+that talk. Sign in with the invited email address. When you are the only
+presenter and the talk is not linked to another speaker, use that link to
+accept or decline. When other presenters are listed or the talk is linked
+to another speaker, the link cannot accept or decline that talk. Contact
+the organizer. ConferenceOS sends at most one reminder on the third day and one
+on the sixth day after that email is sent. It does not send a reminder when
+the invitation was not delivered, bounced, or already answered, after the
+seven-day deadline, after the event has started, for a demo event, or when
+the invitation does not name a single recipient. A missed third-day reminder
+is not sent later together with the sixth-day reminder.
+
+The speaker portal at `/speaker` lists every accepted or confirmed talk you
+own, plus unclaimed talks whose email matches a verified address on your
+account. Each talk shows its event, status, readiness checklist, response
+deadline, and headshot upload. After the event has started, the portal no
+longer offers the invitation response. Opening the portal does not claim a
+submission; claiming still happens on `/profile`. A talk linked to the wrong
+session, or a session whose presenter was replaced, does not pick up that
+other session's schedule or slides.
+
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.
 
@@ -66,6 +86,14 @@ Acceptance does not make a session public by itself. The organizer must build
 and publish the schedule. Check `/events/<event-slug>/schedule` for the public
 time, room, speaker attribution, and description, and report discrepancies
 before the event.
+
+The speaker portal at `/speaker` shows a readiness checklist for each accepted
+or confirmed talk. An optional public share-kit link appears on that checklist
+only when you are the confirmed presenter and the session is publicly listed
+on a released schedule. Private events, draft schedules, unpublished sessions,
+and talks assigned to another presenter do not offer that public link, including
+when an organizer or admin opens the portal. Opening a share kit for a private
+event still follows the existing event unlock rules.
 
 ## Assets, slides, and recordings
 

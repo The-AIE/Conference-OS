@@ -4,10 +4,9 @@
  */
 
 /**
- * Handle Resend bounces and complaints by case-insensitive recipient email when provider message
- * IDs are unavailable. Suppress future non-transactional mail while keeping receipt and security
- * categories enabled under CAN-SPAM’s transactional/service-message exception, and mark recent
- * sends bounced after hard failures.
+ * Handle Resend bounces and complaints. Suppress future non-transactional mail
+ * for the mailbox. Mark a SpeakerComm row BOUNCED only when the event names
+ * that message. Without a message id, do not rewrite acceptance rows.
  */
 
 import { Resend } from 'resend';
@@ -63,6 +62,12 @@ export type DeliverabilityDb = CommPreferenceDb & {
   };
 };
 
+export type DeliverabilityEventOptions = {
+  errorDetail?: string;
+  /** SpeakerComm id when the provider event names that message. */
+  speakerCommId?: string;
+};
+
 export type ApplyDeliverabilityResult = {
   ok: boolean;
   email: string | null;
@@ -72,6 +77,41 @@ export type ApplyDeliverabilityResult = {
   speakerCommsUpdated: number;
   error?: string;
 };
+
+/** Resend tag echoed on email webhooks. Name and value stay within Resend's tag alphabet. */
+export const SPEAKER_COMM_MESSAGE_TAG = 'speaker_comm_id';
+const SPEAKER_COMM_TAG_VALUE = /^[A-Za-z0-9_-]{1,256}$/;
+
+export function speakerCommSendTag(id: string): { name: string; value: string } | null {
+  if (!SPEAKER_COMM_TAG_VALUE.test(id)) return null;
+  return { name: SPEAKER_COMM_MESSAGE_TAG, value: id };
+}
+
+/** SpeakerComm id from a verified Resend event, or null when the event does not name one. */
+export function extractSpeakerCommId(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const data = (payload as { data?: unknown }).data;
+  if (!data || typeof data !== 'object') return null;
+  const value = speakerCommTagValue((data as { tags?: unknown }).tags);
+  if (!value || !SPEAKER_COMM_TAG_VALUE.test(value)) return null;
+  return value;
+}
+
+function speakerCommTagValue(tags: unknown): string | null {
+  if (!tags) return null;
+  if (Array.isArray(tags)) {
+    for (const tag of tags) {
+      if (!tag || typeof tag !== 'object') continue;
+      const name = (tag as { name?: unknown }).name;
+      const value = (tag as { value?: unknown }).value;
+      if (name === SPEAKER_COMM_MESSAGE_TAG && typeof value === 'string') return value;
+    }
+    return null;
+  }
+  if (typeof tags !== 'object') return null;
+  const value = (tags as Record<string, unknown>)[SPEAKER_COMM_MESSAGE_TAG];
+  return typeof value === 'string' ? value : null;
+}
 
 export function isEmailDeliverabilityEvent(
   type: string
@@ -119,7 +159,7 @@ export async function applyEmailDeliverabilityEvent(
   eventType: string,
   rawEmail: string,
   db: DeliverabilityDb,
-  options?: { errorDetail?: string }
+  options?: DeliverabilityEventOptions
 ): Promise<ApplyDeliverabilityResult> {
   if (!isEmailDeliverabilityEvent(eventType)) {
     return {
@@ -187,14 +227,26 @@ export async function applyEmailDeliverabilityEvent(
   }
 
   if (db.speakerComm) {
+    const messageId = options?.speakerCommId?.trim();
+    const shared = {
+      recipientEmail: { equals: email, mode: 'insensitive' },
+      channel: { in: ['EMAIL', 'BOTH'] },
+      status: { in: [...MARKABLE_STATUSES] },
+    };
     const result = await db.speakerComm.updateMany({
-      where: {
-        recipientEmail: { equals: email, mode: 'insensitive' },
-        channel: { in: ['EMAIL', 'BOTH'] },
-        status: { in: [...MARKABLE_STATUSES] },
-        // Recipient-only events cannot confirm an in-flight or unknown CFP send.
-        NOT: { cfpSubmissionId: { not: null }, status: 'PENDING', sentAt: null },
-      },
+      where: messageId
+        ? { ...shared, id: messageId }
+        : {
+            ...shared,
+            // A mailbox-only event cannot tell which acceptance bounced.
+            commType: { not: 'CFP_ACCEPTED' },
+            // Recipient-only events cannot confirm an in-flight or unknown send.
+            NOT: [
+              { cfpSubmissionId: { not: null }, status: 'PENDING', sentAt: null },
+              // An unsent reminder claim has not reached the provider yet.
+              { commType: 'CONFIRM_ATTENDANCE', status: 'SCHEDULED', sentAt: null },
+            ],
+          },
       data: { status: 'BOUNCED' },
     });
     speakerCommsUpdated = result.count;

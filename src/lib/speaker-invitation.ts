@@ -5,6 +5,27 @@
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** Seven days after a successful acceptance notice. Shared with the reminder scan. */
+export const SPEAKER_INVITATION_RESPONSE_WINDOW_MS = 7 * DAY;
+
+/** Talk-specific invitation page. The id is the CFP submission id. */
+export function speakerResponsePath(submissionId: string): string {
+  return `/speaker/respond/${encodeURIComponent(submissionId)}`;
+}
+
+/** Recover the submission id from an absolute or relative response link. */
+export function submissionIdFromSpeakerResponseUrl(value: string): string | null {
+  const match = /\/speaker\/respond\/([^/?#\s]+)/.exec(value);
+  if (!match?.[1]) return null;
+  try {
+    const id = decodeURIComponent(match[1]);
+    if (!id || id.includes('/') || id.includes('\\')) return null;
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 export type InvitationState =
   | { state: 'inactive' }
   | { state: 'overdue'; deadline: Date }
@@ -28,8 +49,8 @@ export function speakerInvitationState(
 
   const elapsed = now.getTime() - sentAt.getTime();
   if (!Number.isFinite(elapsed) || elapsed < 0) return { state: 'inactive' };
-  const deadline = new Date(sentAt.getTime() + 7 * DAY);
-  if (elapsed >= 7 * DAY) return { state: 'overdue', deadline };
+  const deadline = new Date(sentAt.getTime() + SPEAKER_INVITATION_RESPONSE_WINDOW_MS);
+  if (elapsed >= SPEAKER_INVITATION_RESPONSE_WINDOW_MS) return { state: 'overdue', deadline };
   const day = Math.floor(elapsed / DAY);
   return {
     state: 'pending',
