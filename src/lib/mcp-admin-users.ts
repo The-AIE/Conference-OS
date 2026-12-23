@@ -75,8 +75,13 @@ export const ACCOUNT_WRITE_RATE_LIMITED =
  */
 function writeFailure(err: unknown): Extract<AccessAccountWriteResult, { ok: false }> {
   const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
-  return status === 429
-    ? { ok: false, error: ACCOUNT_WRITE_RATE_LIMITED, reason: "rejected" }
+  // A 4xx is Clerk refusing the request, so the write did not land. 408 is the
+  // exception: the request may have been processed before the timeout.
+  const rejected =
+    typeof status === "number" && status >= 400 && status < 500 && status !== 408;
+  if (status === 429) return { ok: false, error: ACCOUNT_WRITE_RATE_LIMITED, reason: "rejected" };
+  return rejected
+    ? { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "rejected" }
     : { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
 }
 /** The account couldn't be read before writing, so no write was sent. */
@@ -315,10 +320,10 @@ export async function setUserSiteAdmin(
     return { ok: false, error: "userId is required.", reason: "invalid" };
   }
 
-  const clerk = clerkClient();
-  const before = await readBeforeWrite(clerk, userId, "Clerk site admin update");
-  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" };
   try {
+    const clerk = clerkClient();
+    const before = await readBeforeWrite(clerk, userId, "Clerk site admin update");
+    if (!before) return { ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" };
     if (!enabled && before.role !== SITE_ADMIN_ROLE) {
       return { ok: true, account: before, previousRole: before.role };
     }
@@ -353,13 +358,18 @@ export async function setUserMcpAdmin(
     return { ok: false, error: "userId is required.", reason: "invalid" };
   }
 
-  const clerk = clerkClient();
-  // Read first, as setUserSiteAdmin does, so callers audit and report only
-  // a real change (previousMcpAdmin).
-  const before = await readBeforeWrite(clerk, userId, "Clerk MCP access update");
-  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" };
   try {
-    const previousMcpAdmin = before.mcpAdmin === true;
+    const clerk = clerkClient();
+    // previousMcpAdmin is only used when turning access off, so turning it on
+    // skips the read: one Clerk call, and a failed read cannot block the grant.
+    let previousMcpAdmin: boolean | undefined;
+    if (!enabled) {
+      // Read first, as setUserSiteAdmin does, so callers audit and report only
+      // a real change (previousMcpAdmin).
+      const before = await readBeforeWrite(clerk, userId, "Clerk MCP access update");
+      if (!before) return { ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" };
+      previousMcpAdmin = before.mcpAdmin === true;
+    }
     // Always write, even when the read showed the flag already off: a grant
     // that lands after that read must not survive a reported turn-off.
     // Merge-only update: set true, or null to remove (Clerk treats null as delete).

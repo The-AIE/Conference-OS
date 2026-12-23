@@ -25,9 +25,9 @@ const TEAM_EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Returned when the event no longer exists (deleting an event removes its team rows). */
 export const EVENT_NOT_FOUND = "Event not found";
-/** A guarded removal changed nothing, yet the row still looks removable. */
 /** How often a guarded team write re-reads and retries when the row changed under it. */
 const WRITE_RACE_ATTEMPTS = 3;
+/** A guarded removal changed nothing, yet the row still looks removable. */
 export const REMOVAL_UNCONFIRMED = "Couldn't confirm the removal. Check the event's Team page.";
 
 export type EventTeamFailure = {

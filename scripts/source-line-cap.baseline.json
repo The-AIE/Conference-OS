@@ -45,7 +45,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
-    "lines": 659
+    "lines": 657
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts",

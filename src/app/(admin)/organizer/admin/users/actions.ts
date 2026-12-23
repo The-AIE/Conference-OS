@@ -16,35 +16,42 @@
  * account scan.
  */
 
-import type { Prisma } from "@prisma/client";
+import {
+  authorizeSiteAdmin,
+  forbidden,
+  failure,
+  accountLabel,
+  writeAudit,
+  afterWrite,
+  grantSiteAdmin,
+  siteAdminRevocationGuardError,
+  revokeSiteAdminWithAudit,
+  parseMemberId,
+  INVALID_MEMBER_ID,
+  teamPath,
+  removeMembershipWithAudit,
+  pluralize,
+  USERS_AND_ROLES_PATH,
+} from "./users-and-roles-support";
 import { revalidatePath } from "next/cache";
-import { forgetMcpConnectorAccess } from "@/lib/mcp-connector-access";
-import { getCurrentUser, requireAdminApi } from "@/lib/auth";
 import { requireSiteAdmin } from "@/lib/event-permission";
-import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logger";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import {
   getAccessAccount,
-  scanSiteAccessAccounts,
   setUserMcpAdmin,
-  setUserSiteAdmin,
 } from "@/lib/mcp-admin-users";
 import {
   ACCESS_EVENT_ROLE_LABELS,
   SITE_ADMIN_ROLE,
   isAccessEventRole,
-  lastSiteAdminRevocationError,
   normalizeOrganizerEmail,
   normalizeSearchQuery,
   parseAccessChoice,
-  selfSiteAdminRevocationError,
   type AccessAccount,
   type AccessMembership,
   type AccessPersonRow,
 } from "@/lib/access-directory";
-import { SITE_ACCESS_SNAPSHOT_MAX_AGE_MS } from "@/lib/access-directory-snapshot";
-import { revokeSiteAdminSerialized } from "./site-admin-revocation";
 import {
   addressesVerifiedBy,
   currentDeleteMemberships,
@@ -56,10 +63,12 @@ import {
 } from "./delete-person-targets";
 import { parseDeletePersonInput, USER_ID_SHAPE } from "./delete-person-input";
 import { invalidateSiteAccessCache, searchAccessDirectory } from "@/lib/access-directory-server";
+import type {
+  removeEventTeamMember,
+} from "@/lib/event-team";
 import {
   addEventTeamMember,
   changeEventTeamMemberRole,
-  removeEventTeamMember,
 } from "@/lib/event-team";
 
 export type UsersAndRolesResult =
@@ -70,127 +79,8 @@ export type SearchAccessResult =
   | { success: true; rows: AccessPersonRow[] }
   | { success: false; error: string };
 
-const USERS_AND_ROLES_PATH = "/organizer/admin/users";
 const NEEDS_ACCOUNT_FOR_SITE_ADMIN =
   "They need to sign in once with this email before they can be a site admin.";
-
-type SiteAdminActor = { actorId: string | null };
-
-/** requireAdminApi() plus the signed-in actor. Null means deny. */
-async function authorizeSiteAdmin(): Promise<SiteAdminActor | null> {
-  const denied = await requireAdminApi();
-  if (denied) return null;
-  const actor = await getCurrentUser();
-  return { actorId: actor?.id ?? null };
-}
-
-function forbidden(): { success: false; error: string } {
-  return { success: false, error: "Forbidden" };
-}
-
-function failure(error: string): { success: false; error: string } {
-  return { success: false, error };
-}
-
-function accountLabel(account: AccessAccount | null, fallback: string): string {
-  if (!account) return fallback;
-  const name = [account.firstName, account.lastName].filter(Boolean).join(" ");
-  return name || account.email || fallback;
-}
-
-async function writeAudit(
-  actor: SiteAdminActor,
-  action: string,
-  entityType: string,
-  entityId: string,
-  diff: Prisma.InputJsonObject
-): Promise<void> {
-  try {
-    await prisma.auditLog.create({
-      data: {
-        actorType: "HUMAN",
-        actorId: actor.actorId ?? "unknown",
-        action,
-        entityType,
-        entityId,
-        diff,
-      },
-    });
-  } catch (error) {
-    logError("Users & roles audit-log write failed", error, {
-      scope: "users-and-roles",
-      action,
-      entityId,
-      actorId: actor.actorId ?? "unknown",
-    });
-  }
-}
-
-function afterWrite(extraPaths: readonly string[] = []): void {
-  invalidateSiteAccessCache();
-  // Invalidate connector access locally so role changes take effect immediately on this instance.
-  // Other instances observe them within the cache window.
-  forgetMcpConnectorAccess();
-  revalidatePath(USERS_AND_ROLES_PATH);
-  for (const path of extraPaths) revalidatePath(path);
-}
-
-async function grantSiteAdmin(
-  actor: SiteAdminActor,
-  userId: string,
-  source: string
-): Promise<UsersAndRolesResult> {
-  const result = await setUserSiteAdmin(userId, true);
-  if (!result.ok) return failure(result.error);
-  await writeAudit(actor, "SITE_ADMIN_GRANTED", "clerk_user", userId, {
-    role: SITE_ADMIN_ROLE,
-    previousRole: result.previousRole,
-    targetEmail: result.account.email,
-    source,
-  });
-  afterWrite();
-  return {
-    success: true,
-    message: `${accountLabel(result.account, userId)} is now a site admin.`,
-  };
-}
-
-/**
- * Every check that must pass before site admin is revoked from `userId`:
- * not your own account, and not the last remaining site admin, counted from
- * a fresh, complete scan (never the display cache). Null means go ahead.
- */
-async function siteAdminRevocationGuardError(
-  actor: SiteAdminActor,
-  userId: string
-): Promise<string | null> {
-  const selfError = selfSiteAdminRevocationError(actor.actorId, userId);
-  if (selfError) return selfError;
-
-  let adminIds: string[];
-  try {
-    const scanStartedAt = Date.now();
-    const scan = await scanSiteAccessAccounts();
-    if (scan.status !== "complete") {
-      return "The account scan couldn't confirm it read every account, so the remaining site admins can't be counted. Nothing was changed.";
-    }
-    // Same bound as the display snapshot: admins read early in a slow scan
-    // may have changed before it finished, so the count can't be trusted.
-    if (Date.now() - scanStartedAt > SITE_ACCESS_SNAPSHOT_MAX_AGE_MS) {
-      return "The account scan took longer than 5 minutes, so site admin access may have changed while it ran and the remaining site admins can't be counted. Nothing was changed. Try again.";
-    }
-    adminIds = scan.accounts
-      .filter((account) => account.role === SITE_ADMIN_ROLE)
-      .map((account) => account.id);
-  } catch (error) {
-    logError("Users & roles admin count failed", error, {
-      scope: "users-and-roles",
-    });
-    return "Couldn't count the remaining site admins, so nothing was changed. Try again.";
-  }
-
-  return lastSiteAdminRevocationError(userId, adminIds);
-}
 
 /** Look up any account by email or name (read-only). */
 export async function searchAccessAction(query: string): Promise<SearchAccessResult> {
@@ -348,30 +238,6 @@ export async function setSiteAdminAction(input: {
  * write whose outcome is unknown as SITE_ADMIN_REVOKE_UNCONFIRMED, which
  * records who attempted it without claiming the role changed.
  */
-async function revokeSiteAdminWithAudit(
-  actor: SiteAdminActor,
-  userId: string,
-  extraDiff: Prisma.InputJsonObject = {}
-): Promise<{ ok: true; account: AccessAccount; revoked: boolean } | { ok: false; error: string; unknown: boolean }> {
-  const result = await revokeSiteAdminSerialized({ actorId: actor.actorId, userId });
-  if (!result.ok) {
-    if (result.outcome === "unknown") {
-      await writeAudit(actor, "SITE_ADMIN_REVOKE_UNCONFIRMED", "clerk_user", userId, {
-        outcome: "unknown", ...extraDiff,
-      });
-      afterWrite(); // the write may have landed
-    }
-    return { ok: false, error: result.error, unknown: result.outcome === "unknown" };
-  }
-  const revoked = result.previousRole === SITE_ADMIN_ROLE;
-  if (revoked) {
-    await writeAudit(actor, "SITE_ADMIN_REVOKED", "clerk_user", userId, {
-      role: null, previousRole: result.previousRole, targetEmail: result.account.email, ...extraDiff,
-    });
-  }
-  return { ok: true, account: result.account, revoked };
-}
-
 /** Turn MCP access (publicMetadata.mcpAdmin) on or off. */
 export async function setMcpAccessAction(input: {
   userId: string;
@@ -421,6 +287,7 @@ export async function setMcpAccessAction(input: {
   };
 }
 
+/** The row id a client names, validated at the boundary. Absent means "find the row by email". */
 /** Change the role on one ACTIVE event membership. */
 export async function changeEventRoleAction(input: {
   eventId: string;
@@ -433,13 +300,15 @@ export async function changeEventRoleAction(input: {
   if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
+  const roleMemberId = parseMemberId(input?.memberId);
+  if (!roleMemberId.ok) return failure(INVALID_MEMBER_ID);
 
   try {
     const result = await changeEventTeamMemberRole({
       eventId: input?.eventId,
       email: input?.email,
       role: input?.role,
-      memberId: typeof input?.memberId === "string" && input.memberId ? input.memberId : undefined,
+      memberId: roleMemberId.memberId,
     });
     if (!result.ok) return failure(result.error);
 
@@ -478,13 +347,15 @@ export async function removeEventMembershipAction(input: {
   if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
+  const removeMemberId = parseMemberId(input?.memberId);
+  if (!removeMemberId.ok) return failure(INVALID_MEMBER_ID);
   if (input?.confirmed !== true) return failure("Confirm this change first.");
 
   try {
     const result = await removeMembershipWithAudit(actor, {
       eventId: input.eventId,
       email: input.email,
-      memberId: typeof input.memberId === "string" && input.memberId ? input.memberId : undefined,
+      memberId: removeMemberId.memberId,
     });
     if (!result.ok) return failure(result.error);
     afterWrite([teamPath(result.event.slug)]);
@@ -500,46 +371,6 @@ export async function removeEventMembershipAction(input: {
     });
     return failure("Couldn't remove them. Try again.");
   }
-}
-
-function teamPath(eventSlug: string): string {
-  return `/organizer/events/${eventSlug}/projects/team`;
-}
-
-/** Soft-remove one event membership; audit it when a row actually changed. */
-async function removeMembershipWithAudit(
-  actor: SiteAdminActor,
-  input: { eventId: string; email: string; memberId?: string; expectedUserId?: string | null; orUserId?: string },
-  extraDiff: Prisma.InputJsonObject = {}
-): Promise<Awaited<ReturnType<typeof removeEventTeamMember>>> {
-  const result = await removeEventTeamMember({
-    eventId: input.eventId,
-    email: input.email,
-    memberId: input.memberId,
-    expectedUserId: input.expectedUserId,
-    orUserId: input.orUserId,
-    actorId: actor.actorId ?? "unknown",
-  });
-  if (!result.ok || !result.removed) return result;
-  await writeAudit(
-    actor,
-    "EVENT_MEMBER_REMOVED",
-    "event_member",
-    result.memberId ?? `${result.event.id}:${result.email}`,
-    {
-      eventId: result.event.id,
-      eventName: result.event.name,
-      email: result.email,
-      previousRole: result.previousRole,
-      removed: true,
-      ...extraDiff,
-    }
-  );
-  return result;
-}
-
-function pluralize(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
 }
 
 /**

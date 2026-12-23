@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { z } from 'zod';
 import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { AppError } from '@/lib/errors';
 import { createLogger } from "@/lib/logger";
@@ -116,10 +117,7 @@ export async function createProjectAction(
     return { success: true, data: { id: project.id } };
   } catch (error) {
     log.error('createProjectAction failed:', undefined, boundedErrorFields(error));
-    return {
-      success: false,
-      error: 'Failed to create project',
-    };
+    return { success: false, error: 'Failed to create project', };
   }
 }
 
@@ -162,10 +160,7 @@ export async function updateProjectAction(
     return { success: true };
   } catch (error) {
     log.error('updateProjectAction failed:', undefined, boundedErrorFields(error));
-    return {
-      success: false,
-      error: 'Failed to update project',
-    };
+    return { success: false, error: 'Failed to update project', };
   }
 }
 
@@ -200,10 +195,7 @@ export async function setProjectStatusAction(
     return { success: true };
   } catch (error) {
     log.error('setProjectStatusAction failed:', undefined, boundedErrorFields(error));
-    return {
-      success: false,
-      error: 'Failed to update project status',
-    };
+    return { success: false, error: 'Failed to update project status', };
   }
 }
 
@@ -757,10 +749,14 @@ export async function removeTeamMemberAction(
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
+    const parsedMemberId = z.string().min(1).optional().safeParse(memberId ?? undefined);
+    if (!parsedMemberId.success) {
+      return { success: false, error: 'That team row reference is not valid. Reload the page and try again.' };
+    }
     const result = await removeEventTeamMember({
       eventId: event.id,
       email,
-      memberId: typeof memberId === 'string' && memberId ? memberId : undefined,
+      memberId: parsedMemberId.data,
       actorId: adminId,
     });
     if (!result.ok) {
