@@ -278,6 +278,7 @@ export function findSampleArchiveResidue(options = {}) {
       findings.push({ file: rel, value: null, reason: "empty-input" });
       continue;
     }
+    if (options.skipResidueStrings) continue;
     for (const value of collectJsonStrings(parsed)) {
       if (carriesSampleArchiveResidue(value)) {
         findings.push({ file: rel, value, reason: "residue" });
@@ -373,11 +374,27 @@ export function loadManifestDocument(root) {
     paths.push(read.path);
     if (read.allowEmpty) allowEmpty.push(read.path);
   }
+  // Optional installation declaration. Absent or "sample": the listed files
+  // are the fictional sample archive and residue rules apply (default).
+  // "sourced-real": the installation declares the listed files as its own
+  // sourced archive of a real event, so residue rules do not apply to their
+  // strings. Structural checks (missing, unreadable, malformed, empty,
+  // escaped paths) and the SHA-256 digest lock still apply. Any other value
+  // is malformed, so a typo cannot silently switch the residue rules off.
+  const archiveKind = /** @type {{ archiveKind?: unknown }} */ (parsed).archiveKind;
+  if (
+    archiveKind !== undefined &&
+    archiveKind !== "sample" &&
+    archiveKind !== "sourced-real"
+  ) {
+    return { error: "malformed-manifest" };
+  }
   return {
-    manifest: /** @type {{ paths: string[], digests?: unknown, allowEmpty: string[] }} */ ({
+    manifest: /** @type {{ paths: string[], digests?: unknown, allowEmpty: string[], archiveKind?: string }} */ ({
       ...parsed,
       paths,
       allowEmpty,
+      archiveKind: archiveKind ?? "sample",
     }),
   };
 }
@@ -552,6 +569,7 @@ export function runRealContentFixtureBrandingSensor(options = {}) {
   let paths;
   /** @type {Iterable<string> | undefined} */
   let allowEmpty;
+  let sourcedRealArchive = false;
   /** @type {{ digests?: unknown, manifest?: { digests?: unknown }, paths?: string[], root?: string }} */
   let digestOptions = options;
 
@@ -563,6 +581,7 @@ export function runRealContentFixtureBrandingSensor(options = {}) {
     }
     paths = loaded.manifest.paths;
     allowEmpty = loaded.manifest.allowEmpty;
+    sourcedRealArchive = loaded.manifest.archiveKind === "sourced-real";
     if (root === REPO_ROOT) {
       const imported = listRealContentSourcePaths();
       if (JSON.stringify(paths) !== JSON.stringify(imported)) {
@@ -582,7 +601,12 @@ export function runRealContentFixtureBrandingSensor(options = {}) {
     return 1;
   }
 
-  const residue = findSampleArchiveResidue({ paths, root, allowEmpty });
+  const residue = findSampleArchiveResidue({
+    paths,
+    root,
+    allowEmpty,
+    skipResidueStrings: sourcedRealArchive,
+  });
   const digestMap = resolveDigestMap(digestOptions, { allowSkip: injectedPaths });
   const digestFindings =
     digestMap === null
@@ -610,7 +634,7 @@ export function runRealContentFixtureBrandingSensor(options = {}) {
 
   log(
     `real-content fixture-branding sensor: PASS (${paths.length} listed file${
-      paths.length === 1 ? "" : "s"
+      paths.length === 1 ? "" : "s"}${sourcedRealArchive ? ", declared sourced-real archive" : ""}
     })`
   );
   return 0;
