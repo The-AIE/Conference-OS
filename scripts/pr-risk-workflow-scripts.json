@@ -129,6 +129,7 @@
   "scripts/migration-ledger-renames.test.mjs",
   "scripts/migration-lint.mjs",
   "scripts/migration-ordering-guard.mjs",
+  "scripts/migration-ordering-reconciliation.mjs",
   "scripts/neon-pitr-status.mjs",
   "scripts/neon-pitr-status.test.mjs",
   "scripts/neon-rehearsal-cow-guard-casing.test.mjs",
