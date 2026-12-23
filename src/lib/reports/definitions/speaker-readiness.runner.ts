@@ -40,9 +40,12 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
       photoUrl: true,
       slidesUrl: true,
       avNeeds: true,
+      sessionId: true,
       session: {
         select: {
+          id: true,
           eventId: true,
+          title: true,
           speakerName: true,
           speakerClerkUserId: true,
           slidesUrl: true,

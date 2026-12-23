@@ -9,6 +9,10 @@ import { z } from 'zod';
 import { isClerkConfigured, requirePageActor } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
+import {
+  actorVerifiedEmails,
+  normalizeEmailAddress,
+} from '@/lib/identity/verified-emails';
 import { speakerPortalSubmissionWhere } from '@/lib/speaker-portal';
 
 const SIGN_IN_ERROR = 'Sign in to update your headshot.';
@@ -82,19 +86,31 @@ export async function updateSubmissionPhoto(
     select: {
       id: true,
       photoUrl: true,
+      email: true,
+      clerkUserId: true,
       event: { select: { slug: true } },
     },
   });
   if (!owned) {
     return { ok: false, error: OWNERSHIP_ERROR };
   }
+  const verifiedEmails = actorVerifiedEmails(actor);
+  const storedEmail = normalizeEmailAddress(owned.email);
+  if (
+    owned.clerkUserId !== actor.id &&
+    (!storedEmail || !verifiedEmails.includes(storedEmail))
+  ) {
+    return { ok: false, error: OWNERSHIP_ERROR };
+  }
 
+  const writeAccess = await speakerPortalSubmissionWhere(actor);
   const wrote = await prisma.cfpSubmission.updateMany({
     where: {
       id: owned.id,
       photoUrl: owned.photoUrl,
       status: { in: ['CONFIRMED', 'ACCEPTED'] },
-      ...access,
+      email: owned.email,
+      ...writeAccess,
     },
     data: { photoUrl },
   });

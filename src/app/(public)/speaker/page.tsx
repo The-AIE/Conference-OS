@@ -83,8 +83,7 @@ export default async function SpeakerPage() {
                   {deadline ? (
                     <p className="mt-1 text-sm text-gray-700">{deadline}</p>
                   ) : null}
-                  {talk.status === 'ACCEPTED' &&
-                  talk.invitation.state === 'pending' ? (
+                  {talk.canRespond ? (
                     <p className="mt-2">
                       <Link
                         href={talk.responsePath}
@@ -92,6 +91,12 @@ export default async function SpeakerPage() {
                       >
                         Review invitation
                       </Link>
+                    </p>
+                  ) : talk.status === 'ACCEPTED' &&
+                    talk.invitation.state === 'pending' ? (
+                    <p className="mt-2 text-sm text-gray-700">
+                      Verify the invited email on this account to respond to
+                      this invitation.
                     </p>
                   ) : null}
                 </div>

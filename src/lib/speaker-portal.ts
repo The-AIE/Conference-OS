@@ -8,7 +8,10 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { findIdsMatchingVerifiedEmails } from "@/lib/identity/verified-email-match";
-import { actorVerifiedEmails } from "@/lib/identity/verified-emails";
+import {
+  actorVerifiedEmails,
+  normalizeEmailAddress,
+} from "@/lib/identity/verified-emails";
 import type { IdentityActor } from "@/lib/identity/types";
 import {
   speakerInvitationState,
@@ -40,8 +43,19 @@ export type SpeakerPortalTalk = {
   event: { name: string; slug: string };
   invitation: InvitationState;
   responsePath: string;
+  canRespond: boolean;
   checklist: SuccessChecklist;
 };
+
+function unclaimedEmailStillVerified(
+  clerkUserId: string | null,
+  email: string,
+  verifiedEmails: readonly string[],
+): boolean {
+  if (clerkUserId) return true;
+  const normalized = normalizeEmailAddress(email);
+  return Boolean(normalized && verifiedEmails.includes(normalized));
+}
 
 /**
  * Owned rows, plus unclaimed rows whose stored email literally matches a
@@ -129,10 +143,12 @@ export async function loadSpeakerPortalTalks(
       slidesUrl: true,
       avNeeds: true,
       sessionId: true,
-      event: { select: { name: true, slug: true } },
+      event: { select: { name: true, slug: true, demoMode: true } },
       session: {
         select: {
+          id: true,
           eventId: true,
+          title: true,
           speakerName: true,
           speakerClerkUserId: true,
           startTime: true,
@@ -154,21 +170,38 @@ export async function loadSpeakerPortalTalks(
     },
   });
 
-  return submissions.map((submission) => {
+  const verifiedEmails = actorVerifiedEmails(actor);
+  return submissions
+    .filter((submission) =>
+      submission.clerkUserId === actor.id ||
+      unclaimedEmailStillVerified(
+        submission.clerkUserId,
+        submission.email,
+        verifiedEmails,
+      ),
+    )
+    .map((submission) => {
     const session = boundTalkSession(submission, submission.session);
     const invitation = invitationForTalk(
       submission,
       submission.commsLog[0] ?? null,
       now,
     );
+    const talkEmail = normalizeEmailAddress(submission.email);
+    const canRespond =
+      submission.status === "ACCEPTED" &&
+      invitation.state === "pending" &&
+      !submission.event.demoMode &&
+      Boolean(talkEmail && verifiedEmails.includes(talkEmail));
     return {
       id: submission.id,
       talkTitle: submission.talkTitle,
       status: submission.status,
       photoUrl: submission.photoUrl,
-      event: submission.event,
+      event: { name: submission.event.name, slug: submission.event.slug },
       invitation,
       responsePath: speakerResponsePath(submission.id),
+      canRespond,
       checklist: buildSpeakerSuccessChecklist({
         eventSlug: submission.event.slug,
         cfp: {

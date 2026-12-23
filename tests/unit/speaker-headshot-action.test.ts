@@ -67,10 +67,14 @@ const NEXT_URL = 'https://utfs.io/f/new-key';
 const OWNED: {
   id: string;
   photoUrl: string | null;
+  email: string;
+  clerkUserId: string | null;
   event: { slug: string };
 } = {
   id: 'sub_1',
   photoUrl: OLD_URL,
+  email: 'ada@example.com',
+  clerkUserId: 'user_1',
   event: { slug: 'cosmic-2027' },
 };
 
@@ -214,6 +218,25 @@ describe('updateSubmissionPhoto (#2308)', () => {
     expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
   });
 
+  it('rejects an unclaimed submission whose stored email no longer matches a verified address', async () => {
+    primeOwned({
+      ...OWNED,
+      clerkUserId: null,
+      email: 'erased@erased.invalid',
+    });
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'You can only update a headshot on your own confirmed talk.',
+    });
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+  });
+
   it('rejects a non-UploadThing URL before any database read', async () => {
     const result = await updateSubmissionPhoto({
       submissionId: 'sub_1',
@@ -243,6 +266,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
         where: expect.objectContaining({
           id: 'sub_1',
           photoUrl: null,
+          email: 'ada@example.com',
         }),
         data: { photoUrl: NEXT_URL },
       })
@@ -276,6 +300,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
         where: expect.objectContaining({
           id: 'sub_1',
           photoUrl: OLD_URL,
+          email: 'ada@example.com',
         }),
         data: { photoUrl: NEXT_URL },
       })

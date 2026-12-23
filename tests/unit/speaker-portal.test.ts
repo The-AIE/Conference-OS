@@ -24,7 +24,7 @@ type TalkRow = {
   avNeeds: string | null;
   sessionId: string | null;
   updatedAt: Date;
-  event: { name: string; slug: string };
+  event: { name: string; slug: string; demoMode?: boolean };
   session: {
     eventId: string;
     speakerName: string | null;
@@ -93,7 +93,7 @@ function talk(overrides: Partial<TalkRow> & Pick<TalkRow, 'id'>): TalkRow {
     avNeeds: 'HDMI',
     sessionId: null,
     updatedAt: new Date('2027-03-09T00:00:00.000Z'),
-    event: { name: 'Harbor Forum', slug: 'harbor-forum' },
+    event: { name: 'Harbor Forum', slug: 'harbor-forum', demoMode: false },
     session: null,
     commsLog: [
       {
@@ -161,7 +161,7 @@ describe('speaker portal talks (#818)', () => {
         eventId: 'event-b',
         talkTitle: 'Orbital workshop',
         status: 'ACCEPTED',
-        event: { name: 'Orbital Summit', slug: 'orbital-summit' },
+        event: { name: 'Orbital Summit', slug: 'orbital-summit', demoMode: false },
         commsLog: [
           {
             sentAt: SENT,
@@ -188,6 +188,7 @@ describe('speaker portal talks (#818)', () => {
     expect(orbital.status).toBe('ACCEPTED');
     expect(harbor.photoUrl).toBe('https://cdn.example/harbor.jpg');
     expect(orbital.invitation.state).toBe('pending');
+    expect(orbital.canRespond).toBe(true);
     expect(orbital.checklist.items.length).toBeGreaterThan(0);
     expect(mocks.updateMany).not.toHaveBeenCalled();
     expect(mocks.claim).not.toHaveBeenCalled();
@@ -353,6 +354,39 @@ describe('speaker portal talks (#818)', () => {
         { id: { in: ['unclaimed'] }, clerkUserId: null },
       ],
     });
+  });
+
+  it('drops an unclaimed talk when the stored email no longer matches a verified address', async () => {
+    mocks.rows = [
+      talk({
+        id: 'erased',
+        clerkUserId: null,
+        email: 'erased@erased.invalid',
+      }),
+    ];
+    mocks.queryRaw.mockResolvedValue([{ id: 'erased' }]);
+    await expect(loadSpeakerPortalTalks(actor, NOW)).resolves.toEqual([]);
+  });
+
+  it('keeps the response deadline but withholds the invitation link when the CFP email is unverified', async () => {
+    mocks.rows = [
+      talk({
+        id: 'owned-unverified',
+        email: 'invite@example.com',
+        commsLog: [
+          {
+            sentAt: SENT,
+            status: 'SENT',
+            recipientEmail: 'invite@example.com',
+            eventId: 'event-a',
+            commType: 'CFP_ACCEPTED',
+          },
+        ],
+      }),
+    ];
+    const [portal] = await loadSpeakerPortalTalks(actor, NOW);
+    expect(portal?.invitation.state).toBe('pending');
+    expect(portal?.canRespond).toBe(false);
   });
 
   it('does not claim submissions when the speaker page loads', () => {

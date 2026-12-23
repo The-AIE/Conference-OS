@@ -11,13 +11,17 @@ import {
 
 const talk = {
   eventId: 'event-a',
+  sessionId: 'sess-ada',
+  talkTitle: 'Notes on the engine',
   firstName: 'Ada',
   lastName: 'Lovelace',
   clerkUserId: 'user-ada',
 };
 
 const session = {
+  id: 'sess-ada',
   eventId: 'event-a',
+  title: 'Notes on the engine',
   speakerName: 'Ada Lovelace',
   speakerClerkUserId: 'user-ada',
 };
@@ -30,7 +34,9 @@ describe('sessionBoundToTalk (#818)', () => {
 
   it('rejects a same-event session for a different presenter', () => {
     const mislinked = {
+      id: 'sess-grace',
       eventId: 'event-a',
+      title: 'Compiler notes',
       speakerName: 'Grace Hopper',
       speakerClerkUserId: 'user-grace',
     };
@@ -47,7 +53,9 @@ describe('sessionBoundToTalk (#818)', () => {
   it('unbinds a reused session after presenter replacement', () => {
     expect(
       sessionBoundToTalk(talk, {
+        id: 'sess-ada',
         eventId: 'event-a',
+        title: 'Notes on the engine',
         speakerName: 'Replacement Person',
         speakerClerkUserId: null,
       }),
@@ -57,11 +65,23 @@ describe('sessionBoundToTalk (#818)', () => {
   it('keeps a linked account bound after an organizer rename', () => {
     expect(
       sessionBoundToTalk(talk, {
+        id: 'sess-ada',
         eventId: 'event-a',
+        title: 'Notes on the engine',
         speakerName: 'Ada L.',
         speakerClerkUserId: 'user-ada',
       }),
     ).toBe(true);
+  });
+
+  it('rejects a same-presenter session whose title belongs to another talk', () => {
+    expect(
+      sessionBoundToTalk(talk, {
+        ...session,
+        id: 'sess-other',
+        title: 'Different talk',
+      }),
+    ).toBe(false);
   });
 
   it('rebinds after unlink and a correct relink', () => {
@@ -70,7 +90,9 @@ describe('sessionBoundToTalk (#818)', () => {
       sessionBoundToTalk(
         { ...talk, clerkUserId: null },
         {
+          id: 'sess-ada',
           eventId: 'event-a',
+          title: 'Notes on the engine',
           speakerName: 'Ada Lovelace',
           speakerClerkUserId: null,
         },

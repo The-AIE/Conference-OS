@@ -56,6 +56,7 @@ function talk(id: string, eventName: string, title: string, status: string) {
         ? { state: 'pending' as const, deadline: new Date('2027-03-15T12:00:00.000Z'), reminder: null }
         : { state: 'inactive' as const },
     responsePath: `/speaker/respond/${id}`,
+    canRespond: status === 'ACCEPTED',
     checklist: buildSpeakerSuccessChecklist({
       eventSlug: 'harbor-forum',
       cfp: {

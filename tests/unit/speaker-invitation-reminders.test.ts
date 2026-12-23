@@ -339,7 +339,7 @@ describe('speaker invitation reminders (#817)', () => {
     seedNotice('stale-key', ago(3), {}, { id: 'cfp-accepted-not-the-talk' });
     await scanAt(now);
     await scanAt(now);
-    expect(reminderMessages().map((message) => message.idempotencyKey).sort()).toEqual(['cfp-accepted-reminder-3-clean-day3', 'cfp-accepted-reminder-3-delivered-day3', 'cfp-accepted-reminder-3-email-case', 'cfp-accepted-reminder-3-other-primary', 'cfp-accepted-reminder-3-renamed-linked', 'cfp-accepted-reminder-3-solo-session', 'cfp-accepted-reminder-3-unset-demo', 'cfp-accepted-reminder-6-late-day6']);
+    expect(reminderMessages().map((message) => message.idempotencyKey).sort()).toEqual(['cfp-accepted-reminder-3-clean-day3', 'cfp-accepted-reminder-3-delivered-day3', 'cfp-accepted-reminder-3-email-case', 'cfp-accepted-reminder-3-renamed-linked', 'cfp-accepted-reminder-3-solo-session', 'cfp-accepted-reminder-3-unset-demo', 'cfp-accepted-reminder-6-late-day6']);
     expect(reminderMessages().some((message) => message.idempotencyKey?.includes('reminder-3-late-day6'))).toBe(false);
     const late = reminderMessages().find((message) => message.idempotencyKey?.endsWith('late-day6'));
     expect(submissionIdFromSpeakerResponseUrl(late?.text ?? '')).toBe('late-day6');
