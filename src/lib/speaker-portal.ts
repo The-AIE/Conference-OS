@@ -192,10 +192,16 @@ export async function loadSpeakerPortalTalks(
 
   return Promise.all(
     visible.map(async (submission) => {
+      const sessionAccount = submission.session?.speakerClerkUserId ?? null;
       const session = boundTalkSession(
         {
           ...submission,
-          clerkUserId: submission.clerkUserId ?? actor.id,
+          // An unclaimed talk may use the signed-in account only when that
+          // account is the session's linked speaker. A different linked
+          // account still falls through to the presenter-name check.
+          clerkUserId:
+            submission.clerkUserId ??
+            (sessionAccount === actor.id ? actor.id : null),
         },
         submission.session,
       );

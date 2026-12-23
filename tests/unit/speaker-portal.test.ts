@@ -465,6 +465,30 @@ describe('speaker portal talks (#818)', () => {
     expect(items.session_scheduled).toBe(true);
   });
 
+  it('keeps a same-name session on an unclaimed talk when the session account differs', async () => {
+    mocks.rows = [
+      talk({
+        id: 'unclaimed-other-account',
+        clerkUserId: null,
+        slidesUrl: null,
+        sessionId: 'sess-ada',
+        session: {
+          eventId: 'event-a',
+          speakerName: 'Ada Lovelace',
+          speakerClerkUserId: 'user-other',
+          startTime: new Date('2027-06-01T15:00:00.000Z'),
+          slidesUrl: 'https://cdn.example/session.pdf',
+        },
+      }),
+    ];
+    const [portal] = await loadSpeakerPortalTalks(actor, NOW);
+    const items = Object.fromEntries(
+      portal!.checklist.items.map((item) => [item.id, item.done]),
+    );
+    expect(items.upload_slides).toBe(true);
+    expect(items.session_scheduled).toBe(true);
+  });
+
   it('withholds the invitation link when the talk has another presenter', async () => {
     mocks.rows = [
       talk({
