@@ -117,7 +117,7 @@ export async function reinstateCommunityPartner(
       sponsor &&
       normalizeContactEmail(sponsor.contactEmail) !== normalizeContactEmail(input.contactEmail)
     ) {
-      await revokeSponsorContactInvites(tx, retained.sponsorId, sponsor.contactEmail ?? '', { clearFormerBinding: true });
+      await revokeSponsorContactInvites(tx, retained.sponsorId, sponsor.contactEmail ?? '');
     }
     await tx.sponsor.update({
       where: { id: retained.sponsorId },
@@ -173,7 +173,7 @@ export async function reinstateCommunityPartner(
       sharedElsewhere === 0 &&
       normalizeContactEmail(retainedSponsor.contactEmail) !== normalizeContactEmail(input.contactEmail)
     ) {
-      await revokeSponsorContactInvites(tx, retainedSponsor.id, retainedSponsor.contactEmail ?? '', { clearFormerBinding: true });
+      await revokeSponsorContactInvites(tx, retainedSponsor.id, retainedSponsor.contactEmail ?? '');
     }
     const sponsor = retainedSponsor && sharedElsewhere === 0
       ? await tx.sponsor.update({
@@ -283,7 +283,7 @@ async function syncPrimaryContact(
     parent.kind === 'sponsor' &&
     normalizeContactEmail(primary.email) !== normalizeContactEmail(input.contactEmail)
   ) {
-    await revokeSponsorContactInvites(tx, parent.id, primary.email, { clearFormerBinding: true });
+    await revokeSponsorContactInvites(tx, parent.id, primary.email);
   }
   await tx.orgPartnerContact.update({
     where: { id: primary.id },

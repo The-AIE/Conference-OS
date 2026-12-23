@@ -89,7 +89,7 @@ function toView(row: OrgPartnerContact): OrgPartnerContactView {
   };
 }
 
-export async function revokeSponsorContactInvites(tx: Tx, sponsorId: string, email: string, options?: { clearFormerBinding?: boolean }) {
+export async function revokeSponsorContactInvites(tx: Tx, sponsorId: string, email: string) {
   const normalized = normalizeContactEmail(email);
   if (!normalized) return;
   const grants = await tx.partnerOnboardingInvite.findMany({
@@ -102,8 +102,7 @@ export async function revokeSponsorContactInvites(tx: Tx, sponsorId: string, ema
   });
   const sponsor = await tx.sponsor.findUnique({ where: { id: sponsorId }, select: { clerkUserId: true, contactEmail: true } });
   if (sponsor?.clerkUserId && (matching.some(grant => grant.clerkUserId === sponsor.clerkUserId) ||
-      (!grants.some(grant => grant.clerkUserId === sponsor.clerkUserId) && normalizeContactEmail(sponsor.contactEmail) === normalized) ||
-      (options?.clearFormerBinding && normalizeContactEmail(sponsor.contactEmail) === normalized))) {
+      (!grants.some(grant => grant.clerkUserId === sponsor.clerkUserId) && normalizeContactEmail(sponsor.contactEmail) === normalized))) {
     await tx.sponsor.updateMany({ where: { id: sponsorId, clerkUserId: sponsor.clerkUserId }, data: { clerkUserId: null } });
   }
 }
