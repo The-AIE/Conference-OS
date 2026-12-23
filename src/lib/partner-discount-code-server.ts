@@ -361,6 +361,7 @@ export async function createPartnerDiscountCode(input: {
     return { status: "error", error: "Community partner not found for this event." };
   }
 
+  let attemptedCode: string | null = requested;
   try {
     return await updateEventSponsorCustomBenefits<CreatePartnerCodeResult>(
       input.eventId,
@@ -392,6 +393,7 @@ export async function createPartnerDiscountCode(input: {
             "Add a code name; this partner name has no letters or numbers.",
           );
         }
+        attemptedCode = code;
 
         const clash = await tx.discountCode.findUnique({
           where: { code },
@@ -436,7 +438,7 @@ export async function createPartnerDiscountCode(input: {
       return { status: "error", error: "Community partner not found for this event." };
     }
     if (isUniqueViolation(error)) {
-      return { status: "error", error: `${code} is already in use. Pick another code.` };
+      return { status: "error", error: `${attemptedCode ?? "That code"} is already in use. Pick another code.` };
     }
     if (isSerializationConflict(error)) {
       return {
