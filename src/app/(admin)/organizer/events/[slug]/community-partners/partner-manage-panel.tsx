@@ -61,6 +61,7 @@ export default function PartnerManagePanel({
   pagePath,
   publishCode = false,
   publishWarnings = [],
+  primaryContactEmail = null,
 }: {
   slug: string;
   partnerId: string;
@@ -77,6 +78,8 @@ export default function PartnerManagePanel({
   publishCode?: boolean;
   /** Risks of publishing this code; the first always applies. */
   publishWarnings?: string[];
+  /** Primary contact shown in the Community Partners manager. */
+  primaryContactEmail?: string | null;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -217,10 +220,15 @@ export default function PartnerManagePanel({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-gray-500">
-                Off: the page has a plain Register button and the partner shares the code
-                from their portal.
-              </p>
+              <div className="space-y-1">
+                <p className="text-xs text-gray-500">
+                  Off: the page has a plain Register button and the partner shares the code
+                  from their portal.
+                </p>
+                {publishWarnings[0] && (
+                  <p className="text-xs text-amber-300/90">{publishWarnings[0]}</p>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -272,7 +280,12 @@ export default function PartnerManagePanel({
           disabled={isPending}
           onClick={() =>
             run(
-              () => invitePartnerToOnboardingAction(slug, eventSponsorId),
+              () =>
+                invitePartnerToOnboardingAction(
+                  slug,
+                  eventSponsorId,
+                  primaryContactEmail ?? undefined
+                ),
               'Portal invite sent to the primary contact.'
             )
           }

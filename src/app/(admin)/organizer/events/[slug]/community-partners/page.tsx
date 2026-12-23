@@ -15,6 +15,7 @@ import {
   type PartnerDiscountCodeDetail,
 } from '@/lib/partner-discount-code-server';
 import {
+  isPartnerDiscountCodePublished,
   MASKED_DISCOUNT_CODE,
   type PartnerDiscountCodeView,
 } from '@/lib/partner-discount-code';
@@ -85,7 +86,7 @@ export default async function CommunityPartnersPage({
     publishWarnings[id] = detail.publishWarnings;
   }
   const publishCode: Record<string, boolean> = Object.fromEntries(
-    listingRows.map((row) => [row.id, row.publishCodeOnPartnerPage])
+    listingRows.map((row) => [row.id, isPartnerDiscountCodePublished(row)])
   );
   const passes: Record<string, PartnerPassesView> = {};
   for (const id of eventSponsorIds) {

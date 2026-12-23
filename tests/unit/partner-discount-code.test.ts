@@ -682,7 +682,7 @@ describe("organizer community partners demo surface", () => {
     ]);
     mocks.eventSponsorFindMany.mockImplementation(async (args: { select: Record<string, unknown> }) =>
       "customBenefits" in args.select
-        ? [{ id: "es_1", customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: "dc_echo" }, publishCodeOnPartnerPage: true }]
+        ? [{ id: "es_1", customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: "dc_echo", publishedPartnerDiscountCodeId: "dc_echo" }, publishCodeOnPartnerPage: true }]
         : [{ id: "es_1", sponsor: { companyName: "Echo" } }]
     );
     mocks.discountCodeFindMany.mockImplementation(async (args: { where: { id?: unknown } }) =>
@@ -770,15 +770,24 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
       id,
       eventId: "event_1",
       sponsorId,
-      customBenefits: codeId ? { partnerDiscountCodeId: codeId } : null,
+      customBenefits: codeId
+        ? {
+            partnerDiscountCodeId: codeId,
+            ...(publish ? { publishedPartnerDiscountCodeId: codeId } : {}),
+          }
+        : null,
       publishCodeOnPartnerPage: publish,
+      pipelineStage: "COMMITTED",
+      paid: false,
       logoUrl: null,
       event: {
         id: "event_1",
         name: "All Things AI 2027",
         slug: "ata-2027",
+        status: "PUBLISHED",
         startDate: new Date("2027-04-15T12:00:00Z"),
         endDate: new Date("2027-04-16T22:00:00Z"),
+        externalTicketUrl: null,
         timezone: "America/New_York",
         demoMode: false,
         sponsorAddOns: [],

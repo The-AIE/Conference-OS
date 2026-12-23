@@ -29,6 +29,7 @@ import {
   MASKED_DISCOUNT_CODE,
   PARTNER_DISCOUNT_CODE_KEY,
   mergePartnerDiscountCodeId,
+  mergePublishedPartnerDiscountCodeId,
   normalizeDiscountCodeParam,
   partnerCodePublishWarnings,
   readPartnerDiscountCodeId,
@@ -359,14 +360,6 @@ export async function createPartnerDiscountCode(input: {
   if (!named) {
     return { status: "error", error: "Community partner not found for this event." };
   }
-  const code =
-    requested ?? suggestPartnerDiscountCode(named.sponsor.companyName, percent);
-  if (!code) {
-    return {
-      status: "error",
-      error: "Add a code name; this partner name has no letters or numbers.",
-    };
-  }
 
   try {
     return await updateEventSponsorCustomBenefits<CreatePartnerCodeResult>(
@@ -390,6 +383,14 @@ export async function createPartnerDiscountCode(input: {
               result: { status: "existing", code: linked.code },
             };
           }
+        }
+
+        const code =
+          requested ?? suggestPartnerDiscountCode(named.sponsor.companyName, percent);
+        if (!code) {
+          throw new PartnerDiscountLinkError(
+            "Add a code name; this partner name has no letters or numbers.",
+          );
         }
 
         const clash = await tx.discountCode.findUnique({
@@ -540,9 +541,18 @@ export async function setPartnerCodePublished(input: {
           );
         }
       }
+      const nextBenefits = mergePublishedPartnerDiscountCodeId(
+        es.customBenefits,
+        publish && linked ? linked.id : null,
+      );
       await tx.eventSponsor.update({
         where: { id: es.id },
-        data: { publishCodeOnPartnerPage: publish },
+        data: {
+          publishCodeOnPartnerPage: publish,
+          customBenefits: nextBenefits
+            ? (nextBenefits as Prisma.InputJsonValue)
+            : Prisma.DbNull,
+        },
       });
       await tx.auditLog.create({
         data: {

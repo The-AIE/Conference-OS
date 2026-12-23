@@ -10,7 +10,11 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PARTNER_DISCOUNT_CODE_KEY } from '../../src/lib/partner-discount-code';
+import {
+  isPartnerDiscountCodePublished,
+  PARTNER_DISCOUNT_CODE_KEY,
+  PUBLISHED_PARTNER_DISCOUNT_CODE_KEY,
+} from '../../src/lib/partner-discount-code';
 
 type Row = {
   id: string;
@@ -163,13 +167,34 @@ describe('setPartnerCodePublished', () => {
     seed('dc_echo', false);
     await expect(publish('dc_echo')).resolves.toEqual({ companyName: 'Echo' });
     expect(state.row.publishCodeOnPartnerPage).toBe(true);
-    expect(state.row.customBenefits).toEqual({ [PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo' });
-    // One EventSponsor write: the flag. customBenefits is not rewritten.
+    expect(state.row.customBenefits).toEqual({
+      [PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo',
+      [PUBLISHED_PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo',
+    });
+    // One EventSponsor write: pins publication approval to the exact reviewed code id.
     expect(tx.eventSponsor.update).toHaveBeenCalledTimes(1);
     expect(tx.eventSponsor.update).toHaveBeenCalledWith({
       where: { id: 'es_1' },
-      data: { publishCodeOnPartnerPage: true },
+      data: {
+        publishCodeOnPartnerPage: true,
+        customBenefits: {
+          [PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo',
+          [PUBLISHED_PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo',
+        },
+      },
     });
+    expect(isPartnerDiscountCodePublished(state.row)).toBe(true);
+    // Even if an older deployment replaces partnerDiscountCodeId without clearing
+    // publishCodeOnPartnerPage, read-time verification rejects the unapproved code.
+    expect(
+      isPartnerDiscountCodePublished({
+        publishCodeOnPartnerPage: true,
+        customBenefits: {
+          [PARTNER_DISCOUNT_CODE_KEY]: 'dc_vip',
+          [PUBLISHED_PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo',
+        },
+      })
+    ).toBe(false);
     expect(state.audit).toEqual([
       expect.objectContaining({
         actorType: 'HUMAN',
@@ -229,5 +254,18 @@ describe('setPartnerCodePublished', () => {
     state.row.eventId = 'event_other';
     await expect(publish('dc_echo')).rejects.toThrow('Community partner not found for this event.');
     expect(state.row.publishCodeOnPartnerPage).toBe(false);
+  });
+});
+
+describe('createPartnerDiscountCode existing link before suggestion', () => {
+  it('returns existing code for a non-ASCII partner name when already linked', async () => {
+    seed('dc_echo', false);
+    state.row.sponsor.companyName = '東京AI';
+    const result = await createPartnerDiscountCode({
+      eventId: 'event_1',
+      eventSponsorId: 'es_1',
+      actorId: 'admin_1',
+    });
+    expect(result).toEqual({ status: 'existing', code: 'ECHO25' });
   });
 });

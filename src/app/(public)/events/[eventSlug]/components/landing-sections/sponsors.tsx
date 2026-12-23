@@ -8,13 +8,16 @@ import { resolvePublicSponsorLogoUrl } from "@/lib/sponsor-logo";
 import { type EventLandingSectionsProps } from "./_shared";
 
 export function SponsorsSection(props: EventLandingSectionsProps) {
-  const { eventSlug, sponsorsByTier, communityPartners = [] } = props;
+  const { eventSlug, sponsorsByTier, communityPartners = [], sponsorPaths: precomputedPaths } = props;
   if (sponsorsByTier.length === 0 && communityPartners.length === 0) return null;
-  // Every public sponsor the booth resolver could match, not just the paid row.
-  const sponsorPaths = uniqueSponsorPaths(eventSlug, [
-    ...sponsorsByTier.map((es) => ({ id: es.id, companyName: es.sponsor.companyName })),
-    ...communityPartners.map((partner) => ({ id: partner.id, companyName: partner.companyName })),
-  ]);
+  // Prefer full-event paths from the page loader so unshown sponsors that share
+  // a slug still force CUID disambiguation; fall back to visible rows.
+  const sponsorPaths = precomputedPaths
+    ? new Map(Object.entries(precomputedPaths))
+    : uniqueSponsorPaths(eventSlug, [
+        ...sponsorsByTier.map((es) => ({ id: es.id, companyName: es.sponsor.companyName })),
+        ...communityPartners.map((partner) => ({ id: partner.id, companyName: partner.companyName })),
+      ]);
   return (
     <>
       {sponsorsByTier.length > 0 && (

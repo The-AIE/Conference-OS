@@ -33,6 +33,12 @@ import {
   getPartnerPagePaths,
   loadPartnerDiscountCodeView,
 } from "@/lib/partner-discount-code-server";
+import { isPartnerDiscountCodePublished } from "@/lib/partner-discount-code";
+import {
+  hasExternalTicketConfigured,
+  isEventRegistrationClosed,
+} from "@/lib/external-ticket";
+import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
@@ -71,6 +77,7 @@ export default async function SponsorshipDetailPage({
       sponsorId: true,
       customBenefits: true,
       publishCodeOnPartnerPage: true,
+      pipelineStage: true,
       logoUrl: true,
       paid: true,
       event: {
@@ -79,6 +86,9 @@ export default async function SponsorshipDetailPage({
           name: true,
           slug: true,
           timezone: true,
+          status: true,
+          endDate: true,
+          externalTicketUrl: true,
           sponsorAddOns: {
             where: { isActive: true },
             orderBy: { displayOrder: "asc" },
@@ -370,12 +380,18 @@ export default async function SponsorshipDetailPage({
     : ((await getEventSponsorPagePaths(es.event.id, es.event.slug, "sponsors")).get(es.id) ??
       `/events/${es.event.slug}/sponsors/${es.id}`);
 
-  // Share the partner page only when the organizer has it apply the code;
-  // otherwise share a registration link carrying it. Demo preview shows a
-  // masked code, so it gets neither.
-  const shareCode = partnerDiscount && !demoPreview;
+  // Share the partner page only when registration is open, the partner is
+  // publicly listed, and the organizer has published the linked code;
+  // otherwise share a registration link while registration is open. Demo
+  // preview shows a masked code, so it gets neither.
+  const registrationOpen =
+    !isEventRegistrationClosed({
+      status: es.event.status,
+      endDate: es.event.endDate,
+    }) && !hasExternalTicketConfigured(es.event.externalTicketUrl);
+  const shareCode = partnerDiscount && !demoPreview && registrationOpen;
   const partnerPagePath =
-    shareCode && es.publishCodeOnPartnerPage
+    shareCode && isPartnerDiscountCodePublished(es) && isPublicEventSponsor(es)
       ? ((await getPartnerPagePaths(es.event.id, es.event.slug)).get(es.id) ??
         `/events/${es.event.slug}/partners/${es.id}`)
       : null;

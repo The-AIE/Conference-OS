@@ -30,6 +30,7 @@ import { slugify } from "@/lib/slug";
 import { partnerKindForTier } from "@/lib/community-partners-core";
 import { loadPartnerDiscountCodeView } from "@/lib/partner-discount-code-server";
 import {
+  isPartnerDiscountCodePublished,
   partnerRegisterCta,
   type PartnerRegisterCta,
 } from "@/lib/partner-discount-code";
@@ -145,7 +146,7 @@ async function loadPartnerRegisterCta(
       endDate: es.event.endDate,
     }) && !hasExternalTicketConfigured(es.event.externalTicketUrl);
   const publishCode =
-    registrationOpen && es.publishCodeOnPartnerPage && !es.event.demoMode;
+    registrationOpen && isPartnerDiscountCodePublished(es) && !es.event.demoMode;
   const code = publishCode ? await loadPartnerDiscountCodeView(es) : null;
   return partnerRegisterCta({ eventSlug, registrationOpen, publishCode, code });
 }

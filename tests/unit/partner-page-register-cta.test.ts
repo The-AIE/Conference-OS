@@ -64,7 +64,10 @@ function row(overrides: Overrides = {}) {
     eventId: 'event_1',
     paid: overrides.paid ?? true,
     pipelineStage: overrides.pipelineStage ?? null,
-    customBenefits: { partnerDiscountCodeId: 'dc_1' },
+    customBenefits: {
+      partnerDiscountCodeId: 'dc_1',
+      ...((overrides.publish ?? true) ? { publishedPartnerDiscountCodeId: 'dc_1' } : {}),
+    },
     publishCodeOnPartnerPage: overrides.publish ?? true,
     logoUrl: null,
     boothNumber: null,

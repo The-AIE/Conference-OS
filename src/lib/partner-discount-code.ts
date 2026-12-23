@@ -19,6 +19,9 @@ import { formatCentsUsd } from "@/lib/ticket-price";
 
 /** Key stored inside EventSponsor.customBenefits. */
 export const PARTNER_DISCOUNT_CODE_KEY = "partnerDiscountCodeId" as const;
+/** Code id the organizer explicitly approved for partner-page publication. */
+export const PUBLISHED_PARTNER_DISCOUNT_CODE_KEY =
+  "publishedPartnerDiscountCodeId" as const;
 export const MASKED_DISCOUNT_CODE = "••••••" as const;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -35,20 +38,66 @@ export function readPartnerDiscountCodeId(
   return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
+/** The DiscountCode id approved for partner-page publication, or null. */
+export function readPublishedPartnerDiscountCodeId(
+  customBenefits: unknown,
+): string | null {
+  const raw = asRecord(customBenefits)?.[PUBLISHED_PARTNER_DISCOUNT_CODE_KEY];
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
+
+/**
+ * True only when partner-page publication is on AND the published approval
+ * still matches the currently linked DiscountCode id. Protects against
+ * mixed-version or rollback writers replacing partnerDiscountCodeId without
+ * clearing publishCodeOnPartnerPage.
+ */
+export function isPartnerDiscountCodePublished(es: {
+  publishCodeOnPartnerPage: boolean;
+  customBenefits: unknown;
+}): boolean {
+  if (!es.publishCodeOnPartnerPage) return false;
+  const linkedId = readPartnerDiscountCodeId(es.customBenefits);
+  if (!linkedId) return false;
+  return readPublishedPartnerDiscountCodeId(es.customBenefits) === linkedId;
+}
+
+/**
+ * Record (or clear, with null) which DiscountCode id was approved for
+ * partner-page publication while preserving other customBenefits keys.
+ */
+export function mergePublishedPartnerDiscountCodeId(
+  existing: unknown,
+  discountCodeId: string | null,
+): Record<string, unknown> | null {
+  const base = { ...(asRecord(existing) ?? {}) };
+  if (discountCodeId) {
+    base[PUBLISHED_PARTNER_DISCOUNT_CODE_KEY] = discountCodeId;
+  } else {
+    delete base[PUBLISHED_PARTNER_DISCOUNT_CODE_KEY];
+  }
+  return Object.keys(base).length === 0 ? null : base;
+}
+
 /**
  * Set (or clear, with null) the linked code while preserving every other
- * customBenefits key. Returns null when nothing is left, so callers can
- * write Prisma.DbNull.
+ * customBenefits key. Clears any prior publication approval when the linked
+ * code changes or is removed. Returns null when nothing is left, so callers
+ * can write Prisma.DbNull.
  */
 export function mergePartnerDiscountCodeId(
   existing: unknown,
   discountCodeId: string | null,
 ): Record<string, unknown> | null {
   const base = { ...(asRecord(existing) ?? {}) };
+  const prev = readPartnerDiscountCodeId(base);
   if (discountCodeId) {
     base[PARTNER_DISCOUNT_CODE_KEY] = discountCodeId;
   } else {
     delete base[PARTNER_DISCOUNT_CODE_KEY];
+  }
+  if (!discountCodeId || prev !== discountCodeId) {
+    delete base[PUBLISHED_PARTNER_DISCOUNT_CODE_KEY];
   }
   return Object.keys(base).length === 0 ? null : base;
 }
