@@ -53,6 +53,14 @@ vi.mock("@/lib/db", () => ({
     },
     event: { findUnique: mocks.eventFindUnique },
     ticketType: { findMany: mocks.ticketTypeFindMany },
+    sponsor: {
+      findUnique: async ({ where }: { where: { id: string } }) => ({
+        id: where.id,
+        clerkUserId: where.id === "sp_other" ? "u2" : "u1",
+        contactEmail: where.id === "sp_other" ? "lead@other.org" : "lead@echo.org",
+        contacts: [],
+      }),
+    },
     eventSponsor: {
       findFirst: mocks.eventSponsorFindFirst,
       findUnique: mocks.eventSponsorFindUnique,
@@ -207,6 +215,7 @@ beforeEach(() => {
         update: mocks.eventSponsorUpdate,
       },
       discountCode: { findFirst: mocks.discountCodeFindFirst },
+      sponsorCompTicket: { findMany: mocks.sponsorCompTicketFindMany },
     })
   );
 });
@@ -531,6 +540,57 @@ describe("shared customBenefits writer", () => {
     expect(mocks.txEventSponsorFindUnique).not.toHaveBeenCalled();
   });
 
+  it("rejects a Community Partner tier sponsor without partner notes when the allotment is below issued passes", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: "es_1",
+      customBenefits: null,
+      notes: null,
+      tier: COMMUNITY_TIER,
+    });
+    mocks.txEventSponsorFindUnique.mockResolvedValue({
+      id: "es_1",
+      eventId: "event_1",
+      notes: null,
+      customBenefits: null,
+      tier: { ticketsIncluded: 4 },
+      event: { slug: "ata-2027" },
+    });
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { id: "seat-1", status: "CLAIMED" },
+      { id: "seat-2", status: "SENT" },
+    ]);
+
+    await expect(
+      setCompTicketAllotmentOverride("event_1", "es_1", 0),
+    ).rejects.toThrow("Cannot set allotment to 0: 2 pass(es) already allocated.");
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-partner allotment below passes already issued", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: "es_1",
+      customBenefits: null,
+      tier: { name: "Gold", price: 5000, kind: "LEVEL" },
+    });
+    mocks.txEventSponsorFindUnique.mockResolvedValue({
+      id: "es_1",
+      eventId: "event_1",
+      notes: null,
+      customBenefits: null,
+      tier: { ticketsIncluded: 4 },
+      event: { slug: "ata-2027" },
+    });
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { id: "seat-1", status: "CLAIMED" },
+      { id: "seat-2", status: "SENT" },
+    ]);
+
+    await expect(
+      setCompTicketAllotmentOverride("event_1", "es_1", 1),
+    ).rejects.toThrow("Cannot set allotment to 1: 2 pass(es) already allocated.");
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
   it("reads usage on the transaction client when the root pool is occupied", async () => {
     let transactionOpen = false;
     mocks.transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => {
@@ -542,6 +602,12 @@ describe("shared customBenefits writer", () => {
             findUnique: mocks.txEventSponsorFindUnique,
             update: mocks.eventSponsorUpdate,
           },
+          sponsorCompTicket: {
+            findMany: async () => [
+              { status: "CLAIMED" },
+              { status: "SENT" },
+            ],
+          },
         });
       } finally {
         transactionOpen = false;
@@ -550,6 +616,7 @@ describe("shared customBenefits writer", () => {
     mocks.eventSponsorFindFirst.mockResolvedValue({
       id: "es_1",
       customBenefits: null,
+      notes: "[cos:communityPartner affiliateOrgId=org_1 eventSponsorId=es_1]",
       tier: COMMUNITY_TIER,
     });
     mocks.txEventSponsorFindUnique.mockResolvedValue({
@@ -569,10 +636,14 @@ describe("shared customBenefits writer", () => {
     mocks.eventSponsorFindFirstOrThrow.mockResolvedValue({ id: "es_1" });
 
     await expect(
-      setCompTicketAllotmentOverride("event_1", "es_1", 3),
+      setCompTicketAllotmentOverride("event_1", "es_1", 0),
     ).resolves.toEqual({ id: "es_1" });
-    expect(mocks.txEventSponsorFindUnique).toHaveBeenCalledTimes(1);
+    expect(mocks.txEventSponsorFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventSponsorFindUnique).not.toHaveBeenCalled();
+    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith({
+      where: { id: "es_1" },
+      data: { customBenefits: { compTicketAllotment: 0 } },
+    });
   });
 
   async function runWriters(order: "allotment-first" | "discount-first") {

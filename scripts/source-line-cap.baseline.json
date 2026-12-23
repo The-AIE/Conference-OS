@@ -244,10 +244,6 @@
     "lines": 670
   },
   {
-    "path": "src/lib/identity/account-reference-registry.ts",
-    "lines": 632
-  },
-  {
     "path": "src/lib/ingest-external-images.ts",
     "lines": 1286
   },
@@ -305,7 +301,7 @@
   },
   {
     "path": "src/lib/services/sponsorship.ts",
-    "lines": 1412
+    "lines": 1411
   },
   {
     "path": "src/lib/site-chrome-config.ts",

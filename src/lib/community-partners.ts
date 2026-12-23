@@ -12,7 +12,6 @@ import { prisma } from '@/lib/db';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
   PARTNER_KINDS,
-  computePartnerQuotaUsage,
   encodeCommunityPartnerNotes,
   isCommunityPartnerTier,
   parseCommunityPartnerNotes,
@@ -31,6 +30,7 @@ import {
 } from '@/lib/org-partner-contacts';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 import { readPartnerDiscountCodeId } from '@/lib/partner-discount-code';
+import { readAffiliatePartnerPassBudgetsForEvent } from '@/lib/partner-pass-budget-event';
 
 export type CommunityPartnerRow = {
   /** AffiliateOrganization id — primary handle for quota. */
@@ -101,11 +101,6 @@ export async function listCommunityPartners(
     orderBy: { name: 'asc' },
     include: {
       ...ALL_CONTACTS_INCLUDE,
-      _count: {
-        select: {
-          scholarshipApplications: { where: { status: 'APPROVED' } },
-        },
-      },
     },
   });
 
@@ -127,15 +122,14 @@ export async function listCommunityPartners(
       : [];
 
   const esById = new Map(eventSponsors.map((es) => [es.id, es]));
+  const budgets = await readAffiliatePartnerPassBudgetsForEvent(prisma, eventId);
 
   const rows: CommunityPartnerRow[] = [];
   for (const org of communityOrgs) {
     const meta = parseCommunityPartnerNotes(org.notes);
     const es = meta.eventSponsorId ? esById.get(meta.eventSponsorId) : undefined;
-    const usage = computePartnerQuotaUsage(
-      org.quota,
-      org._count.scholarshipApplications
-    );
+    const usage = budgets.get(org.id);
+    if (!usage) continue;
     const primary = primaryFromPartner(org);
     rows.push({
       id: org.id,
@@ -154,7 +148,7 @@ export async function listCommunityPartners(
         isPrimary: c.isPrimary,
         createdAt: c.createdAt,
       })),
-      quota: usage.quota,
+      quota: org.quota,
       used: usage.used,
       remaining: usage.remaining,
       notes: meta.freeText || null,
@@ -272,17 +266,37 @@ export async function listPublicPartnersByKind(eventId: string): Promise<
   return grouped;
 }
 
+function rejectDuplicatePartnerName(existing: { notes: string | null } | null) {
+  if (!existing) return;
+  const existingMeta = parseCommunityPartnerNotes(existing.notes);
+  if (existingMeta.isCommunityPartner) {
+    throw new Error('A community partner with this name already exists.');
+  }
+  throw new Error('An affiliate organization with this name already exists.');
+}
+
 export async function createCommunityPartner(
   eventId: string,
   input: CommunityPartnerParsedInput & { logoUrl: string | null }
 ): Promise<{ id: string }> {
-  const tier = await ensureCommunityPartnerTier(eventId);
   const name = input.name.trim();
+  rejectDuplicatePartnerName(
+    await prisma.affiliateOrganization.findFirst({
+      where: { eventId, name },
+    }),
+  );
+  const tier = await ensureCommunityPartnerTier(eventId);
   const contactName = input.contactName?.trim() || name;
   const contactEmail =
     input.contactEmail?.trim() || syntheticPartnerContactEmail(name, eventId);
 
   return prisma.$transaction(async (tx) => {
+    rejectDuplicatePartnerName(
+      await tx.affiliateOrganization.findFirst({
+        where: { eventId, name },
+      }),
+    );
+
     const org = await tx.affiliateOrganization.create({
       data: {
         eventId,

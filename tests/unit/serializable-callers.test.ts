@@ -186,12 +186,17 @@ it('redemption retries only database work and revokes the provider invite once a
 it('comp allocation re-reads an override between attempts and cannot overshoot the new cap', async () => {
   let attempts = 0;
   const created: unknown[] = [];
-  const current = vi.fn().mockResolvedValueOnce({ tier: { ticketsIncluded: 3 }, customBenefits: null })
-    .mockResolvedValue({ tier: { ticketsIncluded: 3 }, customBenefits: { compTicketAllotment: 0 } });
+  const current = vi.fn().mockResolvedValueOnce({
+    id: 'sponsor', eventId: 'event', notes: null, tier: { ticketsIncluded: 3 }, customBenefits: null,
+    event: { slug: 'event' }, compTickets: [],
+  }).mockResolvedValue({
+    id: 'sponsor', eventId: 'event', notes: null, tier: { ticketsIncluded: 3 }, customBenefits: { compTicketAllotment: 0 },
+    event: { slug: 'event' }, compTickets: [],
+  });
   m.transaction.mockImplementation(async run => {
     attempts++;
     const pending: unknown[] = [];
-    const result = await run({ eventSponsor: { findFirst: current }, sponsorCompTicket: {
+    const result = await run({ eventSponsor: { findUnique: current }, sponsorCompTicket: {
       findMany: async () => [], create: async ({ data }: { data: unknown }) => { pending.push(data); return { id: 'seat', status: 'ALLOCATED' }; },
     } });
     if (attempts === 1) throw conflict();
@@ -200,7 +205,7 @@ it('comp allocation re-reads an override between attempts and cannot overshoot t
   });
   await expect(sponsorship.allocateCompTickets({ eventId: 'event', eventSponsorId: 'sponsor', ...compInput }))
     .rejects.toThrow('Allotment exceeded: 0 of 0 remaining; requested 1.');
-  expect(current).toHaveBeenCalledTimes(2);
+  expect(current).toHaveBeenCalledTimes(3);
   expect(created).toEqual([]);
 });
 
@@ -257,6 +262,46 @@ it.each(navigation)('%s rejects a duck-typed conflict without translating it', a
   expect(m.transaction).toHaveBeenCalledTimes(1);
 });
 
+const adapterConflicts = [
+  { name: 'DriverAdapterError', message: 'TransactionWriteConflict' },
+  { cause: { kind: 'TransactionWriteConflict' } },
+  { cause: { code: '40001', message: 'private adapter detail' } },
+];
+it.each(adapterConflicts)('comp allocation retries adapter conflicts and keeps exhaustion safe: %j', async error => {
+  m.transaction.mockRejectedValue(error);
+  expect(await organizer.allocateCompTicketsAction('event', 'sponsor', compInput)).toEqual(genericError);
+  expect(m.transaction).toHaveBeenCalledTimes(3);
+  expect(m.effect).not.toHaveBeenCalled();
+  m.transaction.mockClear();
+  expect(await portal.allocateCompTicketsAction('sponsor', compInput)).toEqual(genericError);
+  expect(m.transaction).toHaveBeenCalledTimes(3);
+});
+it.each(adapterConflicts)('comp allocation reruns the callback after adapter rollback: %j', async error => {
+  let attempts = 0;
+  const committed: unknown[] = [];
+  m.read.mockResolvedValue({ id: 'sponsor', eventId: 'event', event: { slug: 'event' }, tier: { ticketsIncluded: 1 }, compTickets: [{ status: 'ALLOCATED' }] });
+  m.transaction.mockImplementation(async run => {
+    const pending: unknown[] = [];
+    const result = await run({ eventSponsor: { findFirst: async () => ({ tier: { ticketsIncluded: 1 } }), findUnique: async () => ({ id: 'sponsor', eventId: 'event', notes: null, customBenefits: null, tier: { ticketsIncluded: 1 }, event: { slug: 'event' } }) }, sponsorCompTicket: {
+      findMany: async () => [], create: async ({ data }: { data: unknown }) => { pending.push(data); return { id: 'seat', status: 'ALLOCATED' }; },
+    } });
+    if (++attempts === 1) throw error;
+    committed.push(...pending); return result;
+  });
+  const result = await sponsorship.allocateCompTickets({ eventId: 'event', eventSponsorId: 'sponsor', ...compInput });
+  expect(attempts).toBe(2);
+  expect(committed).toHaveLength(1);
+  expect(result.seats).toHaveLength(1);
+  expect(result.seats[0].id).toBe('seat');
+});
+
+it('comp allocation never retries an unrelated error in driver mode', async () => {
+  const error = new TypeError('synthetic unrelated failure');
+  m.transaction.mockRejectedValue(error);
+  await expect(sponsorship.allocateCompTickets({ eventId: 'event', eventSponsorId: 'sponsor', ...compInput })).rejects.toBe(error);
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+});
+
 it.each(navigation)('%s does not translate a committed cache failure into retry exhaustion', async (_name, call) => {
   const error = conflict();
   m.transaction.mockResolvedValue({ ok: true, scope: 'SITE', eventSlug: 'event' });
@@ -307,13 +352,32 @@ it.each([
   ['organizer', () => organizer.allocateCompTicketsAction('event', 'sponsor', compInput)],
   ['portal', () => portal.allocateCompTicketsAction('sponsor', compInput)],
 ] as const)('%s allocation readback cannot masquerade as exhausted transaction work', async (_name, call) => {
-  m.transaction.mockResolvedValue([]);
-  const before = { id: 'event', slug: 'event', eventId: 'event', event: { id: 'event', slug: 'event' } };
+  const before = { id: 'event', slug: 'event', eventId: 'event', name: 'General', event: { id: 'event', slug: 'event' } };
   m.read.mockImplementation(async () => {
     if (m.transaction.mock.calls.length) throw conflict();
     return before;
   });
-  expect(await call()).toEqual({ success: false, error: 'Database query failed', code: 'ERR_DB_002' });
+  m.transaction.mockImplementation(async (run) => {
+    const seats: Array<{ id: string; status: string; claimedByRegistrationId: null }> = [];
+    return run({
+      eventSponsor: {
+        findUnique: async () => ({
+          id: 'sponsor', eventId: 'event', notes: null, customBenefits: null,
+          tier: { ticketsIncluded: 3 }, event: { slug: 'event' },
+        }),
+      },
+      sponsorCompTicket: {
+        findMany: async () => seats,
+        create: async () => {
+          const seat = { id: 'seat', ticketTypeId: 'ticket', claimTokenExpiresAt: null, status: 'ALLOCATED', claimedByRegistrationId: null };
+          seats.push(seat);
+          return seat;
+        },
+      },
+    });
+  });
+  const result = await call();
+  expect(result).toMatchObject({ success: true, remaining: 2 });
+  expect(result.seats).toHaveLength(1);
   expect(m.transaction).toHaveBeenCalledTimes(1);
-  expect(m.effect).not.toHaveBeenCalled();
 });
