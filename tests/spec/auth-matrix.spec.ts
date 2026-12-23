@@ -505,9 +505,9 @@ describe('portal boundaries (IDOR seeds)', () => {
       join(repoRoot, 'src/app/(public)/speaker/page.tsx'),
       'utf8'
     );
-    expect(speakerSrc).toMatch(/requireRole\('speaker'\)/);
-    expect(speakerSrc).toMatch(/clerkUserId: user\.id/);
-    expect(speakerSrc).toMatch(/prisma\.cfpSubmission\.findMany/);
+    expect(speakerSrc).toMatch(/requirePageActor\('\/speaker'\)/);
+    expect(speakerSrc).toMatch(/loadSpeakerPortalTalks/);
+    expect(speakerSrc).not.toMatch(/claimCfpSubmissionsForCurrentUser/);
   });
 
   // Named EDITOR/LEADER partner-portal roles do not exist; the live gate is

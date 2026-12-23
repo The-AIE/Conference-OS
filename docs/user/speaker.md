@@ -1,9 +1,8 @@
 # Speaker guide
 
 ConferenceOS supports public CFP submission and organizer-managed review,
-scheduling, speaker cards, slides, and recap material. A universal self-service
-speaker portal is not part of the current contract, so use the event's stated
-communication channel after submission.
+scheduling, speaker cards, slides, and recap material. After a talk is accepted
+or confirmed, sign in and open `/speaker` to review that talk.
 
 ![ConferenceOS public call for proposals](../../public/help/images/1.0/speaker-cfp.jpg)
 
@@ -68,6 +67,15 @@ the invitation was not delivered, bounced, or already answered, after the
 seven-day deadline, after the event has started, for a demo event, or when
 the invitation does not name a single recipient. A missed third-day reminder
 is not sent later together with the sixth-day reminder.
+
+The speaker portal at `/speaker` lists every accepted or confirmed talk you
+own, plus unclaimed talks whose email matches a verified address on your
+account. Each talk shows its event, status, readiness checklist, response
+deadline, and headshot upload. After the event has started, the portal no
+longer offers the invitation response. Opening the portal does not claim a
+submission; claiming still happens on `/profile`. A talk linked to the wrong
+session, or a session whose presenter was replaced, does not pick up that
+other session's schedule or slides.
 
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.

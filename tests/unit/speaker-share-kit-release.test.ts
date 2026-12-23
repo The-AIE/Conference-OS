@@ -7,8 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  requireRole: vi.fn(),
-  getCurrentUser: vi.fn(),
+  requirePageActor: vi.fn(),
   cfpFindMany: vi.fn(),
   sessionFindFirst: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -16,8 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({
-  requireRole: mocks.requireRole,
-  getCurrentUser: mocks.getCurrentUser,
+  requirePageActor: mocks.requirePageActor,
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -140,8 +138,18 @@ type SubmissionFixture = {
   email: string;
   firstName: string;
   lastName: string;
-  event: { slug: string };
-  session: { startTime: Date; slidesUrl: string | null } | null;
+  eventId: string;
+  event: { name: string; slug: string; demoMode: boolean; startDate: Date };
+  session: {
+    id: string;
+    eventId: string;
+    title: string;
+    speakerName: string | null;
+    speakerClerkUserId: string | null;
+    startTime: Date;
+    slidesUrl: string | null;
+  } | null;
+  commsLog: [];
 };
 
 function eventFor(
@@ -209,11 +217,23 @@ function submissionFor(
     email: SPEAKER.email,
     firstName: SPEAKER.firstName ?? 'Ada',
     lastName: SPEAKER.lastName ?? 'Lovelace',
-    event: { slug: 'example-conf' },
+    eventId: 'evt-example-conf',
+    event: {
+      name: 'Example Conf',
+      slug: 'example-conf',
+      demoMode: false,
+      startDate: EVENT_START,
+    },
     session: {
+      id: 'sess-ada',
+      eventId: 'evt-example-conf',
+      title: 'Analytical Engines',
+      speakerName: 'Ada Lovelace',
+      speakerClerkUserId: SPEAKER.id,
       startTime: new Date('2026-03-23T14:00:00Z'),
       slidesUrl: 'https://cdn.example/ada.pdf',
     },
+    commsLog: [],
     ...overrides,
   };
 }
@@ -267,8 +287,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   sessions = [sessionFor('example-conf')];
   submissions = [submissionFor()];
-  mocks.requireRole.mockResolvedValue(SPEAKER.id);
-  mocks.getCurrentUser.mockResolvedValue(SPEAKER);
+  mocks.requirePageActor.mockResolvedValue(SPEAKER);
   mocks.cfpFindMany.mockImplementation(async () => submissions);
   mocks.sessionFindFirst.mockImplementation(
     async ({ where }: { where: SessionWhere }) =>
@@ -390,7 +409,14 @@ describe('public speaker share kit release gate (#820)', () => {
     {
       name: 'different event',
       session: sessionFor('other-conf'),
-      submission: submissionFor({ event: { slug: 'example-conf' } }),
+      submission: submissionFor({
+        event: {
+          name: 'Example Conf',
+          slug: 'example-conf',
+          demoMode: false,
+          startDate: EVENT_START,
+        },
+      }),
     },
   ])(
     'does not offer a public kit for a $name, even for a privileged viewer',
@@ -400,8 +426,7 @@ describe('public speaker share kit release gate (#820)', () => {
 
       expect(await findPublicSpeakerSessionUncached('example-conf', 'sess-ada')).toBeNull();
 
-      mocks.getCurrentUser.mockResolvedValue(ADMIN);
-      mocks.requireRole.mockResolvedValue(ADMIN.id);
+      mocks.requirePageActor.mockResolvedValue(ADMIN);
       submissions = [
         submissionFor({
           ...(submission ?? {}),
@@ -450,8 +475,7 @@ describe('public speaker share kit release gate (#820)', () => {
       viewerPresentsPublicSession(sessions[0]!, SPEAKER.id, 'Ada Lovelace'),
     ).toBe(false);
 
-    mocks.getCurrentUser.mockResolvedValue(ADMIN);
-    mocks.requireRole.mockResolvedValue(ADMIN.id);
+    mocks.requirePageActor.mockResolvedValue(ADMIN);
     submissions = [
       submissionFor({
         clerkUserId: ADMIN.id,
@@ -496,6 +520,26 @@ describe('public speaker share kit release gate (#820)', () => {
     expect(html).toContain('Speaker readiness checklist');
     expect(html).not.toContain(SHARE_HREF);
     expect(html).not.toContain('Open your public share kit');
+  });
+
+  it('offers a public kit when an unclaimed talk matches a secondary verified email', async () => {
+    const secondary = {
+      ...SPEAKER,
+      email: 'primary@example.com',
+      verifiedEmails: ['primary@example.com', 'ada@example.com'],
+    };
+    mocks.requirePageActor.mockResolvedValue(secondary);
+    submissions = [
+      submissionFor({
+        clerkUserId: null,
+        email: 'ada@example.com',
+      }),
+    ];
+    mocks.cfpFindMany.mockImplementation(async () => submissions);
+
+    const html = await renderSpeakerPage();
+    expect(html).toContain(SHARE_HREF);
+    expect(html).toContain('Open your public share kit');
   });
 
   it('still offers a public kit when the current unlinked presenter name matches', async () => {

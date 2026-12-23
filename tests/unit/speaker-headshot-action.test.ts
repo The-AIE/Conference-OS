@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   isClerkConfigured: true as boolean,
   requirePageActor: vi.fn(),
+  queryRaw: vi.fn(),
   cfpFindFirst: vi.fn(),
   cfpUpdateMany: vi.fn(),
   deleteUploadThingFiles: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     cfpSubmission: {
       findFirst: mocks.cfpFindFirst,
       updateMany: mocks.cfpUpdateMany,
@@ -52,6 +54,7 @@ import { updateSubmissionPhoto } from '@/app/(public)/speaker/actions';
 const USER = {
   id: 'user_1',
   email: 'Ada@Example.com',
+  verifiedEmails: ['ada@example.com'],
   firstName: 'Ada',
   lastName: 'Lovelace',
   imageUrl: null,
@@ -64,10 +67,14 @@ const NEXT_URL = 'https://utfs.io/f/new-key';
 const OWNED: {
   id: string;
   photoUrl: string | null;
+  email: string;
+  clerkUserId: string | null;
   event: { slug: string };
 } = {
   id: 'sub_1',
   photoUrl: OLD_URL,
+  email: 'ada@example.com',
+  clerkUserId: 'user_1',
   event: { slug: 'cosmic-2027' },
 };
 
@@ -85,6 +92,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
     vi.clearAllMocks();
     mocks.isClerkConfigured = true;
     mocks.requirePageActor.mockResolvedValue(USER);
+    mocks.queryRaw.mockResolvedValue([{ id: 'sub_1' }]);
     primeOwned();
     mocks.cfpUpdateMany.mockResolvedValue({ count: 1 });
     mocks.deleteUploadThingFiles.mockResolvedValue({
@@ -177,9 +185,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
           status: { in: ['CONFIRMED', 'ACCEPTED'] },
           OR: [
             { clerkUserId: USER.id },
-            {
-              email: { equals: USER.email, mode: 'insensitive' },
-            },
+            { id: { in: ['sub_1'] }, clerkUserId: null },
           ],
         }),
       })
@@ -189,7 +195,11 @@ describe('updateSubmissionPhoto (#2308)', () => {
   });
 
   it('omits the email clause when the caller has no email', async () => {
-    mocks.requirePageActor.mockResolvedValue({ ...USER, email: '  ' });
+    mocks.requirePageActor.mockResolvedValue({
+      ...USER,
+      email: '  ',
+      verifiedEmails: [],
+    });
     primeOwned(null);
 
     await updateSubmissionPhoto({
@@ -197,13 +207,33 @@ describe('updateSubmissionPhoto (#2308)', () => {
       photoUrl: NEXT_URL,
     });
 
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
     expect(mocks.cfpFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          OR: [{ clerkUserId: USER.id }],
+          clerkUserId: USER.id,
         }),
       })
     );
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unclaimed submission whose stored email no longer matches a verified address', async () => {
+    primeOwned({
+      ...OWNED,
+      clerkUserId: null,
+      email: 'erased@erased.invalid',
+    });
+
+    const result = await updateSubmissionPhoto({
+      submissionId: 'sub_1',
+      photoUrl: NEXT_URL,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'You can only update a headshot on your own confirmed talk.',
+    });
     expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -236,6 +266,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
         where: expect.objectContaining({
           id: 'sub_1',
           photoUrl: null,
+          email: 'ada@example.com',
         }),
         data: { photoUrl: NEXT_URL },
       })
@@ -269,6 +300,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
         where: expect.objectContaining({
           id: 'sub_1',
           photoUrl: OLD_URL,
+          email: 'ada@example.com',
         }),
         data: { photoUrl: NEXT_URL },
       })
