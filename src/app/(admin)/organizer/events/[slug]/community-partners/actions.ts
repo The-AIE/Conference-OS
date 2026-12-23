@@ -18,6 +18,8 @@ import {
   deleteCommunityPartner,
   updateCommunityPartner,
 } from '@/lib/community-partners';
+import { mirrorCommunityPartnerPrimaryToSponsor } from '@/lib/community-partner-contact-mirror';
+import { invitePartnerToOnboardingAction } from '../sponsorship/invite-actions';
 import {
   addOrgPartnerContact,
   deleteOrgPartnerContact,
@@ -252,11 +254,12 @@ export async function addPartnerContactAction(
 ): Promise<ContactActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await requirePartnerOnEvent(slug, partnerId);
+    const event = await requirePartnerOnEvent(slug, partnerId);
     const result = await addOrgPartnerContact(
       { kind: 'partner', id: partnerId },
       input
     );
+    await mirrorCommunityPartnerPrimaryToSponsor(event.id, partnerId);
     refresh(slug);
     return { success: true, warning: result.warning };
   } catch (error) {
@@ -276,12 +279,13 @@ export async function updatePartnerContactAction(
 ): Promise<ContactActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await requirePartnerOnEvent(slug, partnerId);
+    const event = await requirePartnerOnEvent(slug, partnerId);
     const result = await updateOrgPartnerContact(
       { kind: 'partner', id: partnerId },
       contactId,
       input
     );
+    await mirrorCommunityPartnerPrimaryToSponsor(event.id, partnerId);
     refresh(slug);
     return { success: true, warning: result.warning };
   } catch (error) {
@@ -300,8 +304,9 @@ export async function deletePartnerContactAction(
 ): Promise<ContactActionResult> {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    await requirePartnerOnEvent(slug, partnerId);
+    const event = await requirePartnerOnEvent(slug, partnerId);
     await deleteOrgPartnerContact({ kind: 'partner', id: partnerId }, contactId);
+    await mirrorCommunityPartnerPrimaryToSponsor(event.id, partnerId);
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -376,4 +381,37 @@ export async function setPartnerCodePublishedAction(
     log.error('setPartnerCodePublishedAction failed:', error);
     return { success: false, error: 'Failed to update the partner page setting' };
   }
+}
+
+/**
+ * Invite a community partner to the portal at the primary contact shown in
+ * the Community Partners manager. The partner-side primary is mirrored onto
+ * the sponsor record first, because onboarding only authorizes addresses on
+ * the Sponsor record; the invite itself then resolves the sponsor primary.
+ */
+export async function inviteCommunityPartnerToPortalAction(
+  slug: string,
+  partnerId: string
+): Promise<{ success: boolean; error?: string }> {
+  let eventSponsorId: string | null = null;
+  try {
+    await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await requirePartnerOnEvent(slug, partnerId);
+    const org = await prisma.affiliateOrganization.findFirst({
+      where: { id: partnerId, eventId: event.id },
+      select: { notes: true },
+    });
+    eventSponsorId = parseCommunityPartnerNotes(org?.notes).eventSponsorId ?? null;
+    if (!eventSponsorId) {
+      return { success: false, error: 'This partner has no listing record.' };
+    }
+    await mirrorCommunityPartnerPrimaryToSponsor(event.id, partnerId);
+  } catch (error) {
+    log.error('inviteCommunityPartnerToPortalAction failed:', error);
+    return { success: false, error: 'Could not prepare the portal invite.' };
+  }
+  const result = await invitePartnerToOnboardingAction(slug, eventSponsorId);
+  return result.success
+    ? { success: true }
+    : { success: false, error: result.error };
 }

@@ -19,8 +19,11 @@ import {
   type PartnerDiscountCodeView,
 } from '@/lib/partner-discount-code';
 import { setCompAllotmentOverrideAction } from '../sponsorship/actions';
-import { invitePartnerToOnboardingAction } from '../sponsorship/invite-actions';
-import { createPartnerCodeAction, setPartnerCodePublishedAction } from './actions';
+import {
+  createPartnerCodeAction,
+  inviteCommunityPartnerToPortalAction,
+  setPartnerCodePublishedAction,
+} from './actions';
 
 export type PartnerPassesView = {
   allotment: number;
@@ -61,7 +64,6 @@ export default function PartnerManagePanel({
   pagePath,
   publishCode = false,
   publishWarnings = [],
-  primaryContactEmail = null,
 }: {
   slug: string;
   partnerId: string;
@@ -78,8 +80,6 @@ export default function PartnerManagePanel({
   publishCode?: boolean;
   /** Risks of publishing this code; the first always applies. */
   publishWarnings?: string[];
-  /** Primary contact shown in the Community Partners manager. */
-  primaryContactEmail?: string | null;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -281,11 +281,7 @@ export default function PartnerManagePanel({
           onClick={() =>
             run(
               () =>
-                invitePartnerToOnboardingAction(
-                  slug,
-                  eventSponsorId,
-                  primaryContactEmail ?? undefined
-                ),
+                inviteCommunityPartnerToPortalAction(slug, partnerId),
               'Portal invite sent to the primary contact.'
             )
           }

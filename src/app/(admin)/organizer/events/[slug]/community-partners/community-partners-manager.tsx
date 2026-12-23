@@ -547,9 +547,6 @@ export default function CommunityPartnersManager({
                         pagePath={pagePaths[p.eventSponsorId] ?? null}
                         publishCode={publishCode[p.eventSponsorId] ?? false}
                         publishWarnings={publishWarnings[p.eventSponsorId] ?? []}
-                        primaryContactEmail={
-                          p.contacts.find((c) => c.isPrimary)?.email ?? p.contactEmail
-                        }
                       />
                     </td>
                   </tr>

@@ -215,7 +215,7 @@ partner portal sponsors use.
    already taken is skipped and reported, never reused. To use a code that
    already exists instead, pick it in the row's **Discount code** column.
 3. **Partner page:** `/events/<event>/partners/<partner-name>`. By default its
-   **Register** button is plain and the code stays private: the partner
+   **Register** button is plain and the page does not show the code: the partner
    shares it with their members from the portal, or as a link like
    `/events/<event>/register?code=CED25`, which opens registration with the
    code applied. To put the code in the partner page's button instead, check

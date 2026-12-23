@@ -260,7 +260,7 @@ describe('setPartnerCodePublished', () => {
 describe('createPartnerDiscountCode existing link before suggestion', () => {
   it('returns existing code for a non-ASCII partner name when already linked', async () => {
     seed('dc_echo', false);
-    state.row.sponsor.companyName = '東京AI';
+    state.row.sponsor.companyName = '東京';
     const result = await createPartnerDiscountCode({
       eventId: 'event_1',
       eventSponsorId: 'es_1',
