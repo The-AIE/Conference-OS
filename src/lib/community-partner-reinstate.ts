@@ -78,11 +78,31 @@ export async function reinstateCommunityPartner(
       if (alreadyAttached) {
         throw new Error('That sponsor is already on this event.');
       }
-      await tx.eventSponsor.update({
-        where: { id: retained.id },
-        data: { sponsorId: originalSponsorId },
+      const sharedElsewhere = await tx.eventSponsor.count({
+        where: { sponsorId: originalSponsorId, eventId: { not: input.eventId } },
       });
-      retained.sponsorId = originalSponsorId;
+      if (sharedElsewhere > 0) {
+        const replacement = await tx.sponsor.create({
+          data: {
+            companyName: input.name,
+            website: input.website,
+            logoUrl: input.logoUrl,
+            contactName: input.contactName,
+            contactEmail: input.contactEmail,
+          },
+        });
+        await tx.eventSponsor.update({
+          where: { id: retained.id },
+          data: { sponsorId: replacement.id },
+        });
+        retained.sponsorId = replacement.id;
+      } else {
+        await tx.eventSponsor.update({
+          where: { id: retained.id },
+          data: { sponsorId: originalSponsorId },
+        });
+        retained.sponsorId = originalSponsorId;
+      }
     }
     const sponsor = await tx.sponsor.findUnique({
       where: { id: retained.sponsorId },
@@ -129,13 +149,19 @@ export async function reinstateCommunityPartner(
     if (retainedSponsor && isRetiredPartnerTombstoneEmail(retainedSponsor.contactEmail)) {
       throw new Error('Community partner sponsor is missing');
     }
+    const sharedElsewhere = retainedSponsor
+      ? await tx.eventSponsor.count({
+          where: { sponsorId: retainedSponsor.id, eventId: { not: input.eventId } },
+        })
+      : 0;
     if (
       retainedSponsor &&
+      sharedElsewhere === 0 &&
       normalizeContactEmail(retainedSponsor.contactEmail) !== normalizeContactEmail(input.contactEmail)
     ) {
       await revokeSponsorContactInvites(tx, retainedSponsor.id, retainedSponsor.contactEmail ?? '');
     }
-    const sponsor = retainedSponsor
+    const sponsor = retainedSponsor && sharedElsewhere === 0
       ? await tx.sponsor.update({
           where: { id: retainedSponsor.id },
           data: {
@@ -211,10 +237,10 @@ export async function reinstateCommunityPartner(
       select: { sponsorId: true },
     });
     if (created) {
-      await ensurePrimaryFromEmbedded(
-        { kind: 'sponsor', id: created.sponsorId },
-        { name: input.contactName, email: input.contactEmail },
+      await syncPrimaryContact(
         tx,
+        { kind: 'sponsor', id: created.sponsorId },
+        input,
       );
     }
   }

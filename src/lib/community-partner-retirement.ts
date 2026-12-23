@@ -46,6 +46,9 @@ type RetirementClient = {
   boothStaffToken: {
     updateMany: typeof prisma.boothStaffToken.updateMany;
   };
+  eventSponsorAddOn: {
+    deleteMany: typeof prisma.eventSponsorAddOn.deleteMany;
+  };
 };
 
 /** True when this sponsor still names an affiliate that is no longer an active partner. */
@@ -107,6 +110,9 @@ export async function hidePartnerSponsorKeepingClaimedSeats(
   await tx.boothStaffToken.updateMany({
     where: { eventSponsorId, revokedAt: null },
     data: { revokedAt },
+  });
+  await tx.eventSponsorAddOn.deleteMany({
+    where: { eventSponsorId },
   });
 }
 

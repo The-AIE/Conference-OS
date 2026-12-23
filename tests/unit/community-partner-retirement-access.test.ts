@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   sponsorUpdate: vi.fn(),
   inviteUpdateMany: vi.fn(),
   boothTokenUpdateMany: vi.fn(),
+  eventSponsorCount: vi.fn(),
+  addOnDeleteMany: vi.fn(),
   seatCount: vi.fn(),
   seatDeleteMany: vi.fn(),
   seatFindMany: vi.fn(),
@@ -86,6 +88,7 @@ function tx() {
       create: mocks.eventSponsorCreate,
       deleteMany: mocks.eventSponsorDeleteMany,
       updateMany: mocks.eventSponsorUpdateMany,
+      count: mocks.eventSponsorCount,
       findUnique: vi.fn(),
     },
     sponsor: {
@@ -106,6 +109,7 @@ function tx() {
     },
     partnerOnboardingInvite: { updateMany: mocks.inviteUpdateMany },
     boothStaffToken: { updateMany: mocks.boothTokenUpdateMany },
+    eventSponsorAddOn: { deleteMany: mocks.addOnDeleteMany },
   };
 }
 
@@ -113,6 +117,8 @@ describe('retired community partner reinstatement and access', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.tierFindFirst.mockResolvedValue({ id: 'tier-1' });
+    mocks.eventSponsorCount.mockResolvedValue(0);
+    mocks.addOnDeleteMany.mockResolvedValue({ count: 0 });
     mocks.transaction.mockImplementation(async (run: (client: unknown) => unknown) => run(tx()));
     mocks.eventSponsorUpdate.mockResolvedValue({});
     mocks.sponsorUpdate.mockResolvedValue({});
@@ -296,6 +302,9 @@ describe('retired community partner reinstatement and access', () => {
     expect(mocks.boothTokenUpdateMany).toHaveBeenCalledWith({
       where: { eventSponsorId: 'es-1', revokedAt: null },
       data: { revokedAt: expect.any(Date) },
+    });
+    expect(mocks.addOnDeleteMany).toHaveBeenCalledWith({
+      where: { eventSponsorId: 'es-1' },
     });
     expect(mocks.eventSponsorDeleteMany).not.toHaveBeenCalled();
   });

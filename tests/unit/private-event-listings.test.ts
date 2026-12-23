@@ -208,7 +208,10 @@ describe('private events stay out of site-wide listings (#528)', () => {
   it('excludes sponsors associated only with private events', async () => {
     db.sponsor.findMany.mockImplementation(async ({ where }) => events.map((event, i) => ({
       id: `sponsor-${i}`, companyName: `Company ${i}`, contactEmail: `sponsor-${i}@example.com`, logoUrl: '/logo.png', events: [{ event }],
-    })).concat([{ id: 'orphan', companyName: 'No event', contactEmail: 'orphan@example.com', logoUrl: '/logo.png', events: [] }]).filter((s) => matches(s, where)));
+    })).concat([
+      { id: 'orphan', companyName: 'No event', contactEmail: 'orphan@example.com', logoUrl: '/logo.png', events: [] },
+      { id: 'tombstone', companyName: 'Retired partner', contactEmail: 'retired-es-1@tombstone.invalid', logoUrl: '/logo.png', events: [{ event: events[0] }] },
+    ]).filter((s) => matches(s, where)));
     expect((await loadSitewideSponsorsPreview()).items.map((s) => s.id)).toEqual(['sponsor-0', 'sponsor-1']);
   });
   it('excludes private speaker companies and a curated private featured event', async () => {

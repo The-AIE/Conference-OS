@@ -357,6 +357,7 @@ export function buildEventSponsorWhere(
   }
   // Require a usable contact email on the linked Sponsor (embedded or primary).
   where.sponsor = {
+    NOT: { contactEmail: { endsWith: "@tombstone.invalid" } },
     OR: [
       { contactEmail: { not: "" } },
       { contacts: { some: { isPrimary: true } } },

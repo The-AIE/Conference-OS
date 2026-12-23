@@ -124,6 +124,7 @@ export async function holdBoothAction(eventSponsorId: string, boothId: string): 
   }
 
   try {
+    await authorize(eventSponsorId);
     const { es } = await authorize(eventSponsorId);
     await sponsorship.holdBooth(es.event.id, eventSponsorId, boothId);
     refresh(eventSponsorId, es.event.slug);
@@ -143,6 +144,7 @@ export async function confirmBoothAction(eventSponsorId: string, boothId: string
   }
 
   try {
+    await authorize(eventSponsorId);
     const { es } = await authorize(eventSponsorId);
     await sponsorship.confirmBooth(es.event.id, eventSponsorId, boothId);
     refresh(eventSponsorId, es.event.slug);
@@ -162,6 +164,7 @@ export async function releaseMyBoothAction(eventSponsorId: string, boothId: stri
   }
 
   try {
+    await authorize(eventSponsorId);
     const { es } = await authorize(eventSponsorId);
     const booth = await prisma.boothSpace.findFirst({
       where: { id: boothId, eventId: es.event.id, eventSponsorId },
