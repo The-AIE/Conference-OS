@@ -125,8 +125,14 @@ multi-statement migration in one transaction, so `CREATE INDEX CONCURRENTLY`
 (which Postgres rejects inside a transaction, `ERROR: 25001`) couldn't be
 used. In the pinned Prisma 7.10.1, `prisma migrate deploy` sends a
 migration's statements one at a time with no outer transaction **when its SQL
-parser (`split_script_into_statements`) accepts the entire file** (#357
-r4691061790). If parsing fails (for example, an unsupported `DO $ ... $;`
+parser (`split_script_into_statements`) accepts the entire file**.
+The fallback is in the Prisma 7.10.1 source:
+`schema-engine/connectors/sql-schema-connector/src/flavour/postgres/connector/native/mod.rs`
+applies each returned statement with its own `simple_query` call (lines 155-160),
+and `split_script_into_statements` returns the original script as its only item
+when parsing fails (lines 242-243; the
+`split_script_into_statements_invalid_sql_fallback` test at lines 581-586 asserts
+this) ([prisma-engines 7.10.1 source](https://github.com/prisma/prisma-engines/blob/7.10.1/schema-engine/connectors/sql-schema-connector/src/flavour/postgres/connector/native/mod.rs#L242-L243)). If parsing fails (for example, an unsupported `DO $ ... $;`
 block), Prisma falls back to sending the whole script in one `simple_query`
 call, which PostgreSQL executes inside an implicit transaction where
 `CREATE INDEX CONCURRENTLY` fails and an error can roll back earlier
@@ -147,6 +153,97 @@ lock impact above stands for it. A later migration that needs a non-blocking
 index build can use `CONCURRENTLY`. A failed concurrent build leaves an
 `INVALID` index behind: drop it before re-running the statement, since
 `IF NOT EXISTS` would skip the invalid index rather than rebuild it.
+
+## Badge-scan migration (20261223201000): production order and failed apply
+
+This section covers `prisma/migrations/20261223201000_badge_scan_and_sponsor_reps`
+(#119). Production apply stays an authorized release-captain action.
+
+**Apply and verify before the new build serves production traffic.** The
+normal release path advances `release`, waits for the Vercel Production
+deployment to be READY, and only then dispatches `production-migrate`
+(`docs/RELEASING.md`, "Cut a release", step 3). At this migration's head the
+generated Prisma client selects the new `Event.badgeScanEnabled`,
+`Event.badgeScanMode`, and `Lead` columns on default reads, so existing paths
+that do not use badge scanning (the tracks page, the non-demo sponsor lead
+list, legacy booth capture) fail if the new build serves traffic before those
+columns exist. A partial apply that stops after the `Lead` columns and before
+the final `Event` alteration leaves the `Event` reads failing the same way.
+
+For a schema change like this one, use this order instead:
+
+1. After the change is on `main` and its integration Preview has applied the
+   migration and passed zero-drift verification, dispatch
+   **Actions → `production-migrate`** from `main` with `payload_sha` set to
+   that reviewed `main` commit (full 40-hex), first with a rehearsal target,
+   then against production. The workflow checks out `payload_sha` directly
+   and only requires the pinned migration list to be an ordered prefix of the
+   trusted `main` tree (`.github/workflows/production-migrate.yml`), so the
+   migration can be applied while `release` still points at the previous
+   build. The previous build tolerates the additive tables, nullable or
+   defaulted columns, and new enum value.
+2. Verify on the production database that the ledger row finished and the new
+   columns exist (queries below).
+3. Only then fast-forward `release` to that commit, wait for READY, and
+   exercise the critical production paths.
+
+**Recovering a failed apply.** The migration runs statement by statement (see
+its header), so a failure part-way leaves earlier statements committed and
+records the migration as failed in `_prisma_migrations`. Redispatching
+`production-migrate` does not fix that: `prisma migrate deploy` stops on the
+failed record and does not resume at the first unapplied statement. An
+authorized operator reconciles it:
+
+1. Confirm the target is the intended production database, then read the
+   ledger row:
+
+   ```sql
+   SELECT migration_name, started_at, finished_at, rolled_back_at, applied_steps_count
+   FROM "_prisma_migrations"
+   WHERE migration_name = '20261223201000_badge_scan_and_sponsor_reps';
+   ```
+
+   A row with `finished_at` set is complete. A row with `finished_at` null and
+   `rolled_back_at` null is the failed record.
+2. Tell an incomplete schema from a complete schema with an unresolved ledger
+   entry by checking the objects the migration creates, in file order:
+
+   ```sql
+   SELECT to_regclass('"BadgeToken"') AS badge_token,
+          to_regclass('"EventSponsorRep"') AS sponsor_rep,
+          to_regclass('"BadgeScanDisclosure"') AS disclosure,
+          to_regclass('"Registration_id_eventId_key"') AS registration_key,
+          to_regclass('"Lead_registrationId_eventSponsorId_key"') AS lead_key;
+   SELECT column_name FROM information_schema.columns
+   WHERE table_name = 'Lead'
+     AND column_name IN ('assignedAt', 'assignedToUserId', 'capturedByUserId', 'registrationId');
+   SELECT column_name FROM information_schema.columns
+   WHERE table_name = 'Event'
+     AND column_name IN ('badgeScanEnabled', 'badgeScanMode');
+   SELECT conname FROM pg_constraint WHERE conname LIKE 'BadgeToken_%' OR conname LIKE 'BadgeScanDisclosure_%'
+     OR conname IN ('EventSponsorRep_eventSponsorId_fkey', 'Lead_registrationId_fkey');
+   ```
+
+   Also check `pg_index.indisvalid` for each index the migration creates; a
+   failed build can leave an invalid index.
+3. **Incomplete schema:** roll forward. Run the statements that are not yet
+   applied, in file order, from the committed `migration.sql`. Do not re-run
+   statements that already applied (`ALTER TYPE ... ADD VALUE` and the
+   `CREATE` statements fail if repeated). Then go to step 5.
+4. **Complete schema, failed ledger row:** change nothing in the schema.
+5. Before recording completion, repeat the checks in step 2 and confirm every
+   object exists and every index is valid. Then mark the migration applied:
+
+   ```bash
+   prisma migrate resolve --applied 20261223201000_badge_scan_and_sponsor_reps
+   ```
+
+   If nothing from the migration applied, use
+   `prisma migrate resolve --rolled-back 20261223201000_badge_scan_and_sponsor_reps`
+   instead and redispatch `production-migrate`.
+6. Redispatch `production-migrate` for the same `install` and confirm it
+   reports zero drift. Keep the new build off production traffic until this
+   verification passes.
 
 ## Related
 
