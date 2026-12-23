@@ -71,7 +71,8 @@ is not sent later together with the sixth-day reminder.
 The speaker portal at `/speaker` lists every accepted or confirmed talk you
 own, plus unclaimed talks whose email matches a verified address on your
 account. Each talk shows its event, status, readiness checklist, response
-deadline, and headshot upload. Opening the portal does not claim a
+deadline, and headshot upload. After the event has started, the portal no
+longer offers the invitation response. Opening the portal does not claim a
 submission; claiming still happens on `/profile`. A talk linked to the wrong
 session, or a session whose presenter was replaced, does not pick up that
 other session's schedule or slides.

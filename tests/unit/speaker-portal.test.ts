@@ -24,7 +24,7 @@ type TalkRow = {
   avNeeds: string | null;
   sessionId: string | null;
   updatedAt: Date;
-  event: { name: string; slug: string; demoMode?: boolean };
+  event: { name: string; slug: string; demoMode?: boolean; startDate: Date };
   session: {
     eventId: string;
     speakerName: string | null;
@@ -97,7 +97,12 @@ function talk(overrides: Partial<TalkRow> & Pick<TalkRow, 'id'>): TalkRow {
     avNeeds: 'HDMI',
     sessionId: null,
     updatedAt: new Date('2027-03-09T00:00:00.000Z'),
-    event: { name: 'Harbor Forum', slug: 'harbor-forum', demoMode: false },
+    event: {
+      name: 'Harbor Forum',
+      slug: 'harbor-forum',
+      demoMode: false,
+      startDate: new Date('2027-06-01T00:00:00.000Z'),
+    },
     session: null,
     commsLog: [
       {
@@ -165,7 +170,12 @@ describe('speaker portal talks (#818)', () => {
         eventId: 'event-b',
         talkTitle: 'Orbital workshop',
         status: 'ACCEPTED',
-        event: { name: 'Orbital Summit', slug: 'orbital-summit', demoMode: false },
+        event: {
+          name: 'Orbital Summit',
+          slug: 'orbital-summit',
+          demoMode: false,
+          startDate: new Date('2027-06-01T00:00:00.000Z'),
+        },
         commsLog: [
           {
             sentAt: SENT,
@@ -398,13 +408,35 @@ describe('speaker portal talks (#818)', () => {
     mocks.rows = [
       talk({
         id: 'demo-talk',
-        event: { name: 'Harbor Forum', slug: 'harbor-forum', demoMode: true },
+        event: {
+          name: 'Harbor Forum',
+          slug: 'harbor-forum',
+          demoMode: true,
+          startDate: new Date('2027-06-01T00:00:00.000Z'),
+        },
       }),
     ];
     const [portal] = await loadSpeakerPortalTalks(actor, NOW);
     expect(portal?.invitation.state).toBe('pending');
     expect(portal?.canRespond).toBe(false);
     expect(portal?.responseBlockedReason).toBe('demo');
+  });
+
+  it('closes an accepted invitation after the event has started', async () => {
+    mocks.rows = [
+      talk({
+        id: 'started',
+        event: {
+          name: 'Harbor Forum',
+          slug: 'harbor-forum',
+          demoMode: false,
+          startDate: NOW,
+        },
+      }),
+    ];
+    const [portal] = await loadSpeakerPortalTalks(actor, NOW);
+    expect(portal?.invitation.state).toBe('inactive');
+    expect(portal?.canRespond).toBe(false);
   });
 
   it('does not claim submissions when the speaker page loads', () => {

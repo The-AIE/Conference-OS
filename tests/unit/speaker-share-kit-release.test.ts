@@ -139,7 +139,7 @@ type SubmissionFixture = {
   firstName: string;
   lastName: string;
   eventId: string;
-  event: { name: string; slug: string; demoMode: boolean };
+  event: { name: string; slug: string; demoMode: boolean; startDate: Date };
   session: {
     id: string;
     eventId: string;
@@ -218,7 +218,12 @@ function submissionFor(
     firstName: SPEAKER.firstName ?? 'Ada',
     lastName: SPEAKER.lastName ?? 'Lovelace',
     eventId: 'evt-example-conf',
-    event: { name: 'Example Conf', slug: 'example-conf', demoMode: false },
+    event: {
+      name: 'Example Conf',
+      slug: 'example-conf',
+      demoMode: false,
+      startDate: EVENT_START,
+    },
     session: {
       id: 'sess-ada',
       eventId: 'evt-example-conf',
@@ -405,7 +410,12 @@ describe('public speaker share kit release gate (#820)', () => {
       name: 'different event',
       session: sessionFor('other-conf'),
       submission: submissionFor({
-        event: { name: 'Example Conf', slug: 'example-conf', demoMode: false },
+        event: {
+          name: 'Example Conf',
+          slug: 'example-conf',
+          demoMode: false,
+          startDate: EVENT_START,
+        },
       }),
     },
   ])(
@@ -510,6 +520,26 @@ describe('public speaker share kit release gate (#820)', () => {
     expect(html).toContain('Speaker readiness checklist');
     expect(html).not.toContain(SHARE_HREF);
     expect(html).not.toContain('Open your public share kit');
+  });
+
+  it('offers a public kit when an unclaimed talk matches a secondary verified email', async () => {
+    const secondary = {
+      ...SPEAKER,
+      email: 'primary@example.com',
+      verifiedEmails: ['primary@example.com', 'ada@example.com'],
+    };
+    mocks.requirePageActor.mockResolvedValue(secondary);
+    submissions = [
+      submissionFor({
+        clerkUserId: null,
+        email: 'ada@example.com',
+      }),
+    ];
+    mocks.cfpFindMany.mockImplementation(async () => submissions);
+
+    const html = await renderSpeakerPage();
+    expect(html).toContain(SHARE_HREF);
+    expect(html).toContain('Open your public share kit');
   });
 
   it('still offers a public kit when the current unlinked presenter name matches', async () => {

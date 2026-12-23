@@ -146,7 +146,7 @@ export async function loadSpeakerPortalTalks(
       slidesUrl: true,
       avNeeds: true,
       sessionId: true,
-      event: { select: { name: true, slug: true, demoMode: true } },
+      event: { select: { name: true, slug: true, demoMode: true, startDate: true } },
       session: {
         select: {
           id: true,
@@ -186,11 +186,16 @@ export async function loadSpeakerPortalTalks(
   return Promise.all(
     visible.map(async (submission) => {
       const session = boundTalkSession(submission, submission.session);
-      const invitation = invitationForTalk(
+      const window = invitationForTalk(
         submission,
         submission.commsLog[0] ?? null,
         now,
       );
+      const eventStarted = !(submission.event.startDate > now);
+      const invitation =
+        eventStarted && window.state === "pending"
+          ? { state: "inactive" as const }
+          : window;
       const talkEmail = normalizeEmailAddress(submission.email);
       const emailVerified = Boolean(
         talkEmail && verifiedEmails.includes(talkEmail),
@@ -207,7 +212,10 @@ export async function loadSpeakerPortalTalks(
       let publicShareKitHref: string | null = null;
       try {
         publicShareKitHref = await resolvePublicSpeakerShareKitHref(
-          { id: actor.id, email: actor.email },
+          {
+            id: actor.id,
+            email: emailVerified ? talkEmail : actor.email,
+          },
           {
             status: submission.status,
             clerkUserId: submission.clerkUserId,

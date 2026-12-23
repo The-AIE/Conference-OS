@@ -117,6 +117,20 @@ describe('speaker portal page (#818)', () => {
     expect(markup).not.toContain('Review invitation');
   });
 
+  it('asks the speaker to contact the organizer after the event has started', async () => {
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([
+      {
+        ...talk('talk-started', 'Harbor Forum', 'Started workshop', 'ACCEPTED'),
+        invitation: { state: 'inactive' as const },
+        canRespond: false,
+      },
+    ]);
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    expect(markup).toContain('Please contact the organizer about this invitation.');
+    expect(markup).not.toContain('Please respond by');
+    expect(markup).not.toContain('Review invitation');
+  });
+
   it('shows an empty state for an unrelated account', async () => {
     mocks.loadSpeakerPortalTalks.mockResolvedValue([]);
     const markup = renderToStaticMarkup(await SpeakerPage());
