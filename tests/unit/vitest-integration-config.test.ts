@@ -172,6 +172,18 @@ describe("dispute proof CLI selectors", () => {
     }
   });
 
+  it("treats negated options such as --no-browser as booleans, not value options", async () => {
+    const { disputeProofExclusions, positionalFilters } = await import("../../vitest.integration.config");
+    for (const negated of ["--no-browser", "-no-browser"]) {
+      const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", negated];
+      expect(positionalFilters(broad), negated).toEqual([]);
+      expect(disputeProofExclusions(broad, root), negated).toEqual([history, capture]);
+      // A proof selector after a negated option is still a positional filter.
+      expect(positionalFilters([...broad, history]), negated).toEqual([history]);
+      expect(disputeProofExclusions([...broad, history], root), negated).toEqual([capture]);
+    }
+  });
+
   it("still excludes both proofs from unselected broad collection", async () => {
     const { disputeProofExclusions } = await import("../../vitest.integration.config");
     const broad = [...vitestArgv, "--config", "vitest.integration.config.ts", "--reporter=verbose", "--maxWorkers=2"];

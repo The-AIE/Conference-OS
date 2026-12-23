@@ -84,7 +84,8 @@ export const positionalFilters = (argv: string[]) => {
     if (arg === "--") { filters.push(...rest.slice(i + 1)); break; }
     if (arg.startsWith("-") && arg !== "-") {
       const name = arg.replace(/^--?/, "").replace(/^no-/, "");
-      if (!arg.includes("=") && VALUE_OPTIONS.has(name)) i++;
+      // Negated options such as --no-browser are booleans and never take the next token.
+      if (!arg.includes("=") && !/^--?no-/.test(arg) && VALUE_OPTIONS.has(name)) i++;
       continue;
     }
     if (!subcommandSeen && ["run", "watch", "dev", "related", "bench", "list", "init"].includes(arg)) {

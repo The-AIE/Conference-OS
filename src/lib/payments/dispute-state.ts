@@ -239,7 +239,9 @@ export function createInvoiceDisputeStore(db: PrismaClient) {
         const clear = current.every(value => won(value.status));
         // Seats already CANCELLED are no-ops. This delivery's lost close takes precedence over freeze.
         // Won and open deliveries do not cancel seats or groups. A sibling loss alone does not cancel.
-        const siblingOpen = current.some(value => value.disputeId !== dispute.id && effects[value.status] === "freeze");
+        // Prevention freezes access too (docs/user/organizer.md), even though its own
+        // delivery is recorded for manual review, so a prevented sibling keeps seats frozen.
+        const siblingOpen = current.some(value => value.disputeId !== dispute.id && (effects[value.status] === "freeze" || value.status === "prevented"));
         for (const seat of seats) {
           let target: RegistrationStatus = seat.status;
           if (lostTransition) {

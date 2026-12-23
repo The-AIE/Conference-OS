@@ -1230,6 +1230,33 @@ describeWithPostgres("durable invoice disputes (#665 recut 2)", getDb => {
     expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
     expect((await f.groups()).status).toBe("CANCELLED");
   });
+  it("freezes repaired seats on a sibling won close while another dispute is prevented", async () => {
+    const f = await fixture("CONFIRMED", 3);
+    const blockedId = (await f.seats())[0].id;
+    await f.db.registration.update({ where: { id: blockedId }, data: { stripePaymentId: "pi_later" } });
+    f.a.status = "prevented";
+    expect(await f.deliver(f.a, "blocked")).toMatchObject({ handled: true, replayed: false, transitions: [] });
+    expect(await f.deliver(f.b, "blocked")).toMatchObject({ handled: true, replayed: false, transitions: [] });
+    expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED", "CONFIRMED"]);
+    await f.db.registration.update({ where: { id: blockedId }, data: { stripePaymentId: f.capture.paymentId } });
+    const ordered = await f.seats();
+    await f.db.registration.update({ where: { id: ordered[1].id }, data: { status: "GROUP_RESERVED" } });
+    await f.db.registration.update({ where: { id: ordered[2].id }, data: { status: "CHECKED_IN" } });
+    f.b.status = "won";
+    const won = await f.deliver(f.b, "siblingwon");
+    expect(won.transitions).toEqual(ordered.map((row, index) => ({ registrationId: row.id, from: index === 1 ? "GROUP_RESERVED" : index === 2 ? "CHECKED_IN" : "CONFIRMED", to: "DISPUTED" })));
+    expect((await f.seats()).map(row => row.status)).toEqual(["DISPUTED", "DISPUTED", "DISPUTED"]);
+    expect((await f.groups()).status).toBe("ACTIVE");
+    expect(await f.db.auditLog.count({ where: { action: "invoice.dispute_review", entityId: f.capture.ticketInvoiceId,
+      diff: { path: ["reason"], equals: "dispute_restoration_blocked" } } })).toBe(0);
+    expect(await f.db.auditLog.findUnique({ where: { id: `invoice-dispute-state:${f.a.id}` } })).toMatchObject({ diff: { status: "prevented" } });
+    await denied(f);
+    f.a.status = "lost";
+    const lost = await f.deliver(f.a, "lostclose");
+    expect(lost.transitions.every(row => row.from === "DISPUTED" && row.to === "CANCELLED")).toBe(true);
+    expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
+    expect((await f.groups()).status).toBe("CANCELLED");
+  });
   it("freezes repaired seats when a won or open delivery follows a canonical loss while a sibling stays open", async () => {
     for (const status of ["won", "under_review"] as const) {
       const f = await fixture("CONFIRMED", 3);
