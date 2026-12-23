@@ -7,6 +7,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { withSerializableRetry, type SerializableRetryOptions } from "@/lib/prisma-retry";
+import { parseCommunityPartnerNotes } from "@/lib/community-partners-core";
 import { mergeCompAllotmentOverride } from "@/lib/sponsor-comp-tickets";
 import { getCompTicketUsage } from "@/lib/services/sponsorship-read";
 
@@ -25,6 +26,7 @@ export async function updateEventSponsorCustomBenefits<T>(
     current: unknown;
     eventSponsor: {
       id: string;
+      notes: string | null;
       tier: { name: string; price: number; kind: string };
     };
     tx: Prisma.TransactionClient;
@@ -37,6 +39,7 @@ export async function updateEventSponsorCustomBenefits<T>(
       select: {
         id: true,
         customBenefits: true,
+        notes: true,
         tier: { select: { name: true, price: true, kind: true } },
       },
     });
@@ -77,8 +80,11 @@ export async function setCompTicketAllotmentOverride(
   await updateEventSponsorCustomBenefits(
     eventId,
     eventSponsorId,
-    async ({ current, tx }) => {
-      if (allotment != null) {
+    async ({ current, eventSponsor, tx }) => {
+      if (
+        allotment != null &&
+        !parseCommunityPartnerNotes(eventSponsor.notes).isCommunityPartner
+      ) {
         const usage = await getCompTicketUsage(eventSponsorId, tx);
         if (Math.floor(allotment) < usage.used) {
           throw new Error(
