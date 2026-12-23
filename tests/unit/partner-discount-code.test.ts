@@ -481,7 +481,7 @@ describe("shared customBenefits writer", () => {
     expect(mocks.txEventSponsorFindUnique).not.toHaveBeenCalled();
   });
 
-  it("writes a restrictive cap without a usage read when the root pool is occupied", async () => {
+  it("reads usage on the transaction client when the root pool is occupied", async () => {
     let transactionOpen = false;
     mocks.transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => {
       transactionOpen = true;
