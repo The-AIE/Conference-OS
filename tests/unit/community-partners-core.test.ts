@@ -15,6 +15,7 @@ import {
   isCommunityPartnerTier,
   isMediaPartnerTier,
   isRetiredCommunityPartner,
+  stripRetiredCommunityPartnerNotes,
   parseCommunityPartnerInput,
   parseCommunityPartnerNotes,
   partnerKindForTier,
@@ -145,6 +146,11 @@ describe('community partner notes marker', () => {
   it('recognizes only the retired community partner marker', () => {
     expect(isRetiredCommunityPartner('River Guild')).toBe(false);
     expect(isRetiredCommunityPartner('[cos:retiredCommunityPartner]')).toBe(true);
+  });
+
+  it('strips a retired-partner marker from ordinary affiliate notes', () => {
+    expect(stripRetiredCommunityPartnerNotes('Scholarship org\n[cos:retiredCommunityPartner]')).toBe('Scholarship org');
+    expect(isRetiredCommunityPartner(stripRetiredCommunityPartnerNotes('[cos:retiredCommunityPartner]'))).toBe(false);
   });
 
   it('drops a retired-partner marker typed into organizer notes', () => {

@@ -160,6 +160,14 @@ export function isRetiredCommunityPartner(notes: string | null | undefined): boo
   return Boolean(notes?.split('\n').some((line) => RETIRED_PARTNER_LINE_RE.test(line.trim())));
 }
 
+/** Drop system retirement markers from organizer-supplied affiliate notes. */
+export function stripRetiredCommunityPartnerNotes(
+  notes: string | null | undefined,
+): string | null {
+  const stripped = stripRetiredPartnerGrantLines(notes);
+  return stripped || null;
+}
+
 export function withRetiredCommunityPartnerMarker(
   notes: string | null | undefined,
 ): string {
