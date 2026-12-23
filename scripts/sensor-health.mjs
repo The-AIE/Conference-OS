@@ -213,9 +213,14 @@ function classifyCanonicalRuns(
   runs,
   windowDays,
   workflow,
-  cutoff
+  cutoff,
+  unidentified = []
 ) {
   const completed = runs.filter((r) => r.status === "completed");
+  const unidentifiedSuccesses = unidentified.filter((r) => r.conclusion === "success");
+  const unidentifiedDatedInWindow = unidentifiedSuccesses.filter(
+    (r) => Number.isFinite(r.sensorTimestamp) && r.sensorTimestamp >= cutoff
+  );
   const evidence = completed.filter((r) => !attemptIsNonTargetSkip(r, workflow));
   const successes = completed.filter(
     (r) => r.conclusion === "success" || r.sensorObservedSuccess
@@ -232,7 +237,8 @@ function classifyCanonicalRuns(
         r.sensorSuccessTimestamp !== undefined &&
         r.sensorSuccessTimestamp >= cutoff)
   );
-  const successInWindow = successes.some((r) => successTimestamp(r) >= cutoff);
+  const successInWindow = successes.some((r) => successTimestamp(r) >= cutoff) ||
+    unidentifiedDatedInWindow.length > 0;
   const newestSuccess = successes.reduce(
     (best, r) => (best === null || successTimestamp(r) > successTimestamp(best) ? r : best),
     null
@@ -240,11 +246,25 @@ function classifyCanonicalRuns(
   // Use the preserved success date whenever the row carries success metadata,
   // even when it is missing, so an undated success never borrows the date of a
   // newer failure observation. Rows without that metadata keep their own date.
-  const newestSuccessDate =
+  let newestSuccessDate =
     (newestSuccess && newestSuccess.sensorSuccessDateKnown
       ? newestSuccess.sensorSuccessCreatedAt
       : newestSuccess?.created_at
     )?.slice(0, 10);
+  // A dated success without a trustworthy id or attempt still dates the last
+  // green. An undated one proves the sensor was green but supplies no date.
+  const newestUnidentifiedDated = unidentifiedSuccesses
+    .filter((r) => Number.isFinite(r.sensorTimestamp))
+    .reduce((best, r) => (best === null || r.sensorTimestamp > best.sensorTimestamp ? r : best), null);
+  if (newestUnidentifiedDated !== null) {
+    const identifiedStamp = newestSuccess === null ? Number.NEGATIVE_INFINITY : successTimestamp(newestSuccess);
+    if (newestSuccess === null || newestUnidentifiedDated.sensorTimestamp > identifiedStamp || newestSuccessDate === undefined) {
+      newestSuccessDate = newestUnidentifiedDated.created_at?.slice(0, 10);
+    }
+  } else if (newestSuccess === null && unidentifiedSuccesses.length > 0) {
+    newestSuccessDate = undefined;
+  }
+  const anySuccess = successes.length > 0 || unidentifiedSuccesses.length > 0;
   const latest = completed[0] ?? null;
 
   // Exempt only when every observation of each retained attempt is a
@@ -254,7 +274,7 @@ function classifyCanonicalRuns(
   const supersededSuccessInWindow = completed.some(
     (r) => Number.isFinite(r.sensorSuccessTimestamp) && r.sensorSuccessTimestamp >= cutoff
   );
-  if (completed.length > 0 && evidence.length === 0 && !supersededSuccessInWindow) {
+  if (completed.length > 0 && evidence.length === 0 && !supersededSuccessInWindow && unidentifiedDatedInWindow.length === 0) {
     return {
       state: "IDLE",
       detail: `${completed.length} completed runs sampled, all non-target skips`,
@@ -263,21 +283,24 @@ function classifyCanonicalRuns(
 
   if (
     completed.length >= MIN_RUNS_FOR_BLIND &&
-    successes.length === 0
+    successes.length === 0 &&
+    unidentifiedSuccesses.length === 0
   ) {
     return { state: "BLIND", detail: `${completed.length} completed runs sampled, never green` };
   }
   if (
-    successes.length > 0 &&
-    latest &&
+    anySuccess &&
+    ((latest &&
     latest.conclusion !== "success" &&
     !successInWindow &&
-    inWindow.length > 0
+    inWindow.length > 0) ||
+    (successes.length === 0 && unidentifiedSuccesses.length > 0 &&
+      unidentifiedDatedInWindow.length === 0 && completed.length > 0))
   ) {
     const lastGreen = newestSuccessDate ?? "unknown";
     return { state: "FAILING", detail: `latest run ${latest.conclusion}; last green ${lastGreen}` };
   }
-  if (inWindow.length === 0) {
+  if (inWindow.length === 0 && unidentifiedDatedInWindow.length === 0) {
     const last = latest
       ? `; latest ever: ${latest.conclusion} ${latest.created_at?.slice(0, 10)}`
       : "";
@@ -295,7 +318,8 @@ export function classify(runs, windowDays = WINDOW_DAYS_DEFAULT, workflow = null
     normalized.runs,
     windowDays,
     workflow,
-    cutoff
+    cutoff,
+    normalized.unidentified
   );
 }
 
@@ -465,12 +489,31 @@ function successesOf(entry) {
 function canonicalRunObservations(runs, cutoff) {
   const identified = new Map();
   let inferenceEligible = true;
+  // Completed runs without a trustworthy id or attempt are kept apart. They
+  // cannot establish BLIND or fill the window by themselves, but a success
+  // among them still proves the sensor was green, and a dated in-window
+  // success among them is in-window activity. An in-window (or unplaceable)
+  // pull_request_target row among them vetoes shared-startup inference.
+  const unidentified = [];
   for (const run of Array.isArray(runs) ? runs : []) {
     if (run?.status !== "completed") continue;
     const id = canonicalGitHubId(run.id);
     const attempt = canonicalRunAttempt(run.run_attempt);
-    // An invalid id or attempt is not an observation. It cannot establish BLIND.
-    if (id === null || attempt === null) continue;
+    if (id === null || attempt === null) {
+      const stamp = githubUtcTimestamp(run.created_at);
+      unidentified.push({
+        conclusion: run.conclusion,
+        sensorTimestamp: stamp ?? Number.NEGATIVE_INFINITY,
+        created_at: stamp === null ? null : run.created_at,
+      });
+      if (
+        run.event === "pull_request_target" &&
+        (stamp === null || stamp >= cutoff)
+      ) {
+        inferenceEligible = false;
+      }
+      continue;
+    }
     const parsedTimestamp = githubUtcTimestamp(run.created_at);
     // An unplaceable trusted run still counts for BLIND/FAILING classification:
     // a dropped green run must not turn a healthy sensor BLIND. It only vetoes
@@ -561,7 +604,7 @@ function canonicalRunObservations(runs, cutoff) {
       b.sensorTimestamp - a.sensorTimestamp ||
       (canonicalGitHubId(b.id) ?? 0) - (canonicalGitHubId(a.id) ?? 0)
   );
-  return { runs: canonical, inferenceEligible };
+  return { runs: canonical, inferenceEligible, unidentified };
 }
 
 // Compare the same event across workflows, even when a different trigger
@@ -902,7 +945,8 @@ export async function run({
         observations.runs,
         windowDays,
         wf,
-        cutoff
+        cutoff,
+        observations.unidentified
       ),
       targetStartup: targetStartupSample(
         observations.runs,
