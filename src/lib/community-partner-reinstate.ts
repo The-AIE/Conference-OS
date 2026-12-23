@@ -12,6 +12,7 @@ import type { Prisma } from '@prisma/client';
 import {
   encodeCommunityPartnerNotes,
   parseCommunityPartnerNotes,
+  parseRetiredPartnerSponsorId,
 } from '@/lib/community-partners-core';
 import {
   ensurePrimaryFromEmbedded,
@@ -78,15 +79,39 @@ export async function reinstateCommunityPartner(
       },
     });
   } else {
-    const sponsor = await tx.sponsor.create({
-      data: {
-        companyName: input.name,
-        website: input.website,
-        logoUrl: input.logoUrl,
-        contactName: input.contactName,
-        contactEmail: input.contactEmail,
-      },
-    });
+    const retainedSponsorId = parseRetiredPartnerSponsorId(input.org.notes);
+    const retainedSponsor = retainedSponsorId
+      ? await tx.sponsor.findUnique({
+          where: { id: retainedSponsorId },
+          select: { id: true, contactEmail: true },
+        })
+      : null;
+    if (
+      retainedSponsor &&
+      normalizeContactEmail(retainedSponsor.contactEmail) !== normalizeContactEmail(input.contactEmail)
+    ) {
+      await revokeSponsorContactInvites(tx, retainedSponsor.id, retainedSponsor.contactEmail ?? '');
+    }
+    const sponsor = retainedSponsor
+      ? await tx.sponsor.update({
+          where: { id: retainedSponsor.id },
+          data: {
+            companyName: input.name,
+            website: input.website,
+            logoUrl: input.logoUrl,
+            contactName: input.contactName,
+            contactEmail: input.contactEmail,
+          },
+        })
+      : await tx.sponsor.create({
+          data: {
+            companyName: input.name,
+            website: input.website,
+            logoUrl: input.logoUrl,
+            contactName: input.contactName,
+            contactEmail: input.contactEmail,
+          },
+        });
     const eventSponsor = await tx.eventSponsor.create({
       data: {
         eventId: input.eventId,

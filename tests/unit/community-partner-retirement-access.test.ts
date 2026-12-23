@@ -1,0 +1,232 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  encodeCommunityPartnerNotes,
+  withRetiredCommunityPartnerMarker,
+} from '@/lib/community-partners-core';
+
+const mocks = vi.hoisted(() => ({
+  transaction: vi.fn(),
+  tierFindFirst: vi.fn(),
+  affiliateFindFirst: vi.fn(),
+  eventSponsorFindMany: vi.fn(),
+  eventSponsorFindFirst: vi.fn(),
+  eventSponsorUpdate: vi.fn(),
+  eventSponsorCreate: vi.fn(),
+  eventSponsorDeleteMany: vi.fn(),
+  eventSponsorUpdateMany: vi.fn(),
+  sponsorFindUnique: vi.fn(),
+  sponsorCreate: vi.fn(),
+  sponsorUpdate: vi.fn(),
+  seatCount: vi.fn(),
+  seatDeleteMany: vi.fn(),
+  seatFindMany: vi.fn(),
+  affiliateUpdate: vi.fn(),
+  contactFindFirst: vi.fn(),
+  requireAuthOrDemoEventSponsor: vi.fn(),
+  getCurrentUserOrTestIdentity: vi.fn(),
+  sponsorForUser: vi.fn(),
+  allocateCompTickets: vi.fn(),
+  affiliateOrgFindFirst: vi.fn(),
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    $transaction: mocks.transaction,
+    sponsorTier: { findFirst: mocks.tierFindFirst },
+    affiliateOrganization: { findFirst: mocks.affiliateOrgFindFirst },
+    eventSponsor: { findFirst: mocks.eventSponsorFindFirst, findUnique: vi.fn() },
+  },
+}));
+
+vi.mock('@/lib/auth', () => ({
+  requireAuthOrDemoEventSponsor: mocks.requireAuthOrDemoEventSponsor,
+}));
+
+vi.mock('@/lib/test-mode-server', () => ({
+  getCurrentUserOrTestIdentity: mocks.getCurrentUserOrTestIdentity,
+}));
+
+vi.mock('@/lib/demo-mode-guard', () => ({
+  assertNotDemoEvent: vi.fn(),
+}));
+
+vi.mock('@/lib/services/sponsorship', () => ({
+  sponsorForUser: mocks.sponsorForUser,
+  allocateCompTickets: mocks.allocateCompTickets,
+}));
+
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+
+import { createCommunityPartner, removeEventSponsorAndRetirePartnerLink } from '@/lib/community-partners';
+import { allocateCompTicketsAction } from '@/app/(public)/sponsor/[eventSponsorId]/actions';
+
+const partnerNotes = encodeCommunityPartnerNotes({
+  affiliateOrgId: 'org-1',
+  eventSponsorId: 'es-1',
+});
+
+function tx() {
+  return {
+    affiliateOrganization: {
+      findFirst: mocks.affiliateFindFirst,
+      update: mocks.affiliateUpdate,
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+    eventSponsor: {
+      findMany: mocks.eventSponsorFindMany,
+      findFirst: mocks.eventSponsorFindFirst,
+      update: mocks.eventSponsorUpdate,
+      create: mocks.eventSponsorCreate,
+      deleteMany: mocks.eventSponsorDeleteMany,
+      updateMany: mocks.eventSponsorUpdateMany,
+      findUnique: vi.fn(),
+    },
+    sponsor: {
+      findUnique: mocks.sponsorFindUnique,
+      create: mocks.sponsorCreate,
+      update: mocks.sponsorUpdate,
+    },
+    sponsorCompTicket: {
+      count: mocks.seatCount,
+      deleteMany: mocks.seatDeleteMany,
+      findMany: mocks.seatFindMany,
+    },
+    orgPartnerContact: {
+      findFirst: mocks.contactFindFirst,
+      count: vi.fn().mockResolvedValue(1),
+      update: vi.fn(),
+      create: vi.fn(),
+    },
+  };
+}
+
+describe('retired community partner reinstatement and access', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.tierFindFirst.mockResolvedValue({ id: 'tier-1' });
+    mocks.transaction.mockImplementation(async (run: (client: unknown) => unknown) => run(tx()));
+    mocks.eventSponsorUpdate.mockResolvedValue({});
+    mocks.sponsorUpdate.mockResolvedValue({});
+    mocks.affiliateUpdate.mockResolvedValue({});
+    mocks.contactFindFirst.mockResolvedValue({
+      id: 'contact-1',
+      name: 'Pat',
+      email: 'pat@example.com',
+    });
+  });
+
+  it('reinstates a retired affiliate onto the retained sponsor without creating another', async () => {
+    mocks.affiliateFindFirst.mockResolvedValue({
+      id: 'org-1',
+      notes: withRetiredCommunityPartnerMarker('River Guild'),
+    });
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      { id: 'es-1', sponsorId: 'sp-1', notes: partnerNotes },
+    ]);
+    mocks.sponsorFindUnique.mockResolvedValue({ contactEmail: 'pat@example.com' });
+
+    await expect(
+      createCommunityPartner('event-1', {
+        name: 'River Guild',
+        contactName: 'Pat',
+        contactEmail: 'pat@example.com',
+        quota: 4,
+        notes: null,
+        logoUrl: null,
+        website: null,
+      }),
+    ).resolves.toEqual({ id: 'org-1' });
+
+    expect(mocks.sponsorCreate).not.toHaveBeenCalled();
+    expect(mocks.eventSponsorCreate).not.toHaveBeenCalled();
+    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'es-1' } }),
+    );
+  });
+
+  it('keeps the duplicate-name errors for an active partner and an ordinary affiliate', async () => {
+    mocks.affiliateFindFirst.mockResolvedValueOnce({ id: 'org-1', notes: partnerNotes });
+    await expect(
+      createCommunityPartner('event-1', {
+        name: 'River Guild',
+        contactName: 'Pat',
+        contactEmail: 'pat@example.com',
+        quota: 4,
+        notes: null,
+        logoUrl: null,
+        website: null,
+      }),
+    ).rejects.toThrow('A community partner with this name already exists.');
+
+    mocks.affiliateFindFirst.mockResolvedValueOnce({ id: 'org-2', notes: 'Scholarship org' });
+    await expect(
+      createCommunityPartner('event-1', {
+        name: 'Scholarship Org',
+        contactName: 'Pat',
+        contactEmail: 'pat@example.com',
+        quota: 4,
+        notes: null,
+        logoUrl: null,
+        website: null,
+      }),
+    ).rejects.toThrow('An affiliate organization with this name already exists.');
+    expect(mocks.sponsorCreate).not.toHaveBeenCalled();
+  });
+
+  it('hides a partner sponsor and keeps a claimed seat when the sponsor is removed', async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: 'es-1',
+      notes: partnerNotes,
+      sponsorId: 'sp-1',
+    });
+    mocks.seatFindMany.mockResolvedValue([]);
+    mocks.seatCount.mockResolvedValue(1);
+    mocks.seatDeleteMany.mockResolvedValue({ count: 0 });
+    mocks.eventSponsorUpdateMany.mockResolvedValue({ count: 1 });
+
+    await removeEventSponsorAndRetirePartnerLink('event-1', 'es-1');
+
+    expect(mocks.seatDeleteMany).toHaveBeenCalledWith({
+      where: { eventSponsorId: 'es-1', eventId: 'event-1', status: { not: 'CLAIMED' } },
+    });
+    expect(mocks.eventSponsorUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'es-1', eventId: 'event-1' },
+      data: { paid: false, pipelineStage: 'PROSPECT', logoUrl: null },
+    });
+    expect(mocks.eventSponsorDeleteMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a retired partner portal write before allocating passes', async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ readOnly: false });
+    mocks.getCurrentUserOrTestIdentity.mockResolvedValue({
+      id: 'user-1',
+      email: 'pat@example.com',
+      role: 'sponsor',
+    });
+    mocks.sponsorForUser.mockResolvedValue({ id: 'sp-1' });
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: 'es-1',
+      sponsorId: 'sp-1',
+      notes: partnerNotes,
+      event: { id: 'event-1', slug: 'summit' },
+      sponsor: { id: 'sp-1' },
+      tier: null,
+    });
+    mocks.affiliateOrgFindFirst.mockResolvedValue({
+      notes: withRetiredCommunityPartnerMarker('River Guild'),
+    });
+
+    await expect(
+      allocateCompTicketsAction('es-1', { ticketTypeId: 'tt-1', count: 1 }),
+    ).resolves.toEqual({
+      success: false,
+      error: 'You do not have access to this sponsorship.',
+    });
+    expect(mocks.allocateCompTickets).not.toHaveBeenCalled();
+  });
+});

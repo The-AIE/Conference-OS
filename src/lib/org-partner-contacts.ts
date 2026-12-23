@@ -102,7 +102,8 @@ export async function revokeSponsorContactInvites(tx: Tx, sponsorId: string, ema
   });
   const sponsor = await tx.sponsor.findUnique({ where: { id: sponsorId }, select: { clerkUserId: true, contactEmail: true } });
   if (sponsor?.clerkUserId && (matching.some(grant => grant.clerkUserId === sponsor.clerkUserId) ||
-      (!grants.some(grant => grant.clerkUserId === sponsor.clerkUserId) && normalizeContactEmail(sponsor.contactEmail) === normalized))) {
+      (!grants.some(grant => grant.clerkUserId === sponsor.clerkUserId) && normalizeContactEmail(sponsor.contactEmail) === normalized) ||
+      normalizeContactEmail(sponsor.contactEmail) === normalized)) {
     await tx.sponsor.updateMany({ where: { id: sponsorId, clerkUserId: sponsor.clerkUserId }, data: { clerkUserId: null } });
   }
 }

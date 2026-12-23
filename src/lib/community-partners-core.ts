@@ -46,6 +46,7 @@ const MARKER_LINE_RE =
   /^\[cos:communityPartner(?:\s+affiliateOrgId=([^\s\]]+))?(?:\s+eventSponsorId=([^\s\]]+))?\]\s*$/m;
 const RETIRED_GRANT_LINE_RE = /^\[cos:retiredPartnerGrants((?:\s+reg=[^\s\]]+)*)\]\s*$/m;
 const RETIRED_PARTNER_LINE_RE = /^\[cos:retiredCommunityPartner\]\s*$/m;
+const RETIRED_SPONSOR_LINE_RE = /^\[cos:retiredPartnerSponsor\s+sponsorId=([^\s\]]+)\]\s*$/m;
 export const RETIRED_COMMUNITY_PARTNER_MARKER = '[cos:retiredCommunityPartner]';
 
 export type CommunityPartnerTierLike = {
@@ -128,7 +129,8 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
           return (
             trimmed !== '' &&
             !RETIRED_GRANT_LINE_RE.test(trimmed) &&
-            !RETIRED_PARTNER_LINE_RE.test(trimmed)
+            !RETIRED_PARTNER_LINE_RE.test(trimmed) &&
+            !RETIRED_SPONSOR_LINE_RE.test(trimmed)
           );
         })
         .join('\n')
@@ -141,9 +143,10 @@ export function parseCommunityPartnerNotes(notes: string | null | undefined): {
       const trimmed = line.trim();
       return (
         trimmed !== '' &&
-        !MARKER_LINE_RE.test(trimmed) &&
-        !RETIRED_GRANT_LINE_RE.test(trimmed) &&
-        !RETIRED_PARTNER_LINE_RE.test(trimmed)
+            !MARKER_LINE_RE.test(trimmed) &&
+            !RETIRED_GRANT_LINE_RE.test(trimmed) &&
+            !RETIRED_PARTNER_LINE_RE.test(trimmed) &&
+            !RETIRED_SPONSOR_LINE_RE.test(trimmed)
       );
     })
     .join('\n')
@@ -164,17 +167,31 @@ export function isRetiredCommunityPartner(notes: string | null | undefined): boo
 export function stripRetiredCommunityPartnerNotes(
   notes: string | null | undefined,
 ): string | null {
-  const stripped = stripRetiredPartnerGrantLines(notes);
+  const stripped = stripRetiredPartnerGrantLines(notes)
+    .split('\n')
+    .filter((line) => !MARKER_LINE_RE.test(line.trim()) && !RETIRED_SPONSOR_LINE_RE.test(line.trim()))
+    .join('\n')
+    .trim();
   return stripped || null;
+}
+
+export function parseRetiredPartnerSponsorId(
+  notes: string | null | undefined,
+): string | null {
+  return notes?.match(RETIRED_SPONSOR_LINE_RE)?.[1] ?? null;
 }
 
 export function withRetiredCommunityPartnerMarker(
   notes: string | null | undefined,
+  sponsorId?: string | null,
 ): string {
   const parsed = parseCommunityPartnerNotes(notes);
   const grantIds = parseRetiredPartnerGrantIds(notes);
   const base = withRetiredPartnerGrantIds(parsed.freeText, grantIds);
-  return base ? `${base}\n${RETIRED_COMMUNITY_PARTNER_MARKER}` : RETIRED_COMMUNITY_PARTNER_MARKER;
+  const marker = sponsorId
+    ? `${RETIRED_COMMUNITY_PARTNER_MARKER}\n[cos:retiredPartnerSponsor sponsorId=${sponsorId}]`
+    : RETIRED_COMMUNITY_PARTNER_MARKER;
+  return base ? `${base}\n${marker}` : marker;
 }
 
 export function parseRetiredPartnerGrantIds(

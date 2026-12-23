@@ -33,6 +33,7 @@ type RetirementClient = {
   };
   eventSponsor: {
     update: typeof prisma.eventSponsor.update;
+    updateMany: typeof prisma.eventSponsor.updateMany;
   };
 };
 
@@ -64,12 +65,13 @@ export async function hidePartnerSponsorKeepingClaimedSeats(
     };
   },
   eventSponsorId: string,
+  eventId: string,
 ): Promise<void> {
   await tx.sponsorCompTicket.deleteMany({
-    where: { eventSponsorId, status: { not: 'CLAIMED' } },
+    where: { eventSponsorId, eventId, status: { not: 'CLAIMED' } },
   });
-  await tx.eventSponsor.update({
-    where: { id: eventSponsorId },
+  await tx.eventSponsor.updateMany({
+    where: { id: eventSponsorId, eventId },
     data: { paid: false, pipelineStage: 'PROSPECT', logoUrl: null },
   });
 }

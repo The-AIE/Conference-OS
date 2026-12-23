@@ -496,6 +496,7 @@ export async function retireCommunityPartnerLinkForSponsor(
   },
   eventId: string,
   eventSponsorId: string,
+  sponsorId?: string | null,
 ): Promise<void> {
   const orgs = await client.affiliateOrganization.findMany({
     where: { eventId },
@@ -510,12 +511,7 @@ export async function retireCommunityPartnerLinkForSponsor(
     await client.affiliateOrganization.update({
       where: { id: org.id },
       data: {
-        notes: withRetiredCommunityPartnerMarker(
-          withRetiredPartnerGrantIds(
-            orgMeta.freeText,
-            parseRetiredPartnerGrantIds(org.notes),
-          ),
-        ),
+        notes: withRetiredCommunityPartnerMarker(withRetiredPartnerGrantIds(orgMeta.freeText, parseRetiredPartnerGrantIds(org.notes)), sponsorId),
       },
     });
   }
@@ -528,19 +524,15 @@ export async function removeEventSponsorAndRetirePartnerLink(
   return withSerializableRetry(async (tx) => {
     const existing = await tx.eventSponsor.findFirst({
       where: { id: eventSponsorId, eventId },
-      select: { id: true, notes: true },
+      select: { id: true, notes: true, sponsorId: true },
     });
     if (!existing) throw new Error('Sponsorship not found for this event.');
     await preserveClaimedRegistrationsForSponsor(tx, eventId, eventSponsorId);
     const claimedSeatCount = await tx.sponsorCompTicket.count({
-      where: {
-        eventSponsorId,
-        status: 'CLAIMED',
-        claimedByRegistrationId: { not: null },
-      },
+      where: { eventSponsorId, status: 'CLAIMED', claimedByRegistrationId: { not: null } },
     });
     if (parseCommunityPartnerNotes(existing.notes).isCommunityPartner && claimedSeatCount > 0) {
-      await hidePartnerSponsorKeepingClaimedSeats(tx, eventSponsorId);
+      await hidePartnerSponsorKeepingClaimedSeats(tx, eventSponsorId, eventId);
     } else {
       const deleted = await tx.eventSponsor.deleteMany({
         where: { id: eventSponsorId, eventId },
@@ -549,7 +541,7 @@ export async function removeEventSponsorAndRetirePartnerLink(
         throw new Error('Sponsorship not found for this event.');
       }
     }
-    await retireCommunityPartnerLinkForSponsor(tx, eventId, eventSponsorId);
+    await retireCommunityPartnerLinkForSponsor(tx, eventId, eventSponsorId, existing.sponsorId);
     return { id: existing.id };
   });
 }
@@ -575,10 +567,22 @@ export async function deleteCommunityPartner(
       throw new Error('Not a community partner organization');
     }
 
-    const claimedSeatCount = meta.eventSponsorId
+    const linkedSponsor = meta.eventSponsorId
+      ? await tx.eventSponsor.findFirst({
+          where: { id: meta.eventSponsorId, eventId },
+          select: { id: true, notes: true, sponsorId: true },
+        })
+      : null;
+    const linkedSponsorId =
+      linkedSponsor &&
+      parseCommunityPartnerNotes(linkedSponsor.notes).affiliateOrgId === org.id
+        ? linkedSponsor.id
+        : null;
+    const claimedSeatCount = linkedSponsorId
       ? await tx.sponsorCompTicket.count({
           where: {
-            eventSponsorId: meta.eventSponsorId,
+            eventSponsorId: linkedSponsorId,
+            eventId,
             status: 'CLAIMED',
             claimedByRegistrationId: { not: null },
           },
@@ -589,18 +593,18 @@ export async function deleteCommunityPartner(
       // Keep the affiliate org so historical scholarship refs stay valid; only
       // remove public logo placement. Clear the community-partner marker so it
       // no longer appears in the partner manager as an active partner.
-      if (meta.eventSponsorId) {
+      if (linkedSponsorId) {
         await preserveClaimedPartnerRegistrations(
           tx,
           eventId,
-          meta.eventSponsorId,
+          linkedSponsorId,
           org.id,
         );
         if (claimedSeatCount > 0) {
-          await hidePartnerSponsorKeepingClaimedSeats(tx, meta.eventSponsorId);
+          await hidePartnerSponsorKeepingClaimedSeats(tx, linkedSponsorId, eventId);
         } else {
           await tx.eventSponsor.deleteMany({
-            where: { id: meta.eventSponsorId, eventId },
+            where: { id: linkedSponsorId, eventId },
           });
         }
       }
@@ -617,15 +621,16 @@ export async function deleteCommunityPartner(
               currentMeta.freeText,
               parseRetiredPartnerGrantIds(current?.notes),
             ),
+            claimedSeatCount > 0 ? null : linkedSponsor?.sponsorId,
           ),
         },
       });
       return;
     }
 
-    if (meta.eventSponsorId) {
+    if (linkedSponsorId) {
       const es = await tx.eventSponsor.findFirst({
-        where: { id: meta.eventSponsorId, eventId },
+        where: { id: linkedSponsorId, eventId },
         select: { id: true, sponsorId: true },
       });
       if (es) {

@@ -374,8 +374,9 @@ export async function allocateCompTicketsAction(
     if (input.expiryDays != null && input.expiryDays > 0) {
       expiresAt = new Date(Date.now() + input.expiryDays * 24 * 60 * 60 * 1000);
     }
+    const current = await authorize(eventSponsorId);
     const result = await sponsorship.allocateCompTickets({
-      eventId: es.event.id,
+      eventId: current.es.event.id,
       eventSponsorId,
       ticketTypeId: input.ticketTypeId,
       count: input.count,

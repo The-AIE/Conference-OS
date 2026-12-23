@@ -151,6 +151,7 @@ describe('community partner notes marker', () => {
   it('strips a retired-partner marker from ordinary affiliate notes', () => {
     expect(stripRetiredCommunityPartnerNotes('Scholarship org\n[cos:retiredCommunityPartner]')).toBe('Scholarship org');
     expect(isRetiredCommunityPartner(stripRetiredCommunityPartnerNotes('[cos:retiredCommunityPartner]'))).toBe(false);
+    expect(stripRetiredCommunityPartnerNotes('Scholarship org\n[cos:communityPartner affiliateOrgId=org-1 eventSponsorId=es-other]')).toBe('Scholarship org');
   });
 
   it('drops a retired-partner marker typed into organizer notes', () => {

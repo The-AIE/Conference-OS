@@ -60,7 +60,7 @@ describe("deleteCommunityPartner serializable cleanup", () => {
       _count: { scholarshipApplications: 0 },
     });
     mocks.seatCount.mockResolvedValue(0);
-    mocks.eventSponsorFindFirst.mockResolvedValue({ id: "es-1", sponsorId: "sp-1" });
+    mocks.eventSponsorFindFirst.mockResolvedValue({ id: "es-1", sponsorId: "sp-1", notes });
     mocks.eventSponsorDelete.mockResolvedValue({});
     mocks.eventSponsorCount.mockResolvedValue(0);
     mocks.affiliateDelete.mockResolvedValue({});
@@ -76,5 +76,20 @@ describe("deleteCommunityPartner serializable cleanup", () => {
     await expect(deleteCommunityPartner("event-1", "org-1")).rejects.toBe(conflict);
     expect(mocks.transaction).toHaveBeenCalledTimes(3);
     expect(mocks.affiliateDelete).not.toHaveBeenCalled();
+  });
+
+  it("does not delete a sponsor pointer that belongs to another event or affiliate", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue(null);
+    mocks.sponsorDelete.mockResolvedValue({});
+
+    await deleteCommunityPartner("event-1", "org-1");
+
+    expect(mocks.eventSponsorFindFirst).toHaveBeenCalledWith({
+      where: { id: "es-1", eventId: "event-1" },
+      select: { id: true, notes: true, sponsorId: true },
+    });
+    expect(mocks.eventSponsorDelete).not.toHaveBeenCalled();
+    expect(mocks.sponsorDelete).not.toHaveBeenCalled();
+    expect(mocks.affiliateDelete).toHaveBeenCalledWith({ where: { id: "org-1" } });
   });
 });
