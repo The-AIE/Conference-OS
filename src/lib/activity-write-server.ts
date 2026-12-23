@@ -8,6 +8,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
 import {
+  ACTIVITY_EVENT_NAMES,
   buildVirtualRegistrationActivityInput,
   normalizeActivityWrite,
   type ActivityActorType,
@@ -59,6 +60,25 @@ function jsonObject(value: Prisma.JsonValue | null | undefined) {
   return value as Prisma.JsonObject;
 }
 
+/** A late terminal delivery for another refund must not replace an in-flight attempt. */
+function refundPayload(
+  name: string,
+  current: Prisma.JsonValue | null | undefined,
+  incoming: Record<string, unknown>,
+): Prisma.InputJsonValue {
+  const existing = jsonObject(current);
+  const namedRefund = typeof incoming.stripeRefundId === 'string' && incoming.stripeRefundId.length > 0;
+  if (
+    name === ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected &&
+    typeof existing.refundAttempt === 'number' &&
+    existing.stripeRefundId == null &&
+    namedRefund
+  ) {
+    return existing as Prisma.InputJsonValue;
+  }
+  return { ...existing, ...incoming } as Prisma.InputJsonValue;
+}
+
 /**
  * Update one deterministic activity row, or create its truthful current state
  * when the originating fail-soft write was absent. Unlike `recordActivity`,
@@ -72,10 +92,7 @@ export async function reconcileActivityRow(
     where: { id: input.id },
     select: { payload: true },
   });
-  const payload = {
-    ...jsonObject(current?.payload),
-    ...input.payload,
-  } as Prisma.InputJsonValue;
+  const payload = refundPayload(input.name, current?.payload, input.payload);
 
   if (current) {
     await db.domainEvent.update({
@@ -118,10 +135,7 @@ export async function reconcileActivityRow(
   await db.domainEvent.update({
     where: { id: input.id },
     data: {
-      payload: {
-        ...jsonObject(raced.payload),
-        ...input.payload,
-      } as Prisma.InputJsonValue,
+      payload: refundPayload(input.name, raced.payload, input.payload),
     },
   });
   return { id: input.id, created: false };

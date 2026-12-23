@@ -220,6 +220,37 @@ describe('activity write path (#789 / C1)', () => {
     });
   });
 
+  it('keeps an in-flight refund attempt when a late terminal delivery names another refund', async () => {
+    const current = {
+      refundStatus: 'failed',
+      refundAttempt: 2,
+      stripeRefundId: null,
+      retryAt: 1_700_000_000_000,
+      summary: 'Captured payment not confirmed: registration is CANCELLED (REFUND FAILED — manual reconciliation required)',
+    };
+    const update = vi.fn().mockResolvedValue({ id: 'act_attempt' });
+    await reconcileActivityRow(
+      {
+        id: 'act_attempt',
+        eventId: 'evt_1',
+        name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+        payload: {
+          refundStatus: 'succeeded',
+          stripeRefundId: 're_attempt_1',
+          summary: 'Captured payment not confirmed: registration is CANCELLED (refunded)',
+          code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+        },
+        actorType: 'SYSTEM',
+        dispatchedAt: new Date('2026-08-29T12:00:00.000Z'),
+      },
+      { domainEvent: { findUnique: vi.fn().mockResolvedValue({ payload: current }), update, createMany: vi.fn() } },
+    );
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 'act_attempt' },
+      data: { payload: current },
+    });
+  });
+
   it('writes through the supplied store, not global prisma', async () => {
     const txCreate = vi.fn().mockResolvedValue({ id: 'act_tx' });
     mocks.create.mockResolvedValue({ id: 'act_global' });

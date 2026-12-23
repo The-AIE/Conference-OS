@@ -281,4 +281,14 @@ describe('refundCapturedPayment', () => {
       { idempotencyKey: 'conference-os-refund-group-order-9' }
     );
   });
+
+  it('does not create a refund for a payment intent the shared parser rejects', async () => {
+    const outcome = await refundCapturedPayment(
+      { id: 'cs_test_1', payment_intent: 'not-a-pi' } as Stripe.Checkout.Session,
+      'registration-1',
+      subject,
+    );
+    expect(outcome).toBe('succeeded');
+    expect(mocks.refundsCreate).not.toHaveBeenCalled();
+  });
 });
