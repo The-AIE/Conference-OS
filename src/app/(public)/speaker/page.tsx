@@ -2,17 +2,10 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireRole, getCurrentUser } from '@/lib/auth';
-import { prisma } from '@/lib/db';
-import { RoleStub } from '@/components/role-stub';
+import Link from 'next/link';
+import { requirePageActor } from '@/lib/auth';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
-import { logError } from '@/lib/logger';
-import { buildSpeakerSuccessChecklist } from '@/lib/success-checklists';
-import {
-  resolvePublicSpeakerShareKitHref,
-  type SpeakerShareKitTalk,
-  type SpeakerShareKitViewer,
-} from '@/lib/speaker-public-share-kit';
+import { loadSpeakerPortalTalks } from '@/lib/speaker-portal';
 import { SpeakerHeadshotUploader } from './headshot-uploader';
 
 export const dynamic = 'force-dynamic';
@@ -22,139 +15,116 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-/** Optional kit lookup failures omit only that talk's link. */
-async function resolveTalkShareKitHref(
-  viewer: SpeakerShareKitViewer,
-  talk: SpeakerShareKitTalk,
-): Promise<string | null> {
-  try {
-    return await resolvePublicSpeakerShareKitHref(viewer, talk);
-  } catch (error) {
-    logError('Speaker share-kit lookup failed', error, {
-      scope: 'speaker-share-kit',
-      sessionId: talk.sessionId ?? undefined,
-      eventSlug: talk.eventSlug,
-    });
-    return null;
+function statusLabel(status: string): string {
+  return status
+    .toLowerCase()
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+function invitationCopy(
+  status: string,
+  invitation: { state: string; deadline?: Date },
+): string | null {
+  if (status === 'CONFIRMED') return 'Your participation is confirmed.';
+  if (invitation.state === 'pending' && invitation.deadline) {
+    return `Please respond by ${invitation.deadline.toUTCString()}.`;
   }
+  if (invitation.state === 'overdue') {
+    return invitation.deadline
+      ? `The response deadline of ${invitation.deadline.toUTCString()} has passed. Please contact the organizer.`
+      : 'The response deadline has passed. Please contact the organizer.';
+  }
+  if (status === 'ACCEPTED') {
+    return 'Please contact the organizer about this invitation.';
+  }
+  return null;
 }
 
 export default async function SpeakerPage() {
-  await requireRole('speaker');
-  const user = await getCurrentUser();
-
-  const submissions =
-    user != null
-      ? await prisma.cfpSubmission.findMany({
-          where: {
-            status: { in: ['CONFIRMED', 'ACCEPTED'] },
-            OR: [
-              { clerkUserId: user.id },
-              ...(user.email
-                ? [
-                    {
-                      email: {
-                        equals: user.email,
-                        mode: 'insensitive' as const,
-                      },
-                    },
-                  ]
-                : []),
-            ],
-          },
-          orderBy: { updatedAt: 'desc' },
-          take: 10,
-          select: {
-            id: true,
-            talkTitle: true,
-            status: true,
-            bio: true,
-            photoUrl: true,
-            slidesUrl: true,
-            avNeeds: true,
-            sessionId: true,
-            clerkUserId: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-            event: { select: { slug: true } },
-            session: {
-              select: { startTime: true, slidesUrl: true },
-            },
-          },
-        })
-      : [];
-
-  const talks = user
-    ? await Promise.all(
-        submissions.map(async (submission) => ({
-          submission,
-          publicShareKitHref: await resolveTalkShareKitHref(user, {
-            status: submission.status,
-            clerkUserId: submission.clerkUserId,
-            email: submission.email,
-            firstName: submission.firstName,
-            lastName: submission.lastName,
-            sessionId: submission.sessionId,
-            eventSlug: submission.event.slug,
-          }),
-        })),
-      )
-    : [];
+  const actor = await requirePageActor('/speaker');
+  const talks = await loadSpeakerPortalTalks(actor);
 
   return (
-    <>
-      {talks.length > 0 ? (
-        <div className="mx-auto w-full max-w-2xl space-y-10 px-4 pt-10 sm:px-6">
-          {talks.map(({ submission, publicShareKitHref }) => {
-            const checklist = buildSpeakerSuccessChecklist({
-              eventSlug: submission.event.slug,
-              publicShareKitHref,
-              cfp: {
-                status: submission.status,
-                bio: submission.bio,
-                photoUrl: submission.photoUrl,
-                slidesUrl: submission.slidesUrl,
-                avNeeds: submission.avNeeds,
-                sessionId: submission.sessionId,
-              },
-              session: submission.session
-                ? {
-                    startTime: submission.session.startTime,
-                    slidesUrl: submission.session.slidesUrl,
-                  }
-                : null,
-            });
+    <main className="mx-auto w-full max-w-2xl px-4 py-10 sm:px-6">
+      <p className="text-xs font-semibold uppercase tracking-widest text-[#0055FF]">
+        Speaker portal
+      </p>
+      <h1 className="mt-2 text-3xl font-bold tracking-tight text-gray-900">
+        Your talks
+      </h1>
+      <p className="mt-3 text-gray-600">
+        Each accepted or confirmed talk lists its event, readiness checklist,
+        status, response deadline, and headshot. Opening this page does not
+        claim a submission. When a confirmed talk is on a released public
+        schedule, the readiness checklist includes a link to the public share
+        kit.
+      </p>
+      {talks.length === 0 ? (
+        <p className="mt-8 text-sm text-gray-600">
+          No accepted or confirmed talks are available for this account.
+        </p>
+      ) : (
+        <ul className="mt-8 space-y-10">
+          {talks.map((talk) => {
+            const deadline = invitationCopy(talk.status, talk.invitation);
             return (
-              <section key={submission.id} className="space-y-4">
-                <h2 className="text-lg font-semibold text-gray-900">
-                  {submission.talkTitle}
-                </h2>
+              <li
+                key={talk.id}
+                className="space-y-5 rounded-xl border border-gray-200 bg-white p-5"
+              >
+                <div>
+                  <p className="text-sm font-medium text-gray-600">
+                    {talk.event.name}
+                  </p>
+                  <h2 className="mt-1 text-xl font-semibold text-gray-900">
+                    {talk.talkTitle}
+                  </h2>
+                  <p className="mt-2 text-sm text-gray-700">
+                    Status: {statusLabel(talk.status)}
+                  </p>
+                  {deadline ? (
+                    <p className="mt-1 text-sm text-gray-700">{deadline}</p>
+                  ) : null}
+                  {talk.canRespond ? (
+                    <p className="mt-2">
+                      <Link
+                        href={talk.responsePath}
+                        className="text-sm font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
+                      >
+                        Review invitation
+                      </Link>
+                    </p>
+                  ) : talk.responseBlockedReason === 'demo' ? (
+                    <p className="mt-2 text-sm text-gray-700">
+                      Demo events do not accept invitation responses.
+                    </p>
+                  ) : talk.responseBlockedReason === 'unverified-email' ? (
+                    <p className="mt-2 text-sm text-gray-700">
+                      Verify the invited email on this account to respond to
+                      this invitation.
+                    </p>
+                  ) : talk.responseBlockedReason === 'organizer' ? (
+                    <p className="mt-2 text-sm text-gray-700">
+                      Please contact the organizer about this invitation.
+                    </p>
+                  ) : null}
+                </div>
                 <SuccessChecklistPanel
-                  checklist={checklist}
-                  headingId={`speaker-checklist-${submission.id}`}
+                  checklist={talk.checklist}
+                  headingId={`speaker-checklist-${talk.id}`}
                 />
                 <SpeakerHeadshotUploader
-                  submissionId={submission.id}
-                  talkTitle={submission.talkTitle}
-                  photoUrl={submission.photoUrl}
+                  submissionId={talk.id}
+                  talkTitle={talk.talkTitle}
+                  photoUrl={talk.photoUrl}
                 />
-              </section>
+              </li>
             );
           })}
-        </div>
-      ) : null}
-      <RoleStub
-        role="Speaker"
-        title="Welcome, speaker"
-        description="Your speaker dashboard is under construction. Soon you'll manage your talks, travel, and session logistics here. When a confirmed talk is on a released public schedule, the readiness checklist includes a link to your I'm speaking share kit."
-        comingSoon={[
-          'Your accepted sessions and schedule slots',
-          'Slide and recording uploads',
-          'Speaker communications and reminders',
-          'Bio and headshot management',
-        ]}
-      />
-    </>
+        </ul>
+      )}
+    </main>
   );
 }
