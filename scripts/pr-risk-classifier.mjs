@@ -239,7 +239,7 @@ export async function fetchPullRequestFiles(repo, pullNumber) {
       // and a large sync PR (2,655 files, about 17 MB of JSON) overflowed the
       // execFile maxBuffer below when the full payload was returned.
       "--jq",
-      ".[].filename",
+      ".[].filename | tojson",
       `repos/${repo}/pulls/${pullNumber}/files?per_page=100`,
     ],
     {
@@ -248,9 +248,11 @@ export async function fetchPullRequestFiles(repo, pullNumber) {
       env: process.env,
     }
   );
+  // tojson keeps one filename per line even when the name contains a newline.
   return stdout
     .split(String.fromCharCode(10))
     .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line));
 }
 
 async function ghJson(args) {
