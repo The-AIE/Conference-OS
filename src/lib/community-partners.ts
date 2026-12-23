@@ -266,27 +266,36 @@ export async function listPublicPartnersByKind(eventId: string): Promise<
   return grouped;
 }
 
+function rejectDuplicatePartnerName(existing: { notes: string | null } | null) {
+  if (!existing) return;
+  const existingMeta = parseCommunityPartnerNotes(existing.notes);
+  if (existingMeta.isCommunityPartner) {
+    throw new Error('A community partner with this name already exists.');
+  }
+  throw new Error('An affiliate organization with this name already exists.');
+}
+
 export async function createCommunityPartner(
   eventId: string,
   input: CommunityPartnerParsedInput & { logoUrl: string | null }
 ): Promise<{ id: string }> {
-  const tier = await ensureCommunityPartnerTier(eventId);
   const name = input.name.trim();
+  rejectDuplicatePartnerName(
+    await prisma.affiliateOrganization.findFirst({
+      where: { eventId, name },
+    }),
+  );
+  const tier = await ensureCommunityPartnerTier(eventId);
   const contactName = input.contactName?.trim() || name;
   const contactEmail =
     input.contactEmail?.trim() || syntheticPartnerContactEmail(name, eventId);
 
   return prisma.$transaction(async (tx) => {
-    const existing = await tx.affiliateOrganization.findFirst({
-      where: { eventId, name },
-    });
-    if (existing) {
-      const existingMeta = parseCommunityPartnerNotes(existing.notes);
-      if (existingMeta.isCommunityPartner) {
-        throw new Error('A community partner with this name already exists.');
-      }
-      throw new Error('An affiliate organization with this name already exists.');
-    }
+    rejectDuplicatePartnerName(
+      await tx.affiliateOrganization.findFirst({
+        where: { eventId, name },
+      }),
+    );
 
     const org = await tx.affiliateOrganization.create({
       data: {

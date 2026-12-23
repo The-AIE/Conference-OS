@@ -7,10 +7,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeCommunityPartnerNotes } from "@/lib/community-partners-core";
 
 const affiliateFindFirst = vi.hoisted(() => vi.fn());
+const sponsorTierFindFirst = vi.hoisted(() => vi.fn());
 const writes = vi.hoisted(() => ({
   affiliateUpdate: vi.fn(), affiliateCreate: vi.fn(),
   eventSponsorCreate: vi.fn(), eventSponsorUpdate: vi.fn(),
   sponsorCreate: vi.fn(), sponsorUpdate: vi.fn(), inviteCreate: vi.fn(),
+  sponsorTierCreate: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -52,7 +54,12 @@ vi.mock("@/lib/db", () => ({
         },
         virtualBooth: { updateMany: async () => ({ count: 0 }) },
       }),
-    sponsorTier: { findFirst: async () => ({ id: "tier-1" }) },
+    affiliateOrganization: { findFirst: affiliateFindFirst },
+    sponsorTier: {
+      findFirst: sponsorTierFindFirst,
+      aggregate: async () => ({ _max: { displayOrder: 0 } }),
+      create: writes.sponsorTierCreate,
+    },
   },
 }));
 
@@ -77,7 +84,10 @@ function expectNoWrites() {
 }
 
 describe("createCommunityPartner same-name rejection", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sponsorTierFindFirst.mockResolvedValue({ id: "tier-1" });
+  });
 
   it("rejects an active community partner without writing", async () => {
     affiliateFindFirst.mockResolvedValue({ id: "org-1", notes: partnerNotes });
@@ -111,6 +121,19 @@ describe("createCommunityPartner same-name rejection", () => {
     await expect(createCommunityPartner("event-1", input)).rejects.toThrow(
       "An affiliate organization with this name already exists.",
     );
+    expectNoWrites();
+  });
+
+  it("rejects a same-name affiliate before creating a missing community-partner tier", async () => {
+    sponsorTierFindFirst.mockResolvedValue(null);
+    affiliateFindFirst.mockResolvedValue({
+      id: "org-2",
+      notes: "Scholarship org",
+    });
+    await expect(createCommunityPartner("event-1", input)).rejects.toThrow(
+      "An affiliate organization with this name already exists.",
+    );
+    expect(writes.sponsorTierCreate).not.toHaveBeenCalled();
     expectNoWrites();
   });
 });

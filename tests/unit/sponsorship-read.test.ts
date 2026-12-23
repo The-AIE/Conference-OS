@@ -324,4 +324,36 @@ describe("sponsorship read boundary queries", () => {
       overrideAllotment: 5,
     });
   });
+
+  it("keeps ordinary sponsor usage when the partner budget read fails", async () => {
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      {
+        id: "gold",
+        notes: null,
+        customBenefits: null,
+        tier: { ticketsIncluded: 3 },
+        compTickets: [{ status: "CLAIMED" }],
+      },
+      {
+        id: "partner",
+        notes: "[cos:communityPartner affiliateOrgId=org-1 eventSponsorId=partner]",
+        customBenefits: null,
+        tier: { ticketsIncluded: 0 },
+        compTickets: [{ status: "SENT" }],
+      },
+    ]);
+
+    const result = await getCompTicketUsageByEvent("event_1");
+
+    expect(result.get("gold")).toMatchObject({
+      allotment: 3,
+      used: 1,
+      remaining: 2,
+    });
+    expect(result.get("partner")).toMatchObject({
+      allotment: 0,
+      used: 1,
+      remaining: 0,
+    });
+  });
 });

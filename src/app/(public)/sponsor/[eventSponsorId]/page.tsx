@@ -236,7 +236,7 @@ export default async function SponsorshipDetailPage({
       orderBy: [{ price: "asc" }, { name: "asc" }],
       select: { id: true, name: true, isComped: true, price: true },
     }),
-    getCompTicketUsage(es.id),
+    demoPreview ? Promise.resolve(null) : getCompTicketUsage(es.id),
     loadPartnerDiscountCodeView(es, { maskCode: demoPreview }),
   ]);
 
@@ -280,7 +280,7 @@ export default async function SponsorshipDetailPage({
     tierTicketsIncluded: es.tier.ticketsIncluded,
     customBenefits: demoPreview ? null : es.customBenefits,
   });
-  const dashboardCompUsage = demoPreview
+  const dashboardCompUsage = demoPreview || !compUsage
     ? computeCompAllotmentUsage(allotment, passes)
     : compUsage;
 
@@ -446,7 +446,7 @@ export default async function SponsorshipDetailPage({
           remaining: dashboardCompUsage.remaining,
           summaryLabel: dashboardCompUsage.summaryLabel,
           tierTicketsIncluded: es.tier.ticketsIncluded,
-          ...(!demoPreview
+          ...(!demoPreview && compUsage
             ? { overrideAllotment: compUsage.overrideAllotment }
             : {}),
         }}

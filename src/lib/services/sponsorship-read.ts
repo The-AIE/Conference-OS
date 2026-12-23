@@ -349,11 +349,16 @@ export async function getCompTicketUsageByEvent(eventId: string) {
       overrideAllotment: number | null;
     }
   >();
-  const partnerBudgets = sponsors.some(
+  let partnerBudgets: Awaited<ReturnType<typeof readSponsorPassBudgetsForEvent>> | null = null;
+  if (sponsors.some(
     (eventSponsor) => parseCommunityPartnerNotes(eventSponsor.notes).isCommunityPartner,
-  )
-    ? await readSponsorPassBudgetsForEvent(prisma, eventId)
-    : null;
+  )) {
+    try {
+      partnerBudgets = await readSponsorPassBudgetsForEvent(prisma, eventId);
+    } catch {
+      partnerBudgets = null;
+    }
+  }
   for (const eventSponsor of sponsors) {
     if (parseCommunityPartnerNotes(eventSponsor.notes).isCommunityPartner) {
       const usage = partnerBudgets?.get(eventSponsor.id);
