@@ -211,7 +211,8 @@ passes do not yet block scholarship approval. A lower
 `compTicketAllotment` override restricts the sponsor-pass budget
 further. Revoking an unclaimed pass returns the slot. Removing a linked
 sponsor retires that partner link. Adding the same partner name again
-restores that retained affiliate and its existing budget.
+restores that retained affiliate and its existing budget, unless the
+original sponsor already has an ordinary sponsorship on that event.
 
 ## Configure support queues and routing
 

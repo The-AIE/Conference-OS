@@ -27,7 +27,8 @@ import {
 } from "@/lib/url-validation";
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
 import { ensurePrimaryFromEmbedded } from "@/lib/org-partner-contacts";
-import { isRetiredCommunityPartnerSponsor, releaseRetiredTierTombstones, visibleTierCapacityWhere } from "@/lib/community-partner-retirement";
+import { releaseRetiredTierTombstones, visibleTierCapacityWhere } from "@/lib/community-partner-retirement";
+import { assertPortalBoothWrite, type PortalSponsorActor } from "@/lib/sponsor-portal-actor";
 import {
   setCompTicketAllotmentOverride as setCompTicketAllotmentOverrideShared,
 } from "@/lib/event-sponsor-custom-benefits";
@@ -120,20 +121,6 @@ function throwIfBoothRetired(status: string): void {
   }
 }
 
-async function assertPortalBoothWrite(
-  tx: Prisma.TransactionClient,
-  es: { id: string; eventId: string; sponsorId: string; notes: string | null },
-  authorizedSponsorId?: string,
-) {
-  if (!authorizedSponsorId) return;
-  if (es.sponsorId !== authorizedSponsorId) {
-    throw new Error("Sponsorship not found for this event.");
-  }
-  if (await isRetiredCommunityPartnerSponsor({ id: es.id, eventId: es.eventId, notes: es.notes }, tx)) {
-    throw new Error("Sponsorship not found for this event.");
-  }
-}
-
 /**
  * A blank event id must not become a where-clause that matches every row.
  * Callers that cannot resolve an event fail closed.
@@ -175,12 +162,14 @@ async function requireEventSponsor(
   db: SponsorshipDb,
   eventId: string,
   eventSponsorId: string,
+  portal?: PortalSponsorActor,
 ) {
   const es = await db.eventSponsor.findFirst({
     where: { id: eventSponsorId, eventId },
-    select: { id: true, eventId: true, tierId: true, customBenefits: true },
+    select: { id: true, eventId: true, tierId: true, customBenefits: true, sponsorId: true, notes: true },
   });
   if (!es) throw new Error("Sponsorship not found for this event.");
+  if (portal) await assertPortalBoothWrite(db as Prisma.TransactionClient, es, portal);
   return es;
 }
 
@@ -931,7 +920,7 @@ function boothIsClaimable(booth: { status: string; heldUntil: Date | null; event
  * a concurrent claim of the same booth loses. Any prior un-confirmed hold
  * by the same sponsor is released.
  */
-export async function holdBooth(eventId: string, eventSponsorId: string, boothId: string, authorizedSponsorId?: string) {
+export async function holdBooth(eventId: string, eventSponsorId: string, boothId: string, authorizedSponsorId?: string | PortalSponsorActor) {
   requireEventId(eventId);
   return withSerializableRetry(async (tx) => {
     const es = await tx.eventSponsor.findFirst({
@@ -991,7 +980,7 @@ export async function holdBooth(eventId: string, eventSponsorId: string, boothId
 }
 
 /** Confirm the held booth → ASSIGNED, and denormalize onto EventSponsor. */
-export async function confirmBooth(eventId: string, eventSponsorId: string, boothId: string, authorizedSponsorId?: string) {
+export async function confirmBooth(eventId: string, eventSponsorId: string, boothId: string, authorizedSponsorId?: string | PortalSponsorActor) {
   requireEventId(eventId);
   return prisma.$transaction(async (tx) => {
     const es = await tx.eventSponsor.findFirst({
@@ -1020,7 +1009,7 @@ export async function confirmBooth(eventId: string, eventSponsorId: string, boot
   }).catch(sponsorshipTransactionConflict);
 }
 
-export async function releaseBooth(eventId: string, boothId: string, portal?: { eventSponsorId: string; sponsorId: string }) {
+export async function releaseBooth(eventId: string, boothId: string, portal?: { eventSponsorId: string; sponsorId: string; clerkUserId?: string; email?: string }) {
   requireEventId(eventId);
   return prisma.$transaction(async (tx) => {
     const booth = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
@@ -1033,7 +1022,7 @@ export async function releaseBooth(eventId: string, boothId: string, portal?: { 
         select: { id: true, eventId: true, sponsorId: true, notes: true },
       });
       if (!es) throw new Error("Sponsorship not found for this event.");
-      await assertPortalBoothWrite(tx, es, portal.sponsorId);
+      await assertPortalBoothWrite(tx, es, portal.clerkUserId && portal.email ? { sponsorId: portal.sponsorId, clerkUserId: portal.clerkUserId, email: portal.email } : portal.sponsorId);
     }
     const updated = await tx.boothSpace.updateMany({
       where: {
@@ -1066,12 +1055,13 @@ export async function upsertVirtualBooth(
   eventId: string,
   eventSponsorId: string,
   input: z.infer<typeof virtualBoothInputSchema>,
+  portal?: PortalSponsorActor,
 ) {
   requireEventId(eventId);
   const data = virtualBoothInputSchema.parse(input);
   const clean = { ...data, videoUrl: data.videoUrl || null };
   return prisma.$transaction(async (tx) => {
-    await requireEventSponsor(tx, eventId, eventSponsorId);
+    await requireEventSponsor(tx, eventId, eventSponsorId, portal);
     return tx.virtualBooth.upsert({
       where: { eventSponsorId },
       create: { eventSponsorId, ...clean },
@@ -1090,11 +1080,12 @@ export async function addOffer(
   eventId: string,
   eventSponsorId: string,
   input: z.input<typeof offerInputSchema>,
+  portal?: PortalSponsorActor,
 ) {
   requireEventId(eventId);
   const data = offerInputSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    await requireEventSponsor(tx, eventId, eventSponsorId);
+    await requireEventSponsor(tx, eventId, eventSponsorId, portal);
     const booth = await requireBooth(tx, eventSponsorId);
     const count = await tx.virtualBoothOffer.count({ where: { boothId: booth.id } });
     if (count >= MAX_OFFERS_PER_BOOTH) {
@@ -1148,11 +1139,12 @@ export async function addAsset(
   eventId: string,
   eventSponsorId: string,
   input: z.infer<typeof assetInputSchema>,
+  portal?: PortalSponsorActor,
 ) {
   requireEventId(eventId);
   const data = assetInputSchema.parse(input);
   return prisma.$transaction(async (tx) => {
-    await requireEventSponsor(tx, eventId, eventSponsorId);
+    await requireEventSponsor(tx, eventId, eventSponsorId, portal);
     const booth = await requireBooth(tx, eventSponsorId);
     const count = await tx.virtualBoothAsset.count({ where: { boothId: booth.id } });
     return tx.virtualBoothAsset.create({

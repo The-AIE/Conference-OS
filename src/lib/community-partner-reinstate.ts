@@ -91,7 +91,8 @@ export async function reinstateCommunityPartner(
             contactEmail: input.contactEmail,
             clerkUserId:
               original.clerkUserId &&
-              normalizeContactEmail(original.contactEmail) === normalizeContactEmail(input.contactEmail)
+              normalizeContactEmail(original.contactEmail) === normalizeContactEmail(input.contactEmail) &&
+              (await primaryContactOwnsBinding(tx, originalSponsorId, original.clerkUserId, input.contactEmail))
                 ? original.clerkUserId
                 : null,
           },
@@ -196,7 +197,8 @@ export async function reinstateCommunityPartner(
             clerkUserId:
               retainedSponsor?.clerkUserId &&
               sharedElsewhere > 0 &&
-              normalizeContactEmail(retainedSponsor.contactEmail) === normalizeContactEmail(input.contactEmail)
+              normalizeContactEmail(retainedSponsor.contactEmail) === normalizeContactEmail(input.contactEmail) &&
+              (await primaryContactOwnsBinding(tx, retainedSponsor.id, retainedSponsor.clerkUserId, input.contactEmail))
                 ? retainedSponsor.clerkUserId
                 : null,
           },
@@ -265,6 +267,23 @@ export async function reinstateCommunityPartner(
     }
   }
   return { id: input.org.id };
+}
+
+async function primaryContactOwnsBinding(
+  tx: Prisma.TransactionClient,
+  sponsorId: string,
+  clerkUserId: string | null,
+  contactEmail: string,
+) {
+  if (!clerkUserId) return false;
+  const grants = await tx.partnerOnboardingInvite.findMany({
+    where: { sponsorId, clerkUserId, status: 'REDEEMED' },
+    select: { email: true },
+  });
+  if (grants.some((grant) => normalizeContactEmail(grant.email) === normalizeContactEmail(contactEmail))) {
+    return true;
+  }
+  return grants.length === 0;
 }
 
 async function syncPrimaryContact(

@@ -185,9 +185,22 @@ export async function listUnrenewedSponsors(input: {
         eventId: { in: Array.from(targetIds) },
         subjectKind: "EVENT_SPONSOR",
       },
-      select: { contactId: true },
+      select: { contactId: true, subjectId: true },
     });
-    for (const l of renewedLinks) renewedContactIds.add(l.contactId);
+    const liveSponsorIds = new Set(
+      (
+        await prisma.eventSponsor.findMany({
+          where: {
+            id: { in: renewedLinks.map((link) => link.subjectId) },
+            sponsor: { NOT: { contactEmail: { endsWith: "@tombstone.invalid" } } },
+          },
+          select: { id: true },
+        })
+      ).map((row) => row.id),
+    );
+    for (const l of renewedLinks) {
+      if (liveSponsorIds.has(l.subjectId)) renewedContactIds.add(l.contactId);
+    }
   }
 
   // Resolve prior deal → contactId when possible.

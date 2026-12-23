@@ -31,11 +31,15 @@ const mocks = vi.hoisted(() => {
     bugReportCount: vi.fn(),
     broadcastCount: vi.fn(),
     sponsorForUser: vi.fn(),
+    sponsorForEventUser: vi.fn(),
   };
 });
 
 vi.mock('@/lib/services/sponsorship', () => ({
   sponsorForUser: mocks.sponsorForUser,
+}));
+vi.mock('@/lib/sponsor-portal-actor', () => ({
+  sponsorForEventUser: mocks.sponsorForEventUser,
 }));
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -83,6 +87,7 @@ describe('morning-brief-data', () => {
     mocks.cfpReviewerFindFirst.mockResolvedValue(null);
     mocks.cfpSubmissionFindFirst.mockResolvedValue(null);
     mocks.sponsorForUser.mockResolvedValue(null);
+    mocks.sponsorForEventUser.mockResolvedValue(null);
     mocks.volunteerSignupFindFirst.mockResolvedValue(null);
     mocks.vendorFindFirst.mockResolvedValue(null);
     mocks.registrationCount.mockResolvedValue(10);

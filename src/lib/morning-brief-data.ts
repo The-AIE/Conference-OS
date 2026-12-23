@@ -28,7 +28,7 @@ import {
   type MorningBriefRole,
 } from '@/lib/morning-brief';
 import { ACTIVE_SESSION_SIGNUP_STATUSES } from '@/lib/session-signups';
-import { sponsorForUser } from '@/lib/services/sponsorship';
+import { sponsorForEventUser } from '@/lib/sponsor-portal-actor';
 import { resolvePrimaryContact } from '@/lib/org-partner-contacts-core';
 
 export type EventBriefContext = {
@@ -167,7 +167,7 @@ async function resolveRolesForPerson(input: {
         select: { id: true },
       }),
       input.clerkUserId || email
-        ? sponsorForUser(input.clerkUserId || '', email)
+        ? sponsorForEventUser(input.eventId, input.clerkUserId || '', email)
         : Promise.resolve(null),
       prisma.volunteerSignup.findFirst({
         where: {
@@ -372,7 +372,7 @@ async function assembleSponsor(
   dayLabel: string,
   person: { name: string; email: string; clerkUserId?: string | null }
 ): Promise<MorningBrief | null> {
-  const sponsor = await sponsorForUser(person.clerkUserId || '', person.email);
+  const sponsor = await sponsorForEventUser(event.id, person.clerkUserId || '', person.email);
   if (!sponsor) return null;
 
   const es = await prisma.eventSponsor.findFirst({

@@ -428,6 +428,26 @@ export default async function SponsorshipDetailPage({
     purchaseCount: addOn._count.purchases,
   }));
 
+  if (!demoPreview && user && user.role !== "admin") {
+    const current = await prisma.eventSponsor.findUnique({
+      where: { id: es.id },
+      select: { sponsorId: true },
+    });
+    if (!current || current.sponsorId !== es.sponsorId) redirect("/sponsor");
+    const sponsor = await prisma.sponsor.findUnique({
+      where: { id: es.sponsorId },
+      select: { clerkUserId: true, contactEmail: true, contacts: { select: { email: true } } },
+    });
+    if (
+      !sponsor ||
+      !user.email ||
+      sponsor.clerkUserId !== user.id ||
+      !emailIsOnSponsorRecord(user.email, sponsor, sponsor.contacts)
+    ) {
+      redirect("/sponsor");
+    }
+  }
+
   return (
     <>
       <SponsorDashboard

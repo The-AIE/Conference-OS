@@ -231,8 +231,14 @@ export async function releaseRetiredTierTombstones(
     select: { id: true },
   });
   if (!replacement) throw sponsorshipPublicError.tierAssigned(rows.length);
-  await tx.eventSponsor.updateMany({
-    where: { id: { in: rows.map((row) => row.id) }, eventId },
+  const moved = await tx.eventSponsor.updateMany({
+    where: {
+      id: { in: rows.map((row) => row.id) },
+      eventId,
+      tierId,
+      sponsor: { contactEmail: { endsWith: RETIRED_PARTNER_TOMBSTONE_EMAIL_SUFFIX } },
+    },
     data: { tierId: replacement.id },
   });
+  if (moved.count !== rows.length) throw sponsorshipPublicError.tierAssigned(rows.length);
 }

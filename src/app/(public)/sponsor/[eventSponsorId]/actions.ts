@@ -125,8 +125,12 @@ export async function holdBoothAction(eventSponsorId: string, boothId: string): 
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
-    await sponsorship.holdBooth(es.event.id, eventSponsorId, boothId, es.sponsorId);
+    const { user, es } = await authorize(eventSponsorId);
+    await sponsorship.holdBooth(es.event.id, eventSponsorId, boothId, {
+      sponsorId: es.sponsorId,
+      clerkUserId: user.id,
+      email: user.email ?? "",
+    });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -144,8 +148,12 @@ export async function confirmBoothAction(eventSponsorId: string, boothId: string
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
-    await sponsorship.confirmBooth(es.event.id, eventSponsorId, boothId, es.sponsorId);
+    const { user, es } = await authorize(eventSponsorId);
+    await sponsorship.confirmBooth(es.event.id, eventSponsorId, boothId, {
+      sponsorId: es.sponsorId,
+      clerkUserId: user.id,
+      email: user.email ?? "",
+    });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -163,14 +171,19 @@ export async function releaseMyBoothAction(eventSponsorId: string, boothId: stri
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
+    const { user, es } = await authorize(eventSponsorId);
     const booth = await prisma.boothSpace.findFirst({
       where: { id: boothId, eventId: es.event.id, eventSponsorId },
     });
     if (!booth) {
       throw appError('ERR_API_001', { message: 'That booth is not yours to release.' });
     }
-    await sponsorship.releaseBooth(es.event.id, boothId, { eventSponsorId, sponsorId: es.sponsorId });
+    await sponsorship.releaseBooth(es.event.id, boothId, {
+      eventSponsorId,
+      sponsorId: es.sponsorId,
+      clerkUserId: user.id,
+      email: user.email ?? "",
+    });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -218,12 +231,16 @@ export async function saveVirtualBoothAction(eventSponsorId: string, input: Virt
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
+    const { user, es } = await authorize(eventSponsorId);
     await sponsorship.upsertVirtualBooth(es.event.id, eventSponsorId, {
       headline: input.headline ?? null,
       body: input.body ?? null,
       videoUrl: input.videoUrl ?? '',
       isPublished: input.isPublished ?? true,
+    }, {
+      sponsorId: es.sponsorId,
+      clerkUserId: user.id,
+      email: user.email ?? "",
     });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
@@ -249,8 +266,12 @@ export async function addOfferAction(eventSponsorId: string, input: OfferInput):
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
-    await sponsorship.addOffer(es.event.id, eventSponsorId, { ctaLabel: 'Learn more', ...input });
+    const { user, es } = await authorize(eventSponsorId);
+    await sponsorship.addOffer(es.event.id, eventSponsorId, { ctaLabel: 'Learn more', ...input }, {
+      sponsorId: es.sponsorId,
+      clerkUserId: user.id,
+      email: user.email ?? "",
+    });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -303,8 +324,12 @@ export async function addAssetAction(eventSponsorId: string, input: AssetInput):
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
-    await sponsorship.addAsset(es.event.id, eventSponsorId, input);
+    const { user, es } = await authorize(eventSponsorId);
+    await sponsorship.addAsset(es.event.id, eventSponsorId, input, {
+      sponsorId: es.sponsorId,
+      clerkUserId: user.id,
+      email: user.email ?? "",
+    });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
