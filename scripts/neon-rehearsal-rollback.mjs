@@ -2789,11 +2789,11 @@ export async function runRollback(input) {
     for (const item of residual) {
       await input.query(item.sql);
       residualDropped += 1;
+      // JSON-encode PR-controlled catalog names so they stay single-line data
+      // and cannot forge rollback evidence records or workflow directives.
       log(
         "NEON_REHEARSAL_ROLLBACK_RESIDUAL_INDEX_DROPPED=" +
-          item.tablename +
-          "." +
-          item.indexname,
+          JSON.stringify(item.tablename + "." + item.indexname),
       );
     }
     if (residualDropped > 0) executed = true;
