@@ -144,9 +144,22 @@ export function evaluateReconciliation({
     return { reconciled, rejected: [...outOfOrder], errors };
   }
 
+  // Only a declared migration that is itself newly added and out of order
+  // may stand in for a later base migration. A declaration naming a migration
+  // already on the base branch is rejected, so it cannot hide that migration
+  // from the undeclared-later check without its digest being validated.
+  const outOfOrderSet = new Set(outOfOrder);
   const declaredOutOfOrder = new Set();
   for (const entry of reconciliations) {
-    for (const name of Object.keys(entry.migrations)) declaredOutOfOrder.add(name);
+    for (const name of Object.keys(entry.migrations)) {
+      if (baseSet.has(name)) {
+        errors.push(
+          'Reconciliation declares ' + q(name) + ', which is already on the base branch; only newly added migrations can be reconciled.',
+        );
+        continue;
+      }
+      if (outOfOrderSet.has(name)) declaredOutOfOrder.add(name);
+    }
   }
 
   for (const name of outOfOrder) {

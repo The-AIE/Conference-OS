@@ -104,6 +104,28 @@ describe("migration ordering reconciliation (#824)", () => {
     expect(evaluation.errors.join("\n")).toContain("not declared");
   });
 
+  it("rejects a declaration that names a migration already on the base branch", () => {
+    // Review finding on #849: listing an existing later base migration as
+    // out-of-order skipped it in the undeclared-later check without ever
+    // validating its digest.
+    const later = "20261205000000_other_installation_change";
+    const text = manifest({
+      migrations: {
+        [UP_A]: sha256Hex(sql[UP_A]),
+        [UP_B]: sha256Hex(sql[UP_B]),
+        [later]: sha256Hex("-- later\n"),
+      },
+    });
+    const { evaluation } = run(text, {
+      base: [OLD, later, INSTALL],
+      head: [OLD, UP_A, UP_B, later, INSTALL],
+      baseSql: { [later]: "-- later\n" },
+      headSql: { [later]: "-- later\n" },
+    });
+    expect(evaluation.rejected).toContain(UP_A);
+    expect(evaluation.errors.join("\n")).toContain("already on the base branch");
+  });
+
   it("fails closed on a malformed manifest", () => {
     const { evaluation } = run("{not json");
     expect(evaluation.reconciled).toEqual([]);
