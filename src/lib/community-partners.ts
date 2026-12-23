@@ -287,7 +287,7 @@ export async function createCommunityPartner(
   const contactEmail =
     input.contactEmail?.trim() || syntheticPartnerContactEmail(name, eventId);
 
-  return prisma.$transaction(async (tx) => {
+  return withSerializableRetry(async (tx) => {
     const existing = await tx.affiliateOrganization.findFirst({
       where: { eventId, name },
     });
