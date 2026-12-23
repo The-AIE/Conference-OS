@@ -13,7 +13,7 @@ const ROOT = resolve(new URL("..", import.meta.url).pathname);
 const WORKFLOWS = resolve(ROOT, ".github", "workflows");
 const PRIVATE_INVENTORY = "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}";
 const INVENTORY_ENV = "CONFERENCEOS_DATABASE_IDENTIFIERS";
-const COMPLETE_PIN = "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@a089aa48413b1654476eb5d7f2d11ae4c86d249a";
+const COMPLETE_PIN = "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@bd92e3231e94c6f738930e532053c948272fa66d";
 const CALLER = "neon-schema-rehearsal.yml";
 const CALLER_JOBS = ["neon-schema-rehearsal", "neon-cow-delete"];
 const REHEARSAL_IF = "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'";
