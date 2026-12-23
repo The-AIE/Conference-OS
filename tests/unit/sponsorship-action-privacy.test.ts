@@ -76,6 +76,13 @@ it('retains the exact typed exhausted-conflict envelope', () => {
 it.each(['ERR_API_001', 'ERR_AUTH_001', 'ERR_AUTH_002'] as const)('%s retains explicitly public typed validation or authorization copy', code => {
   expect(sponsorshipActionFailure(appError(code, { message: 'Intentionally public copy' }))).toEqual({ success: false, error: 'Intentionally public copy' });
 });
+it('exposes the invalid community-partner link reason for comp allocation', async () => {
+  const { sponsorshipPublicError } = await import('@/lib/services/sponsorship-public-errors');
+  expect(sponsorshipActionFailure(sponsorshipPublicError.partnerLinkInvalid())).toEqual({
+    success: false,
+    error: 'Community partner organization link is invalid for this event.',
+  });
+});
 it.each([
   () => diagnostic(),
   () => Object.assign(diagnostic(), { name: 'DemoModeMutationError', demoMode: true, status: 403 }),

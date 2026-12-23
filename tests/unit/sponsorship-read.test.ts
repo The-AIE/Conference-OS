@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   eventSponsorFindMany: vi.fn(),
   boothSpaceFindMany: vi.fn(),
   sponsorCompTicketFindUnique: vi.fn(),
+  sponsorCompTicketFindMany: vi.fn(),
   openContractUrl: vi.fn(),
 }));
 
@@ -30,7 +31,10 @@ vi.mock("@/lib/db", () => ({
       findMany: mocks.eventSponsorFindMany,
     },
     boothSpace: { findMany: mocks.boothSpaceFindMany },
-    sponsorCompTicket: { findUnique: mocks.sponsorCompTicketFindUnique },
+    sponsorCompTicket: {
+      findUnique: mocks.sponsorCompTicketFindUnique,
+      findMany: mocks.sponsorCompTicketFindMany,
+    },
   },
 }));
 
@@ -238,12 +242,12 @@ describe("sponsorship read boundary queries", () => {
       customBenefits: { compTicketAllotment: 4.9 },
       tier: { ticketsIncluded: 2 },
       event: { slug: "example-conf-2026" },
-      compTickets: [
-        { status: "CLAIMED" },
-        { status: "SENT" },
-        { status: "REVOKED" },
-      ],
     });
+    mocks.sponsorCompTicketFindMany.mockResolvedValue([
+      { status: "CLAIMED" },
+      { status: "SENT" },
+      { status: "REVOKED" },
+    ]);
 
     await expect(getCompTicketUsage("event_sponsor_1")).resolves.toMatchObject({
       eventSponsorId: "event_sponsor_1",
@@ -296,6 +300,7 @@ describe("sponsorship read boundary queries", () => {
       where: { eventId: "event_1" },
       select: {
         id: true,
+        notes: true,
         customBenefits: true,
         tier: { select: { ticketsIncluded: true } },
         compTickets: { select: { status: true } },
@@ -317,6 +322,38 @@ describe("sponsorship read boundary queries", () => {
       remaining: 4,
       tierTicketsIncluded: 2,
       overrideAllotment: 5,
+    });
+  });
+
+  it("keeps ordinary sponsor usage when the partner budget read fails", async () => {
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      {
+        id: "gold",
+        notes: null,
+        customBenefits: null,
+        tier: { ticketsIncluded: 3 },
+        compTickets: [{ status: "CLAIMED" }],
+      },
+      {
+        id: "partner",
+        notes: "[cos:communityPartner affiliateOrgId=org-1 eventSponsorId=partner]",
+        customBenefits: null,
+        tier: { ticketsIncluded: 0 },
+        compTickets: [{ status: "SENT" }],
+      },
+    ]);
+
+    const result = await getCompTicketUsageByEvent("event_1");
+
+    expect(result.get("gold")).toMatchObject({
+      allotment: 3,
+      used: 1,
+      remaining: 2,
+    });
+    expect(result.get("partner")).toMatchObject({
+      allotment: 0,
+      used: 1,
+      remaining: 0,
     });
   });
 });

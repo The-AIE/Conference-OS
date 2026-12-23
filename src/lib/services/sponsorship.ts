@@ -15,7 +15,7 @@ import { createLogger } from "@/lib/logger";
 import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
 import { withSerializableRetry, withSerializableRetryWithClient } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
-import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict } from '@/lib/services/sponsorship-public-errors';
+import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict, rethrowPartnerCompAllocationError } from '@/lib/services/sponsorship-public-errors';
 import { z } from "zod";
 import { mediumText } from "@/lib/schemas";
 import type { Prisma } from "@prisma/client";
@@ -45,6 +45,7 @@ import {
   resolveCompAllotment,
   compClaimUnavailableReason,
 } from "@/lib/sponsor-comp-tickets";
+import { assertCanConsumeSponsorPasses } from "@/lib/partner-pass-budget";
 import {
   createRegistrationInInventoryTransaction,
   runInventoryTransaction,
@@ -1377,9 +1378,7 @@ export type AllocatedCompTicket = {
  * Enforces allotment: used + count must not exceed allotment.
  * Returns raw tokens once (never stored).
  */
-export async function allocateCompTickets(input: z.infer<typeof allocateCompTicketsSchema>) {
-  return allocateCompTicketsWithClient(prisma, input);
-}
+export async function allocateCompTickets(input: z.infer<typeof allocateCompTicketsSchema>) { return allocateCompTicketsWithClient(prisma, input); }
 export async function allocateCompTicketsWithClient(client: Pick<typeof prisma, "$transaction" | "eventSponsor" | "ticketType">, input: z.infer<typeof allocateCompTicketsSchema>) {
   const data = allocateCompTicketsSchema.parse(input);
   requireEventId(data.eventId);
@@ -1389,36 +1388,34 @@ export async function allocateCompTicketsWithClient(client: Pick<typeof prisma, 
     select: {
       id: true,
       eventId: true,
-      event: { select: { id: true, slug: true } },
+      event: {
+        select: { id: true, slug: true },
+      },
     },
   });
-  if (!es) throw new Error("Sponsorship not found for this event.");
+  if (!es) {
+    throw new Error("Sponsorship not found for this event.");
+  }
 
   const ticketType = await client.ticketType.findFirst({
     where: { id: data.ticketTypeId, eventId: data.eventId },
-    select: { id: true, name: true },
+    select: {
+      id: true,
+      name: true,
+    },
   });
-  if (!ticketType) throw new Error("Ticket type not found for this event.");
+  if (!ticketType) {
+    throw new Error("Ticket type not found for this event.");
+  }
 
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
-  const seats = await withSerializableRetryWithClient(client, async (tx) => {
-      const current = await tx.eventSponsor.findFirst({
-        where: { id: es.id, eventId: data.eventId }, select: { customBenefits: true, tier: { select: { ticketsIncluded: true } } },
+  try {
+    return await withSerializableRetryWithClient(client, async (tx) => {
+      await assertCanConsumeSponsorPasses(tx, {
+        eventId: data.eventId,
+        eventSponsorId: es.id,
+        count: data.count,
       });
-      if (!current) throw new Error("Sponsorship not found for this event.");
-      const existing = await tx.sponsorCompTicket.findMany({
-        where: { eventSponsorId: es.id }, select: { status: true },
-      });
-      const allotment = resolveCompAllotment({
-        tierTicketsIncluded: current.tier.ticketsIncluded, customBenefits: current.customBenefits,
-      });
-      const usage = computeCompAllotmentUsage(allotment, existing);
-      if (!usage.canAllocate(data.count)) {
-        throw new Error(
-          `Allotment exceeded: ${usage.remaining} of ${usage.allotment} remaining; requested ${data.count}.`
-        );
-      }
-
       const created: AllocatedCompTicket[] = [];
       for (let i = 0; i < data.count; i += 1) {
         const issued = issueCompClaimToken({
@@ -1450,11 +1447,12 @@ export async function allocateCompTicketsWithClient(client: Pick<typeof prisma, 
           status: "ALLOCATED",
         });
       }
-      return created;
-    }, { classifier: "driver", exhaustion: "typed" }
-  );
-
-  return { seats, usage: await getCompTicketUsage(es.id, client) };
+      const usage = await getCompTicketUsage(es.id, tx);
+      return { seats: created, usage };
+    }, { classifier: "driver", exhaustion: "typed" });
+  } catch (error) {
+    rethrowPartnerCompAllocationError(error);
+  }
 }
 
 /**

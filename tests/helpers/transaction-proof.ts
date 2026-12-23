@@ -7,6 +7,22 @@ import { expect, chai } from 'vitest';
 import { isDriverSerializationConflict } from '@/lib/serializable-retry-policy';
 import { createArrivalBarrier } from './postgres-harness';
 
+/** Coordinate real database reads; the deadline fails, never releases a successful race. */
+export function readBarrier(parties = 2) {
+  let arrivals = 0;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  return async () => {
+    if (++arrivals === parties) release();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([ready, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Database read barrier timed out")), 3000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
+}
+
 /** One waiter per operation, including retries; a failed worker aborts all peers. */
 export async function runProofWorkers<T>(workers: ((wait: () => Promise<void>) => Promise<T>)[]) {
   const gate = createArrivalBarrier(workers.length);
