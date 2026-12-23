@@ -123,18 +123,25 @@ on `CrmContactLink`, `CrmNote`, `CrmTask`, `CrmTagAssignment`,
 **Why not `CONCURRENTLY` here.** This section used to say Prisma wraps any
 multi-statement migration in one transaction, so `CREATE INDEX CONCURRENTLY`
 (which Postgres rejects inside a transaction, `ERROR: 25001`) couldn't be
-used. That is not true of the pinned Prisma 7.10.1: `prisma migrate deploy`
-sends a migration's statements one at a time with no transaction around them
-(#357 r4691061790). Reproduce it on a throwaway Postgres 16 database with a
-two-statement migration whose second statement fails (for example, the same
-`CREATE TABLE` twice): after the P3018 failure the first table exists and the
-migration is recorded as failed. A second migration of `CREATE TABLE` followed
-by `CREATE INDEX CONCURRENTLY` applies cleanly.
+used. In the pinned Prisma 7.10.1, `prisma migrate deploy` sends a
+migration's statements one at a time with no outer transaction **when its SQL
+parser (`split_script_into_statements`) accepts the entire file** (#357
+r4691061790). If parsing fails (for example, an unsupported `DO $ ... $;`
+block), Prisma falls back to sending the whole script in one `simple_query`
+call, which PostgreSQL executes inside an implicit transaction where
+`CREATE INDEX CONCURRENTLY` fails and an error can roll back earlier
+statements. On a throwaway Postgres 16 database, a plain two-statement
+migration whose second statement fails leaves the first table applied, and a
+plain `CREATE TABLE` followed by `CREATE INDEX CONCURRENTLY` applies cleanly.
 
-So `CONCURRENTLY` is available to a multi-statement migration here, and a
-failed migration leaves every statement before the failure applied: recover
-by rolling forward (run the rest by hand, then `prisma migrate resolve
---applied <name>`). This P1 migration has already shipped with blocking
+So `CONCURRENTLY` is available to a multi-statement migration only when every
+statement in the file is accepted by Prisma's SQL parser (avoid mixing
+`CONCURRENTLY` with parser-unsupported blocks like `DO $`). On failure,
+inspect the database to verify which statements were actually applied (the
+statement-by-statement path leaves earlier statements applied, while the
+`simple_query` fallback can roll them back), then run only the remaining
+statements and call `prisma migrate resolve --applied <name>`. This P1
+migration has already shipped with blocking
 `CREATE INDEX` statements, and an applied migration is never edited; the
 lock impact above stands for it. A later migration that needs a non-blocking
 index build can use `CONCURRENTLY`. A failed concurrent build leaves an

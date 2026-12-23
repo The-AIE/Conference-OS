@@ -69,7 +69,13 @@ async function availablePort(): Promise<number> {
   return port;
 }
 
+const REQUIRE_POSTGRES = process.env.COS_REQUIRE_POSTGRES === "1";
 const POSTGRES_BIN = postgresBinDir();
+if (REQUIRE_POSTGRES && !POSTGRES_BIN) {
+  throw new Error(
+    "COS_REQUIRE_POSTGRES=1 is set, but PostgreSQL binaries (pg_config, initdb, pg_ctl) were not found in PATH",
+  );
+}
 
 describe.runIf(Boolean(POSTGRES_BIN))("BadgeToken same-event foreign key (#357 r4691063812)", () => {
   let directory = "";
