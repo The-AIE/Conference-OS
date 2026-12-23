@@ -57,7 +57,10 @@ vi.mock(
   }
 );
 
-import { updateScholarshipStatus } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
+import {
+  setScholarshipAffiliateOrganization,
+  updateScholarshipStatus,
+} from '@/app/(public)/events/[eventSlug]/scholarships/actions';
 import { DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE } from '@/lib/registrations/existing';
 import { TicketInventoryError } from '@/app/(public)/events/[eventSlug]/register/inventory';
 
@@ -342,6 +345,47 @@ describe('scholarship approval — atomic inventory enforcement (#495)', () => {
     expect(
       mocks.createRegistrationInInventoryTransaction
     ).not.toHaveBeenCalled();
+  });
+});
+
+describe('scholarship affiliate reassignment budget (#822)', () => {
+  it('rejects attaching an approved application when the partner budget is already full', async () => {
+    fakeTx.scholarshipApplication.findUnique.mockResolvedValue({
+      eventId: 'event-1',
+      status: 'APPROVED',
+      affiliateOrganizationId: null,
+    });
+    fakeTx.affiliateOrganization.findFirst.mockResolvedValue({
+      id: 'org-1',
+      eventId: 'event-1',
+      notes: null,
+      quota: 1,
+      name: 'Acme Partners',
+    });
+    fakeTx.scholarshipApplication.count.mockResolvedValue(1);
+
+    const result = await setScholarshipAffiliateOrganization('app-1', 'org-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Acme Partners has used its full quota (1)');
+    expect(fakeTx.scholarshipApplication.update).not.toHaveBeenCalled();
+  });
+
+  it('allows attaching a pending application without consuming the partner budget', async () => {
+    fakeTx.scholarshipApplication.findUnique.mockResolvedValue({
+      eventId: 'event-1',
+      status: 'PENDING',
+      affiliateOrganizationId: null,
+    });
+    fakeTx.scholarshipApplication.count.mockResolvedValue(1);
+
+    const result = await setScholarshipAffiliateOrganization('app-1', 'org-1');
+
+    expect(result).toEqual({ success: true });
+    expect(fakeTx.scholarshipApplication.update).toHaveBeenCalledWith({
+      where: { id: 'app-1' },
+      data: { affiliateOrganizationId: 'org-1' },
+    });
   });
 });
 

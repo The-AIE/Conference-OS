@@ -591,12 +591,38 @@ export async function setScholarshipAffiliateOrganization(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     await requireAdmin();
-    await prisma.scholarshipApplication.update({
-      where: { id: applicationId },
-      data: { affiliateOrganizationId },
+    await runInventoryTransaction(async (tx) => {
+      const application = await tx.scholarshipApplication.findUnique({
+        where: { id: applicationId },
+        select: {
+          eventId: true,
+          status: true,
+          affiliateOrganizationId: true,
+        },
+      });
+      if (!application) {
+        throw new PartnerPassBudgetError('Application not found');
+      }
+      if (
+        affiliateOrganizationId &&
+        application.status === 'APPROVED' &&
+        application.affiliateOrganizationId !== affiliateOrganizationId
+      ) {
+        await assertCanApproveScholarshipGrant(tx, {
+          eventId: application.eventId,
+          affiliateOrganizationId,
+        });
+      }
+      await tx.scholarshipApplication.update({
+        where: { id: applicationId },
+        data: { affiliateOrganizationId },
+      });
     });
     return { success: true };
   } catch (error) {
+    if (error instanceof PartnerPassBudgetError) {
+      return { success: false, error: error.message };
+    }
     log.error('Error setting affiliate organization:', error);
     return { success: false, error: 'Failed to update affiliated organization' };
   }

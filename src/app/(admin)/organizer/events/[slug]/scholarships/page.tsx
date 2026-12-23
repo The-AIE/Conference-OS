@@ -147,7 +147,7 @@ export default async function ScholarshipsPage({
       return {
         id: o.id,
         name: o.name,
-        quota: o.quota,
+        quota: usage.allotment,
         approvedCount: usage.used,
       };
     }),

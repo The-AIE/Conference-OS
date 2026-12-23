@@ -171,7 +171,12 @@ describe("community partner reciprocal quota (#822)", () => {
     mocks.scholarshipFindMany.mockResolvedValue([{ id: "sch-1", registrationId: "reg-1" }]);
 
     const dashboard = await getCompTicketUsage("es-1");
+    const affiliate = await readAffiliatePartnerPassBudget(prisma, {
+      eventId: "event-1",
+      affiliateOrganizationId: "org-1",
+    });
     expect(dashboard.allotment).toBe(1);
+    expect(affiliate.allotment).toBe(1);
     expect(dashboard.remaining).toBe(0);
     await expect(
       assertCanApproveScholarshipGrant(prisma, {
