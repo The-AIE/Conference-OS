@@ -67,6 +67,17 @@ export async function reinstateCommunityPartner(
       if (!original || isRetiredPartnerTombstoneEmail(original.contactEmail)) {
         throw new Error('Community partner sponsor is missing');
       }
+      const alreadyAttached = await tx.eventSponsor.findFirst({
+        where: {
+          eventId: input.eventId,
+          sponsorId: originalSponsorId,
+          id: { not: retained.id },
+        },
+        select: { id: true },
+      });
+      if (alreadyAttached) {
+        throw new Error('That sponsor is already on this event.');
+      }
       await tx.eventSponsor.update({
         where: { id: retained.id },
         data: { sponsorId: originalSponsorId },

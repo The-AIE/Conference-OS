@@ -163,6 +163,36 @@ describe('retired community partner reinstatement and access', () => {
     );
   });
 
+  it('refuses reinstatement when the original sponsor was added back to the event', async () => {
+    mocks.affiliateFindFirst.mockResolvedValue({
+      id: 'org-1',
+      notes: `${withRetiredCommunityPartnerMarker('River Guild')}\n[cos:retiredPartnerSponsor sponsorId=sp-1]`,
+    });
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      { id: 'es-1', sponsorId: 'tombstone-1', notes: partnerNotes },
+    ]);
+    mocks.sponsorFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      where.id === 'sp-1'
+        ? { id: 'sp-1', contactEmail: 'pat@example.com', clerkUserId: 'user-1' }
+        : { id: where.id, contactEmail: 'retired-es-1@tombstone.invalid', clerkUserId: null },
+    );
+    mocks.eventSponsorFindFirst.mockResolvedValue({ id: 'es-readded' });
+
+    await expect(
+      createCommunityPartner('event-1', {
+        name: 'River Guild',
+        contactName: 'Pat',
+        contactEmail: 'pat@example.com',
+        quota: 4,
+        notes: null,
+        logoUrl: null,
+        website: null,
+      }),
+    ).rejects.toThrow('That sponsor is already on this event.');
+    expect(mocks.sponsorUpdate).not.toHaveBeenCalled();
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
   it('reuses an event sponsorship already added for the retained sponsor', async () => {
     mocks.affiliateFindFirst.mockResolvedValue({
       id: 'org-1',
