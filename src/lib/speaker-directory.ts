@@ -89,52 +89,48 @@ export function buildDirectorySpeakers(
     if (!session.speakerName) continue;
     const key = session.speakerName.toLowerCase();
 
-    if (!speakerMap.has(key)) {
-      speakerMap.set(key, {
+    const ids = linkedIdsByKey.get(key) ?? [];
+    ids.push(session.speakerClerkUserId);
+    linkedIdsByKey.set(key, ids);
+  }
+
+  // A shared name is not enough to transfer a proposal between accounts.
+  // Check the whole group before taking even the first profile snapshot.
+  const ambiguous = new Set<string>();
+  for (const [key, ids] of linkedIdsByKey) {
+    if (new Set(ids.map((id) => id ?? null)).size > 1) ambiguous.add(key);
+  }
+
+  for (const session of sessions) {
+    if (!session.speakerName) continue;
+    const key = session.speakerName.toLowerCase();
+    const proposal = ambiguous.has(key) ? null : session.cfpSubmission;
+    let speaker = speakerMap.get(key);
+    if (!speaker) {
+      speaker = {
         name: session.speakerName,
-        photo:
-          session.speakerPhoto ?? session.cfpSubmission?.photoUrl ?? null,
-        organization: session.cfpSubmission?.organization ?? null,
-        jobTitle: session.cfpSubmission?.jobTitle ?? null,
-        linkedinUrl: session.cfpSubmission?.linkedinUrl ?? null,
-        xHandle: session.cfpSubmission?.xHandle ?? null,
-        youtubeUrl: session.cfpSubmission?.youtubeUrl ?? null,
-        websiteUrl: session.cfpSubmission?.websiteUrl ?? null,
+        photo: null,
+        organization: null,
+        jobTitle: null,
+        linkedinUrl: null,
+        xHandle: null,
+        youtubeUrl: null,
+        websiteUrl: null,
         talks: [],
         totalAppearances: 0,
-      });
+      };
+      speakerMap.set(key, speaker);
     }
 
-    const speaker = speakerMap.get(key)!;
-    linkedIdsByKey.set(key, [
-      ...(linkedIdsByKey.get(key) ?? []),
-      session.speakerClerkUserId,
-    ]);
-    if (
-      !speaker.photo &&
-      (session.speakerPhoto || session.cfpSubmission?.photoUrl)
-    ) {
-      speaker.photo =
-        session.speakerPhoto ?? session.cfpSubmission?.photoUrl ?? null;
+    if (!speaker.totalAppearances || !ambiguous.has(key)) {
+      speaker.photo ||= session.speakerPhoto ?? proposal?.photoUrl ?? null;
     }
-    if (!speaker.organization && session.cfpSubmission?.organization) {
-      speaker.organization = session.cfpSubmission.organization;
-    }
-    if (!speaker.jobTitle && session.cfpSubmission?.jobTitle) {
-      speaker.jobTitle = session.cfpSubmission.jobTitle;
-    }
-    if (!speaker.linkedinUrl && session.cfpSubmission?.linkedinUrl) {
-      speaker.linkedinUrl = session.cfpSubmission.linkedinUrl;
-    }
-    if (!speaker.xHandle && session.cfpSubmission?.xHandle) {
-      speaker.xHandle = session.cfpSubmission.xHandle;
-    }
-    if (!speaker.youtubeUrl && session.cfpSubmission?.youtubeUrl) {
-      speaker.youtubeUrl = session.cfpSubmission.youtubeUrl;
-    }
-    if (!speaker.websiteUrl && session.cfpSubmission?.websiteUrl) {
-      speaker.websiteUrl = session.cfpSubmission.websiteUrl;
-    }
+    speaker.organization ||= proposal?.organization ?? null;
+    speaker.jobTitle ||= proposal?.jobTitle ?? null;
+    speaker.linkedinUrl ||= proposal?.linkedinUrl ?? null;
+    speaker.xHandle ||= proposal?.xHandle ?? null;
+    speaker.youtubeUrl ||= proposal?.youtubeUrl ?? null;
+    speaker.websiteUrl ||= proposal?.websiteUrl ?? null;
 
     speaker.talks.push({
       sessionId: session.id,

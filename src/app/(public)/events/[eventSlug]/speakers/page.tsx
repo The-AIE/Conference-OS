@@ -65,6 +65,7 @@ type SessionRow = {
   }> | null;
   room: { name: string } | null;
   cfpSubmission: {
+    clerkUserId: string | null;
     organization: string | null;
     jobTitle: string | null;
   } | null;
@@ -129,9 +130,11 @@ function groupSpeakers(
           existing.talks.push(talk);
         }
         if (session.sessionType === "KEYNOTE") existing.isKeynote = true;
-        if (!existing.photo && person.photo) existing.photo = person.photo;
-        if (!existing.jobTitle && person.jobTitle) existing.jobTitle = person.jobTitle;
-        if (!existing.organization && person.organization) {
+        // Keep the first snapshot when accounts differ, even if a field is blank.
+        const sameAccount = existing.linkedAccounts[0] === person.clerkUserId;
+        if (sameAccount && !existing.photo && person.photo) existing.photo = person.photo;
+        if (sameAccount && !existing.jobTitle && person.jobTitle) existing.jobTitle = person.jobTitle;
+        if (sameAccount && !existing.organization && person.organization) {
           existing.organization = person.organization;
         }
         existing.linkedAccounts.push(person.clerkUserId);
@@ -189,7 +192,7 @@ export default async function SpeakersPage({
           speakers: { orderBy: [{ displayOrder: "asc" }, { id: "asc" }] },
           cfpSubmission: {
             select: {
-              eventId: true, firstName: true, lastName: true,
+              eventId: true, clerkUserId: true, firstName: true, lastName: true,
               organization: true,
               jobTitle: true,
             },

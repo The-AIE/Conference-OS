@@ -122,6 +122,28 @@ describe("buildDirectorySpeakers", () => {
     expect(speakers[0].totalAppearances).toBe(2);
   });
 
+  it("does not fill a shared name card from another account's proposal", () => {
+    const recent = session({
+      id: "new", title: "Recent", speakerName: "Ada Lovelace", speakerClerkUserId: "new-account",
+    });
+    const older = session({
+      id: "old", title: "Earlier", speakerName: "ADA LOVELACE", speakerClerkUserId: "old-account",
+      cfpSubmission: {
+        organization: "Other company", jobTitle: "Other title", photoUrl: "/other.jpg",
+        linkedinUrl: "/in/other", xHandle: "@other", youtubeUrl: "/other", websiteUrl: "/site",
+      },
+    });
+    for (const rows of [[recent, older], [older, recent]]) {
+      const [card] = buildDirectorySpeakers(rows);
+      expect(card).toMatchObject({
+        totalAppearances: 2, photo: null, organization: null, jobTitle: null,
+        linkedinUrl: null, xHandle: null, youtubeUrl: null, websiteUrl: null,
+      });
+    }
+    const [same] = buildDirectorySpeakers([recent, { ...older, speakerClerkUserId: "new-account" }]);
+    expect(same.photo).toBe("/other.jpg");
+  });
+
   it("skips sessions without a speaker name", () => {
     const speakers = buildDirectorySpeakers([
       session({

@@ -64,7 +64,7 @@ const publicSpeakerSessionSelect = {
       endDate: true,
     },
   },
-  cfpSubmission: { select: { eventId: true, firstName: true, lastName: true, jobTitle: true, organization: true } },
+  cfpSubmission: { select: { eventId: true, clerkUserId: true, firstName: true, lastName: true, jobTitle: true, organization: true } },
   speakers: {
     orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
     select: {

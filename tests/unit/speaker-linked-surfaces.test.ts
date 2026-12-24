@@ -218,7 +218,7 @@ describe('event speakers page (#2001)', () => {
     speakerPhoto: `https://cdn.example.com/${id}.jpg`,
     speakerClerkUserId,
     room: null,
-    cfpSubmission,
+    cfpSubmission: { ...cfpSubmission, clerkUserId: speakerClerkUserId },
   });
 
   const renderPage = async (sessions: ReturnType<typeof row>[]) => {
@@ -245,6 +245,19 @@ describe('event speakers page (#2001)', () => {
     expect(markup).toContain('data-card="Alex Rivera|https://cdn.example.com/s1.jpg|Imported Title|Imported Co"');
     expect(markup).toContain('data-card="Jordan Chen|https://cdn.example.com/s2.jpg|Engineer|Acme Corp"');
     expect(mocks.userProfileFindMany).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([null, 'user_old'])('withholds same-name proposal details from a replacement account (owner %s)', async (clerkUserId) => {
+    const talk = row('s1', 'Alex Rivera', 'user_new', {
+      organization: 'Previous Company', jobTitle: 'Previous Title',
+    });
+    const markup = await renderPage([{
+      ...talk,
+      cfpSubmission: { ...talk.cfpSubmission, clerkUserId },
+    }]);
+    expect(markup).not.toContain('Previous Company');
+    expect(markup).not.toContain('Previous Title');
+    expect(markup).toContain('Alex Rivera');
   });
 
   it('makes no profile query when no speaker is linked', async () => {
@@ -431,7 +444,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
       speakerPhoto: `https://cdn.example.com/${id}.jpg`,
       speakerClerkUserId: clerkUserId,
       room: null,
-      cfpSubmission: { organization: `Imported ${id}`, jobTitle: `Imported title ${id}` },
+      cfpSubmission: { clerkUserId, organization: `Imported ${id}`, jobTitle: `Imported title ${id}` },
     });
     mocks.eventFindUnique.mockResolvedValue({
       ...event,
@@ -673,7 +686,7 @@ describe('event speakers page CFP invitation keeps linked cards (#2079)', () => 
           speakerPhoto: 'https://cdn.example.com/ada.jpg',
           speakerClerkUserId: 'user_ada',
           room: null,
-          cfpSubmission: { organization: 'Imported Co', jobTitle: 'Imported Title' },
+          cfpSubmission: { clerkUserId: 'user_ada', organization: 'Imported Co', jobTitle: 'Imported Title' },
           speakers: [],
         },
       ],
