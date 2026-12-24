@@ -15,6 +15,8 @@ type Meta = Record<string, unknown>;
 type Store = {
   clerk: Record<string, Meta>;
   clerkWrites: number;
+  /** Every publicMetadata patch the writer sent, in order. */
+  payloads: { method: string; userId: string; params: { publicMetadata: Meta } }[];
   sponsor: { id: string; companyName: string; contactEmail: string; clerkUserId: string | null; contacts: { email: string }[]; website: string | null; description: string | null; logoUrl: string | null };
   eventSponsor: { id: string; sponsorId: string; eventId: string; logoUrl: string | null } | null;
   invite: {
@@ -28,6 +30,18 @@ type Store = {
 };
 
 const h = vi.hoisted(() => ({ store: null as unknown as Store, actor: null as null | { id: string; email: string | undefined; verifiedEmails: string[]; role: string } }));
+
+/** Clerk's updateUserMetadata semantics: deep merge, null deletes a key. */
+function deepMerge(target: Meta, patch: Meta): Meta {
+  const isObj = (v: unknown): v is Meta => typeof v === "object" && v !== null && !Array.isArray(v);
+  const next: Meta = { ...target };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete next[key];
+    else if (isObj(value) && isObj(next[key])) next[key] = deepMerge(next[key] as Meta, value);
+    else next[key] = value;
+  }
+  return next;
+}
 
 function inviteWithRelations() {
   const s = h.store;
@@ -77,10 +91,19 @@ vi.mock("@clerk/backend", () => ({
   createClerkClient: () => ({
     users: {
       getUser: async (id: string) => ({ publicMetadata: structuredClone(h.store.clerk[id] ?? {}) }),
-      updateUser: async (id: string, { publicMetadata }: { publicMetadata: Meta }) => {
+      // Full replace: whatever the caller read is written back, so a change made in between is lost.
+      updateUser: async (id: string, params: { publicMetadata: Meta }) => {
         h.store.duringProvider?.();
         h.store.clerkWrites += 1;
-        h.store.clerk[id] = structuredClone(publicMetadata);
+        h.store.payloads.push({ method: "updateUser", userId: id, params: structuredClone(params) });
+        h.store.clerk[id] = structuredClone(params.publicMetadata);
+      },
+      // Clerk's updateUserMetadata: deep merge into the stored value, null deletes a key.
+      updateUserMetadata: async (id: string, params: { publicMetadata: Meta }) => {
+        h.store.duringProvider?.();
+        h.store.clerkWrites += 1;
+        h.store.payloads.push({ method: "updateUserMetadata", userId: id, params: structuredClone(params) });
+        h.store.clerk[id] = deepMerge(h.store.clerk[id] ?? {}, params.publicMetadata);
       },
     },
     invitations: { revokeInvitation: async () => {} },
@@ -115,6 +138,7 @@ function reset(role: string | undefined, opts: { kind?: "INVITATION" | "SIGN_IN_
   h.store = {
     clerk: role === undefined ? {} : { actor: { role, speakerNote: "keep-me" } },
     clerkWrites: 0,
+    payloads: [],
     sponsor: { id: "sponsor", companyName: "Partner", contactEmail: EMAIL, clerkUserId: null, contacts: [{ email: EMAIL }], website: null, description: null, logoUrl: null },
     eventSponsor: { id: "es", sponsorId: "sponsor", eventId: "event", logoUrl: null },
     invite: {
@@ -296,12 +320,86 @@ describe("role derivation (#860)", () => {
     for (const role of [...PRESERVED, "admin", "sponsor"]) expect(onboardingRoleAfterRedeem(role)).toBe(role);
     for (const role of ["attendee", undefined, null, "", "superadmin", 7, { role: "admin" }]) expect(onboardingRoleAfterRedeem(role)).toBe("sponsor");
   });
+});
 
-  it.each([...PRESERVED, "attendee", "sponsor"])("hostile extra metadata cannot elevate a %s or redirect the binding", async (role) => {
+describe("Clerk writer sends a merge patch, never a replay (#860)", () => {
+  const BINDING = { inviteId: "invite", sponsorId: "sponsor" };
+  const IDS = { partnerOnboardingInviteId: "invite", partnerOnboardingSponsorId: "sponsor" };
+  const writer = () => createClerkInvitations({ CLERK_SECRET_KEY: "local-test-only" } as never);
+  /** Calls the writer the way an untyped caller could, with a third argument the contract does not have. */
+  const writeWithExtra = (extra: Meta) =>
+    (writer().ensureSponsorRole as unknown as (u: string, b: typeof BINDING, e: Meta) => Promise<void>)("actor", BINDING, extra);
+  /** A concurrent provider write (setUserMcpAdmin / setUserSiteAdmin) landing between getUser and the update. */
+  const between = (patch: Meta) => { h.store.duringProvider = () => { h.store.clerk.actor = deepMerge(h.store.clerk.actor ?? {}, patch); }; };
+
+  it.each([...PRESERVED, "admin", "sponsor"])("a preserved %s gets a patch of only the two binding IDs, no role key", async (role) => {
     reset(role);
-    await createClerkInvitations({ CLERK_SECRET_KEY: "local-test-only" } as never).ensureSponsorRole("actor", { inviteId: "invite", sponsorId: "sponsor" }, {
-      role: "admin", partnerOnboardingInviteId: "other", partnerOnboardingSponsorId: "other",
+    h.store.clerk.actor.mcpAdmin = true;
+    await writer().ensureSponsorRole("actor", BINDING);
+    expect(h.store.payloads).toEqual([{ method: "updateUserMetadata", userId: "actor", params: { publicMetadata: IDS } }]);
+    expect(h.store.clerk.actor).toEqual({ role, speakerNote: "keep-me", mcpAdmin: true, ...IDS });
+  });
+
+  it.each([["attendee", "attendee"], ["new account", undefined], ["unrecognised role", "superadmin"]])("%s: the patch is sponsor plus the binding IDs and nothing else", async (_label, role) => {
+    reset(role);
+    await writer().ensureSponsorRole("actor", BINDING);
+    expect(h.store.payloads).toEqual([{ method: "updateUserMetadata", userId: "actor", params: { publicMetadata: { role: "sponsor", ...IDS } } }]);
+  });
+
+  it.each([...PRESERVED, "admin", "sponsor", "attendee"])("MCP access revoked from %s between read and write stays revoked", async (role) => {
+    reset(role);
+    h.store.clerk.actor.mcpAdmin = true;
+    between({ mcpAdmin: null });
+    expect(await redeem()).toMatchObject({ ok: true });
+    expect(h.store.clerk.actor).not.toHaveProperty("mcpAdmin");
+    expect(h.store.payloads.map((p) => p.method)).toEqual(["updateUserMetadata"]);
+    expect(h.store.payloads[0].params.publicMetadata).not.toHaveProperty("mcpAdmin");
+  });
+
+  it.each(["admin", "sponsor", ...PRESERVED])("a site role revoked from %s between read and write stays revoked", async (role) => {
+    reset(role);
+    between({ role: null });
+    expect(await redeem()).toMatchObject({ ok: true });
+    expect(h.store.payloads[0].params.publicMetadata).toEqual(IDS);
+    expect(h.store.clerk.actor).toEqual({ speakerNote: "keep-me", ...IDS });
+    expect(storedRole()).toBe("attendee");
+    expect(authorize(storedRole(), "organizer:view")).toBe(false);
+  });
+
+  it.each([...PRESERVED, "sponsor"])("a site role granted to %s between read and write is kept", async (role) => {
+    reset(role);
+    between({ role: "admin" });
+    expect(await redeem()).toMatchObject({ ok: true });
+    expect(h.store.payloads[0].params.publicMetadata).toEqual(IDS);
+    expect(storedRole()).toBe("admin");
+  });
+
+  it("residual window: an account read as attendee is written as sponsor even if a role lands in between", async () => {
+    // Clerk metadata has no compare-and-set. The patch for an attendee must carry role: sponsor, so a
+    // grant committed in the window is overwritten to sponsor (never elevated); the organizer re-grants.
+    reset("attendee");
+    between({ role: "speaker" });
+    expect(await redeem()).toMatchObject({ ok: true });
+    expect(h.store.payloads[0].params.publicMetadata).toEqual({ role: "sponsor", ...IDS });
+    expect(storedRole()).toBe("sponsor");
+  });
+
+  it.each([...PRESERVED, "admin", "sponsor", "attendee"])("hostile extra metadata, mcpAdmin included, never reaches the provider for %s", async (role) => {
+    reset(role);
+    await writeWithExtra({
+      role: "admin", mcpAdmin: true, partnerOnboardingInviteId: "other", partnerOnboardingSponsorId: "other", unrelated: "x",
     });
-    expect(h.store.clerk.actor).toEqual({ role: role === "attendee" ? "sponsor" : role, speakerNote: "keep-me", partnerOnboardingInviteId: "invite", partnerOnboardingSponsorId: "sponsor" });
+    const expected = role === "attendee" ? { role: "sponsor", ...IDS } : IDS;
+    expect(h.store.payloads).toEqual([{ method: "updateUserMetadata", userId: "actor", params: { publicMetadata: expected } }]);
+    expect(h.store.clerk.actor).toEqual({ role: role === "attendee" ? "sponsor" : role, speakerNote: "keep-me", ...IDS });
+  });
+
+  it("hostile extra metadata cannot re-grant MCP access revoked between read and write", async () => {
+    reset("speaker");
+    h.store.clerk.actor.mcpAdmin = true;
+    between({ mcpAdmin: null });
+    await writeWithExtra({ mcpAdmin: true });
+    expect(h.store.payloads[0].params.publicMetadata).toEqual(IDS);
+    expect(h.store.clerk.actor).toEqual({ role: "speaker", speakerNote: "keep-me", ...IDS });
   });
 });

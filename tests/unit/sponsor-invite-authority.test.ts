@@ -6,9 +6,9 @@ import type * as ResendModule from "@/lib/resend";
 import type * as LoggerModule from "@/lib/logger";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authorize } from "@/lib/authz";
-const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn(), transaction: vi.fn(), sponsor: vi.fn(), bind: vi.fn(), redeem: vi.fn(), eventSponsor: vi.fn() }));
+const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), updateUserMetadata: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn(), transaction: vi.fn(), sponsor: vi.fn(), bind: vi.fn(), redeem: vi.fn(), eventSponsor: vi.fn() }));
 vi.mock("@/lib/db", () => ({ prisma: { $transaction: m.transaction, partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites, update: m.redeem }, sponsor: { findFirst: m.find, update: m.update, findUnique: m.sponsor, updateMany: m.bind }, eventSponsor: { findUnique: m.eventSponsor } } }));
-vi.mock("@clerk/backend", () => ({ createClerkClient: () => ({ users: { getUser: m.getUser, updateUser: m.updateUser } }) }));
+vi.mock("@clerk/backend", () => ({ createClerkClient: () => ({ users: { getUser: m.getUser, updateUser: m.updateUser, updateUserMetadata: m.updateUserMetadata } }) }));
 vi.mock("@/lib/resend", async (original) => ({ ...await original<typeof ResendModule>(), sendEmail: m.send }));
 vi.mock("@/lib/logger", async (original) => ({ ...await original<typeof LoggerModule>(), createLogger: () => ({ error: m.error }) }));
 vi.mock("@/lib/activity-write-server", () => ({ recordActivity: m.activity }));
@@ -29,11 +29,15 @@ it("a removed contact loses portal authority despite a persisted account binding
 it("hostile extra metadata cannot elevate role or redirect binding", async () => {
   m.getUser.mockResolvedValue({ publicMetadata: { role: "sponsor" } });
   const adapter = createClerkInvitations({ NODE_ENV: "test", CLERK_SECRET_KEY: "local-test-only" });
-  await adapter.ensureSponsorRole("actor", { inviteId: "invite", sponsorId: "sponsor" }, {
-    role: "admin", partnerOnboardingInviteId: "other", partnerOnboardingSponsorId: "other",
+  const untyped = adapter.ensureSponsorRole as unknown as (u: string, b: object, e: object) => Promise<void>;
+  await untyped("actor", { inviteId: "invite", sponsorId: "sponsor" }, {
+    role: "admin", mcpAdmin: true, partnerOnboardingInviteId: "other", partnerOnboardingSponsorId: "other",
   });
-  expect(m.updateUser).toHaveBeenCalledWith("actor", { publicMetadata: {
-    role: "sponsor", partnerOnboardingInviteId: "invite", partnerOnboardingSponsorId: "sponsor",
+  // A sponsor is preserved: the merge patch carries only the binding IDs, no role and no extras.
+  expect(m.updateUser).not.toHaveBeenCalled();
+  expect(m.updateUserMetadata).toHaveBeenCalledTimes(1);
+  expect(m.updateUserMetadata).toHaveBeenCalledWith("actor", { publicMetadata: {
+    partnerOnboardingInviteId: "invite", partnerOnboardingSponsorId: "sponsor",
   } });
 });
 it("delivery retries deduplicate per invite and reissues send separately", async () => {
