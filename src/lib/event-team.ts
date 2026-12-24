@@ -25,8 +25,6 @@ const TEAM_EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Returned when the event no longer exists (deleting an event removes its team rows). */
 export const EVENT_NOT_FOUND = "Event not found";
-/** How often a guarded team write re-reads and retries when the row changed under it. */
-const WRITE_RACE_ATTEMPTS = 3;
 /** A guarded removal changed nothing, yet the row still looks removable. */
 export const REMOVAL_UNCONFIRMED = "Couldn't confirm the removal. Check the event's Team page.";
 
@@ -126,6 +124,8 @@ export async function removeEventTeamMember(params: {
    * linked to them on sign-in since the read is still removed.
    */
   orUserId?: string;
+  /** With memberId: the role the caller confirmed. A row whose role changed since is left in place and reported as roleChanged. */
+  expectedRole?: EventMemberRole;
 }): Promise<
   | {
       ok: true;
@@ -134,6 +134,8 @@ export async function removeEventTeamMember(params: {
       activityRecorded?: boolean;
       /** The row is now linked to a different account; nothing was removed. */
       ownerChanged?: true;
+      /** The row's role differs from expectedRole; nothing was removed. */
+      roleChanged?: true;
       memberId: string | null;
       /** The removed row's stored email when found, else the email given. */
       email: string;
@@ -164,15 +166,13 @@ export async function removeEventTeamMember(params: {
     });
     existing = null;
     removed = false;
-    // The write repeats the owner check and the role it read, so a link or a
-    // role change that lands between the read and the write leaves the row
-    // alone; a role change is re-read and retried, so the audit's
-    // previousRole is always the role this write removed.
-    // A retry after a miss is only for a role change, which keeps the row
-    // ACTIVE. If the row was not ACTIVE after a miss, a later active row with
-    // this id is a replacement grant, and the retry stops instead of removing it.
-    let seenInactive = false;
-    for (let attempt = 0; attempt < WRITE_RACE_ATTEMPTS && !removed; attempt++) {
+    // The write repeats the owner check and the role and updatedAt it read, so
+    // a link or a role change that lands between the read and the write leaves
+    // the row alone.
+    // One guarded write, pinned to the role and updatedAt read. It is not
+    // retried after a miss: a remove and re-add reuses the id and can finish
+    // before a retry reads, so a replacement grant looks like a role change.
+    if (params.memberId) {
       const row = await prisma.eventMember.findFirst({
         where: { id: params.memberId, eventId: event.id, status: "ACTIVE" },
         select: { id: true, role: true, email: true, userId: true, updatedAt: true },
@@ -180,27 +180,23 @@ export async function removeEventTeamMember(params: {
       // The row is chosen by id, so record and report its own address, never
       // whatever email the caller sent with the id.
       if (row?.email) email = row.email;
-      if (!row) break; // gone (or never active): nothing to remove
-      if (seenInactive) break;
-      if (ownerCheck && !ownerMatches(row.userId)) return ownerChanged(row);
-      existing = { id: row.id, role: row.role };
-      const result = await prisma.eventMember.updateMany({
-        where: {
-          id: row.id,
-          status: "ACTIVE",
-          role: row.role,
-          updatedAt: row.updatedAt,
-          ...(!ownerCheck ? {} : owners.length === 1 ? { userId: owners[0] } : { OR: owners.map((userId) => ({ userId })) }),
-        },
-        data: { status: "REMOVED" },
-      });
-      removed = result.count > 0;
-      if (!removed) {
-        const now = await prisma.eventMember.findFirst({
-          where: { id: row.id, eventId: event.id },
-          select: { status: true },
+      if (row) {
+        if (ownerCheck && !ownerMatches(row.userId)) return ownerChanged(row);
+        if (params.expectedRole !== undefined && row.role !== params.expectedRole) {
+          return { ...ownerChanged(row), ownerChanged: undefined, roleChanged: true as const };
+        }
+        existing = { id: row.id, role: row.role };
+        const result = await prisma.eventMember.updateMany({
+          where: {
+            id: row.id,
+            status: "ACTIVE",
+            role: row.role,
+            updatedAt: row.updatedAt,
+            ...(!ownerCheck ? {} : owners.length === 1 ? { userId: owners[0] } : { OR: owners.map((userId) => ({ userId })) }),
+          },
+          data: { status: "REMOVED" },
         });
-        if (now?.status !== "ACTIVE") seenInactive = true;
+        removed = result.count > 0;
       }
     }
     if (existing && !removed) {

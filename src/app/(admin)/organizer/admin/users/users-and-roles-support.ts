@@ -9,7 +9,7 @@
  * Not a "use server" module, so it can export types and plain helpers.
  */
 
-import type { Prisma } from "@prisma/client";
+import type { EventMemberRole, Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { forgetMcpConnectorAccess } from "@/lib/mcp-connector-access";
@@ -220,7 +220,7 @@ export function teamPath(eventSlug: string): string {
 /** Soft-remove one event membership; audit it when a row actually changed. */
 export async function removeMembershipWithAudit(
   actor: SiteAdminActor,
-  input: { eventId: string; email: string; memberId?: string; expectedUserId?: string | null; orUserId?: string },
+  input: { eventId: string; email: string; memberId?: string; expectedUserId?: string | null; orUserId?: string; expectedRole?: EventMemberRole },
   extraDiff: Prisma.InputJsonObject = {}
 ): Promise<Awaited<ReturnType<typeof removeEventTeamMember>>> {
   const result = await removeEventTeamMember({
@@ -229,6 +229,7 @@ export async function removeMembershipWithAudit(
     memberId: input.memberId,
     expectedUserId: input.expectedUserId,
     orUserId: input.orUserId,
+    expectedRole: input.expectedRole,
     actorId: actor.actorId ?? "unknown",
   });
   if (!result.ok || !result.removed) return result;

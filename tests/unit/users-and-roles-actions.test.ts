@@ -2294,30 +2294,29 @@ describe("delete a person from Users & roles", () => {
 
     expect(result.success).toBe(false);
     expect(result.success === false && result.error).toMatch(/Couldn't confirm the removal/);
-    // Bounded: three guarded attempts, then the unconfirmed report.
-    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(3);
+    // One guarded write, then the unconfirmed report: a retry could land on a
+    // replacement grant that reused the row id.
+    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
     expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
   });
 
   it("audits the role the removal actually removed when it changed between the read and the write", async () => {
     // ADMIN when read, REVIEWER by the time of the
-    // write. The role is in the write's predicate, so the first write misses,
-    // the row is re-read, and the second write removes REVIEWER.
+    // write. The role is in the write's predicate, so the write misses. It is
+    // not retried, because a miss can also be a replacement grant; the row is
+    // reported unconfirmed and a fresh confirmation removes it.
     mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : { ...BOB, role: null, mcpAdmin: false }));
     mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
     mocks.memberFindFirst
       .mockResolvedValueOnce({ id: BOB_ROLE.memberId, role: "ADMIN", email: BOB_ROLE.email, userId: "user_bob" })
-      // The status read right after the missed write: still active.
-      .mockResolvedValueOnce({ status: "ACTIVE", userId: "user_bob" })
-      .mockResolvedValueOnce({ id: BOB_ROLE.memberId, role: "REVIEWER", email: BOB_ROLE.email, userId: "user_bob" });
-    mocks.memberUpdateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    mocks.memberUpdateMany.mockResolvedValueOnce({ count: 0 });
 
     const result = await deletePerson({ userId: "user_bob", confirmed: true });
 
-    expect(result).toMatchObject({ success: true });
-    expect(mocks.memberUpdateMany.mock.calls.map(([arg]) => arg.where.role)).toEqual(["ADMIN", "REVIEWER"]);
-    const removal = mocks.auditCreate.mock.calls.find(([arg]) => arg.data.action === "EVENT_MEMBER_REMOVED");
-    expect(removal?.[0].data.diff).toMatchObject({ previousRole: "REVIEWER" });
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(/deletion is incomplete/);
+    expect(mocks.memberUpdateMany.mock.calls.map(([arg]) => arg.where.role)).toEqual(["ADMIN"]);
+    expect(auditActions()).not.toContain("EVENT_MEMBER_REMOVED");
   });
 
   it("leaves an invitation in place when its address changes hands during the account writes", async () => {

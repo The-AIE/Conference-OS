@@ -60,6 +60,8 @@ import {
   currentDeleteMemberships,
   deletePreviewVersion,
   lateDeleteTargets,
+  deleteNotes,
+  keptEventNames,
   leftInPlaceNote,
   ownInvitationError,
   recheckInvitationOwner,
@@ -385,7 +387,7 @@ export type DeletePreviewResult =
       success: true;
       previewVersion: string;
       /** The access the preview read, which the confirm step lists. */
-      access: { siteAdmin: boolean; mcpAdmin: boolean; memberships: { memberId: string; eventName: string; role: AccessEventRole }[] };
+      access: { siteAdmin: boolean; mcpAdmin: boolean; memberships: { memberId: string; eventName: string; role: AccessEventRole }[]; kept: string[] };
     }
   | { success: false; error: string };
 
@@ -408,13 +410,11 @@ export async function previewDeletePersonAction(input: {
   try {
     const account = userId ? await getAccessAccount(userId) : null;
     const found = await currentDeleteMemberships(userId, invitationKeys);
-    const memberships = [...found.targets, ...found.linkedElsewhere, ...found.sharedEmail, ...found.unconfirmedEmail].map(
-      ({ memberId, eventName, role }) => ({ memberId, eventName, role })
-    );
+    const memberships = found.targets.map(({ memberId, eventName, role }) => ({ memberId, eventName, role }));
     return {
       success: true,
       previewVersion: deletePreviewVersion(userId, invitationKeys, account, found),
-      access: { siteAdmin: account?.role === SITE_ADMIN_ROLE, mcpAdmin: account?.mcpAdmin === true, memberships },
+      access: { siteAdmin: account?.role === SITE_ADMIN_ROLE, mcpAdmin: account?.mcpAdmin === true, memberships, kept: keptEventNames(found) },
     };
   } catch (error) {
     logError("Users & roles delete preview failed", error, { scope: "users-and-roles" });
@@ -525,9 +525,7 @@ export async function deletePersonAccessAction(input: {
     // Roles already set aside (another account's, or an address Delete
     // couldn't confirm) are listed too, apart from the failed one, so the
     // operator knows they are still there.
-    return failure(
-      `Couldn't remove ${what} for ${who}: ${reason}${note}${already}${mcpOffNote(completed)}${leftInPlaceNote(found, who)} Try again.`
-    );
+    return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already}${mcpOffNote(completed)}${leftInPlaceNote(found, who)} Try again.`);
   };
   const unknownNote = (what: string) => ` Whether ${what} was removed is unknown; check their access.`;
 
@@ -591,6 +589,8 @@ export async function deletePersonAccessAction(input: {
   if (userId) await recheckInvitationOwner(userId, found);
 
   let removedRoles = 0;
+  // Events whose removal committed but whose activity entry was not written.
+  const unlogged: string[] = [];
   // Whether the address check is stale: a removal ran, or the final read added
   // rows, since it was last read. Before an unlinked invitation then, every
   // invitation still to go is checked again; one set aside is never removed
@@ -665,6 +665,7 @@ export async function deletePersonAccessAction(input: {
           email: membership.email,
           memberId: membership.memberId,
           expectedUserId: membership.userId,
+          expectedRole: membership.role,
           ...(userId ? { orUserId: userId } : {}),
         },
         { source: "delete-person" }
@@ -693,46 +694,46 @@ export async function deletePersonAccessAction(input: {
       found.linkedElsewhere.push(membership);
       continue;
     }
+    // Its role changed since it was selected: not the confirmed grant.
+    if (result.roleChanged) return stopped(`the ${membership.eventName} role`, "its role changed since you confirmed; review it and confirm again", done);
     touchedPaths.push(teamPath(result.event.slug));
     // Removing by id, `removed: false` means the row is no longer ACTIVE:
     // another admin removed it since the read. That role is already gone.
     if (!result.removed) continue;
     removedRoles += 1;
+    if (result.activityRecorded === false) unlogged.push(result.event.name);
     if (removingLate) removedAfterSweep = true;
     done.push(`${result.event.name} role`);
   }
 
   afterWrite(touchedPaths);
-  const leftNote = leftInPlaceNote(found, who);
-  if (userId && removedAfterSweep) {
-    const recheck = await lateDeleteTargets(userId, found, selected);
-    if (!recheck) return failure(`Deleted access for ${who}, but the final check for roles still theirs failed.${leftNote} Check the event Team pages.`);
-  }
+  // One more read after late removals: restored roles and roles still theirs.
+  const recheck = userId && removedAfterSweep ? await lateDeleteTargets(userId, found, selected) : [];
+  const leftNote = deleteNotes(found, who, unlogged);
   const parts: string[] = [];
   if (siteAdminRevoked) parts.push("site admin");
   if (mcpRevoked) parts.push("MCP access");
   if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
+  // Roles the extra read still finds as theirs were not removed: incomplete.
+  if (!recheck || recheck.length > 0) {
+    const why = !recheck ? "the final check for roles still theirs failed. Check the event Team pages." : `${pluralize(recheck.length, "event role is", "event roles are")} still theirs. Review their access and confirm again if it should go.`;
+    return failure(`${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} ${why}${leftNote}`);
+  }
   // A role this deletion removed that is active again is still theirs, so the
   // deletion is incomplete: report it for review instead of a completion.
   if (found.restored?.length) {
-    return failure(
-      `${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} the deletion is incomplete.${leftNote} Review their access and confirm again if it should go.`
-    );
+    return failure(`${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} the deletion is incomplete.${leftNote} Review their access and confirm again if it should go.`);
   }
   // Terminal check: site admin or MCP access granted while the memberships
   // were being removed means the person still has management access.
   if (account) {
     const after = await readAccountAccessAfterDelete(account.id);
     if (!after) {
-      return failure(
-        `${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} their site admin and MCP access couldn't be checked afterwards. Check their access.${leftNote}`
-      );
+      return failure(`${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} their site admin and MCP access couldn't be checked afterwards. Check their access.${leftNote}`);
     }
     const back = [after.siteAdmin ? "site admin" : "", after.mcpAdmin ? "MCP access" : ""].filter(Boolean);
     if (back.length > 0) {
-      return failure(
-        `${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} they still have ${back.join(" and ")}. Review their access and confirm again if it should go.${leftNote}`
-      );
+      return failure(`${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} they still have ${back.join(" and ")}. Review their access and confirm again if it should go.${leftNote}`);
     }
   }
   if (done.length === 0) {

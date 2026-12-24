@@ -234,11 +234,18 @@ const LEASE_UNKNOWN = "unknown-outcome";
 // still an admin does not prove the earlier Clerk write won't land late, so
 // release only when the outcome is settled: the target is no longer a site
 // admin, or a site admin other than the target and the actor exists and will
-// not be revoked meanwhile. Then release the lease:
+// not be revoked meanwhile. Then release the lease, fenced on the claim you
+// inspected (read its id and claimedAt first), so a repeated release cannot
+// clear a later revocation's pause:
+//   SELECT id, "claimedAt", result FROM "IdempotencyClaim"
+//   WHERE scope = 'users-and-roles.site-admin-revocation' AND "idempotencyKey" = 'lease';
 //   UPDATE "IdempotencyClaim" SET status = 'COMPLETED', "lastError" = NULL
-//   WHERE scope = 'users-and-roles.site-admin-revocation'
-//     AND "idempotencyKey" = 'lease' AND "lastError" = 'unknown-outcome';
+//   WHERE id = '<inspected id>' AND "claimedAt" = '<inspected claimedAt>'
+//     AND status = 'CLAIMED' AND "lastError" = 'unknown-outcome';
 // Until then, site admin removals stay paused rather than risk the last admin.
+// A crash before the Clerk call leaves the same mark, and nobody can tell the
+// two apart. If the rule above cannot be met, an independent site admin must
+// be established and kept before the lease is released.
 
 /** Record an unknown outcome on the lease, fenced on its claim time, so no TTL takeover follows. */
 async function markLeaseUnknown(

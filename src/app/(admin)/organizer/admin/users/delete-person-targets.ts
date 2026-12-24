@@ -334,3 +334,14 @@ export function deletePreviewVersion(
   };
   return createHash("sha256").update(JSON.stringify(inventory)).digest("hex").slice(0, 32);
 }
+
+/** Event names of the roles Delete reports rather than removes, for the confirm step. */
+export function keptEventNames({ linkedElsewhere, sharedEmail, unconfirmedEmail }: DeleteMemberships): string[] {
+  return [...linkedElsewhere, ...sharedEmail, ...unconfirmedEmail].map(({ eventName }) => eventName);
+}
+
+/** The left-in-place note, plus events whose removal committed without its activity entry. */
+export function deleteNotes(found: DeleteMemberships, who: string, unlogged: string[]): string {
+  const note = leftInPlaceNote(found, who);
+  return unlogged.length > 0 ? note + " The activity entry was not written for: " + unlogged.join(", ") + "." : note;
+}

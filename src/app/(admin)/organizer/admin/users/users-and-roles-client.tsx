@@ -299,6 +299,9 @@ export function UsersAndRolesClient({
           }
         >
           They lose {losing.length > 0 ? losing.join(", ") : "all management access"}.
+          {confirm.access?.kept && confirm.access.kept.length > 0 && (
+            <> Left in place: {confirm.access.kept.join(", ")}.</>
+          )}
           Their sign-in account, registrations, and history stay, and you can add
           access back later.
         </ConfirmPanel>
@@ -319,7 +322,9 @@ export function UsersAndRolesClient({
               email: membership.email,
               memberId: membership.memberId,
               confirmed: true,
-            })
+            }),
+          // A removal can commit and still fail (its activity record), so refresh.
+          { refreshOnFailure: true }
           )
         }
       >
