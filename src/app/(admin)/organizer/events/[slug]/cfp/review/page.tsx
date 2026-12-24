@@ -48,6 +48,10 @@ export default async function ReviewQueuePage({
       talkLevel: true,
       trackPreference: true,
       createdAt: true,
+      recusals: {
+        where: { reviewerClerkId: reviewerId, clearedAt: null },
+        select: { clearedAt: true },
+      },
       scores: {
         where: { reviewerClerkId: reviewerId },
         select: {
@@ -65,8 +69,9 @@ export default async function ReviewQueuePage({
   }));
 
   // Serialize dates for client component
-  const serializedSubmissions = submissions.map((s) => ({
+  const serializedSubmissions = submissions.map(({ recusals, ...s }) => ({
     ...s,
+    recused: recusals.length > 0,
     createdAt: s.createdAt.toISOString(),
     speakerEdit: s.speakerEdit && { ...s.speakerEdit, timezone: event.timezone },
     trackPreference: s.trackPreference ?? undefined,

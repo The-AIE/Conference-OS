@@ -5,6 +5,7 @@
 import { createElement } from 'react';
 import { fireEvent } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { CfpEditNotice } from '@/components/cfp-edit-notice';
 import { ReviewerQueueClient } from '@/app/(public)/reviewer/reviewer-queue-client';
 import { render, screen } from '../helpers/component-render';
 
@@ -28,4 +29,11 @@ it('drops the score warning immediately after recusal but keeps the edit time', 
   await screen.findByTestId('reviewer-recused-state');
   expect(screen.queryByText('Edited after your score')).toBeNull();
   expect(screen.getByText('Mar 9, 6:35 PM UTC').getAttribute('datetime')).toBe(speakerEdit.at);
+});
+
+it('keeps the edit time and warning in UTC for an unknown event time zone', () => {
+  const edit = { at: '2026-12-09T18:35:00.000Z', afterScore: true, timezone: 'Unsupported/Zone' };
+  render(createElement(CfpEditNotice, { edit }));
+  expect(screen.getByText('Edited after your score')).toBeDefined();
+  expect(screen.getByText('Dec 9, 6:35 PM UTC').getAttribute('datetime')).toBe(edit.at);
 });

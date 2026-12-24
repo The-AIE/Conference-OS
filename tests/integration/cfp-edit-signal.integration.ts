@@ -39,6 +39,7 @@ describeWithPostgres('Blind CFP review edit indicators (#865)', getDb => {
     const event = await createEvent();
     const other = await createEvent();
     const proposal = {
+      createdAt: new Date('2027-03-04T15:00:00Z'),
       firstName: 'Private', lastName: 'Speaker', email: 'hidden@example.test', bio: 'Private bio',
       talkTitle: 'Building a reliable event stream', talkFormat: 'SESSION', talkLevel: 'INTERMEDIATE',
       trackPreference: 'Engineering',
@@ -67,6 +68,8 @@ describeWithPostgres('Blind CFP review edit indicators (#865)', getDb => {
       await Reviewer(),
       await EventReviewer({ params: Promise.resolve({ eventSlug: event.slug }) }),
     ];
+    const clientProps = (page: React.ReactElement) =>
+      JSON.stringify(page.props, (_, value: unknown) => isValidElement(value) ? value.props : value);
     const reviewers = [before, after, edit, null];
     const ids = reviewers.map(() => randomUUID());
     for (const [index, createdAt] of reviewers.entries()) {
@@ -81,7 +84,9 @@ describeWithPostgres('Blind CFP review edit indicators (#865)', getDb => {
     }
     state.viewer = ids[0]!;
     for (const page of await read()) {
-      expect(renderToStaticMarkup(page)).not.toContain('Speaker edited');
+      const html = renderToStaticMarkup(page);
+      expect(html).not.toContain('Speaker edited');
+      expect(html).not.toContain('Edit history unavailable');
     }
     await db.auditLog.createMany({ data: [
       { ...audit, createdAt: before }, { ...audit, createdAt: edit },
@@ -95,7 +100,7 @@ describeWithPostgres('Blind CFP review edit indicators (#865)', getDb => {
         expect(html).toContain(edit.toISOString());
         expect(html).toContain('1:35 PM EST');
         expect(html.includes('Edited after your score')).toBe(index === 0);
-        const payload = JSON.stringify(page.props, (_, value: unknown) => isValidElement(value) ? value.props : value);
+        const payload = clientProps(page);
         expect(payload).not.toMatch(/Other event|private-author|private-detail|hidden@example/);
         expect(payload).not.toContain(after.toISOString());
         expect(payload).not.toContain(before.toISOString());
@@ -104,5 +109,44 @@ describeWithPostgres('Blind CFP review edit indicators (#865)', getDb => {
         }
       }
     }
+
+    // A stale score can survive an active recusal. Reloading must respect the
+    // viewer's recusal even when another reviewer is still eligible.
+    state.viewer = ids[0]!;
+    const recusal = await db.cfpReviewRecusal.create({ data: {
+      submissionId: submission.id, reviewerClerkId: state.viewer,
+    } });
+    for (const [index, page] of (await read()).entries()) {
+      const html = renderToStaticMarkup(page);
+      expect(html).toContain(edit.toISOString());
+      expect.soft(html).not.toContain('Edited after your score');
+      if (index > 0) expect.soft(html).toContain('reviewer-recused-state');
+    }
+    await db.cfpReviewRecusal.create({ data: {
+      submissionId: submission.id, reviewerClerkId: ids[1]!,
+    } });
+    await db.cfpReviewRecusal.update({ where: { id: recusal.id }, data: { clearedAt: new Date() } });
+    for (const page of await read()) {
+      expect(renderToStaticMarkup(page)).toContain('Edited after your score');
+    }
+
+    state.client = db.$extends({ query: { auditLog: {
+      async groupBy() { throw new Error('private audit failure'); },
+    } } });
+    for (const page of await read()) {
+      const html = renderToStaticMarkup(page);
+      expect(html).toContain(proposal.talkTitle);
+      expect(html).toContain('Your Evaluation');
+      expect(html).toContain('Edit history unavailable');
+      expect(html).not.toMatch(/Speaker edited|Edited after your score/);
+      const payload = clientProps(page);
+      expect(payload).toContain('Private note 0');
+      expect(payload).not.toMatch(/Other event|Private note [12]|private audit failure|hidden@example/);
+      expect(payload).not.toContain(before.toISOString());
+    }
+    state.client = db.$extends({ query: { cfpSubmission: {
+      async findMany() { throw new Error('submission read failed'); },
+    } } });
+    await expect(read()).rejects.toThrow('submission read failed');
   });
 });

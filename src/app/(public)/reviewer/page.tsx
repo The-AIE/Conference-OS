@@ -148,9 +148,8 @@ export default async function ReviewerPage() {
           clearedAt: null,
         },
         select: {
-          id: true,
           reason: true,
-          recusedAt: true,
+          clearedAt: true,
         },
         take: 1,
       },

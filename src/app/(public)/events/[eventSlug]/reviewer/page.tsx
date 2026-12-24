@@ -82,6 +82,10 @@ export default async function EventReviewerQueuePage({
       talkLevel: true,
       trackPreference: true,
       createdAt: true,
+      recusals: {
+        where: { reviewerClerkId, clearedAt: null },
+        select: { clearedAt: true },
+      },
       scores: {
         where: { reviewerClerkId },
         select: {
@@ -111,6 +115,7 @@ export default async function EventReviewerQueuePage({
       trackPreference: s.trackPreference,
       createdAt: s.createdAt.toISOString(),
       speakerEdit: s.speakerEdit && { ...s.speakerEdit, timezone: event.timezone },
+      recused: s.recusals.length > 0,
       scores: s.scores.map(serializeReviewScore),
     })),
   };

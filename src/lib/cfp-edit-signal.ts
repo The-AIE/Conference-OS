@@ -4,46 +4,66 @@
  */
 import 'server-only';
 import type { CfpScore, Prisma } from '@prisma/client';
+import { isActiveRecusal } from '@/lib/cfp-recusal';
 import { CFP_SPEAKER_EDIT } from '@/lib/cfp-submission-edit';
 import { prisma } from '@/lib/db';
+import { createLogger } from '@/lib/logger';
 
-export type CfpEditSignal = {
-  at: string;
-  afterScore: boolean;
+const log = createLogger('cfp-edit-signal');
+
+// A null signal means no edits. A null timestamp means history was unavailable.
+export type CfpEditSignal =
+  | { at: string; afterScore: boolean }
+  | { at: null; afterScore: false };
+
+type ReviewRow = {
+  id: string;
+  scores: Pick<CfpScore, 'createdAt'>[];
+  recusals: { clearedAt: Date | null }[];
 };
-
-type ReviewRow = { id: string; scores: Pick<CfpScore, 'createdAt'>[] };
 
 /**
  * Read the proposal, viewer's score and latest edit from a single snapshot.
  * AuditLog has no event column. Only inspect proposal IDs from the caller's
  * authorized queue. Each queue selects the current viewer's score only.
  */
-export function withSpeakerEdits<T extends ReviewRow>(
+export async function withSpeakerEdits<T extends ReviewRow>(
   load: (tx: Prisma.TransactionClient) => Promise<T[]>,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const submissions = await load(tx);
+  let loaded: T[] | undefined;
+  const { submissions, edits } = await prisma.$transaction(async (tx) => {
+    loaded = await load(tx);
     const edits = await tx.auditLog.groupBy({
       by: ['entityId'],
       where: {
         action: CFP_SPEAKER_EDIT,
         entityType: 'cfp_submission',
-        entityId: { in: submissions.map(s => s.id) },
+        entityId: { in: loaded.map(s => s.id) },
       },
       _max: { createdAt: true },
     });
-    const latest = new Map(edits.map(edit => [edit.entityId, edit._max.createdAt]));
-    return submissions.map(submission => {
-      const at = latest.get(submission.id);
-      const score = submission.scores[0];
-      const speakerEdit: CfpEditSignal | null = at ? {
-        at: at.toISOString(),
-        afterScore: !!score && at > score.createdAt,
-      } : null;
-      return { ...submission, speakerEdit };
-    });
-  }, { isolationLevel: 'RepeatableRead' });
+    return { submissions: loaded, edits };
+  }, { isolationLevel: 'RepeatableRead' }).catch((error: unknown) => {
+    // A failed audit query can abort the transaction. Only reuse a completed,
+    // authorized read. Never retry without the caller's filters.
+    if (!loaded) throw error;
+    log.warn('Speaker edit history unavailable for CFP review');
+    return { submissions: loaded, edits: null };
+  });
+
+  const latest = edits && new Map(edits.map(edit => [edit.entityId, edit._max.createdAt]));
+  return submissions.map(submission => {
+    let speakerEdit: CfpEditSignal | null = null;
+    const at = latest?.get(submission.id);
+    if (!latest) {
+      speakerEdit = { at: null, afterScore: false };
+    } else if (at) {
+      // A score row may survive a recusal. Never infer eligibility from it.
+      const score = submission.recusals.some(isActiveRecusal) ? undefined : submission.scores[0];
+      speakerEdit = { at: at.toISOString(), afterScore: !!score && at > score.createdAt };
+    }
+    return { ...submission, speakerEdit };
+  });
 }
 
 /** Score timestamps are only needed on the server to derive the flag. */
