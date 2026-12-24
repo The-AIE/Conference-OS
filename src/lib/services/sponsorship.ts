@@ -13,7 +13,7 @@
 import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, withSerializableRetryWithClient } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
 import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict, rethrowPartnerCompAllocationError } from '@/lib/services/sponsorship-public-errors';
 import { z } from "zod";
@@ -1378,13 +1378,12 @@ export type AllocatedCompTicket = {
  * Enforces allotment: used + count must not exceed allotment.
  * Returns raw tokens once (never stored).
  */
-export async function allocateCompTickets(
-  input: z.infer<typeof allocateCompTicketsSchema>
-): Promise<{ seats: AllocatedCompTicket[]; usage: CompTicketUsageSummary }> {
+export async function allocateCompTickets(input: z.infer<typeof allocateCompTicketsSchema>) { return allocateCompTicketsWithClient(prisma, input); }
+export async function allocateCompTicketsWithClient(client: Pick<typeof prisma, "$transaction" | "eventSponsor" | "ticketType">, input: z.infer<typeof allocateCompTicketsSchema>) {
   const data = allocateCompTicketsSchema.parse(input);
   requireEventId(data.eventId);
 
-  const es = await prisma.eventSponsor.findFirst({
+  const es = await client.eventSponsor.findFirst({
     where: { id: data.eventSponsorId, eventId: data.eventId },
     select: {
       id: true,
@@ -1398,7 +1397,7 @@ export async function allocateCompTickets(
     throw new Error("Sponsorship not found for this event.");
   }
 
-  const ticketType = await prisma.ticketType.findFirst({
+  const ticketType = await client.ticketType.findFirst({
     where: { id: data.ticketTypeId, eventId: data.eventId },
     select: {
       id: true,
@@ -1411,7 +1410,7 @@ export async function allocateCompTickets(
 
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
   try {
-    return await withSerializableRetry(async (tx) => {
+    return await withSerializableRetryWithClient(client, async (tx) => {
       await assertCanConsumeSponsorPasses(tx, {
         eventId: data.eventId,
         eventSponsorId: es.id,
@@ -1450,7 +1449,7 @@ export async function allocateCompTickets(
       }
       const usage = await getCompTicketUsage(es.id, tx);
       return { seats: created, usage };
-    }, { exhaustion: "typed" });
+    }, { classifier: "driver", exhaustion: "typed" });
   } catch (error) {
     rethrowPartnerCompAllocationError(error);
   }

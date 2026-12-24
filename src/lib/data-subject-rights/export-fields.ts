@@ -216,7 +216,7 @@ const COVERAGE_FIELDS: Readonly<Record<string, Readonly<Record<string, FieldTrea
     reviewNotes: { kind: "text?", authored: "other", reason: OTHER_REASON }, revokedAt: "date?", createdAt: "date", updatedAt: "date",
   },
   Lead: {
-    id: "handle", source: { values: ["BOOTH_SCAN", "VIRTUAL_BOOTH"] }, firstName: { kind: "text?", authored: "other", reason: LEAD_REASON }, lastName: { kind: "text?", authored: "other", reason: LEAD_REASON }, email: "email?",
+    id: "handle", source: { values: ["BOOTH_SCAN", "VIRTUAL_BOOTH", "BADGE_SCAN"] }, firstName: { kind: "text?", authored: "other", reason: LEAD_REASON }, lastName: { kind: "text?", authored: "other", reason: LEAD_REASON }, email: "email?",
     companyName: { kind: "text?", authored: "other", reason: LEAD_REASON }, jobTitle: { kind: "text?", authored: "other", reason: LEAD_REASON }, capturedAt: "date",
   },
   OrgPartnerContact: {

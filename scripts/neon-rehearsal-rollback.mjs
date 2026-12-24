@@ -2650,6 +2650,45 @@ export async function runRestoreLedger(input) {
  *   stepSummaryPath?: string,
  * }} input
  */
+/**
+ * Prisma "migrate diff" only knows indexes modeled in schema.prisma. Raw-SQL
+ * indexes (expression indexes such as lower("email"), partial indexes) created
+ * by migrations survive the generated rollback, so the pg-catalog comparison
+ * fails with "post-rollback schema does not match pre-apply (pg-catalog)".
+ * Return DROP statements for every live public index that the pre-apply
+ * catalog capture does not contain. Only plain indexes are dropped: an index
+ * that backs a constraint is left in place so verification still fails closed
+ * on unexpected drift.
+ */
+export function residualIndexDropStatements(preCatalog, liveCatalog) {
+  const key = (row) => JSON.stringify([row.tablename, row.indexname]);
+  const before = new Set((preCatalog?.indexes ?? []).map(key));
+  const quote = (id) => '"' + String(id).replaceAll('"', '""') + '"';
+  return (liveCatalog?.indexes ?? [])
+    .filter((row) => !before.has(key(row)))
+    .filter((row) => row.tablename !== "_prisma_migrations")
+    .filter((row) => row.backs_constraint !== true)
+    .map((row) => ({
+      tablename: row.tablename,
+      indexname: row.indexname,
+      sql: "DROP INDEX IF EXISTS " + quote("public") + "." + quote(row.indexname),
+    }));
+}
+
+export const CATALOG_INDEXES_WITH_CONSTRAINT_SQL = [
+  "SELECT i.tablename, i.indexname, i.indexdef,",
+  "  EXISTS (",
+  "    SELECT 1 FROM pg_constraint con",
+  "    JOIN pg_class ic ON ic.oid = con.conindid",
+  "    JOIN pg_namespace n ON n.oid = ic.relnamespace",
+  "    WHERE n.nspname = 'public' AND ic.relname = i.indexname",
+  "  ) AS backs_constraint",
+  "FROM pg_indexes i",
+  "WHERE i.schemaname = 'public'",
+  "  AND i.tablename <> '_prisma_migrations'",
+  "ORDER BY 1, 2",
+].join(String.fromCharCode(10));
+
 export async function runRollback(input) {
   const env = input.env ?? process.env;
   requireDatabaseUrl(env);
@@ -2726,11 +2765,38 @@ export async function runRollback(input) {
     );
   }
 
-  const executed = !isEmptyRollbackScript(sanitized.sql);
+  let executed = !isEmptyRollbackScript(sanitized.sql);
   if (executed) {
     runPrisma(["db", "execute", "--file", path.join(dir, "rollback.sql")]);
   } else {
     log("NEON_REHEARSAL_ROLLBACK_SQL_EMPTY — nothing to execute");
+  }
+
+  // Drop raw-SQL indexes the generated rollback cannot see (see
+  // residualIndexDropStatements). Only when this PR's migrations were applied.
+  let residualDropped = 0;
+  const residualPreCatalogPath = path.join(dir, "pre-apply-catalog.json");
+  if (
+    input.query &&
+    migrations.length > 0 &&
+    fsModule.existsSync(residualPreCatalogPath)
+  ) {
+    const liveIndexes = await input.query(CATALOG_INDEXES_WITH_CONSTRAINT_SQL);
+    const residual = residualIndexDropStatements(
+      readJson(fsModule, residualPreCatalogPath),
+      { indexes: liveIndexes.rows },
+    );
+    for (const item of residual) {
+      await input.query(item.sql);
+      residualDropped += 1;
+      // JSON-encode PR-controlled catalog names so they stay single-line data
+      // and cannot forge rollback evidence records or workflow directives.
+      log(
+        "NEON_REHEARSAL_ROLLBACK_RESIDUAL_INDEX_DROPPED=" +
+          JSON.stringify(item.tablename + "." + item.indexname),
+      );
+    }
+    if (residualDropped > 0) executed = true;
   }
 
   const postDump = runPrisma([

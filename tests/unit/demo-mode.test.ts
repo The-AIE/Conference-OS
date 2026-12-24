@@ -164,6 +164,9 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     sizzleVideoUrl: null,
     sizzlePosterUrl: null,
     pressKitBoilerplate: null,
+    // #119 badge scanning, off by default
+    badgeScanMode: 'LEGACY',
+    badgeScanEnabled: false,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
