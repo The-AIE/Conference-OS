@@ -11,10 +11,15 @@ import { buildSpeakerSuccessChecklist } from '@/lib/success-checklists';
 const mocks = vi.hoisted(() => ({
   requirePageActor: vi.fn(),
   loadSpeakerPortalTalks: vi.fn(),
+  loadSpeakerSubmissions: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
   requirePageActor: mocks.requirePageActor,
+}));
+
+vi.mock('@/lib/speaker-submissions', () => ({
+  loadSpeakerSubmissions: mocks.loadSpeakerSubmissions,
 }));
 
 vi.mock('@/lib/speaker-portal', () => ({
@@ -77,6 +82,26 @@ describe('speaker portal page (#818)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requirePageActor.mockResolvedValue(actor);
+    mocks.loadSpeakerSubmissions.mockResolvedValue([]);
+  });
+
+  it('lists editable and read-only proposals without giving them talk controls', async () => {
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([]);
+    mocks.loadSpeakerSubmissions.mockResolvedValue([
+      { id: 'a', eventName: 'Orbital Summit', talkTitle: 'Flight systems', status: 'UNDER_REVIEW', editBlockReason: null },
+      { id: 'b', eventName: 'Harbor Forum', talkTitle: 'Lighthouse optics', status: 'SUBMITTED',
+        editBlockReason: 'CFP submission deadline has passed' },
+      { id: 'c', eventName: 'Harbor Forum', talkTitle: 'Signal lamps', status: 'WITHDRAWN',
+        declinedInvitation: true, editBlockReason: 'Only proposals awaiting a decision can be edited.' },
+    ]);
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    expect(mocks.loadSpeakerSubmissions).toHaveBeenCalledWith(actor);
+    for (const text of ['Your submissions', 'Orbital Summit', 'Flight systems', 'Under Review',
+      'Eligible for edits', 'Harbor Forum', 'Lighthouse optics', 'Read-only', 'CFP submission deadline has passed',
+      'Signal lamps', 'You declined the invitation.']) expect(markup).toContain(text);
+    expect(markup).not.toContain('data-headshot');
+    expect(markup).not.toContain('Review invitation');
+    expect(markup).not.toContain('speaker-checklist-');
   });
 
   it('renders every talk with event, status, deadline, checklist, and headshot', async () => {

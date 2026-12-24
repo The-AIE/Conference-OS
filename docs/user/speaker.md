@@ -68,14 +68,19 @@ seven-day deadline, after the event has started, for a demo event, or when
 the invitation does not name a single recipient. A missed third-day reminder
 is not sent later together with the sixth-day reminder.
 
-The speaker portal at `/speaker` lists every accepted or confirmed talk you
-own, plus unclaimed talks whose email matches a verified address on your
-account. Each talk shows its event, status, readiness checklist, response
-deadline, and headshot upload. After the event has started, the portal no
-longer offers the invitation response. Opening the portal does not claim a
-submission; claiming still happens on `/profile`. A talk linked to the wrong
-session, or a session whose presenter was replaced, does not pick up that
-other session's schedule or slides. If an organizer reassigns your talk, you
+Open `/speaker` to see all your proposals, including unclaimed submissions
+whose email matches any verified address on your account. Each entry shows
+the event, proposal title, status and whether the proposal is eligible for
+edits. A submission must be **Submitted** or **Under Review** and the call
+for proposals must still be open. Read-only entries explain why. If you
+declined an invitation, your withdrawn proposal shows that response.
+
+**Your talks** shows each accepted or confirmed talk with its readiness
+checklist, response deadline, and headshot upload. After the event has started,
+the portal no longer offers the invitation response. Opening the portal does
+not claim a submission. Claiming still happens on `/profile`. A talk linked to
+the wrong session, or a session whose presenter was replaced, does not pick
+up that other session's schedule or slides. If an organizer reassigns your talk, you
 can no longer update its headshot. The public speaker directory also stops
 using your proposal's profile details for the replacement presenter.
 

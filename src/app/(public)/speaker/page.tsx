@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { requirePageActor } from '@/lib/auth';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
 import { loadSpeakerPortalTalks } from '@/lib/speaker-portal';
+import { loadSpeakerSubmissions } from '@/lib/speaker-submissions';
+import { SubmissionList, statusLabel } from './submission-list';
 import { SpeakerHeadshotUploader } from './headshot-uploader';
 
 export const dynamic = 'force-dynamic';
@@ -14,14 +16,6 @@ export const metadata = {
   title: 'Speaker Portal',
   robots: { index: false, follow: false },
 };
-
-function statusLabel(status: string): string {
-  return status
-    .toLowerCase()
-    .split('_')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ');
-}
 
 function invitationCopy(
   status: string,
@@ -44,7 +38,10 @@ function invitationCopy(
 
 export default async function SpeakerPage() {
   const actor = await requirePageActor('/speaker');
-  const talks = await loadSpeakerPortalTalks(actor);
+  const [talks, submissions] = await Promise.all([
+    loadSpeakerPortalTalks(actor),
+    loadSpeakerSubmissions(actor),
+  ]);
 
   return (
     <main className="mx-auto w-full max-w-2xl px-4 py-10 sm:px-6">
@@ -52,15 +49,26 @@ export default async function SpeakerPage() {
         Speaker portal
       </p>
       <h1 className="mt-2 text-3xl font-bold tracking-tight text-gray-900">
-        Your talks
+        Your submissions
       </h1>
       <p className="mt-3 text-gray-600">
-        Each accepted or confirmed talk lists its event, readiness checklist,
-        status, response deadline, and headshot. Opening this page does not
-        claim a submission. When a confirmed talk is on a released public
-        schedule, the readiness checklist includes a link to the public share
-        kit.
+        Opening this page does not claim a submission.{' '}
+        {talks.length > 0 && (
+          <a href="#your-talks" className="font-medium text-[#0055FF] underline underline-offset-2">
+            Go to invitations and checklists
+          </a>
+        )}
       </p>
+      <SubmissionList submissions={submissions} />
+      <h2 id="your-talks" className="mt-10 scroll-mt-24 text-2xl font-bold tracking-tight text-gray-900">
+        Your talks
+      </h2>
+      {talks.length > 0 && (
+        <p className="mt-2 text-gray-600">
+          Check your response deadlines and prepare each talk. Public share kits
+          appear once a confirmed talk is on a released public schedule.
+        </p>
+      )}
       {talks.length === 0 ? (
         <p className="mt-8 text-sm text-gray-600">
           No accepted or confirmed talks are available for this account.
@@ -78,9 +86,9 @@ export default async function SpeakerPage() {
                   <p className="text-sm font-medium text-gray-600">
                     {talk.event.name}
                   </p>
-                  <h2 className="mt-1 text-xl font-semibold text-gray-900">
+                  <h3 className="mt-1 text-xl font-semibold text-gray-900 [overflow-wrap:anywhere]">
                     {talk.talkTitle}
-                  </h2>
+                  </h3>
                   <p className="mt-2 text-sm text-gray-700">
                     Status: {statusLabel(talk.status)}
                   </p>

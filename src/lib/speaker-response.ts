@@ -12,6 +12,8 @@ import { boundTalkSession, linkedSessionUnresolved } from './speaker-talk-identi
 import { parseCfpCoPresenters } from './cfp-validation';
 import type { IdentityActor } from './identity/types';
 
+export const SPEAKER_DECLINE_NOTE = 'Speaker declined the invitation.';
+
 const presenterSessionSelect = {
   id: true,
   eventId: true,
@@ -225,7 +227,7 @@ export async function respondToSpeakerInvitation(id: string, actor: IdentityActo
     }
     await tx.cfpSubmissionNote.create({ data: {
       submissionId: id, authorClerkId: actor.id, authorName: actor.firstName || 'Speaker', stage,
-      body: response === 'accept' ? 'Speaker accepted the invitation.' : 'Speaker declined the invitation.',
+      body: response === 'accept' ? 'Speaker accepted the invitation.' : SPEAKER_DECLINE_NOTE,
     } });
   });
 }

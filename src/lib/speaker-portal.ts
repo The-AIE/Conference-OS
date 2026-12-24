@@ -5,6 +5,7 @@
 
 import "server-only";
 
+import { cache } from "react";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { findIdsMatchingVerifiedEmails } from "@/lib/identity/verified-email-match";
@@ -51,15 +52,19 @@ export type SpeakerPortalTalk = {
   checklist: SuccessChecklist;
 };
 
-function unclaimedEmailStillVerified(
-  clerkUserId: string | null,
-  email: string,
-  verifiedEmails: readonly string[],
-): boolean {
-  if (clerkUserId) return true;
-  const normalized = normalizeEmailAddress(email);
-  return Boolean(normalized && verifiedEmails.includes(normalized));
-}
+/** A request-scoped lookup for the two portal reads. Writes always query
+ * speakerPortalSubmissionWhere directly for a fresh ownership predicate. */
+export const speakerPortalReadAccess = cache(async (actor: SpeakerPortalActor) => {
+  const verifiedEmails = actorVerifiedEmails(actor);
+  const where = await speakerPortalSubmissionWhere(actor);
+  // Recheck the current address in case it changed after the ID lookup.
+  function owns(row: { clerkUserId: string | null; email: string }) {
+    if (row.clerkUserId !== null) return row.clerkUserId === actor.id;
+    const email = normalizeEmailAddress(row.email);
+    return email !== null && verifiedEmails.includes(email);
+  }
+  return { where, owns, verifiedEmails };
+});
 
 /**
  * Owned rows, plus unclaimed rows whose stored email literally matches a
@@ -130,11 +135,11 @@ export async function loadSpeakerPortalTalks(
   actor: SpeakerPortalActor,
   now: Date = new Date(),
 ): Promise<SpeakerPortalTalk[]> {
-  const access = await speakerPortalSubmissionWhere(actor);
+  const { where, owns, verifiedEmails } = await speakerPortalReadAccess(actor);
   const submissions = await prisma.cfpSubmission.findMany({
     where: {
       status: { in: [...ELIGIBLE_STATUSES] },
-      ...access,
+      ...where,
     },
     orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
     select: {
@@ -180,15 +185,7 @@ export async function loadSpeakerPortalTalks(
     },
   });
 
-  const verifiedEmails = actorVerifiedEmails(actor);
-  const visible = submissions.filter((submission) =>
-    submission.clerkUserId === actor.id ||
-    unclaimedEmailStillVerified(
-      submission.clerkUserId,
-      submission.email,
-      verifiedEmails,
-    ),
-  );
+  const visible = submissions.filter(owns);
 
   return Promise.all(
     visible.map(async (submission) => {
