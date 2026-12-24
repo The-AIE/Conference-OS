@@ -13,9 +13,11 @@ import {
 import { slugify } from '@/lib/slug';
 import { applyDiscountCents } from '@/lib/ticket-price';
 
-const prisma = createPrismaClient();
+// Created inside the test after the skip checks, so the spec still loads
+// (and skips) when DATABASE_URL is unset.
+let prisma: ReturnType<typeof createPrismaClient> | undefined;
 
-test.afterAll(async () => prisma.$disconnect());
+test.afterAll(async () => prisma?.$disconnect());
 
 // #27: a community partner's page whose organizer opted it in links to
 // registration with their code, and the price shown there is the price
@@ -30,10 +32,12 @@ test('partner page Register link applies the partner code at the checkout price'
     !['localhost', '127.0.0.1'].includes(databaseHost),
     'Partner discount test mutates only the ephemeral local CI database',
   );
+  const db = createPrismaClient();
+  prisma = db;
 
   const unique = nanoid(10).replace(/[^a-zA-Z0-9]/g, 'x');
   const code = `E2EPARTNER${unique.toUpperCase()}25`;
-  const event = await prisma.event.create({
+  const event = await db.event.create({
     data: {
       name: `Partner discount ${unique}`,
       slug: `partner-discount-${unique.toLowerCase()}`,
@@ -47,7 +51,7 @@ test('partner page Register link applies the partner code at the checkout price'
     },
     include: { ticketTypes: true },
   });
-  const sponsor = await prisma.sponsor.create({
+  const sponsor = await db.sponsor.create({
     data: {
       companyName: `Partner Org ${unique}`,
       contactName: 'Pat Partner',
@@ -56,7 +60,7 @@ test('partner page Register link applies the partner code at the checkout price'
   });
 
   try {
-    const tier = await prisma.sponsorTier.create({
+    const tier = await db.sponsorTier.create({
       data: {
         eventId: event.id,
         name: 'Community Partner',
@@ -66,10 +70,10 @@ test('partner page Register link applies the partner code at the checkout price'
         logoSize: 'small',
       },
     });
-    const discount = await prisma.discountCode.create({
+    const discount = await db.discountCode.create({
       data: { eventId: event.id, code, discountPercent: 25 },
     });
-    await prisma.eventSponsor.create({
+    await db.eventSponsor.create({
       data: {
         eventId: event.id,
         sponsorId: sponsor.id,
@@ -123,7 +127,7 @@ test('partner page Register link applies the partner code at the checkout price'
       'registrationId',
     );
     expect(registrationId).toBeTruthy();
-    const registration = await prisma.registration.findUniqueOrThrow({
+    const registration = await db.registration.findUniqueOrThrow({
       where: { id: registrationId! },
       include: { ticketType: true, discountCode: true },
     });
@@ -132,7 +136,7 @@ test('partner page Register link applies the partner code at the checkout price'
     // unit_amount for this price and code is pinned in stripe-checkout.test.ts.
     expect(applyDiscountCents(registration.ticketType.price, registration.discountCode)).toBe(7500);
   } finally {
-    await prisma.event.delete({ where: { id: event.id } });
-    await prisma.sponsor.delete({ where: { id: sponsor.id } }).catch(() => undefined);
+    await db.event.delete({ where: { id: event.id } });
+    await db.sponsor.delete({ where: { id: sponsor.id } }).catch(() => undefined);
   }
 });

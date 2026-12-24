@@ -95,7 +95,13 @@ function seed(linkedCodeId: string | null, published: boolean) {
   state.row = {
     id: 'es_1',
     eventId: 'event_1',
-    customBenefits: linkedCodeId ? { [PARTNER_DISCOUNT_CODE_KEY]: linkedCodeId } : null,
+    customBenefits: linkedCodeId
+      ? {
+          [PARTNER_DISCOUNT_CODE_KEY]: linkedCodeId,
+          // A published fixture carries the approval id, as the publish action records it.
+          ...(published ? { [PUBLISHED_PARTNER_DISCOUNT_CODE_KEY]: linkedCodeId } : {}),
+        }
+      : null,
     publishCodeOnPartnerPage: published,
     tier: COMMUNITY_TIER,
     sponsor: { companyName: 'Echo' },
@@ -126,18 +132,21 @@ describe('changing the linked code unpublishes it', () => {
     await setPartnerDiscountCode('event_1', 'es_1', 'dc_vip');
     expect(state.row.customBenefits).toEqual({ [PARTNER_DISCOUNT_CODE_KEY]: 'dc_vip' });
     expect(state.row.publishCodeOnPartnerPage).toBe(false);
+    expect(isPartnerDiscountCodePublished(state.row)).toBe(false);
   });
 
   it('unlinking turns it off too', async () => {
     seed('dc_echo', true);
     await setPartnerDiscountCode('event_1', 'es_1', null);
     expect(state.row.publishCodeOnPartnerPage).toBe(false);
+    expect(isPartnerDiscountCodePublished(state.row)).toBe(false);
   });
 
   it('re-saving the same code keeps the organizer\'s choice', async () => {
     seed('dc_echo', true);
     await setPartnerDiscountCode('event_1', 'es_1', 'dc_echo');
     expect(state.row.publishCodeOnPartnerPage).toBe(true);
+    expect(isPartnerDiscountCodePublished(state.row)).toBe(true);
   });
 
   it('a refused relink leaves the published code alone', async () => {
@@ -146,7 +155,11 @@ describe('changing the linked code unpublishes it', () => {
       'Discount code not found for this event.'
     );
     expect(state.row.publishCodeOnPartnerPage).toBe(true);
-    expect(state.row.customBenefits).toEqual({ [PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo' });
+    expect(state.row.customBenefits).toEqual({
+      [PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo',
+      [PUBLISHED_PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo',
+    });
+    expect(isPartnerDiscountCodePublished(state.row)).toBe(true);
   });
 
   it('creating and linking a new code starts unpublished', async () => {

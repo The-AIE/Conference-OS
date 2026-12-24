@@ -19,11 +19,8 @@ import {
   type PartnerDiscountCodeView,
 } from '@/lib/partner-discount-code';
 import { setCompAllotmentOverrideAction } from '../sponsorship/actions';
-import {
-  createPartnerCodeAction,
-  inviteCommunityPartnerToPortalAction,
-  setPartnerCodePublishedAction,
-} from './actions';
+import { invitePartnerToOnboardingAction } from '../sponsorship/invite-actions';
+import { createPartnerCodeAction, setPartnerCodePublishedAction } from './actions';
 
 export type PartnerPassesView = {
   allotment: number;
@@ -281,7 +278,7 @@ export default function PartnerManagePanel({
           onClick={() =>
             run(
               () =>
-                inviteCommunityPartnerToPortalAction(slug, partnerId),
+                invitePartnerToOnboardingAction(slug, eventSponsorId),
               'Portal invite sent to the primary contact.'
             )
           }
