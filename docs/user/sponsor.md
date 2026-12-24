@@ -40,6 +40,9 @@ Scheduled sponsor briefs use a general greeting. Text reminders require SMS
 consent on your active event registration with the same account, email and
 phone number. Push notifications go only to active devices linked to that
 account and email address. Your communication preferences still apply.
+If account verification stays unavailable after retries, the event skips
+scheduled sponsor briefs for that morning. Other event roles remain eligible
+for their own briefs.
 
 The portal can include:
 

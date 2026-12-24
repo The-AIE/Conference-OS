@@ -11,6 +11,9 @@ import { normalizeEmailAddress } from '@/lib/identity/verified-emails';
 import { emailIsOnSponsorRecord } from '@/lib/partner-onboarding-core';
 import { activeSponsorAdmin, sponsorAccessForUser, type SponsorAccess } from '@/lib/sponsor-access';
 
+// Stable across Inngest step serialization. Never include the address or provider error.
+export const SPONSOR_VERIFICATION_UNAVAILABLE = 'Sponsor brief verification unavailable';
+
 async function verifiedOwner(email: string, scheduled: boolean) {
   try {
     const owners = await findUserIdsWithVerifiedEmail(email);
@@ -18,7 +21,7 @@ async function verifiedOwner(email: string, scheduled: boolean) {
   } catch {
     // Reject the scheduled step before any sends so Inngest can retry it.
     // Keep provider details out of the job error and withhold in-app content.
-    if (scheduled) throw new Error('Sponsor brief verification unavailable');
+    if (scheduled) throw new Error(SPONSOR_VERIFICATION_UNAVAILABLE);
     return null;
   }
 }

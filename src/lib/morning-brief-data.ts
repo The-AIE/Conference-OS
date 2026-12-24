@@ -622,7 +622,8 @@ export async function assembleMorningBrief(input: {
  */
 export async function listMorningBriefRecipients(
   event: EventBriefContext,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: { skipSponsors?: boolean } = {},
 ): Promise<MorningBriefRecipientData[]> {
   const dayKey = localDayKey(now, event.timezone || 'UTC');
   const byEmail = new Map<
@@ -632,9 +633,7 @@ export async function listMorningBriefRecipients(
 
   const upsert = (
     emailRaw: string,
-    partial: Omit<MorningBriefRecipientData, 'email' | 'dayKey'> & {
-      role: MorningBriefRole;
-    }
+    partial: Omit<MorningBriefRecipientData, 'email' | 'dayKey'>
   ) => {
     const email = emailRaw.trim().toLowerCase();
     if (!email || !email.includes('@')) return;
@@ -716,7 +715,7 @@ export async function listMorningBriefRecipients(
         },
         take: 200,
       }),
-      listSponsorBriefContacts(event.id),
+      options.skipSponsors ? [] : listSponsorBriefContacts(event.id),
       prisma.cfpReviewer.findMany({
         where: {
           eventId: event.id,

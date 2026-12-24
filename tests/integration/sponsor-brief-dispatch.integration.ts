@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { randomUUID } from 'node:crypto';
+import { StepError } from 'inngest';
 import { afterEach, expect, it, vi } from 'vitest';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import type { MorningBriefRecipientData } from '@/lib/morning-brief';
@@ -101,6 +102,78 @@ describeWithPostgres('sponsor morning brief dispatch (#866)', getDb => {
     for (const delivery of [state.email, state.sms, state.push]) expect(delivery).not.toHaveBeenCalled();
     await expect(send()).resolves.toMatchObject({ emailSent: true, smsSent: true, pushSent: true });
     for (const delivery of [state.email, state.sms, state.push]) expect(delivery).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues ordinary delivery and later events only after sponsor identity retries run out', async () => {
+    const { db, event, registration, email } = await fixture();
+    const next = await db.event.create({ data: {
+      slug: randomUUID(), name: 'Next', timezone: 'UTC', status: 'PUBLISHED',
+      startDate: event.startDate, endDate: event.endDate,
+    } });
+    // Leave the sponsor without a separate registration. Only ordinary contacts should queue.
+    await db.registration.update({ where: { id: registration.id }, data: {
+      clerkUserId: randomUUID(), email: 'attendee@example.org', firstName: 'A', lastName: 'Guest',
+    } });
+    await db.vendor.createMany({ data: [
+      { eventId: event.id, name: 'A', contactEmail: 'vendor@example.org' },
+      { eventId: next.id, name: 'B', contactEmail: 'next@example.org' },
+    ] });
+    state.verified.mockClear().mockRejectedValue(new Error('private identity failure'));
+    const list = 'list-recipients-' + event.id;
+    const steps: string[] = [];
+    const retryingStep = {
+      ...step,
+      async run(id: string, run: () => Promise<unknown>) {
+        steps.push(id);
+        if (id === 'list-live-events') return [event, next];
+        if (id !== list) return run();
+        for (let attempt = 0; attempt <= cron.config.retries; attempt++) {
+          try { return await run(); }
+          catch (error) {
+            if (attempt === cron.config.retries && error instanceof Error) {
+              throw new StepError(id, { name: error.name, message: error.message });
+            }
+            if (!(error instanceof Error)) throw error;
+          }
+        }
+        throw new Error('Expected a nonnegative retry count');
+      },
+    };
+    await expect(cron.handler({ step: retryingStep })).resolves.toMatchObject({ recipientsQueued: 3 });
+    expect(state.verified).toHaveBeenCalledTimes(cron.config.retries + 1);
+    expect(steps).toContain('list-non-sponsor-recipients-' + event.id);
+    expect(steps).not.toContain('list-non-sponsor-recipients-' + next.id);
+    expect(step.sendEvent.mock.calls.map(([id]) => id)).toEqual([
+      'fan-out-' + event.id + '-0', 'fan-out-' + next.id + '-0',
+    ]);
+    const payloads = step.sendEvent.mock.calls.flatMap(([, batch]) => batch);
+    expect(payloads.map(({ data }) => [data.recipient.email, data.recipient.role])).toEqual([
+      ['attendee@example.org', 'attendee'], ['vendor@example.org', 'vendor'], ['next@example.org', 'vendor'],
+    ]);
+    expect(JSON.stringify(payloads)).not.toContain(email);
+    expect(JSON.stringify(payloads)).not.toMatch(/Old name|Lake Garden|private identity failure/);
+  });
+
+  it('propagates unrelated exhausted steps and errors that have not exhausted retries', async () => {
+    const { event } = await fixture();
+    const list = 'list-recipients-' + event.id;
+    const message = 'Sponsor brief verification unavailable';
+    for (const failure of [
+      new StepError(list, { name: 'Error', message: 'Database unavailable' }),
+      new StepError('unrelated-step', { name: 'Error', message }),
+      new Error(message),
+    ]) {
+      const failedStep = {
+        ...step,
+        async run(id: string, run: () => Promise<unknown>) {
+          if (id === 'list-live-events') return [event];
+          if (id === list) throw failure;
+          return run();
+        },
+      };
+      await expect(cron.handler({ step: failedStep })).rejects.toBe(failure);
+    }
+    expect(step.sendEvent).not.toHaveBeenCalled();
   });
 
   it('withholds SMS for an old company phone or changed consent, account, registration or address', async () => {
