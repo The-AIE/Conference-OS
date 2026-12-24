@@ -364,30 +364,42 @@ export function isPartnerOnboardingRedeemPath(pathname: string): boolean {
 }
 
 /**
- * M4 — the session a link grants is the sponsor role on this partner's
- * onboarding surface. Organizer/admin actions stay denied.
- *
- * Kept as a local role check so this module stays importable from client
- * components (must not pull `@/lib/authz` → Clerk/DB).
+ * #860 — site roles a redemption keeps. Each carries its own responsibilities (or is already
+ * sponsor/admin), so the onboarding grant must not overwrite it. Kept as a local list so this
+ * module stays importable from client components (must not pull `@/lib/authz` → Clerk/DB).
+ */
+export const PARTNER_ONBOARDING_PRESERVED_ROLES = [
+  "admin",
+  "sponsor",
+  "speaker",
+  "reviewer",
+  "promoter",
+  "checkin",
+] as const;
+
+/**
+ * #860 — the role stored after redemption. A preserved role is kept as-is; attendees, new accounts
+ * and anything unrecognised become `sponsor`. Never produces `admin` unless the account already
+ * held it, so redeeming cannot elevate anyone.
+ */
+export function onboardingRoleAfterRedeem(existing: unknown): string {
+  return typeof existing === "string" &&
+    (PARTNER_ONBOARDING_PRESERVED_ROLES as readonly string[]).includes(existing)
+    ? existing
+    : "sponsor";
+}
+
+/**
+ * M4 — the onboarding grant is the persisted, bound invite, not the site role. Any signed-in role
+ * may open the wizard for an invite bound to it (#860); organizer/admin actions stay denied unless
+ * the account is already a site admin.
  */
 export function canSponsorRoleOpenOnboarding(role: string | null | undefined): boolean {
-  return role === "sponsor" || role === "admin";
+  return typeof role === "string" && role.length > 0;
 }
 
 export function canSponsorRoleOpenOrganizer(role: string | null | undefined): boolean {
   return role === "admin";
-}
-
-export function assertLeastPrivilegeForOnboarding(
-  role: string | null | undefined
-): PartnerOnboardingDecision {
-  if (!canSponsorRoleOpenOnboarding(role) && role !== "admin") {
-    return fail("least_privilege");
-  }
-  if (role === "sponsor" && canSponsorRoleOpenOrganizer(role)) {
-    return fail("least_privilege");
-  }
-  return OK;
 }
 
 export function isWizardStep(value: string | null | undefined): value is PartnerOnboardingStep {

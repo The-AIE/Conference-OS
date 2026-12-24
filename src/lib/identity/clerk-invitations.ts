@@ -10,6 +10,7 @@
  */
 
 import { createClerkClient } from "@clerk/backend";
+import { onboardingRoleAfterRedeem } from "@/lib/partner-onboarding-core";
 
 export type ClerkInvitationResult = {
   id: string;
@@ -117,12 +118,13 @@ export function createClerkInvitations(
         user.publicMetadata && typeof user.publicMetadata === "object"
           ? (user.publicMetadata as Record<string, unknown>)
           : {};
-      const keepAdmin = existing.role === "admin";
+      // #860: derive the role from the account's stored metadata only. Keep admin, sponsor and the
+      // four responsibility roles; upgrade attendees and new accounts. Extra metadata never wins.
       await clerk.users.updateUser(userId, {
         publicMetadata: {
           ...existing,
           ...extraPublicMetadata,
-          role: keepAdmin ? "admin" : "sponsor",
+          role: onboardingRoleAfterRedeem(existing.role),
           partnerOnboardingInviteId: binding.inviteId,
           partnerOnboardingSponsorId: binding.sponsorId,
         },

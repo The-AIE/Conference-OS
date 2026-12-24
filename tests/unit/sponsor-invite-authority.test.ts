@@ -4,16 +4,17 @@
  */
 import type * as ResendModule from "@/lib/resend";
 import type * as LoggerModule from "@/lib/logger";
-import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn(), transaction: vi.fn(), sponsor: vi.fn(), bind: vi.fn(), redeem: vi.fn() }));
-vi.mock("@/lib/db", () => ({ prisma: { $transaction: m.transaction, partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites, update: m.redeem }, sponsor: { findFirst: m.find, update: m.update, findUnique: m.sponsor, updateMany: m.bind } } }));
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { authorize } from "@/lib/authz";
+const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn(), transaction: vi.fn(), sponsor: vi.fn(), bind: vi.fn(), redeem: vi.fn(), eventSponsor: vi.fn() }));
+vi.mock("@/lib/db", () => ({ prisma: { $transaction: m.transaction, partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites, update: m.redeem }, sponsor: { findFirst: m.find, update: m.update, findUnique: m.sponsor, updateMany: m.bind }, eventSponsor: { findUnique: m.eventSponsor } } }));
 vi.mock("@clerk/backend", () => ({ createClerkClient: () => ({ users: { getUser: m.getUser, updateUser: m.updateUser } }) }));
 vi.mock("@/lib/resend", async (original) => ({ ...await original<typeof ResendModule>(), sendEmail: m.send }));
 vi.mock("@/lib/logger", async (original) => ({ ...await original<typeof LoggerModule>(), createLogger: () => ({ error: m.error }) }));
 vi.mock("@/lib/activity-write-server", () => ({ recordActivity: m.activity }));
 import { sponsorForUser } from "@/lib/services/sponsorship";
 import { createClerkInvitations } from "@/lib/identity/clerk-invitations";
-import { authorizePartnerLogoUpload, createPrismaPartnerOnboardingPorts, issuePartnerOnboardingInviteWith, redeemPartnerOnboardingInviteWith } from "@/lib/partner-onboarding-server";
+import { authorizePartnerLogoUpload, createPrismaPartnerOnboardingPorts, issuePartnerOnboardingInviteWith, redeemPartnerOnboardingInviteWith, requireBoundInvite } from "@/lib/partner-onboarding-server";
 beforeEach(() => vi.clearAllMocks());
 it("contact email alone cannot acquire sponsor portal or disclosure authority", async () => {
   m.find.mockResolvedValueOnce(null).mockResolvedValue({ id: "sponsor", clerkUserId: null, contacts: [{ email: "added@example.com" }] });
@@ -61,11 +62,31 @@ it("issuance errors and durable activity omit identifiers and provider errors", 
   expect(m.activity.mock.calls.map(([input]) => input.summary)).toEqual(["Onboarding invite sent", "Onboarding invite redeemed"]);
 });
 
-it.each(["PENDING", "EXPIRED", "REVOKED", "complete", "removed", "wrong-event", "valid", "attendee", "speaker", "reviewer", "promoter", "checkin"])("logo upload enforces the grant: %s", async (state) => {
-  m.invites.mockResolvedValue([{ id: "invite" }]);
-  m.invite.mockResolvedValue({ id: "invite", status: ["PENDING", "EXPIRED", "REVOKED"].includes(state) ? state : "REDEEMED", clerkUserId: "actor", email: "ada@example.com", expiresAt: new Date("2099-01-01"), wizardStep: state, sponsorId: "sponsor", eventSponsorId: "es",
-    sponsor: { id: "sponsor", contactEmail: state === "removed" ? "new@example.com" : "ada@example.com", contacts: [] }, eventSponsor: { id: "es", sponsorId: "sponsor", eventId: state === "wrong-event" ? "other" : "event" } });
-  expect(await authorizePartnerLogoUpload("event", "actor", "ada@example.com", ["attendee", "speaker", "reviewer", "promoter", "checkin"].includes(state) ? state : "sponsor")).toEqual(state === "valid" ? { id: "invite", sponsorId: "sponsor" } : null);
+// #860: role and invite state are independent inputs. The grant follows the invite state only; no
+// site role opens or closes it (the earlier fixture asserted refusal for speaker/reviewer/etc.).
+const LOGO_ROLES = ["sponsor", "attendee", "speaker", "reviewer", "promoter", "checkin", "admin"] as const;
+const LOGO_STATES = ["valid", "wrong-account", "wrong-email", "PENDING", "EXPIRED", "REVOKED", "expired-at", "completed-at", "complete", "removed", "wrong-company", "wrong-event", "no-event-sponsor"] as const;
+describe.each(LOGO_ROLES)("logo upload grant for a %s account", (role) => {
+  it.each(LOGO_STATES)("%s", async (state) => {
+    m.invites.mockResolvedValue([{ id: "invite" }]);
+    m.invite.mockResolvedValue({
+      id: "invite", status: ["PENDING", "EXPIRED", "REVOKED"].includes(state) ? state : "REDEEMED",
+      clerkUserId: state === "wrong-account" ? "other" : "actor", email: "ada@example.com",
+      expiresAt: state === "expired-at" ? new Date(0) : new Date("2099-01-01"),
+      wizardStep: state === "complete" ? "complete" : "logo", completedAt: state === "completed-at" ? new Date(0) : null,
+      revokedAt: state === "REVOKED" ? new Date(0) : null, sponsorId: "sponsor", eventSponsorId: "es",
+      sponsor: { id: "sponsor", contactEmail: state === "removed" ? "new@example.com" : "ada@example.com", contacts: [] },
+      eventSponsor: state === "no-event-sponsor" ? null : { id: "es", sponsorId: state === "wrong-company" ? "other" : "sponsor", eventId: state === "wrong-event" ? "other" : "event" },
+    });
+    const email = state === "wrong-email" ? "mallory@example.com" : "ada@example.com";
+    const actor = { id: "actor", email, role };
+    const granted = state === "valid";
+    expect(await authorizePartnerLogoUpload("event", actor.id, actor.email)).toEqual(granted ? { id: "invite", sponsorId: "sponsor" } : null);
+    // A logo request for another event fails, but the wizard for the invite's own event stays open.
+    expect((await requireBoundInvite("invite", actor)).ok).toBe(granted || state === "wrong-event");
+    // The grant is this partner's onboarding only; it never confers organizer or admin authority.
+    expect(authorize(role, "organizer:view")).toBe(role === "admin");
+  });
 });
 
 it("a skipped or failed delivery is not reported as a sent invitation", async () => {
@@ -78,8 +99,10 @@ it.each(["valid", "same-account", "different-account", "removed", "revoked", "ex
   const initialAccount = state === "same-account" ? "actor" : state === "different-account" ? "account-a" : null;
   let committed = {
     sponsor: { id: "sponsor", companyName: "Partner", contactEmail: "ada@example.com", contacts: [{ email: "ada@example.com" }], clerkUserId: initialAccount as string | null },
-    invite: { id: "invite", sponsorId: "sponsor", email: "ada@example.com", status: "PENDING", clerkUserId: null as string | null, expiresAt: new Date("2099-01-01"), revokedAt: null, completedAt: null, wizardStep: "profile" },
+    invite: { id: "invite", sponsorId: "sponsor", eventSponsorId: "es", email: "ada@example.com", status: "PENDING", clerkUserId: null as string | null, expiresAt: new Date("2099-01-01"), revokedAt: null, completedAt: null, wizardStep: "profile" },
+    eventSponsor: { id: "es", sponsorId: "sponsor", eventId: "event" },
   };
+  m.eventSponsor.mockImplementation(async () => { expect(inTransaction).toBe(false); return { ...committed.eventSponsor, event: { name: "Event", slug: "event" } }; });
   const initial = structuredClone(committed);
   let inTransaction = false;
   let bindingWritten = false;
@@ -93,7 +116,7 @@ it.each(["valid", "same-account", "different-account", "removed", "revoked", "ex
     inTransaction = true;
     try {
       const result = await run({
-        partnerOnboardingInvite: { findUnique: async () => ({ ...staged.invite, sponsor: staged.sponsor }), update: async ({ data }: { data: object }) => { if (state === "write-failure") throw new Error("write failed"); Object.assign(staged.invite, data); } },
+        partnerOnboardingInvite: { findUnique: async () => ({ ...staged.invite, sponsor: staged.sponsor, eventSponsor: staged.eventSponsor }), update: async ({ data }: { data: object }) => { if (state === "write-failure") throw new Error("write failed"); Object.assign(staged.invite, data); } },
         sponsor: { updateMany: async ({ where, data }: { where: { id: string; clerkUserId?: string | null; OR?: { clerkUserId: string | null }[] }; data: object }) => {
           if (where.id !== staged.sponsor.id || !(where.OR ?? [where]).some((condition) => condition.clerkUserId === staged.sponsor.clerkUserId)) return { count: 0 };
           bindingWritten = true; Object.assign(staged.sponsor, data); return { count: 1 };

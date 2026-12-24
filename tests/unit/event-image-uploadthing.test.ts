@@ -184,13 +184,49 @@ describe('eventImage UploadThing route (#1099)', () => {
           kind: 'logo',
         })
       );
+      // #860: the grant is the bound invite, so the site role is no longer passed.
       expect(mocks.authorizePartnerLogoUpload).toHaveBeenCalledWith(
         EVENT.id,
         'user_sponsor_1',
-        'ada@partner.test',
-        'sponsor'
+        'ada@partner.test'
       );
     });
+
+    it.each(['speaker', 'reviewer', 'promoter', 'checkin'])(
+      'a %s with a redeemed partner invite may upload only a logo (#860)',
+      async (role) => {
+        mocks.requireEventMemberAction.mockResolvedValue(null);
+        mocks.getCurrentUser.mockResolvedValue({ id: 'user_ada', email: 'ada@partner.test', role });
+        mocks.authorizePartnerLogoUpload.mockResolvedValue({ id: 'poi_1', sponsorId: 'spn_1' });
+
+        const meta = await middleware()({
+          input: { eventId: EVENT.id, kind: 'logo' },
+          files: [{ name: 'logo.png', size: 1024, type: 'image/png' }],
+        });
+        expect(meta).toEqual(expect.objectContaining({ userId: 'user_ada', kind: 'logo' }));
+
+        for (const kind of ['banner', 'hero'] as const) {
+          mocks.authorizePartnerLogoUpload.mockClear();
+          await expectUploadThingError(
+            middleware()({
+              input: { eventId: EVENT.id, kind },
+              files: [{ name: `${kind}.png`, size: 1024, type: 'image/png' }],
+            }),
+            /Unauthorized/i
+          );
+          expect(mocks.authorizePartnerLogoUpload).not.toHaveBeenCalled();
+        }
+
+        mocks.authorizePartnerLogoUpload.mockResolvedValue(null);
+        await expectUploadThingError(
+          middleware()({
+            input: { eventId: EVENT.id, kind: 'logo' },
+            files: [{ name: 'logo.png', size: 1024, type: 'image/png' }],
+          }),
+          /Unauthorized/i
+        );
+      }
+    );
 
     it('rejects when the event id does not resolve', async () => {
       mocks.eventFindFirst.mockResolvedValue(null);

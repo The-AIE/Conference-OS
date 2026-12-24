@@ -13,7 +13,6 @@ import {
   PARTNER_ONBOARDING_MAX_ISSUES_PER_EMAIL_24H,
   PARTNER_ONBOARDING_MIN_INTERVAL_MS,
   PARTNER_ONBOARDING_TTL_MS,
-  assertLeastPrivilegeForOnboarding,
   canSponsorRoleOpenOnboarding,
   canSponsorRoleOpenOrganizer,
   decideIssue,
@@ -22,6 +21,7 @@ import {
   emailIsOnSponsorRecord,
   expiresAtFrom,
   invitationPublicMetadata,
+  onboardingRoleAfterRedeem,
   isExpiredAt,
   isPartnerOnboardingRedeemPath,
   isPartnerOnboardingWizardEnabled,
@@ -173,11 +173,22 @@ describe("partner-onboarding-core (#1222)", () => {
       expect(authorize("sponsor", "organizer:view")).toBe(false);
       expect(authorize("sponsor", "organizer:admin")).toBe(false);
       expect(authorize("sponsor", "sponsor:portal")).toBe(true);
-      expect(assertLeastPrivilegeForOnboarding("sponsor")).toEqual({ ok: true });
-      expect(assertLeastPrivilegeForOnboarding("attendee")).toMatchObject({
-        ok: false,
-        code: "least_privilege",
-      });
+    });
+
+    // #860: the former assertLeastPrivilegeForOnboarding refused every role except sponsor/admin.
+    // The wizard grant is now the bound invite; redemption keeps responsibility roles and upgrades
+    // only attendees/new accounts, so nobody is elevated to organizer or admin.
+    it("keeps existing roles, upgrades attendees and never yields organizer access", () => {
+      for (const role of ["speaker", "reviewer", "promoter", "checkin", "sponsor"]) {
+        expect(canSponsorRoleOpenOnboarding(role)).toBe(true);
+        expect(onboardingRoleAfterRedeem(role)).toBe(role);
+        expect(authorize(onboardingRoleAfterRedeem(role) as never, "organizer:view")).toBe(false);
+        expect(canSponsorRoleOpenOrganizer(onboardingRoleAfterRedeem(role))).toBe(false);
+      }
+      expect(onboardingRoleAfterRedeem("attendee")).toBe("sponsor");
+      expect(onboardingRoleAfterRedeem(undefined)).toBe("sponsor");
+      expect(onboardingRoleAfterRedeem("admin")).toBe("admin");
+      expect(canSponsorRoleOpenOnboarding(null)).toBe(false);
     });
 
     it("protects the wizard and leaves the Clerk redeem page public", () => {

@@ -319,8 +319,11 @@ describe("partner-onboarding-server (#1222)", () => {
     expect(ctx.invites[0]?.status).toBe("PENDING");
   });
 
-  it("M4 — speaker/reviewer sessions cannot redeem a partner invite", async () => {
-    const ctx = memoryPorts();
+  // #860 replaces the former M4 blanket denial: an existing speaker, reviewer, promoter or check-in
+  // account redeems like anyone else. The Clerk writer keeps its role (partner-onboarding-roles test);
+  // the email, expiry, revocation and replay gates still apply to each role.
+  it.each(["speaker", "reviewer", "promoter", "checkin"])("M4 — a %s session redeems its own partner invite", async (role) => {
+    const ctx = memoryPorts({ existingClerkUser: { id: "user_ada", email: "ada@partner.test" } });
     const issued = await issuePartnerOnboardingInviteWith(ctx.ports, {
       sponsorId: "spn_1",
       eventSponsorId: "es_1",
@@ -330,14 +333,45 @@ describe("partner-onboarding-server (#1222)", () => {
     expect(issued.ok).toBe(true);
     if (!issued.ok) return;
 
-    const denied = await redeemPartnerOnboardingInviteWith(ctx.ports, {
-      inviteId: issued.inviteId,
-      sessionUserId: "user_ada",
-      sessionEmail: "ada@partner.test",
-      ticketPresented: false,
-      role: "speaker",
+    const mismatch = await redeemPartnerOnboardingInviteWith(ctx.ports, {
+      inviteId: issued.inviteId, sessionUserId: "user_mallory", sessionEmail: "mallory@other.test", ticketPresented: false, role,
     });
-    expect(denied).toMatchObject({ ok: false, code: "least_privilege" });
+    expect(mismatch).toMatchObject({ ok: false, code: "email_mismatch" });
+
+    const first = await redeemPartnerOnboardingInviteWith(ctx.ports, {
+      inviteId: issued.inviteId, sessionUserId: "user_ada", sessionEmail: "ada@partner.test", ticketPresented: false, role,
+    });
+    expect(first).toMatchObject({ ok: true, resumed: false, redirectTo: `/sponsor/onboarding/${issued.inviteId}` });
+    expect(ctx.invites[0]).toMatchObject({ status: "REDEEMED", clerkUserId: "user_ada" });
+    expect(ctx.roles).toEqual([{ userId: "user_ada", extras: { inviteId: issued.inviteId, sponsorId: "spn_1" } }]);
+
+    const replay = await redeemPartnerOnboardingInviteWith(ctx.ports, {
+      inviteId: issued.inviteId, sessionUserId: "user_ada", sessionEmail: "ada@partner.test", ticketPresented: true, role,
+    });
+    expect(replay).toMatchObject({ ok: false, code: "invite_replayed" });
+    const resume = await redeemPartnerOnboardingInviteWith(ctx.ports, {
+      inviteId: issued.inviteId, sessionUserId: "user_ada", sessionEmail: "ada@partner.test", ticketPresented: false, role,
+    });
+    expect(resume).toMatchObject({ ok: true, resumed: true });
+    expect(ctx.roles).toHaveLength(1);
+  });
+
+  it.each(["speaker", "reviewer", "promoter", "checkin"])("M4 — revoked and expired invites still fail for a %s", async (role) => {
+    for (const state of ["revoked", "expired"] as const) {
+      const ctx = memoryPorts();
+      const issued = await issuePartnerOnboardingInviteWith(ctx.ports, {
+        sponsorId: "spn_1", eventSponsorId: "es_1", email: "ada@partner.test", issuedByUserId: "user_org",
+      });
+      expect(issued.ok).toBe(true);
+      if (!issued.ok) return;
+      if (state === "revoked") Object.assign(ctx.invites[0]!, { status: "REVOKED", revokedAt: now });
+      else ctx.invites[0]!.expiresAt = new Date(now.getTime() - 1);
+      const result = await redeemPartnerOnboardingInviteWith(ctx.ports, {
+        inviteId: issued.inviteId, sessionUserId: "user_ada", sessionEmail: "ada@partner.test", ticketPresented: false, role,
+      });
+      expect(result).toMatchObject({ ok: false, code: state === "revoked" ? "invite_revoked" : "invite_expired" });
+      expect(ctx.roles).toHaveLength(0);
+    }
   });
 
   it("M4 — first redeem upgrades an attendee and stamps sponsor role", async () => {

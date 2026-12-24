@@ -110,6 +110,8 @@ sitewide organizer access or attempt to reuse another sponsor's URL.
 
 An onboarding link works only for the account that redeemed it, while its email remains a current sponsor contact. The link expires after 24 hours and stops working when onboarding is completed or the organizer revokes it. Removing or replacing a sponsor contact revokes that contact's usable onboarding links. Ask the organizer for a new invitation if needed.
 
+You can redeem an onboarding link with an account you already use as a speaker, reviewer, promoter, or check-in volunteer. Your existing role and its access stay as they are. Redeeming the link adds this company's onboarding wizard and logo upload, and it also links your account to this sponsor, so you can reach this sponsor's existing portal while your email remains a current sponsor contact and the usual portal access checks pass. It does not give access to any other company or event. Attendee and new accounts become sponsor accounts. Onboarding never grants organizer or admin access. If you sign in again after a role change, open the onboarding page without the original link to resume; the emailed link itself works only once. Removing you as a sponsor contact ends your onboarding access but leaves your other roles in place.
+
 Removing a linked contact also clears its stored portal account binding. Adding a contact does not grant sponsor portal or attendee export access. Portal access requires an explicitly linked account whose email remains on the sponsor contact record.
 
 If a sponsorship change reports “Request conflicts with current resource state”, refresh the page and try again.
