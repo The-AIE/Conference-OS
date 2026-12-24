@@ -191,12 +191,12 @@ export async function removeEventTeamMember(params: {
             id: row.id,
             status: "ACTIVE",
             role: row.role,
-            // Pinned to the version read, except that an invitation read
-            // unlinked may since have linked to the person (orUserId) on
-            // sign-in, which moves updatedAt; the role and owner still match.
-            ...(row.userId === null && params.orUserId
-              ? { AND: [{ OR: [{ updatedAt: row.updatedAt }, { userId: params.orUserId }] }] }
-              : { updatedAt: row.updatedAt }),
+            // Pinned to the version read. An invitation that links to the
+            // person on sign-in before the write moves updatedAt, so the write
+            // misses and the removal is reported unconfirmed; a fresh
+            // confirmation removes it. Accepting the new link instead could
+            // remove a same-role replacement grant that reused the row id.
+            updatedAt: row.updatedAt,
             ...(!ownerCheck ? {} : owners.length === 1 ? { userId: owners[0] } : { OR: owners.map((userId) => ({ userId })) }),
           },
           data: { status: "REMOVED" },
