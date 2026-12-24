@@ -5,7 +5,7 @@
  */
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm, type FieldPath } from 'react-hook-form';
 import { CfpCoPresentersField } from '@/app/(public)/events/[eventSlug]/cfp/cfp-co-presenters-field';
 import { cfpEditSchema, type CfpSubmissionFormInput } from '@/lib/cfp-validation';
@@ -31,6 +31,13 @@ export function ProposalEditor({ editor }: { editor: SpeakerProposalEditor }) {
   const [firstTime, setFirstTime] = useState(false);
   const [result, setResult] = useState<CfpEditResult | null>(null);
   const [pending, setPending] = useState(false);
+  const notice = useRef<HTMLDivElement>(null);
+
+  // Announce a new save response once. Keep focus on the user's next control.
+  useEffect(() => {
+    if (result) notice.current?.focus();
+  }, [result]);
+
   const { register, control, handleSubmit, setError, clearErrors, formState: { errors } } =
     useForm<CfpSubmissionFormInput>({
       defaultValues: {
@@ -93,7 +100,7 @@ export function ProposalEditor({ editor }: { editor: SpeakerProposalEditor }) {
   });
 
   if (result?.ok) return (
-    <div className="mt-6 space-y-3" role="status" tabIndex={-1} ref={node => node?.focus()}>
+    <div className="mt-6 space-y-3" role="status" tabIndex={-1} ref={notice}>
       <p className="font-semibold text-green-800">Changes saved.</p>
       <Link className="text-[#0055FF] underline" href="/speaker">View your submissions</Link>
     </div>
@@ -162,7 +169,7 @@ export function ProposalEditor({ editor }: { editor: SpeakerProposalEditor }) {
         )}
       </fieldset>
       {result && (
-        <div role="alert" tabIndex={-1} ref={node => node?.focus()} className="space-y-2 rounded-lg bg-red-50 p-4 text-sm text-red-900">
+        <div role="alert" tabIndex={-1} ref={notice} className="space-y-2 rounded-lg bg-red-50 p-4 text-sm text-red-900">
           <p>{result.error}</p>
           {conflict && (
             <>

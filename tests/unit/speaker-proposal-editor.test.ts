@@ -5,6 +5,7 @@
 
 import { fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { cfpEditSchema, cfpSubmissionSchema } from '@/lib/cfp-validation';
 import { render, screen } from '../helpers/component-render';
 import EditProposalPage from '@/app/(public)/speaker/submissions/[id]/edit/page';
 
@@ -63,6 +64,34 @@ it('loads the profile and proposal, locks the email and sends only permitted fie
   });
 });
 
+it('renders the permitted public fields and matches the required markers to shared validation', async () => {
+  const { container } = render(await page());
+  const controls = [...container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[name]')];
+  const editable = cfpEditSchema.shape.fields;
+  const names = new Set(controls.map(control => control.name.split('.')[0]));
+  expect([...names].sort()).toEqual(Object.keys(editable.shape).sort());
+  const excluded = Object.keys(cfpSubmissionSchema.shape).filter(name => !names.has(name));
+  expect(excluded.sort()).toEqual(['avNeeds', 'email', 'recordingRelease', 'shirtSize', 'travelDetails', 'travelNeeds']);
+
+  for (const control of controls) {
+    if (control.name.includes('.')) continue; // Co-presenters use the public form component.
+    const draft = { ...fields, [control.name]: '' };
+    const create = cfpSubmissionSchema.safeParse({ ...draft, email: row.email, recordingRelease: true });
+    const edit = editable.safeParse(draft);
+    expect(edit.success, control.name).toBe(create.success);
+    expect(control.required, control.name).toBe(!create.success);
+  }
+});
+
+it('omits a track selector and preserves absent track data when there are no configured tracks', async () => {
+  mocks.read.mockResolvedValue({ ...row, event: { ...row.event, tracks: [] }, trackPreference: null });
+  render(await page());
+  expect(screen.queryByLabelText(/Preferred track/)).toBeNull();
+  save();
+  await screen.findByText('Changes saved.');
+  expect(mocks.save.mock.calls[0][0].fields.trackPreference).toBe('');
+});
+
 it('keeps a retired track, supports removing all co-presenters and skips hidden first-time links', async () => {
   mocks.read.mockResolvedValue({ ...row, trackPreference: 'Former track' });
   render(await page());
@@ -100,6 +129,33 @@ it('focuses an invalid field, checks duplicate presenters and preserves the draf
   expect(screen.getByLabelText(/Talk title/)).toMatchObject({ value: 'Rain clouds' });
   expect(screen.getByLabelText(/Full name/)).toMatchObject({ value: 'Tina Cloud' });
   expect(screen.getByRole('button', { name: 'Save changes' })).toMatchObject({ disabled: true });
+});
+
+it.each([
+  { ok: false, code: 'CONFLICT', error: 'This proposal changed.' },
+  { ok: false, error: 'Could not save this proposal. Try again.' },
+])('focuses the alert once and lets the user continue after "$error"', async result => {
+  mocks.save.mockResolvedValue(result);
+  render(await page());
+  save();
+  const alert = await screen.findByRole('alert');
+  await waitFor(() => expect(document.activeElement).toBe(alert));
+  const checkbox = screen.getByRole('checkbox', { name: /first-time speaker/i });
+  checkbox.focus();
+  fireEvent.click(checkbox);
+  expect(screen.queryByLabelText(/Video URL/)).toBeNull();
+  expect(document.activeElement).toBe(checkbox);
+});
+
+it('focuses the saved notice once without taking focus back from the submissions link', async () => {
+  const view = render(await page());
+  save();
+  const notice = await screen.findByRole('status');
+  await waitFor(() => expect(document.activeElement).toBe(notice));
+  const back = screen.getByRole('link', { name: 'View your submissions' });
+  back.focus();
+  view.rerender(await page());
+  expect(document.activeElement).toBe(back);
 });
 
 it('keeps values available for retry when saving fails', async () => {
