@@ -60,23 +60,41 @@ function jsonObject(value: Prisma.JsonValue | null | undefined) {
   return value as Prisma.JsonObject;
 }
 
-/** A late terminal delivery for another refund must not replace an in-flight attempt. */
+function boundRefundId(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function terminalDeliveryStatus(value: unknown): 'succeeded' | 'failed' | 'canceled' | null {
+  return value === 'succeeded' || value === 'failed' || value === 'canceled' ? value : null;
+}
+
+/**
+ * An in-flight retry keeps its attempt, status, retry time, and bound refund id.
+ * A genuine terminal delivery for that bound id may move pending to terminal once.
+ */
 function refundPayload(
   name: string,
   current: Prisma.JsonValue | null | undefined,
   incoming: Record<string, unknown>,
 ): Prisma.InputJsonValue {
   const existing = jsonObject(current);
-  const namedRefund = typeof incoming.stripeRefundId === 'string' && incoming.stripeRefundId.length > 0;
-  if (
-    name === ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected &&
-    typeof existing.refundAttempt === 'number' &&
-    existing.stripeRefundId == null &&
-    namedRefund
-  ) {
-    return existing as Prisma.InputJsonValue;
+  const inFlight = name === ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected
+    && typeof existing.refundAttempt === 'number';
+  if (!inFlight) return { ...existing, ...incoming } as Prisma.InputJsonValue;
+  const bound = boundRefundId(existing.stripeRefundId);
+  const incomingId = boundRefundId(incoming.stripeRefundId);
+  const terminal = terminalDeliveryStatus(incoming.refundStatus);
+  if (bound && incomingId === bound && existing.refundStatus === 'pending' && terminal) {
+    return {
+      ...existing,
+      ...incoming,
+      stripeRefundId: bound,
+      refundAttempt: existing.refundAttempt,
+      ...(typeof existing.sweepAttempt === 'number' ? { sweepAttempt: existing.sweepAttempt } : {}),
+      retryAt: terminal === 'succeeded' ? null : existing.retryAt,
+    } as Prisma.InputJsonValue;
   }
-  return { ...existing, ...incoming } as Prisma.InputJsonValue;
+  return existing as Prisma.InputJsonValue;
 }
 
 /**

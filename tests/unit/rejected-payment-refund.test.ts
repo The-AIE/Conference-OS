@@ -16,12 +16,14 @@ const mocks = vi.hoisted(() => ({
   refundsRetrieve: vi.fn(),
   pendingRefundUpsert: vi.fn(),
   pendingRefundUpdateMany: vi.fn(),
+  domainCreateMany: vi.fn(async () => ({ count: 1 })),
+  domainUpdate: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
-    domainEvent: { findUnique: async () => null, createMany: async () => ({ count: 1 }) },
+    domainEvent: { findUnique: async () => null, createMany: mocks.domainCreateMany, update: mocks.domainUpdate },
     pendingRefund: {
       findFirst: async () => null, findUnique: async () => null, deleteMany: async () => ({ count: 0 }),
       upsert: mocks.pendingRefundUpsert,
@@ -105,6 +107,15 @@ describe('refundCapturedPayment', () => {
     expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
     expect(mocks.pendingRefundUpsert).not.toHaveBeenCalled();
     expect(pendingRefundRows).toEqual([]);
+  });
+
+  it('stores the provider refund id on the activity payload when create returns one', async () => {
+    await refundCapturedPayment(paidSession(), 'registration-1', subject);
+    expect(mocks.domainCreateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        payload: expect.objectContaining({ stripeRefundId: 're_test_1' }),
+      }),
+    }));
   });
 
   // Legacy title: no provider-backed refund row; the uncreated marker still records reconciliation.

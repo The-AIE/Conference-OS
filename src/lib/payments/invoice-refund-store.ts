@@ -11,6 +11,7 @@ import { refundSchema, refundStateId, refundStateSchema, refundTransition, sameC
 import type { PendingRefundRecord, PaymentLifecycleResult } from "@/lib/registration-payment-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
 import { recordRestorationReview } from "./invoice-seat-restoration";
+import { recordTerminalRefundUpdated } from "./refund-terminal-delivery";
 import { stripeObjectId } from "./stripe-object-id";
 
 export type RefundReason = "refund_identity_invalid" | "refund_capture_missing" | "refund_provider_failed" | "refund_batch_incomplete" | "refund_application_failed";
@@ -19,12 +20,16 @@ export type InvoiceRefundStore = {
   findCapture(input: { paymentId: string | null; chargeId: string; refundId: string; invoiceId?: string | null }): Promise<CaptureLookup>;
   apply(capture: InvoiceCapture, refund: RefundObservation, eventId: string, evidence?: { disputed?: true }): Promise<{ applied: boolean; transitions: PaymentLifecycleResult["transitions"] }>;
   review(key: string, reason: RefundReason, capture?: InvoiceCapture, candidates?: string[]): Promise<void>;
+  /** Optional so injected test stores stay closed. Production records a terminal delivery that beat the pending row. */
+  noteEarlyTerminal?(refund: { id: unknown; status?: string | null }): Promise<{ stored: boolean }>;
 };
 const invalid = () => new Error("Invoice refund ownership invalid");
 /** Refund observations commit before any restoration-only reads or diagnostics. */
 export function createInvoiceRefundStore(db: PrismaClient): InvoiceRefundStore {
   const observer = createInvoiceRefundObservationStore(db);
-  return { ...observer, async apply(capture, refund, eventId, evidence) {
+  return { ...observer, async noteEarlyTerminal(refund) {
+    return recordTerminalRefundUpdated(refund, db);
+  }, async apply(capture, refund, eventId, evidence) {
     const result = await observer.apply(capture, refund, eventId, evidence);
     if (invoiceDueDateHoldsEnabled() && ["failed", "canceled"].includes(refund.status)) {
       await runInventoryTransactionWithClient(db, tx => recordRestorationReview(tx, capture, result.outcomeId, refund));

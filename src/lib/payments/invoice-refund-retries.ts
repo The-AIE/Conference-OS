@@ -4,13 +4,17 @@
  */
 
 import type { Prisma } from '@prisma/client';
-import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import { ACTIVITY_EVENT_NAMES, activityRowId, capturedPaymentRejectedSummary } from '@/lib/activity-write';
 import { prisma } from '@/lib/db';
+import { createLogger } from '@/lib/logger';
 import { stripe } from '@/lib/stripe';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 import { paymentAuditData } from './payment-audit';
 import { rejectedRefundScope } from './rejected-payment-refund';
+import { readTerminalRefundStatus } from './refund-terminal-delivery';
 import { stripeObjectId } from './stripe-object-id';
+
+const log = createLogger('invoice-refund-retries');
 
 const PAGE_SIZE = 100;
 const DELAYS_MS = [3_600_000, 6 * 3_600_000, 24 * 3_600_000] as const;
@@ -53,8 +57,26 @@ function retryDue(payload: Payload, createdAt: Date, now: number): boolean {
   return createdAt.getTime() <= now - MISSING_RETRY_DELAY_MS;
 }
 
+function reservedUnconfirmed(payload: Payload): boolean {
+  return stripeObjectId(payload.stripeRefundId, 're') == null
+    && typeof payload.refundIdempotencyScope === 'string'
+    && payload.refundIdempotencyScope.length > 0;
+}
+
+function savedKey(payload: Payload): string | null {
+  const stored = payload.refundIdempotencyScope;
+  return typeof stored === 'string' && stored.length > 0 ? stored : null;
+}
+
+/** A claim whose provider call or outcome write did not finish must keep that key. */
+function unfinishedClaim(payload: Payload): boolean {
+  return payload.refundOutcomePending === true && savedKey(payload) != null;
+}
+
 function exhausted(payload: Payload, createdAt: Date, now: number): boolean {
-  return attemptOf(payload) >= MAX_ATTEMPTS || createdAt.getTime() <= now - CAPTURE_WINDOW_MS;
+  if (createdAt.getTime() <= now - CAPTURE_WINDOW_MS) return true;
+  if (reservedUnconfirmed(payload) || unfinishedClaim(payload)) return false;
+  return attemptOf(payload) >= MAX_ATTEMPTS;
 }
 
 /** Webhook owns a real refund id that is still pending and not due for another attempt. */
@@ -63,18 +85,20 @@ function providerPending(payload: Payload, now: number): boolean {
   return !(typeof payload.retryAt === 'number' && payload.retryAt <= now);
 }
 
-function selected(row: PageRow, now: number): Payload | null {
-  const payload = payloadOf(row.payload);
-  if (!payload || payload.disposition === 'manual_review' || payload.refundStatus !== 'failed') return null;
-  if (providerPending(payload, now) || !stripeObjectId(payload.stripePaymentId, 'pi')) return null;
-  if (!retryDue(payload, row.createdAt, now) && !exhausted(payload, row.createdAt, now)) return null;
-  return payload;
-}
-
 async function storedCursor(tx: Prisma.TransactionClient): Promise<string> {
   const row = await tx.auditLog.findUnique({ where: { id: CURSOR_ID }, select: { diff: true } });
   const cursor = payloadOf(row?.diff)?.cursor;
   return typeof cursor === 'string' ? cursor : '';
+}
+
+function reviewOwner(payload: Payload): string | null {
+  const invoice = stripeObjectId(payload.sessionId, 'in')
+    ?? stripeObjectId(payload.ticketInvoiceId, 'in')
+    ?? stripeObjectId(payload.invoiceId, 'in');
+  if (invoice) return invoice;
+  if (typeof payload.groupOrderId === 'string' && payload.groupOrderId.length > 0) return payload.groupOrderId;
+  if (typeof payload.subjectId === 'string' && payload.subjectId.length > 0) return payload.subjectId;
+  return null;
 }
 
 async function markReview(tx: Prisma.TransactionClient, row: PageRow, payload: Payload): Promise<void> {
@@ -82,14 +106,32 @@ async function markReview(tx: Prisma.TransactionClient, row: PageRow, payload: P
     where: { id: row.id },
     data: { payload: { ...payload, disposition: 'manual_review' } },
   });
-  const sessionId = stripeObjectId(payload.sessionId, 'in');
-  if (!sessionId) return;
+  const owner = reviewOwner(payload);
+  if (!owner) return;
   const id = `invoice-refund-review:${row.id}`;
   await tx.auditLog.upsert({
     where: { id },
     update: {},
-    create: paymentAuditData(id, 'invoice.refund_review', sessionId, { disposition: 'manual_review' }),
+    create: paymentAuditData(id, 'invoice.refund_review', owner, { disposition: 'manual_review' }),
   });
+}
+
+function originalCaptureKey(
+  payload: Payload,
+  subjectKind: Claim['subjectKind'],
+  subjectId: string,
+  paymentIntent: string,
+): string {
+  const stored = payload.refundIdempotencyScope;
+  if (typeof stored === 'string' && stored.startsWith('conference-os-refund-') && !/:attempt-\d+$/.test(stored)) {
+    return stored;
+  }
+  if (payload.reason === 'invoice_seats_not_pending') {
+    const invoiceId = stripeObjectId(payload.sessionId, 'in');
+    if (invoiceId) return `conference-os-refund-ticket-invoice-${invoiceId}`;
+  }
+  const rowScope = `${subjectKind === 'GROUP_ORDER' ? 'group-order' : 'registration'}-${subjectId}`;
+  return `conference-os-refund-${rejectedRefundScope(rowScope, false, paymentIntent)}`;
 }
 
 function claimFor(row: PageRow, payload: Payload, now: number): Claim | null {
@@ -99,53 +141,78 @@ function claimFor(row: PageRow, payload: Payload, now: number): Claim | null {
   const subjectKind = payload.subjectKind === 'group_order' || payload.subjectKind === 'GROUP_ORDER'
     ? 'GROUP_ORDER' : 'REGISTRATION';
   const current = attemptOf(payload);
-  const reuse = payload.stripeRefundId == null && typeof payload.refundIdempotencyScope === 'string' && current > 0;
-  const attempt = reuse ? current : current + 1;
-  const retryAt = now + DELAYS_MS[Math.min(Math.max(attempt - 1, 0), DELAYS_MS.length - 1)];
+  const confirmed = stripeObjectId(payload.stripeRefundId, 're');
+  const saved = unfinishedClaim(payload) ? savedKey(payload) : null;
+  const attempt = saved ? current : current + 1;
+  const retryAt = saved && typeof payload.retryAt === 'number'
+    ? payload.retryAt
+    : now + DELAYS_MS[Math.min(Math.max(attempt - 1, 0), DELAYS_MS.length - 1)];
   const rowScope = `${subjectKind === 'GROUP_ORDER' ? 'group-order' : 'registration'}-${subjectId}`;
-  const idempotencyKey = reuse
-    ? payload.refundIdempotencyScope as string
-    : `conference-os-refund-${rejectedRefundScope(rowScope, false, paymentIntent)}:attempt-${attempt}`;
+  const idempotencyKey = saved
+    ?? (confirmed
+      ? `conference-os-refund-${rejectedRefundScope(rowScope, false, paymentIntent)}:attempt-${attempt}`
+      : originalCaptureKey(payload, subjectKind, subjectId, paymentIntent));
   return { id: row.id, eventId: row.eventId, paymentIntent, subjectId, subjectKind, attempt, retryAt, idempotencyKey };
+}
+
+function outcomeStatus(status: string | null | undefined): { refundStatus: 'succeeded' | 'failed' | 'pending'; pending: 'SUCCEEDED' | 'FAILED' | 'PENDING'; failed: boolean; succeeded: boolean } {
+  const failed = status === 'failed' || status === 'canceled';
+  const succeeded = status === 'succeeded';
+  return {
+    failed,
+    succeeded,
+    refundStatus: succeeded ? 'succeeded' : failed ? 'failed' : 'pending',
+    pending: succeeded ? 'SUCCEEDED' : failed ? 'FAILED' : 'PENDING',
+  };
 }
 
 async function recordOutcome(claim: Claim, refund: { id: unknown; status?: string | null }): Promise<void> {
   const refundId = stripeObjectId(refund.id, 're');
   if (!refundId) return;
-  const failed = refund.status === 'failed' || refund.status === 'canceled';
-  const succeeded = refund.status === 'succeeded';
-  const row = await prisma.domainEvent.findUnique({ where: { id: claim.id }, select: { payload: true } });
-  const payload = payloadOf(row?.payload);
-  if (!payload || payload.refundAttempt !== claim.attempt) return;
-  const bound = stripeObjectId(payload.stripeRefundId, 're');
-  if (bound && bound !== refundId) return;
-  await prisma.domainEvent.update({
-    where: { id: claim.id },
-    data: {
-      payload: {
-        ...payload,
-        refundStatus: succeeded ? 'succeeded' : failed ? 'failed' : 'pending',
-        refundAttempt: claim.attempt,
-        sweepAttempt: claim.attempt,
-        retryAt: failed ? claim.retryAt : null,
-        stripeRefundId: refundId,
-        refundIdempotencyScope: claim.idempotencyKey,
+  await prisma.$transaction(async (tx) => {
+    const row = await tx.domainEvent.findUnique({ where: { id: claim.id }, select: { payload: true } });
+    const payload = payloadOf(row?.payload);
+    if (!payload || payload.refundAttempt !== claim.attempt) return;
+    const delivered = await readTerminalRefundStatus(refundId, tx);
+    const createTerminal = refund.status === 'succeeded' || refund.status === 'failed' || refund.status === 'canceled';
+    const effective = createTerminal ? refund.status : delivered ?? refund.status;
+    const mapped = outcomeStatus(effective);
+    const label = claim.subjectKind === 'GROUP_ORDER' ? 'group order' : 'registration';
+    await tx.domainEvent.update({
+      where: { id: claim.id },
+      data: {
+        payload: {
+          ...payload,
+          refundStatus: mapped.refundStatus,
+          refundAttempt: claim.attempt,
+          sweepAttempt: claim.attempt,
+          retryAt: mapped.failed ? claim.retryAt : null,
+          stripeRefundId: refundId,
+          refundIdempotencyScope: claim.idempotencyKey,
+          refundOutcomePending: false,
+          summary: capturedPaymentRejectedSummary(label, mapped.refundStatus),
+          code: mapped.failed ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+        },
       },
-    },
-  });
-  await prisma.pendingRefund.upsert({
-    where: { stripeRefundId: refundId },
-    update: {},
-    create: {
-      stripeRefundId: refundId,
-      paymentIntentId: claim.paymentIntent,
-      subjectKind: claim.subjectKind,
-      subjectId: claim.subjectId,
-      eventId: claim.eventId,
-      status: succeeded ? 'SUCCEEDED' : failed ? 'FAILED' : 'PENDING',
-      lastError: failed ? 'refund_failed' : null,
-      resolvedAt: succeeded ? new Date() : null,
-    },
+    });
+    await tx.pendingRefund.upsert({
+      where: { stripeRefundId: refundId },
+      update: mapped.pending === 'PENDING' ? {} : {
+        status: mapped.pending,
+        lastError: mapped.failed ? 'refund_failed' : null,
+        resolvedAt: new Date(),
+      },
+      create: {
+        stripeRefundId: refundId,
+        paymentIntentId: claim.paymentIntent,
+        subjectKind: claim.subjectKind,
+        subjectId: claim.subjectId,
+        eventId: claim.eventId,
+        status: mapped.pending,
+        lastError: mapped.failed ? 'refund_failed' : null,
+        resolvedAt: mapped.succeeded || mapped.failed ? new Date() : null,
+      },
+    });
   });
 }
 
@@ -173,16 +240,69 @@ export async function retryDueInvoiceRefunds(
       take: PAGE_SIZE,
       select: { id: true, eventId: true, createdAt: true, payload: true },
     });
+    const parsed = rows.flatMap(row => {
+      const payload = payloadOf(row.payload);
+      return payload ? [{ row, payload }] : [];
+    });
+    const refundIds = parsed.flatMap(({ payload }) => {
+      const id = stripeObjectId(payload.stripeRefundId, 're');
+      return id ? [id] : [];
+    });
+    const paymentIds = parsed.flatMap(({ payload }) => {
+      const id = stripeObjectId(payload.stripePaymentId, 'pi');
+      return id ? [id] : [];
+    });
+    const linked = refundIds.length || paymentIds.length
+      ? await tx.pendingRefund.findMany({
+        where: {
+          OR: [
+            ...(refundIds.length ? [{ stripeRefundId: { in: refundIds } }] : []),
+            ...(paymentIds.length ? [{ paymentIntentId: { in: paymentIds } }] : []),
+          ],
+        },
+      })
+      : [];
+    const failedOnly = await tx.pendingRefund.findMany({
+      where: { status: 'FAILED' },
+      orderBy: { id: 'asc' },
+      take: PAGE_SIZE,
+    });
+    const knownPending = [...linked, ...failedOnly];
+    const pendingFor = (payload: Payload) => {
+      const refundId = stripeObjectId(payload.stripeRefundId, 're');
+      if (refundId) {
+        const byId = knownPending.find(row => row.stripeRefundId === refundId);
+        if (byId) return byId;
+      }
+      const payment = stripeObjectId(payload.stripePaymentId, 'pi');
+      const subjectId = typeof payload.subjectId === 'string' ? payload.subjectId : null;
+      if (!payment || !subjectId) return null;
+      return knownPending.find(row => row.paymentIntentId === payment && row.subjectId === subjectId) ?? null;
+    };
+    const eligible = (row: PageRow, payload: Payload) => {
+      if (payload.disposition === 'manual_review') return null;
+      const pending = pendingFor(payload);
+      const failedActivity = payload.refundStatus === 'failed';
+      // Pending activity whose ledger later failed is due now. A failed activity still waits on retryAt.
+      const observedFailed = payload.refundStatus === 'pending' && pending?.status === 'FAILED';
+      if (!failedActivity && !observedFailed) return null;
+      const payment = stripeObjectId(payload.stripePaymentId, 'pi') ?? stripeObjectId(pending?.paymentIntentId, 'pi');
+      if (!payment) return null;
+      if (!observedFailed && providerPending(payload, now)) return null;
+      if (!observedFailed && !retryDue(payload, row.createdAt, now) && !exhausted(payload, row.createdAt, now)) return null;
+      const enriched = stripeObjectId(payload.stripePaymentId, 'pi') ? payload : { ...payload, stripePaymentId: payment };
+      return enriched;
+    };
     const claims: Claim[] = [];
-    for (const row of rows) {
-      const payload = selected(row, now);
-      if (!payload) continue;
+    const claimed = new Set<string>();
+    const remember = (subjectId: string, paymentIntent: string) => claimed.add(`${subjectId}:${paymentIntent}`);
+    const reserve = async (row: PageRow, payload: Payload) => {
       if (exhausted(payload, row.createdAt, now)) {
         await markReview(tx, row, payload);
-        continue;
+        return;
       }
       const claim = claimFor(row, payload, now);
-      if (!claim) continue;
+      if (!claim) return;
       await tx.domainEvent.update({
         where: { id: row.id },
         data: {
@@ -193,10 +313,84 @@ export async function retryDueInvoiceRefunds(
             sweepAttempt: claim.attempt,
             retryAt: claim.retryAt,
             refundIdempotencyScope: claim.idempotencyKey,
-            stripeRefundId: null,
+            refundOutcomePending: true,
+            stripeRefundId: stripeObjectId(payload.stripeRefundId, 're'),
           },
         },
       });
+      remember(claim.subjectId, claim.paymentIntent);
+      claims.push(claim);
+    };
+    for (const { row, payload } of parsed) {
+      const enriched = eligible(row, payload);
+      if (!enriched) continue;
+      await reserve(row, enriched);
+    }
+    for (const pending of failedOnly) {
+      if (!stripeObjectId(pending.stripeRefundId, 're') || !stripeObjectId(pending.paymentIntentId, 'pi')) continue;
+      if (claimed.has(`${pending.subjectId}:${pending.paymentIntentId}`)) continue;
+      const candidates = await tx.domainEvent.findMany({
+        where: {
+          name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+          eventId: pending.eventId,
+          payload: { path: ['subjectId'], equals: pending.subjectId },
+        },
+        orderBy: { id: 'asc' },
+        take: 10,
+        select: { id: true, eventId: true, createdAt: true, payload: true },
+      });
+      const match = candidates.find(row => {
+        const payload = payloadOf(row.payload);
+        if (!payload) return false;
+        return stripeObjectId(payload.stripeRefundId, 're') === pending.stripeRefundId
+          || stripeObjectId(payload.stripePaymentId, 'pi') === pending.paymentIntentId;
+      });
+      if (match) {
+        if (rows.some(row => row.id === match.id)) continue;
+        const payload = payloadOf(match.payload);
+        if (!payload || payload.refundStatus === 'succeeded' || payload.disposition === 'manual_review') continue;
+        if (typeof payload.retryAt === 'number' && payload.retryAt > now && !exhausted(payload, match.createdAt, now)) continue;
+        const enriched = eligible(match, { ...payload, stripeRefundId: pending.stripeRefundId, refundStatus: 'failed' });
+        if (enriched) await reserve(match, enriched);
+        continue;
+      }
+      const name = ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected;
+      const idempotencyKey = `${name}:${pending.subjectKind === 'GROUP_ORDER' ? 'group:' : ''}${pending.subjectId}:${pending.paymentIntentId}`;
+      const id = activityRowId(pending.eventId, name, idempotencyKey);
+      const payload: Payload = {
+        idempotencyKey,
+        refundStatus: 'failed',
+        stripePaymentId: pending.paymentIntentId,
+        stripeRefundId: pending.stripeRefundId,
+        subjectKind: pending.subjectKind === 'GROUP_ORDER' ? 'group_order' : 'registration',
+        subjectId: pending.subjectId,
+        eventId: pending.eventId,
+        refundAttempt: 0,
+        retryAt: now - 1,
+      };
+      const row: PageRow = { id, eventId: pending.eventId, createdAt: pending.createdAt, payload: payload as Prisma.JsonValue };
+      const claim = claimFor(row, payload, now);
+      if (!claim) continue;
+      const inserted = await tx.domainEvent.createMany({
+        data: [{
+          id,
+          eventId: pending.eventId,
+          name,
+          actorType: 'SYSTEM',
+          dispatchedAt: new Date(now),
+          payload: {
+            ...payload,
+            refundAttempt: claim.attempt,
+            sweepAttempt: claim.attempt,
+            retryAt: claim.retryAt,
+            refundIdempotencyScope: claim.idempotencyKey,
+            refundOutcomePending: true,
+          },
+        }],
+        skipDuplicates: true,
+      });
+      if (inserted.count !== 1) continue;
+      remember(claim.subjectId, claim.paymentIntent);
       claims.push(claim);
     }
     const next = rows.length < PAGE_SIZE ? '' : rows[rows.length - 1]?.id ?? '';
@@ -211,12 +405,22 @@ export async function retryDueInvoiceRefunds(
 
   let attempted = 0;
   for (const claim of page.claims) {
-    const refund = await stripe.refunds.create(
-      { payment_intent: claim.paymentIntent },
-      { idempotencyKey: claim.idempotencyKey },
-    );
+    let refund: { id: unknown; status?: string | null };
+    try {
+      refund = await stripe.refunds.create(
+        { payment_intent: claim.paymentIntent },
+        { idempotencyKey: claim.idempotencyKey },
+      );
+    } catch {
+      log.error('Invoice refund retry create failed', undefined, { code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' });
+      continue;
+    }
     attempted += 1;
-    await recordOutcome(claim, refund);
+    try {
+      await recordOutcome(claim, refund);
+    } catch {
+      log.error('Invoice refund retry outcome was not stored', undefined, { code: 'ERR_PAY_LOG_PENDING_REFUND_PERSIST_FAILED' });
+    }
   }
   return { attempted, hasMore: page.hasMore, cursor: page.cursor };
 }

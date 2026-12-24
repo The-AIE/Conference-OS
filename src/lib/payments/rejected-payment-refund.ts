@@ -218,6 +218,7 @@ export async function refundCapturedPayment(
         subjectKind: subject.kind === 'GROUP_ORDER' ? 'group_order' : 'registration', subjectId: subject.id,
         stripePaymentId: paymentIntent, sessionId: session.id,
         ...(currentPayload && typeof currentPayload === 'object' && !Array.isArray(currentPayload) ? currentPayload : {}),
+        ...(refund && stripeObjectId(refund.id, 're') ? { stripeRefundId: stripeObjectId(refund.id, 're') } : {}),
         code: outcome === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
         refundStatus: outcome, summary: capturedPaymentRejectedSummary(subject.kind === 'GROUP_ORDER' ? 'group order' : 'registration', outcome),
       },
