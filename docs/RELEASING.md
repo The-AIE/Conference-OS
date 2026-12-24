@@ -82,6 +82,9 @@ Until every production install uses this repository as its release source (see R
    Keep the old build serving traffic until verification passes on every
    affected database. This also applies to hotfixes and rollbacks that
    introduce this dependency. Do not wait for Production READY to migrate.
+   **Sponsor entitlements (#874).** Preserve a promotable copy of the
+   current build and complete the [per-install checks](schema-delta.md#874-release-checks)
+   before advancing any pin to a build containing this migration.
 2. Fast-forward `release` to it and tag:
    ```bash
    git fetch origin
