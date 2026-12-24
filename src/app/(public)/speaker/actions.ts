@@ -14,6 +14,7 @@ import {
   normalizeEmailAddress,
 } from '@/lib/identity/verified-emails';
 import { speakerPortalSubmissionWhere } from '@/lib/speaker-portal';
+import { linkedSessionUnresolved } from '@/lib/speaker-talk-identity';
 
 const SIGN_IN_ERROR = 'Sign in to update your headshot.';
 const OWNERSHIP_ERROR =
@@ -85,13 +86,21 @@ export async function updateSubmissionPhoto(
     },
     select: {
       id: true,
+      eventId: true,
+      firstName: true,
+      lastName: true,
+      sessionId: true,
+      session: {
+        select: { id: true, eventId: true, speakerName: true, speakerClerkUserId: true },
+      },
       photoUrl: true,
       email: true,
       clerkUserId: true,
       event: { select: { slug: true } },
     },
   });
-  if (!owned) {
+  if (!owned || (owned.sessionId && !owned.session) ||
+      linkedSessionUnresolved(owned, owned.session, actor.id)) {
     return { ok: false, error: OWNERSHIP_ERROR };
   }
   const verifiedEmails = actorVerifiedEmails(actor);
@@ -110,7 +119,14 @@ export async function updateSubmissionPhoto(
       photoUrl: owned.photoUrl,
       status: { in: ['CONFIRMED', 'ACCEPTED'] },
       email: owned.email,
-      ...writeAccess,
+      // A claim, relink or presenter replacement invalidates the earlier check.
+      AND: [writeAccess],
+      clerkUserId: owned.clerkUserId,
+      eventId: owned.eventId,
+      firstName: owned.firstName,
+      lastName: owned.lastName,
+      sessionId: owned.sessionId,
+      session: { is: owned.session },
     },
     data: { photoUrl },
   });

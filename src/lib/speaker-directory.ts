@@ -5,6 +5,7 @@
 import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 
+import { sessionBoundToTalk } from "@/lib/speaker-talk-identity";
 import { prisma } from "@/lib/db";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import {
@@ -203,6 +204,7 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
     },
     select: {
       id: true,
+      eventId: true,
       title: true,
       speakerName: true,
       speakerPhoto: true,
@@ -215,6 +217,11 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
       },
       cfpSubmission: {
         select: {
+          eventId: true,
+          sessionId: true,
+          clerkUserId: true,
+          firstName: true,
+          lastName: true,
           organization: true,
           jobTitle: true,
           photoUrl: true,
@@ -250,6 +257,21 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
         slug: row.event.slug,
         startDate: row.event.startDate,
       },
-      cfpSubmission: row.cfpSubmission,
+      // Public reads have no verified actor who could bind an unclaimed CFP
+      // to a linked account. A matching display name alone cannot do that.
+      cfpSubmission:
+        row.cfpSubmission &&
+        (!row.speakerClerkUserId || row.cfpSubmission.clerkUserId === row.speakerClerkUserId) &&
+        sessionBoundToTalk(row.cfpSubmission, row)
+          ? {
+              organization: row.cfpSubmission.organization,
+              jobTitle: row.cfpSubmission.jobTitle,
+              photoUrl: row.cfpSubmission.photoUrl,
+              linkedinUrl: row.cfpSubmission.linkedinUrl,
+              xHandle: row.cfpSubmission.xHandle,
+              youtubeUrl: row.cfpSubmission.youtubeUrl,
+              websiteUrl: row.cfpSubmission.websiteUrl,
+            }
+          : null,
     }));
 }

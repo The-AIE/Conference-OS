@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  fetchAllPublishedSpeakerSessions,
   buildDirectorySpeakers,
   type DirectorySessionInput,
 } from "../../src/lib/speaker-directory";
@@ -154,5 +155,36 @@ describe("buildDirectorySpeakers", () => {
       }),
     ]);
     expect(slugify(speakers[0].name)).toBe("alex-rivera");
+  });
+});
+
+const findMany = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db", () => ({ prisma: { session: { findMany } } }));
+
+describe("published directory presenter attribution", () => {
+  it.each([
+    [null, "replacement", "Ada Lovelace", false],
+    ["original", "replacement", "Ada Lovelace", false],
+    [null, null, "New Presenter", false],
+    [null, null, "Ada Lovelace", true],
+    ["original", "original", "Ada L.", true],
+  ] as const)("checks the CFP owner %s against %s and %s", async (clerkUserId, speakerClerkUserId, speakerName, matches) => {
+    const profile = {
+      organization: "Example", jobTitle: "Engineer", photoUrl: "/ada.jpg",
+      linkedinUrl: "/in/ada", xHandle: "@ada", youtubeUrl: "/ada", websiteUrl: "/site",
+    };
+    findMany.mockResolvedValueOnce([{
+      id: "s1", title: "Talk", sessionType: "TALK", eventId: "e1",
+      speakerName, speakerClerkUserId, speakerPhoto: null,
+      event: { name: "Conf", slug: "conf", startDate: new Date("2027-04-01"), endDate: new Date("2027-04-03") },
+      startTime: new Date("2027-04-02T10:00Z"), endTime: new Date("2027-04-02T11:00Z"),
+      cfpSubmission: { ...profile, firstName: "Ada", lastName: "Lovelace", clerkUserId, sessionId: "s1", eventId: "e1" },
+    }]);
+    const rows = await fetchAllPublishedSpeakerSessions();
+    expect(rows[0].cfpSubmission).toEqual(matches ? profile : null);
+    const [card] = buildDirectorySpeakers(rows);
+    expect(card.name).toBe(speakerName);
+    expect(card.photo).toBe(matches ? profile.photoUrl : null);
+    expect(card.talks).toHaveLength(1);
   });
 });
