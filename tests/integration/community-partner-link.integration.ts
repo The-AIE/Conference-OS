@@ -117,6 +117,37 @@ describeWithPostgres("community partner links (#869)", getDb => {
     expect(await read()).toEqual({ status: "invalid" });
   });
 
+  it("distinguishes structured markers from ordinary text on both sides of a link", async () => {
+    const { db, current, local, one } = await fixture();
+    const read = () => readCommunityPartnerLink(db, current.id, one.id);
+    const prose = "Mention cos:communityPartner here, even [cos:communityPartner] in an example.";
+    const forward = encodeCommunityPartnerNotes({ affiliateOrgId: local.id });
+    const reverse = encodeCommunityPartnerNotes({ eventSponsorId: one.id });
+    const write = async (sponsorNotes: string, orgNotes: string) => {
+      await db.eventSponsor.update({ where: { id: one.id }, data: { notes: sponsorNotes } });
+      await db.affiliateOrganization.update({ where: { id: local.id }, data: { notes: orgNotes } });
+    };
+    await write(forward + "\n" + prose, reverse + "\r\n" + prose);
+    expect(await read()).toEqual({ status: "notes", affiliateOrganizationId: local.id });
+    await write(prose, prose);
+    expect(await read()).toEqual({ status: "unlinked" });
+    await withSql(sql => sql.query(attach, [local.id, one.id]));
+    expect(await read()).toEqual({ status: "typed", affiliateOrganizationId: local.id });
+    for (const [left, right] of [
+      [forward + "\n" + forward, reverse],
+      [forward + "\u2028" + forward, reverse],
+      ["[cos:communityPartner\naffiliateOrgId=" + local.id + "]", reverse],
+      [forward, reverse + "\r\n" + reverse],
+      [forward, reverse + "\n  [cos:communityPartner wrong]"],
+      [forward + "\n[cos:communityPartner", reverse],
+      [forward + " " + forward, reverse],
+      [forward, "[cos:communityPartner malformed]"],
+    ]) {
+      await write(left, right);
+      expect(await read()).toEqual({ status: "invalid" });
+    }
+  });
+
   it("requires an absent or exactly compatible parent key before migration", async () => {
     const preflight = readFileSync("docs/release-architecture/community-partner-link-preflight.sql", "utf8");
     await withSql(async sql => {

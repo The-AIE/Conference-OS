@@ -9,6 +9,17 @@ type PartnerLink =
   | { status: "unlinked" | "invalid" }
   | { status: "typed" | "notes"; affiliateOrganizationId: string };
 
+// Free text can discuss the marker, including after a real marker. Only
+// lines starting with the reserved bracketed token can describe a link.
+// Parse just that line so whitespace cannot join a split marker across lines.
+function linkMarker(notes: string | null) {
+  const lines = notes
+    ?.split(/[\r\n\u2028\u2029]/)
+    .filter(line => /^\s*\[cos:communityPartner\b/.test(line)) ?? [];
+  if (lines.length > 1) return null;
+  return parseCommunityPartnerNotes(lines[0]?.trim());
+}
+
 /**
  * Resolve a sponsorship within an already authorized event. This describes
  * the association only. Callers making decisions should use their transaction
@@ -25,7 +36,8 @@ export async function readCommunityPartnerLink(
     select: { affiliateOrganizationId: true, notes: true },
   });
   if (!sponsor) return { status: "invalid" };
-  const forward = parseCommunityPartnerNotes(sponsor.notes);
+  const forward = linkMarker(sponsor.notes);
+  if (!forward) return { status: "invalid" };
   const typed = sponsor.affiliateOrganizationId !== null;
   const id = sponsor.affiliateOrganizationId ?? forward.affiliateOrgId;
   if (!id) return { status: typed || forward.isCommunityPartner ? "invalid" : "unlinked" };
@@ -37,7 +49,8 @@ export async function readCommunityPartnerLink(
   if (!org || (org.eventSponsor?.id ?? null) !== (typed ? eventSponsorId : null)) {
     return { status: "invalid" };
   }
-  const reverse = parseCommunityPartnerNotes(org.notes);
+  const reverse = linkMarker(org.notes);
+  if (!reverse) return { status: "invalid" };
   // A legacy pair needs both markers. A typed pair accepts plain notes,
   // but never follows an inconsistent or ambiguous marker in either record.
   if (!typed && (!forward.isCommunityPartner || !reverse.isCommunityPartner)) return { status: "invalid" };
@@ -45,8 +58,7 @@ export async function readCommunityPartnerLink(
     (forward.isCommunityPartner && forward.affiliateOrgId !== id) ||
     (reverse.isCommunityPartner && reverse.eventSponsorId !== eventSponsorId) ||
     (forward.eventSponsorId !== null && forward.eventSponsorId !== eventSponsorId) ||
-    (reverse.affiliateOrgId !== null && reverse.affiliateOrgId !== id) ||
-    [sponsor.notes, org.notes].some(notes => notes && notes.split("cos:communityPartner").length > 2)
+    (reverse.affiliateOrgId !== null && reverse.affiliateOrgId !== id)
   ) return { status: "invalid" };
 
   return { status: typed ? "typed" : "notes", affiliateOrganizationId: id };

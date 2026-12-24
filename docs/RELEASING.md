@@ -73,6 +73,12 @@ Until every production install uses this repository as its release source (see R
 
 1. Pick a reviewed, green `main` commit (`SHA`) whose exact integration Preview
    is READY and whose affected journeys have been exercised.
+   **Migration-first exception for #869.** Before advancing `release` or
+   any install pin to a build that selects `EventSponsor.affiliateOrganizationId`,
+   complete the [per-install migration and read checks](schema-delta.md#869-migration-before-traffic).
+   Keep the old build serving traffic until verification passes on every
+   affected database. This also applies to hotfixes and rollbacks that
+   introduce this dependency. Do not wait for Production READY to migrate.
 2. Fast-forward `release` to it and tag:
    ```bash
    git fetch origin
@@ -81,7 +87,7 @@ Until every production install uses this repository as its release source (see R
    ```
 3. Vercel deploys `release` to Production. Wait for the exact promoted SHA to
    report READY and exercise critical Production paths. If the release
-   includes schema changes, dispatch **Actions → `production-migrate`** from
+   includes remaining schema changes, dispatch **Actions → `production-migrate`** from
    the default branch (`main`). The `install` input is a key of the
    committed install map (canonical key `conference-os-vercel`). An unknown
    key fails closed. The example file's pinned `slug` is `pinned`; that
