@@ -7,6 +7,7 @@ import { isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { describeWithPostgres } from '../helpers/postgres-harness';
+import { scoreCfpSubmission } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import Organizer from '@/app/(admin)/organizer/events/[slug]/cfp/review/page';
 import Reviewer from '@/app/(public)/reviewer/page';
 import EventReviewer from '@/app/(public)/events/[eventSlug]/reviewer/page';
@@ -21,9 +22,6 @@ vi.mock('@/lib/auth', () => ({
 }));
 vi.mock('@/lib/cfp-reviewer-access', () => ({
   getEventCfpReviewerAccess: async () => ({ role: 'reviewer', via: 'magic', clerkUserId: state.viewer }),
-}));
-vi.mock('@/app/(public)/events/[eventSlug]/cfp/actions', () => ({
-  scoreCfpSubmission: vi.fn(), recuseCfpSubmission: vi.fn(),
 }));
 
 describeWithPostgres('Blind CFP review edit indicators (#865)', getDb => {
@@ -108,6 +106,19 @@ describeWithPostgres('Blind CFP review edit indicators (#865)', getDb => {
           expect(payload.includes(`Private note ${i}`)).toBe(i === index && !!timestamp);
         }
       }
+    }
+
+    state.viewer = ids[0]!;
+    const rescore = await scoreCfpSubmission(submission.id, {
+      relevance: 3, clarity: 4, speakerCred: 4, overall: 3, notes: 'Private note 0',
+    }, event.id);
+    expect(rescore).toMatchObject({ success: true, data: { createdAt: before, overall: 3 } });
+    const stored = await db.cfpScore.findMany({
+      where: { submissionId: submission.id, reviewerClerkId: state.viewer },
+    });
+    expect(stored).toMatchObject([{ createdAt: before, overall: 3 }]);
+    for (const page of await read()) {
+      expect(renderToStaticMarkup(page)).toContain('Edited after your score');
     }
 
     // A stale score can survive an active recusal. Reloading must respect the
