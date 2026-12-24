@@ -9,7 +9,9 @@ import { resolveCfpPublicCopy, resolveCfpPublicPresentation } from '@/lib/cfp-pu
 import { buildEventMetadata } from '@/lib/event-metadata';
 
 const mocks = vi.hoisted(() => ({ findUnique: vi.fn(), getUser: vi.fn() }));
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: mocks.findUnique } } }));
+vi.mock('@/lib/db', () => ({
+  prisma: { event: { findUnique: mocks.findUnique }, eventSponsor: { findMany: vi.fn(async () => []) } },
+}));
 vi.mock('@/lib/test-mode-server', () => ({ getCurrentUserOrTestIdentity: mocks.getUser }));
 vi.mock('@/lib/cfp-past-talks', () => ({ loadPastTalkExamples: async () => [] }));
 vi.mock('@/app/(public)/events/[eventSlug]/cfp/actions', () => ({ submitCfpProposal: vi.fn() }));

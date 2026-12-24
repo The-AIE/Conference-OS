@@ -166,9 +166,17 @@ describe("toPublicSponsorBoothView", () => {
 });
 
 describe("public booth page isolation guard", () => {
-  const pageSrc = source(
-    "src/app/(public)/events/[eventSlug]/sponsors/[eventSponsorId]/page.tsx"
-  );
+  const pageSrc = [
+    source(
+      "src/app/(public)/events/[eventSlug]/sponsors/[eventSponsorId]/page.tsx"
+    ),
+    source(
+      "src/app/(public)/events/[eventSlug]/partners/[eventSponsorId]/page.tsx"
+    ),
+    source(
+      "src/app/(public)/events/[eventSlug]/sponsors/[eventSponsorId]/sponsor-detail-view.tsx"
+    ),
+  ].join("\n");
 
   it("builds props via toPublicSponsorBoothView (public-safe projection)", () => {
     expect(pageSrc).toContain("toPublicSponsorBoothView");

@@ -555,4 +555,5 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261216221500_invoice_capture_order_index",
   "20261217032905_sponsor_invoice_tracking",
   "20261223201000_badge_scan_and_sponsor_reps",
+  "20261223202000_partner_page_publish_code",
 ] as const;

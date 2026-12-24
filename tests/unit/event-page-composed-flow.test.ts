@@ -39,7 +39,9 @@ const {
   standardLoaderCalls: [] as string[],
 }));
 
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique } } }));
+vi.mock('@/lib/db', () => ({
+  prisma: { event: { findUnique }, eventSponsor: { findMany: vi.fn(async () => []) } },
+}));
 vi.mock('@/lib/event-explore', async (original) => ({ ...await original<object>(), loadEventExplore: exploreLoader }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));

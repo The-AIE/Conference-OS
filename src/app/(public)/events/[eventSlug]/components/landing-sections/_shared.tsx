@@ -144,6 +144,8 @@ export type EventLandingSectionsProps = {
   sponsorsByTier: SponsorCard[];
   /** Free-tier community partners — logo-only, distinct from paid sponsors. */
   communityPartners?: CommunityPartnerCard[];
+  /** Precomputed sponsor booth paths across every public sponsor in the event. */
+  sponsorPaths?: Record<string, string>;
   tracks: TrackCard[];
   tracksSectionTitle: string;
   formatSessionTime: (startTime: Date) => string;

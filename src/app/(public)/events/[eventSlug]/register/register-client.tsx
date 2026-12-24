@@ -6,11 +6,19 @@
 
 import { UNPAID_ORDER_HOLD_NOTICE } from "@/lib/ticketing/inventory-policy";
 import { useState, useMemo } from 'react';
+import {
+  discountCodeParamError,
+  normalizeDiscountCodeParam,
+} from '@/lib/partner-discount-code';
+import {
+  CODE_CHECK_TIMEOUT_MS,
+  useLinkedDiscountCode,
+  withTimeout,
+} from './use-linked-discount-code';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { BadgeScanChoice } from './badge-scan-choice';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
-import type { EventStatus } from '@prisma/client';
 import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
   validateDiscountCode,
@@ -37,75 +45,16 @@ import {
 import { isEventRegistrationClosed } from '@/lib/external-ticket';
 import {
   TIER_LADDER_STATUS_LABELS,
-  type TierLadderStatus,
 } from '@/lib/ticket-tiers';
 import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
 
-type AppliedDiscount = {
-  id: string;
-  discountPercent: number | null;
-  discountAmount: number | null;
-};
-
-/**
- * Paid-checkout GET URL. Always includes registrationId and eventSlug so
- * first-time PENDING checkout-initiation still works without a token.
- * Sets `token` only when a non-empty confirmation capability is present.
- */
-export function buildPaidCheckoutHref(
-  registrationId: string,
-  eventSlug: string,
-  confirmationToken?: string | null
-): string {
-  const qs = new URLSearchParams();
-  qs.set('registrationId', registrationId);
-  qs.set('eventSlug', eventSlug);
-  if (typeof confirmationToken === 'string' && confirmationToken.length > 0) {
-    qs.set('token', confirmationToken);
-  }
-  return `/api/checkout?${qs.toString()}`;
-}
-
-export interface RegisterEventDTO {
-  id: string;
-  slug: string;
-  name: string;
-  startDate: Date;
-  endDate: Date;
-  timezone: string;
-  status: EventStatus;
-}
-
-interface RegisterTicketDTO {
-  id: string;
-  name: string;
-  description: string | null;
-  price: number;
-  quantity: number;
-  publishRemainingCount: boolean;
-}
-
-interface RegisterClientProps {
-  event: RegisterEventDTO;
-  ticketTypes: Array<
-    RegisterTicketDTO & {
-      sold: number;
-      held: number;
-      remaining: number;
-      ladderStatus?: TierLadderStatus;
-      purchasable?: boolean;
-    }
-  >;
-  registrationCount: number;
-  totalCapacity: number;
-  questions: PublicRegistrationQuestion[];
-  /**
-   * Submit the loaded TERMS updatedAt ISO value, or template for fallback terms, with clickwrap
-   * acceptance. The server uses it to reject a stale tab.
-   */
-  termsDocumentUpdatedAt: string;
-}
-
+import {
+  buildPaidCheckoutHref,
+  type AppliedDiscount,
+  type RegisterClientProps,
+  type RegisterEventDTO,
+} from './register-client-types';
+export { buildPaidCheckoutHref, type RegisterEventDTO };
 export default function RegisterClient({
   event,
   ticketTypes,
@@ -126,7 +75,11 @@ export default function RegisterClient({
     '';
   const [selectedTicketTypeId, setSelectedTicketTypeId] =
     useState<string>(defaultTicketId);
-  const [discountCode, setDiscountCode] = useState('');
+  // A partner page links here with ?code=…; prefill it and apply it once.
+  const [linkCode] = useState(() =>
+    normalizeDiscountCodeParam(searchParams.get('code'))
+  );
+  const [discountCode, setDiscountCode] = useState(linkCode ?? '');
   const [appliedDiscount, setAppliedDiscount] = useState<AppliedDiscount | null>(
     null
   );
@@ -153,7 +106,12 @@ export default function RegisterClient({
   const [taxId, setTaxId] = useState('');
   const [invoiceRequestKey] = useState(() => crypto.randomUUID());
   const [answers, setAnswers] = useState<RegistrationAnswerInput>({});
-  const [error, setError] = useState(searchParams.get('error') || '');
+  const [error, setError] = useState(
+    () =>
+      searchParams.get('error') ||
+      discountCodeParamError(searchParams.get('code')) ||
+      ''
+  );
   const [loading, setLoading] = useState(false);
   const [validatingCode, setValidatingCode] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
@@ -181,6 +139,7 @@ export default function RegisterClient({
   const priceDisplay = formatCentsUsd(calculatePrice);
 
   async function handleValidateCode() {
+    releaseLinkCode();
     if (!discountCode.trim()) {
       setError('Please enter a discount code');
       return;
@@ -189,10 +148,17 @@ export default function RegisterClient({
     setValidatingCode(true);
     setError('');
 
-    const result = await validateDiscountCode({
-      eventId: event.id,
-      code: discountCode.toUpperCase(),
-    });
+    // A thrown or hung check ends the wait, so the person can still register
+    // without a code instead of being stuck behind a disabled button.
+    let result: Awaited<ReturnType<typeof validateDiscountCode>>;
+    try {
+      result = await withTimeout(
+        validateDiscountCode({ eventId: event.id, code: discountCode.toUpperCase() }),
+        CODE_CHECK_TIMEOUT_MS
+      );
+    } catch {
+      result = { error: "We couldn't check that code. Try again, or register without it." };
+    }
 
     setValidatingCode(false);
 
@@ -206,7 +172,21 @@ export default function RegisterClient({
     }
   }
 
+  // #27: same validation path as typing the code; see the hook for the rules.
+  const { pending: linkCodePending, release: releaseLinkCode } =
+    useLinkedDiscountCode<AppliedDiscount>({
+      linkCode,
+      validate: (code) => validateDiscountCode({ eventId: event.id, code }),
+      onApplied: setAppliedDiscount,
+      onError: setError,
+    });
+
+  // Any code check in flight (from the link or from Apply) holds the submit, so
+  // nobody is charged full price for clicking before their code lands.
+  const codeCheckBusy = linkCodePending || validatingCode;
+
   function handleRemoveCode() {
+    releaseLinkCode();
     setDiscountCode('');
     setAppliedDiscount(null);
     setError('');
@@ -214,6 +194,8 @@ export default function RegisterClient({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // Button is disabled while a code is being checked; also guard Enter-key submits.
+    if (codeCheckBusy) return;
     setError('');
     setLoading(true);
     const useInvoice = calculatePrice > 0 && paymentMethod === 'invoice';
@@ -738,7 +720,10 @@ export default function RegisterClient({
                 id="register-discount-code"
                 type="text"
                 value={discountCode}
-                onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  releaseLinkCode();
+                  setDiscountCode(e.target.value.toUpperCase());
+                }}
                 placeholder="Enter discount code"
                 disabled={appliedDiscount !== null || validatingCode}
                 aria-describedby={fieldHelpDescribedById('register.discountCode')}
@@ -948,11 +933,11 @@ export default function RegisterClient({
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || codeCheckBusy}
             className="w-full rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 disabled:bg-gray-400 transition-colors flex items-center justify-center gap-2"
           >
-            {loading && <Loader className="w-4 h-4 animate-spin" />}
-            {loading ? 'Processing...' : paymentMethod === 'invoice' && calculatePrice > 0 ? 'Request Invoice' : 'Proceed to Checkout'}
+            {(loading || codeCheckBusy) && <Loader className="w-4 h-4 animate-spin" />}
+            {loading ? 'Processing...' : codeCheckBusy ? 'Applying your discount…' : paymentMethod === 'invoice' && calculatePrice > 0 ? 'Request Invoice' : 'Proceed to Checkout'}
           </button>
         </form>
       </div>
