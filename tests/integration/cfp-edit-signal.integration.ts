@@ -149,4 +149,44 @@ describeWithPostgres('Blind CFP review edit indicators (#865)', getDb => {
     } } });
     await expect(read()).rejects.toThrow('submission read failed');
   });
+
+  it('keeps edits visible only on open proposals in both reviewer queues', async () => {
+    const db = getDb().client;
+    state.client = db;
+    state.viewer = randomUUID();
+    const event = await db.event.create({ data: {
+      slug: randomUUID(), name: 'Status scope', startDate: new Date(), endDate: new Date(),
+    } });
+    await db.cfpReviewer.create({ data: {
+      eventId: event.id, clerkUserId: state.viewer, email: 'reviewer@example.test', status: 'ACTIVE',
+    } });
+    const open = ['SUBMITTED', 'UNDER_REVIEW', 'WAITLISTED'] as const;
+    const closed = ['ACCEPTED', 'DECLINED', 'WITHDRAWN', 'CONFIRMED', 'NO_SHOW'] as const;
+    for (const status of [...open, ...closed]) {
+      const { id } = await db.cfpSubmission.create({ data: {
+        eventId: event.id, status, firstName: 'Private', lastName: 'Speaker',
+        email: 'hidden@example.test', bio: 'Hidden', talkTitle: 'Proposal ' + status,
+        talkAbstract: 'Status scope', talkFormat: 'SESSION', talkLevel: 'INTERMEDIATE',
+        trackPreference: 'Engineering',
+      } });
+      await db.auditLog.create({ data: {
+        actorType: 'HUMAN', actorId: 'private-author', action: 'CFP_SPEAKER_EDIT',
+        entityType: 'cfp_submission', entityId: id, diff: { changedFields: ['talkTitle'] },
+      } });
+      // Each queue renders one proposal at a time. Exercise each status in isolation.
+      for (const page of [
+        await Reviewer(),
+        await EventReviewer({ params: Promise.resolve({ eventSlug: event.slug }) }),
+      ]) {
+        const html = renderToStaticMarkup(page);
+        const props = JSON.stringify(page.props, (_, value: unknown) => isValidElement(value) ? value.props : value);
+        const visible = open.some(value => value === status);
+        expect(props.includes('Proposal ' + status), status).toBe(visible);
+        expect(html.includes('Proposal ' + status), status).toBe(visible);
+        expect(html.includes('Speaker edited'), status).toBe(visible);
+        expect(html.includes('Your Evaluation'), status).toBe(visible);
+      }
+      await db.cfpSubmission.delete({ where: { id } });
+    }
+  });
 });
