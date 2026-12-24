@@ -140,6 +140,11 @@ describe("buildDirectorySpeakers", () => {
         linkedinUrl: null, xHandle: null, youtubeUrl: null, websiteUrl: null,
       });
     }
+    const unlinked = { ...recent, speakerClerkUserId: null, speakerPhoto: "/unlinked.jpg" };
+    for (const rows of [[older, unlinked], [unlinked, older]]) {
+      const [linked] = buildDirectorySpeakers(rows);
+      expect(linked).toMatchObject({ photo: "/other.jpg", organization: "Other company" });
+    }
     const [same] = buildDirectorySpeakers([recent, { ...older, speakerClerkUserId: "new-account" }]);
     expect(same.photo).toBe("/other.jpg");
   });

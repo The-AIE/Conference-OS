@@ -260,6 +260,16 @@ describe('event speakers page (#2001)', () => {
     expect(markup).toContain('Alex Rivera');
   });
 
+  it('uses only the sole linked account for roster details in either order', async () => {
+    const unlinked = row('s1', 'Jordan Chen', null, { organization: 'Other Co', jobTitle: 'Other' });
+    const linked = row('s2', 'Jordan Chen', 'user_jordan', { organization: 'Acme Corp', jobTitle: 'Engineer' });
+    for (const rows of [[unlinked, linked], [linked, unlinked]]) {
+      const markup = await renderPage(rows);
+      expect(markup).toContain('data-card="Jordan Chen|https://cdn.example.com/s2.jpg|Engineer|Acme Corp"');
+      expect(markup).not.toContain('Other Co');
+    }
+  });
+
   it('makes no profile query when no speaker is linked', async () => {
     const markup = await renderPage([
       row('s2', 'Jordan Chen', null, { organization: 'Acme Corp', jobTitle: 'Engineer' }),
@@ -487,6 +497,13 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
     beforeEach(() => {
       mocks.eventFindUnique.mockResolvedValue(event);
       mocks.queryRaw.mockImplementation(async (query) => publicSpeakerPeerFake(query, [a1, b1, unlinked], [event]));
+    });
+
+    it('does not fill missing profile fields from a different same-name account', async () => {
+      mocks.sessionFindFirst.mockResolvedValue(null);
+      mocks.sessionFindMany.mockResolvedValue([{ ...a1, speakerCompany: null, speakerTitle: null }, b1]);
+      const profile = await findPublicEventSpeaker('example-conf-2026', 'alex-smith');
+      expect(profile?.display).toMatchObject({ company: null, jobTitle: null, bio: 'Imported bio a1' });
     });
 
     it('by name: two linked accounts show the snapshot only', async () => {

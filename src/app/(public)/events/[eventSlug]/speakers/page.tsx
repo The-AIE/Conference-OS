@@ -12,11 +12,12 @@ import { getEventTypeCapabilities } from "@/lib/event-type";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import { resolveVisualTemplate } from "@/lib/visual-templates";
-import { directorySpeakerIdentities } from "@/lib/public-speaker-people";
+import { directorySpeakerIdentities, type DirectorySpeakerIdentity } from "@/lib/public-speaker-people";
 import {
   linkedSpeakerProfile,
   resolvePublicSpeakerDisplay as resolveSpeakerDisplay,
-  soleLinkedAccount,
+  speakerProfileSources,
+  firstPublicSpeakerSnapshot,
   speakerSnapshot,
   publicSpeakerNameKey,
   type LinkedSpeakerProfiles,
@@ -79,8 +80,6 @@ type GroupedSpeaker = {
   isKeynote: boolean;
   talks: SpeakerCardTalk[];
   clerkUserId: string | null;
-  /** Every session's link in this name group; see soleLinkedAccount. */
-  linkedAccounts: Array<string | null>;
 };
 
 /** Use the linked speaker profile only for missing owned snapshot fields. */
@@ -111,7 +110,7 @@ function groupSpeakers(
   sessions: SessionRow[],
   profiles: LinkedSpeakerProfiles,
 ): GroupedSpeaker[] {
-  const byName = new Map<string, GroupedSpeaker>();
+  const byName = new Map<string, { people: DirectorySpeakerIdentity[]; talks: SpeakerCardTalk[] }>();
 
   for (const session of sessions) {
     const talk: SpeakerCardTalk = {
@@ -124,45 +123,28 @@ function groupSpeakers(
     for (const person of directorySpeakerIdentities(session)) {
       const key = publicSpeakerNameKey(person.name);
       if (!key) continue;
-      const existing = byName.get(key);
-      if (existing) {
-        if (!existing.talks.some((item) => item.sessionId === session.id)) {
-          existing.talks.push(talk);
-        }
-        if (session.sessionType === "KEYNOTE") existing.isKeynote = true;
-        // Keep the first snapshot when accounts differ, even if a field is blank.
-        const sameAccount = existing.linkedAccounts[0] === person.clerkUserId;
-        if (sameAccount && !existing.photo && person.photo) existing.photo = person.photo;
-        if (sameAccount && !existing.jobTitle && person.jobTitle) existing.jobTitle = person.jobTitle;
-        if (sameAccount && !existing.organization && person.organization) {
-          existing.organization = person.organization;
-        }
-        existing.linkedAccounts.push(person.clerkUserId);
-      } else {
-        byName.set(key, {
-          name: person.name,
-          photo: person.photo,
-          jobTitle: person.jobTitle,
-          organization: person.organization,
-          isKeynote: session.sessionType === "KEYNOTE",
-          talks: [talk],
-          clerkUserId: null,
-          linkedAccounts: [person.clerkUserId],
-        });
-      }
+      const group = byName.get(key) ?? { people: [], talks: [] };
+      group.people.push(person);
+      if (!group.talks.some((item) => item.sessionId === session.id)) group.talks.push(talk);
+      byName.set(key, group);
     }
   }
 
-  // Use snapshots when a same-name group links to multiple accounts, avoiding an ambiguous profile
-  // attribution.
-  return Array.from(byName.values(), (speaker) =>
-    withLinkedProfile(
-      { ...speaker, clerkUserId: soleLinkedAccount(speaker.linkedAccounts) },
-      profiles,
-    ),
-  ).sort((a, b) =>
-    a.name.localeCompare(b.name)
-  );
+  return Array.from(byName.values(), ({ people, talks }) => {
+    const { sources, linkedId } = speakerProfileSources(people, (person) => person.clerkUserId);
+    const snapshot = firstPublicSpeakerSnapshot(sources.map((person) => speakerSnapshot({
+      photo: person.photo, company: person.organization, jobTitle: person.jobTitle,
+    })));
+    return withLinkedProfile({
+      name: people[0]!.name,
+      photo: snapshot.photo,
+      jobTitle: snapshot.jobTitle,
+      organization: snapshot.company,
+      isKeynote: talks.some((talk) => talk.sessionType === "KEYNOTE"),
+      talks,
+      clerkUserId: linkedId,
+    }, profiles);
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

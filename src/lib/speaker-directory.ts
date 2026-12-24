@@ -11,7 +11,8 @@ import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import {
   linkedSpeakerProfile,
   resolveSpeakerDisplay,
-  soleLinkedAccount,
+  speakerProfileSources,
+  firstPublicSpeakerSnapshot,
   speakerSnapshot,
   type LinkedSpeakerProfiles,
 } from "@/lib/speaker-display";
@@ -82,97 +83,50 @@ export function buildDirectorySpeakers(
   sessions: DirectorySessionInput[],
   profiles?: LinkedSpeakerProfiles
 ): DirectorySpeaker[] {
-  const speakerMap = new Map<string, DirectorySpeaker>();
-  const linkedIdsByKey = new Map<string, Array<string | null | undefined>>();
-
+  const groups = new Map<string, DirectorySessionInput[]>();
   for (const session of sessions) {
     if (!session.speakerName) continue;
     const key = session.speakerName.toLowerCase();
-
-    const ids = linkedIdsByKey.get(key) ?? [];
-    ids.push(session.speakerClerkUserId);
-    linkedIdsByKey.set(key, ids);
+    const group = groups.get(key) ?? [];
+    group.push(session);
+    groups.set(key, group);
   }
 
-  // A shared name is not enough to transfer a proposal between accounts.
-  // Check the whole group before taking even the first profile snapshot.
-  const ambiguous = new Set<string>();
-  for (const [key, ids] of linkedIdsByKey) {
-    if (new Set(ids.map((id) => id ?? null)).size > 1) ambiguous.add(key);
-  }
-
-  for (const session of sessions) {
-    if (!session.speakerName) continue;
-    const key = session.speakerName.toLowerCase();
-    const proposal = ambiguous.has(key) ? null : session.cfpSubmission;
-    let speaker = speakerMap.get(key);
-    if (!speaker) {
-      speaker = {
-        name: session.speakerName,
-        photo: null,
-        organization: null,
-        jobTitle: null,
-        linkedinUrl: null,
-        xHandle: null,
-        youtubeUrl: null,
-        websiteUrl: null,
-        talks: [],
-        totalAppearances: 0,
-      };
-      speakerMap.set(key, speaker);
-    }
-
-    if (!speaker.totalAppearances || !ambiguous.has(key)) {
-      speaker.photo ||= session.speakerPhoto ?? proposal?.photoUrl ?? null;
-    }
-    speaker.organization ||= proposal?.organization ?? null;
-    speaker.jobTitle ||= proposal?.jobTitle ?? null;
-    speaker.linkedinUrl ||= proposal?.linkedinUrl ?? null;
-    speaker.xHandle ||= proposal?.xHandle ?? null;
-    speaker.youtubeUrl ||= proposal?.youtubeUrl ?? null;
-    speaker.websiteUrl ||= proposal?.websiteUrl ?? null;
-
-    speaker.talks.push({
-      sessionId: session.id,
-      title: session.title,
-      year: session.event.startDate.getFullYear(),
-      eventName: session.event.name,
-      eventSlug: session.event.slug,
-      sessionType: session.sessionType,
-    });
-    speaker.totalAppearances++;
-  }
-
-  // Linked profile fields win only when every linked session under the normalized name refers to
-  // the same account; otherwise preserve stored snapshots.
-  for (const [key, ids] of linkedIdsByKey) {
-    const profile = linkedSpeakerProfile(profiles, soleLinkedAccount(ids));
-    const speaker = speakerMap.get(key)!;
-    if (!profile) continue;
-    const display = resolveSpeakerDisplay(
-      speakerSnapshot({
-        photo: speaker.photo,
-        company: speaker.organization,
-        jobTitle: speaker.jobTitle,
-        linkedinUrl: speaker.linkedinUrl,
-        xHandle: speaker.xHandle,
-        youtubeUrl: speaker.youtubeUrl,
-        websiteUrl: speaker.websiteUrl,
-      }),
-      profile
-    );
-    speaker.photo = display.photo;
-    speaker.organization = display.company;
-    speaker.jobTitle = display.jobTitle;
-    speaker.linkedinUrl = display.linkedinUrl;
-    speaker.xHandle = display.xHandle;
-    speaker.youtubeUrl = display.youtubeUrl;
-    speaker.websiteUrl = display.websiteUrl;
-  }
-
-  return Array.from(speakerMap.values()).sort((a, b) =>
-    a.name.localeCompare(b.name)
-  );
+  return Array.from(groups.values(), (group) => {
+    const { sources, linkedId, conflict } = speakerProfileSources(group, (s) => s.speakerClerkUserId);
+    const snapshot = firstPublicSpeakerSnapshot(sources.map((session) => {
+      const proposal = conflict ? null : session.cfpSubmission;
+      return speakerSnapshot({
+        photo: session.speakerPhoto ?? proposal?.photoUrl ?? null,
+        company: proposal?.organization ?? null,
+        jobTitle: proposal?.jobTitle ?? null,
+        linkedinUrl: proposal?.linkedinUrl ?? null,
+        xHandle: proposal?.xHandle ?? null,
+        youtubeUrl: proposal?.youtubeUrl ?? null,
+        websiteUrl: proposal?.websiteUrl ?? null,
+      });
+    }));
+    const display = resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
+    return {
+      name: group[0]!.speakerName!,
+      photo: display.photo,
+      organization: display.company,
+      jobTitle: display.jobTitle,
+      linkedinUrl: display.linkedinUrl,
+      xHandle: display.xHandle,
+      youtubeUrl: display.youtubeUrl,
+      websiteUrl: display.websiteUrl,
+      talks: group.map((session) => ({
+        sessionId: session.id,
+        title: session.title,
+        year: session.event.startDate.getFullYear(),
+        eventName: session.event.name,
+        eventSlug: session.event.slug,
+        sessionType: session.sessionType,
+      })),
+      totalAppearances: group.length,
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
