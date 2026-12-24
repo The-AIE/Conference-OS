@@ -11,12 +11,14 @@ import { normalizeEmailAddress } from '@/lib/identity/verified-emails';
 import { emailIsOnSponsorRecord } from '@/lib/partner-onboarding-core';
 import { activeSponsorAdmin, sponsorAccessForUser, type SponsorAccess } from '@/lib/sponsor-access';
 
-async function verifiedOwner(email: string) {
+async function verifiedOwner(email: string, scheduled: boolean) {
   try {
     const owners = await findUserIdsWithVerifiedEmail(email);
     return owners.length === 1 ? owners[0] : null;
   } catch {
-    // No sponsor details when identity verification is unavailable.
+    // Reject the scheduled step before any sends so Inngest can retry it.
+    // Keep provider details out of the job error and withhold in-app content.
+    if (scheduled) throw new Error('Sponsor brief verification unavailable');
     return null;
   }
 }
@@ -32,7 +34,7 @@ export async function sponsorBriefAccess(
   const email = normalizeEmailAddress(person.email);
   if (!clerkUserId || !email) return [];
   const grants = await sponsorAccessForUser(clerkUserId, email, { eventId, primaryContactOnly });
-  if (!grants.length || await verifiedOwner(email) !== clerkUserId) return [];
+  if (!grants.length || await verifiedOwner(email, primaryContactOnly) !== clerkUserId) return [];
   return grants;
 }
 
@@ -139,7 +141,7 @@ export async function listSponsorBriefContacts(eventId: string) {
   // Bound concurrent provider lookups, including when many sponsors share an event.
   for (let start = 0; start < entries.length; start += 6) {
     const batch = entries.slice(start, start + 6);
-    const owners = await Promise.all(batch.map(([email]) => verifiedOwner(email)));
+    const owners = await Promise.all(batch.map(([email]) => verifiedOwner(email, true)));
     batch.forEach(([email, names], i) => {
       const clerkUserId = owners[i];
       if (!clerkUserId) return;

@@ -36,6 +36,11 @@ contact and your account has access. Open the sponsor portal to choose a
 dashboard. If a company is missing, check your account and contact details
 with the organizer.
 
+Scheduled sponsor briefs use a general greeting. Text reminders require SMS
+consent on your active event registration with the same account, email and
+phone number. Push notifications go only to active devices linked to that
+account and email address. Your communication preferences still apply.
+
 The portal can include:
 
 - a sponsor success checklist;

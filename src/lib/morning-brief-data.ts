@@ -601,7 +601,8 @@ export async function assembleMorningBrief(input: {
     case 'speaker':
       return assembleSpeaker(input.event, dayKey, dayLabel, person);
     case 'sponsor':
-      return assembleSponsorBrief(input.event, dayKey, dayLabel, person.name, sponsorships);
+      // A queued contact name can belong to a company that lost access.
+      return assembleSponsorBrief(input.event, dayKey, dayLabel, input.role ? 'there' : person.name, sponsorships);
     case 'volunteer':
       return assembleVolunteer(input.event, dayKey, dayLabel, person);
     case 'vendor':

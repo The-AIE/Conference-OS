@@ -227,7 +227,8 @@ describeWithPostgres('event-scoped sponsor portal (#866)', getDb => {
     expect((await inApp(first.slug))?.role).not.toBe('sponsor');
     expect(await listMorningBriefRecipients(first, now)).toEqual([]);
     state.verified.mockRejectedValue(new Error('provider unavailable'));
-    expect((await scheduled())?.role).not.toBe('sponsor');
+    await expect(scheduled()).rejects.toThrow('Sponsor brief verification unavailable');
+    expect((await inApp(first.slug))?.role).not.toBe('sponsor');
     state.verified.mockResolvedValue([actor.id]);
     await db.sponsor.update({ where: { id: a.id }, data: { contactEmail: 'new@example.org' } });
     expect(await scheduled()).toBeNull();
