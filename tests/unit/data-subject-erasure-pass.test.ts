@@ -88,6 +88,23 @@ it("does not infer a virtual mailbox or invitation from an owned registration", 
  await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
  expect(JSON.stringify([state.rows("virtualRegistration"), state.rows("groupSeat")])).toBe(before);
 });
+it("SponsorCompTicket erases a restored assignee email without changing another claimant’s address", async () => {
+ const state = setup("SponsorCompTicket");
+ const seat = () => state.rows("sponsorCompTicket")[0];
+ expect(seat()).toMatchObject({ assigneeEmail: email, claimedByEmail: email });
+ const recipient = seat().assigneeEmail;
+ seat().claimedByEmail = "claimant@example.test";
+ const cleared = { ...seat(), assigneeEmail: null, assigneeName: null, lastSentAt: null };
+ await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
+ expect(seat()).toEqual(cleared);
+
+ seat().assigneeEmail = recipient;
+ const observation = await discoverErasure(state.db, subject);
+ const pending = await inspectErasureObservation(state.db, observation);
+ expect(pending.find(target => target.model === "SponsorCompTicket")?.delta).toEqual({ assigneeEmail: null });
+ expect((await executeErasurePass(state.db, observation, state.claim)).rowsUpdated).toBe(1);
+ expect(seat()).toEqual(cleared);
+});
 it.each(["purchaser", "billing"])("TicketOrder preserves the entire other side when only %s matches", async side => {
  const state = setup(), row = state.rows("ticketOrder")[0];
  row[side === "purchaser" ? "billingEmail" : "purchaserEmail"] = "stranger@example.test";
@@ -232,6 +249,19 @@ it.each(singleFields)("%s.%s: one dirty field is exactly the pending write, or l
  }
  const targets = await inspectErasureObservation(state.db, observation);
  const target = targets.find(t => t.model === model && t.row.id === "subject")!;
+ if (model === "SponsorCompTicket" && (field === "assigneeName" || field === "lastSentAt")) {
+  // The claimed-by alias still matches, but an assignee cannot be inferred after their mailbox was cleared.
+  expect(target.delta).toEqual({});
+  expect((await executeErasurePass(state.db, observation, state.claim)).rowsUpdated).toBe(0);
+  expect(state.rows(spec.delegate)[0][field]).toEqual(original[field]);
+  state.rows(spec.delegate)[0].assigneeEmail = original.assigneeEmail;
+  const reassigned = await discoverErasure(state.db, subject);
+  const next = (await inspectErasureObservation(state.db, reassigned)).find(t => t.model === model && t.row.id === "subject")!;
+  expect(next.delta).toEqual({ assigneeEmail: null, [field]: null });
+  expect((await executeErasurePass(state.db, reassigned, state.claim)).rowsUpdated).toBe(1);
+  expect(state.rows(spec.delegate)[0]).toEqual(terminal);
+  return;
+ }
  expect(Object.keys(target.delta)).toEqual([field]);
  const result = await executeErasurePass(state.db, observation, state.claim);
  expect(result.rowsUpdated).toBe(1);

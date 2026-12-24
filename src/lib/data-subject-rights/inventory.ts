@@ -62,6 +62,8 @@ export type CoverageModel = {
   /** Explicit record-anchor fields establishing ownership; never inferred from prose. */
   ownedVia?: readonly string[];
   email?: readonly string[];
+  /** Each partition requires its own current mailbox; no parent or other side grants it. */
+  mailboxPartitions?: ReadonlyArray<{ email: string; fields: readonly string[] }>;
   phone?: readonly string[];
   /** Scalar-list columns matched with Prisma `has` (exact normalized value). */
   emailList?: readonly string[];
@@ -100,7 +102,7 @@ export const EXPORT_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
   SupportChat: ['id', 'visitorEmail', 'visitorName', 'escalated', 'escalatedAt', 'flagged', 'flagReason', 'resolvedAt', 'topic', 'sentiment', 'createdAt', 'updatedAt'],
   NewsletterSubscriber: ['id', 'email', 'source', 'createdAt'], BroadcastRecipient: ['id', 'name', 'email', 'phone', 'channel', 'status', 'error', 'createdAt'],
   VolunteerSignup: ['id', 'name', 'email', 'phone', 'notes', 'status', 'createdAt', 'updatedAt'], SessionSignup: ['id', 'name', 'email', 'status', 'createdAt', 'updatedAt'],
-  SponsorCompTicket: ['id', 'claimedByEmail', 'status', 'createdAt', 'updatedAt'], CfpReviewer: ['id', 'email', 'name', 'status', 'inviteSentAt', 'createdAt', 'updatedAt'],
+  SponsorCompTicket: ['id', 'assigneeName', 'assigneeEmail', 'lastSentAt', 'claimedByEmail', 'status', 'createdAt', 'updatedAt'], CfpReviewer: ['id', 'email', 'name', 'status', 'inviteSentAt', 'createdAt', 'updatedAt'],
   EulaAcceptance: ['id', 'version', 'acceptedByEmail', 'ipAddress', 'acceptedAt', 'createdAt'],
   BugReport: ['id', 'title', 'description', 'pageContext', 'reporterName', 'reporterEmail', 'status', 'type', 'severity', 'createdAt', 'updatedAt'],
   AttendeeConsent: ['id', 'attendeeEmail', 'purpose', 'consentText', 'consentVersion', 'granted', 'scope', 'sourceIp', 'grantedAt', 'withdrawnAt', 'createdAt', 'updatedAt'],

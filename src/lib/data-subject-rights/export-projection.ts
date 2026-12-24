@@ -231,8 +231,16 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   const partyMatches = (field: string) => typeof props[field]?.value === "string" &&
     emailValueMatches(normalizeSubjectEmail(props[field]!.value), fixed.emails);
   if (model === "TicketOrder" && !partyMatches("purchaserEmail") && !partyMatches("billingEmail")) invalid();
+  const pass = model === "SponsorCompTicket";
+  const assigned = pass && partyMatches("assigneeEmail");
+  if (pass && !assigned && !partyMatches("claimedByEmail")) invalid();
   const limits = budget();
   return Object.fromEntries(policy.exportFields.map(field => {
+    // Neither typed dates nor the exact-identifier fallback for text grants a claimant recipient data.
+    if (pass && !assigned) {
+      if (field === "lastSentAt") return [field, null];
+      if (field === "assigneeName" && props[field]!.value !== null) return [field, REDACTED];
+    }
     const declared = policy.fields[field]!;
     // Downgrade before traversal; ambiguous ownership never authorizes prose.
     const authored = typeof declared === "object" && "authored" in declared;

@@ -11,8 +11,6 @@ export type PrimaryOperation = RedactOp
 
 export type PrimaryModel = Omit<CoverageModel, "redact"> & {
   redact: Readonly<Record<string, PrimaryOperation>>;
-  /** Each partition requires its own current mailbox; no parent or other side grants it. */
-  mailboxPartitions?: ReadonlyArray<{ email: string; fields: readonly string[] }>;
 };
 
 const name = { firstName: "name", lastName: "name" } as const;
