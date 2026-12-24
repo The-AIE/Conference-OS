@@ -13,10 +13,11 @@
 import { boundedErrorFields } from '@/lib/bounded-error-fields';
 import { createLogger } from "@/lib/logger";
 import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
-import { withSerializableRetry, withSerializableRetryWithClient } from "@/lib/prisma-retry";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
-import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict, rethrowPartnerCompAllocationError } from '@/lib/services/sponsorship-public-errors';
+import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict } from '@/lib/services/sponsorship-public-errors';
 import { z } from "zod";
+import { requireEventId } from "@/lib/services/sponsorship-guards";
 import { mediumText } from "@/lib/schemas";
 import type { Prisma } from "@prisma/client";
 import {
@@ -35,28 +36,6 @@ import {
   isPlaceholderUrl,
   type DemoContactEvent,
 } from "@/lib/placeholder-contact";
-import {
-  buildCompClaimPath,
-  buildCompClaimUrl,
-  computeCompAllotmentUsage,
-  hashCompClaimToken,
-  isCompClaimTokenShape,
-  issueCompClaimToken,
-  resolveCompAllotment,
-  compClaimUnavailableReason,
-} from "@/lib/sponsor-comp-tickets";
-import { assertCanConsumeSponsorPasses } from "@/lib/partner-pass-budget";
-import {
-  createRegistrationInInventoryTransaction,
-  runInventoryTransaction,
-  TicketInventoryError,
-} from "@/app/(public)/events/[eventSlug]/register/inventory";
-import { assertNoActiveRegistration } from "@/lib/registrations/existing";
-import {
-  validateRegistrationAnswers,
-  type RegistrationAnswerInput,
-} from "@/lib/registration-questions";
-import { toRegistrationAnswerCreateRows } from "@/lib/registration-answer-encryption";
 import {
   activeBoothFor,
   boothAvailability,
@@ -117,16 +96,6 @@ export class BoothRetiredError extends Error {
 function throwIfBoothRetired(status: string): void {
   if (status === "RETIRED") {
     throw new BoothRetiredError();
-  }
-}
-
-/**
- * A blank event id must not become a where-clause that matches every row.
- * Callers that cannot resolve an event fail closed.
- */
-function requireEventId(eventId: string): void {
-  if (typeof eventId !== "string" || eventId.length === 0) {
-    throw new Error("Event is required.");
   }
 }
 
@@ -1335,17 +1304,6 @@ export {
   compClaimUnavailableReason,
 } from "@/lib/sponsor-comp-tickets";
 
-const COMP_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const allocateCompTicketsSchema = z.object({
-  eventId: z.string().min(1),
-  eventSponsorId: z.string().min(1),
-  ticketTypeId: z.string().min(1),
-  count: z.number().int().min(1).max(100),
-  /** Optional absolute expiry; omit for no expiry. */
-  expiresAt: z.date().nullable().optional(),
-});
-
 /**
  * Organizer override for this EventSponsor's comp allotment.
  * Stored in customBenefits.compTicketAllotment (no schema change).
@@ -1363,308 +1321,12 @@ export async function setCompTicketAllotmentOverride(
   );
 }
 
-export type AllocatedCompTicket = {
-  id: string;
-  claimToken: string;
-  claimPath: string;
-  claimUrl: string;
-  ticketTypeId: string | null;
-  claimTokenExpiresAt: Date | null;
-  status: "ALLOCATED";
-};
-
-/**
- * Generate per-seat SponsorCompTicket rows with hashed claim tokens.
- * Enforces allotment: used + count must not exceed allotment.
- * Returns raw tokens once (never stored).
- */
-export async function allocateCompTickets(input: z.infer<typeof allocateCompTicketsSchema>) { return allocateCompTicketsWithClient(prisma, input); }
-export async function allocateCompTicketsWithClient(client: Pick<typeof prisma, "$transaction" | "eventSponsor" | "ticketType">, input: z.infer<typeof allocateCompTicketsSchema>) {
-  const data = allocateCompTicketsSchema.parse(input);
-  requireEventId(data.eventId);
-
-  const es = await client.eventSponsor.findFirst({
-    where: { id: data.eventSponsorId, eventId: data.eventId },
-    select: {
-      id: true,
-      eventId: true,
-      event: {
-        select: { id: true, slug: true },
-      },
-    },
-  });
-  if (!es) {
-    throw new Error("Sponsorship not found for this event.");
-  }
-
-  const ticketType = await client.ticketType.findFirst({
-    where: { id: data.ticketTypeId, eventId: data.eventId },
-    select: {
-      id: true,
-      name: true,
-    },
-  });
-  if (!ticketType) {
-    throw new Error("Ticket type not found for this event.");
-  }
-
-  // Serializable so two concurrent allocate calls cannot overshoot allotment.
-  try {
-    return await withSerializableRetryWithClient(client, async (tx) => {
-      await assertCanConsumeSponsorPasses(tx, {
-        eventId: data.eventId,
-        eventSponsorId: es.id,
-        count: data.count,
-      });
-      const created: AllocatedCompTicket[] = [];
-      for (let i = 0; i < data.count; i += 1) {
-        const issued = issueCompClaimToken({
-          expiresAt: data.expiresAt ?? null,
-        });
-        const row = await tx.sponsorCompTicket.create({
-          data: {
-            eventSponsorId: es.id,
-            eventId: es.eventId,
-            ticketTypeId: ticketType.id,
-            claimTokenHash: issued.tokenHash,
-            claimTokenExpiresAt: issued.expiresAt,
-            status: "ALLOCATED",
-          },
-          select: {
-            id: true,
-            ticketTypeId: true,
-            claimTokenExpiresAt: true,
-            status: true,
-          },
-        });
-        created.push({
-          id: row.id,
-          claimToken: issued.token,
-          claimPath: buildCompClaimPath(es.event.slug, issued.token),
-          claimUrl: buildCompClaimUrl(es.event.slug, issued.token),
-          ticketTypeId: row.ticketTypeId,
-          claimTokenExpiresAt: row.claimTokenExpiresAt,
-          status: "ALLOCATED",
-        });
-      }
-      const usage = await getCompTicketUsage(es.id, tx);
-      return { seats: created, usage };
-    }, { classifier: "driver", exhaustion: "typed" });
-  } catch (error) {
-    rethrowPartnerCompAllocationError(error);
-  }
-}
-
-/**
- * Mark an open seat as SENT (optional lifecycle step after sharing the link).
- */
-export async function markCompTicketSent(eventId: string, compTicketId: string) {
-  requireEventId(eventId);
-  const existing = await prisma.sponsorCompTicket.findFirst({
-    where: { id: compTicketId, eventId, status: { in: ["ALLOCATED", "SENT"] } },
-    select: { id: true },
-  });
-  if (!existing) throw new Error("Pass not found or is no longer open.");
-  const updated = await prisma.sponsorCompTicket.updateMany({
-    where: {
-      id: compTicketId,
-      eventId,
-      status: { in: ["ALLOCATED", "SENT"] },
-    },
-    data: { status: "SENT" },
-  });
-  if (updated.count !== 1) {
-    throw new Error("Pass not found or is no longer open.");
-  }
-  return prisma.sponsorCompTicket.findFirstOrThrow({ where: { id: compTicketId, eventId } });
-}
-
-/**
- * Revoke an unclaimed seat; frees allotment capacity.
- * Claimed seats cannot be revoked (cancel the registration separately).
- */
-export async function revokeCompTicket(eventId: string, compTicketId: string) {
-  requireEventId(eventId);
-  const row = await prisma.sponsorCompTicket.findFirst({
-    where: { id: compTicketId, eventId },
-    select: { id: true, status: true },
-  });
-  if (!row) throw new Error("Pass not found for this event.");
-  if (row.status === "CLAIMED") {
-    throw new Error("Claimed passes cannot be revoked; cancel the registration instead.");
-  }
-  if (row.status === "REVOKED") return row;
-  const updated = await prisma.sponsorCompTicket.updateMany({
-    where: { id: compTicketId, eventId, status: row.status },
-    data: { status: "REVOKED" },
-  });
-  if (updated.count !== 1) throw new Error("Pass not found for this event.");
-  return prisma.sponsorCompTicket.findFirstOrThrow({ where: { id: compTicketId, eventId } });
-}
-
-export type ClaimCompTicketInput = {
-  claimToken: string;
-  eventSlug: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  answers?: RegistrationAnswerInput;
-};
-
-/**
- * Public redemption: validate token hash + status + expiry, create a real
- * unpaid Registration (CONFIRMED, paidAmountCents 0), mark seat CLAIMED.
- */
-export async function claimCompTicket(input: ClaimCompTicketInput): Promise<{
-  registrationId: string;
-  eventId: string;
-  eventSlug: string;
-}> {
-  const firstName = input.firstName.trim();
-  const lastName = input.lastName.trim();
-  const email = input.email.trim().toLowerCase();
-  if (
-    !firstName ||
-    !lastName ||
-    firstName.length > 100 ||
-    lastName.length > 100 ||
-    !COMP_EMAIL.test(email) ||
-    email.length > 320
-  ) {
-    throw new Error("Enter a valid attendee name and email.");
-  }
-  if (!isCompClaimTokenShape(input.claimToken)) {
-    throw new Error("This claim link is invalid.");
-  }
-
-  const tokenHash = hashCompClaimToken(input.claimToken);
-
-  try {
-    const result = await runInventoryTransaction(async (tx) => {
-      const event = await tx.event.findUnique({
-        where: { slug: input.eventSlug },
-        select: { id: true, slug: true },
-      });
-      // A slug that does not resolve is not an event. Fail before any write.
-      if (!event) throw new Error("CLAIM:This claim link is invalid.");
-
-      const seat = await tx.sponsorCompTicket.findFirst({
-        where: { claimTokenHash: tokenHash, eventId: event.id },
-        include: {
-          event: {
-            select: {
-              id: true,
-              slug: true,
-              name: true,
-            },
-          },
-        },
-      });
-      if (!seat || seat.eventId !== event.id) {
-        throw new Error("CLAIM:This claim link is invalid.");
-      }
-
-      const unavailable = compClaimUnavailableReason({
-        status: seat.status,
-        claimTokenExpiresAt: seat.claimTokenExpiresAt,
-        eventSlug: seat.event.slug,
-        expectedEventSlug: input.eventSlug,
-      });
-      if (unavailable) throw new Error(`CLAIM:${unavailable}`);
-
-      if (!seat.ticketTypeId) {
-        throw new Error("CLAIM:This pass is not bound to a ticket type.");
-      }
-
-      const questions = await tx.registrationQuestion.findMany({
-        where: { eventId: seat.eventId, active: true },
-        select: {
-          id: true,
-          label: true,
-          helpText: true,
-          type: true,
-          options: true,
-          required: true,
-          displayOrder: true,
-          ticketTypeIds: true,
-          conditionalQuestionId: true,
-          conditionalEquals: true,
-        },
-      });
-      const validation = validateRegistrationAnswers(
-        questions,
-        seat.ticketTypeId,
-        input.answers ?? {}
-      );
-      if (!validation.ok) throw new Error(`CLAIM:${validation.error}`);
-
-      // Leave a sponsor pass unclaimed when its email already owns a registration.
-      await assertNoActiveRegistration(seat.eventId, email, tx);
-
-      // Create real registration without payment; occupies inventory.
-      // requireTicketSalesOpen: false — comps redeem even when public sales close.
-      const registration = await createRegistrationInInventoryTransaction(tx, {
-        requireTicketSalesOpen: false,
-        data: {
-          eventId: seat.eventId,
-          ticketTypeId: seat.ticketTypeId,
-          clerkUserId: `sponsor_comp_${seat.id}`,
-          firstName,
-          lastName,
-          email,
-          status: "CONFIRMED",
-          paidAmountCents: 0,
-          organization: null,
-        },
-      });
-
-      if (validation.values.length) {
-        await tx.registrationAnswer.createMany({
-          data: toRegistrationAnswerCreateRows(
-            registration.id,
-            validation.values,
-            questions
-          ),
-        });
-      }
-
-      const claimed = await tx.sponsorCompTicket.updateMany({
-        where: {
-          id: seat.id,
-          eventId: event.id,
-          status: { in: ["ALLOCATED", "SENT"] },
-          claimedByRegistrationId: null,
-        },
-        data: {
-          status: "CLAIMED",
-          claimedByEmail: email,
-          claimedByRegistrationId: registration.id,
-        },
-      });
-      if (claimed.count !== 1) {
-        // Race: another claim won. Leave the orphan registration? Prefer fail
-        // loudly; inventory will hold a cancelled path — cancel the reg.
-        await tx.registration.update({
-          where: { id: registration.id },
-          data: { status: "CANCELLED" },
-        });
-        throw new Error("CLAIM:This complimentary pass has already been claimed.");
-      }
-
-      return {
-        registrationId: registration.id,
-        eventId: seat.eventId,
-        eventSlug: seat.event.slug,
-      };
-    });
-    return result;
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("CLAIM:")) {
-      throw new Error(error.message.slice(6));
-    }
-    if (error instanceof TicketInventoryError) {
-      throw new Error(error.message);
-    }
-    throw error;
-  }
-}
+export {
+  allocateCompTickets,
+  allocateCompTicketsWithClient,
+  markCompTicketSent,
+  revokeCompTicket,
+  claimCompTicket,
+  type AllocatedCompTicket,
+  type ClaimCompTicketInput,
+} from "@/lib/services/sponsor-passes";
