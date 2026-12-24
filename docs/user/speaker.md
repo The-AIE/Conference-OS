@@ -75,7 +75,9 @@ deadline, and headshot upload. After the event has started, the portal no
 longer offers the invitation response. Opening the portal does not claim a
 submission; claiming still happens on `/profile`. A talk linked to the wrong
 session, or a session whose presenter was replaced, does not pick up that
-other session's schedule or slides.
+other session's schedule or slides. If an organizer reassigns your talk, you
+can no longer update its headshot. The public speaker directory also stops
+using your proposal's profile details for the replacement presenter.
 
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.

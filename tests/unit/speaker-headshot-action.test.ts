@@ -237,6 +237,39 @@ describe('updateSubmissionPhoto (#2308)', () => {
     expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Ada Lovelace', 'other-account'],
+    ['New Presenter', null],
+  ])('denies a secondary verified email owner after reassignment to %s', async (speakerName, speakerClerkUserId) => {
+    mocks.requirePageActor.mockResolvedValue({
+      ...USER, email: 'primary@example.com', verifiedEmails: ['primary@example.com', OWNED.email],
+    });
+    mocks.cfpFindFirst.mockResolvedValueOnce({
+      ...OWNED, clerkUserId: null, firstName: 'Ada', lastName: 'Lovelace',
+      eventId: 'event', sessionId: 'talk',
+      session: { id: 'talk', eventId: 'event', speakerName, speakerClerkUserId },
+    });
+
+    const result = await updateSubmissionPhoto({ submissionId: OWNED.id, photoUrl: NEXT_URL });
+
+    expect(result.ok).toBe(false);
+    expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('pins the session presenter at write time even for a verified unclaimed talk', async () => {
+    const session = { id: 'talk', eventId: 'event', speakerName: 'Ada L.', speakerClerkUserId: USER.id };
+    mocks.cfpFindFirst.mockResolvedValueOnce({
+      ...OWNED, clerkUserId: null, firstName: 'Ada', lastName: 'Lovelace',
+      eventId: 'event', sessionId: session.id, session,
+    });
+    const result = await updateSubmissionPhoto({ submissionId: OWNED.id, photoUrl: NEXT_URL });
+    expect(result.ok).toBe(true);
+    expect(mocks.cfpUpdateMany.mock.calls[0][0].where).toMatchObject({
+      sessionId: session.id, session: { is: session }, clerkUserId: null,
+    });
+  });
+
   it('rejects a non-UploadThing URL before any database read', async () => {
     const result = await updateSubmissionPhoto({
       submissionId: 'sub_1',

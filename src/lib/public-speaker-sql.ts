@@ -43,7 +43,7 @@ lineup AS NOT MATERIALIZED (SELECT id,"sessionId",name,title,company,"imageUrl",
 SELECT s.id,s."eventId",s.title,s.description,s."sessionType",s."speakerName",s."speakerTitle",s."speakerCompany",s."speakerBio",s."speakerPhoto",s."speakerXHandle",s."speakerLinkedin",s."speakerClerkUserId",s."startTime",s."endTime",
 (SELECT coalesce(jsonb_agg(to_jsonb(p)-'sessionId' ORDER BY p."displayOrder",p.id COLLATE "C"),'[]'::jsonb) FROM lineup p WHERE p."sessionId"=s.id) speakers,
 (SELECT to_jsonb(r) FROM (SELECT name FROM "Room" WHERE id=s."roomId") r) room,
-(SELECT to_jsonb(c) FROM (SELECT "eventId","firstName","lastName","jobTitle",organization FROM "CfpSubmission" WHERE "sessionId"=s.id) c) "cfpSubmission"
+(SELECT to_jsonb(c) FROM (SELECT "eventId","clerkUserId","firstName","lastName","jobTitle",organization FROM "CfpSubmission" WHERE "sessionId"=s.id) c) "cfpSubmission"
 FROM "Session" s JOIN "Event" e ON e.id=s."eventId" CROSS JOIN rules CROSS JOIN input
 LEFT JOIN LATERAL (SELECT bool_or(${speakerNameKeySql(Prisma.sql`name`)}=name_key) hit FROM lineup WHERE "sessionId"=s.id AND ${usableSpeakerNameSql(Prisma.sql`name`)}) p ON true
 WHERE ${publicSpeakerEligibilitySql(Prisma.sql`event_id`)}

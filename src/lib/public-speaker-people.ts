@@ -35,6 +35,7 @@ export type PublicSpeakerSessionSource = {
   speakerClerkUserId?: string | null;
   speakers?: readonly PublicSessionSpeakerRow[] | null;
   cfpSubmission?: {
+    clerkUserId?: string | null;
     eventId?: string;
     firstName?: string;
     lastName?: string;
@@ -70,9 +71,12 @@ export function usableSpeakerName(value: string | null | undefined): boolean {
   return /[A-Za-z0-9]/.test(value ?? "");
 }
 
-function ownedCfp(session: PublicSpeakerSessionSource, name: string) {
+function ownedCfp(session: PublicSpeakerSessionSource, name: string, rowAccount?: string | null) {
   const cfp = session.cfpSubmission;
   if (!cfp || (session.eventId && cfp.eventId !== session.eventId)) return null;
+  // A name match cannot override a linked presenter, including a named panelist.
+  if (session.speakerClerkUserId && session.speakerClerkUserId !== cfp.clerkUserId) return null;
+  if (rowAccount && rowAccount !== cfp.clerkUserId) return null;
   const owner = cfp.firstName == null ? session.speakerName : `${cfp.firstName} ${cfp.lastName ?? ""}`;
   return publicSpeakerNameKey(owner) === publicSpeakerNameKey(name) ? cfp : null;
 }
@@ -160,11 +164,12 @@ export function peopleOnSession(
     seen.add(key);
     const flat = (value: string | null | undefined) =>
       mayUseFlatFields(ownerKey, key) ? text(value) : null;
+    const proposal = ownedCfp(session, name, row.clerkUserId);
     people.push({
       name,
       photo: text(row.imageUrl) ?? flat(session.speakerPhoto),
-      company: text(row.company) ?? flat(session.speakerCompany) ?? text(ownedCfp(session, name)?.organization),
-      jobTitle: text(row.title) ?? flat(session.speakerTitle) ?? text(ownedCfp(session, name)?.jobTitle),
+      company: text(row.company) ?? flat(session.speakerCompany) ?? text(proposal?.organization),
+      jobTitle: text(row.title) ?? flat(session.speakerTitle) ?? text(proposal?.jobTitle),
       bio: text(row.bio) ?? flat(session.speakerBio),
       linkedinUrl: text(row.linkedinUrl) ?? flat(session.speakerLinkedin),
       // SessionSpeaker has no x handle; the flat field is the only source.
