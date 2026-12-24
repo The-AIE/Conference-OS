@@ -133,6 +133,26 @@ you to scan again, the ticket changed while the scan was saving, for example
 because it was transferred to someone else. A scan shares details with your
 company only; it never adds the attendee to the consented list.
 
+### Download booth leads
+
+Open a sponsorship and choose **Download leads CSV** under **Captured leads**.
+The file includes eligible contacts from every page of this sponsorship.
+It contains first name, last name, email, company and job title as captured.
+Separate conversations can appear as separate rows even with the same email.
+The file excludes CRM enrichment, session scans and the attendee report.
+
+Active sponsor administrators, site administrators and users with a verified
+legacy company account and matching contact can download leads. A booth
+assignment alone grants no export access. Downloads are unavailable in demos.
+
+Manually entered contacts rely on verbal consent at the booth. Badge scans
+require current sharing permission and a valid badge for the same holder.
+The export can therefore contain fewer rows than the dashboard. Keep badge
+disclosure records for as long as you keep leads. The system distinguishes
+badge scans from manual entries through these records. It skips inconsistent
+records. Each download records the account, sponsorship, event and row count.
+If that audit fails, the download stops.
+
 Use captured leads only for the purpose communicated at capture. Keep entered
 CRM values separate from enrichment, follow the event's retention rules, and do
 not upload attendee exports to unapproved AI or advertising systems.
