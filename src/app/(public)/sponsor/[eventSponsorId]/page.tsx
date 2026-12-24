@@ -97,6 +97,7 @@ export default async function SponsorshipDetailPage({
           name: true,
           slug: true,
           timezone: true,
+          demoMode: true,
           status: true,
           endDate: true,
           externalTicketUrl: true,
@@ -521,6 +522,7 @@ export default async function SponsorshipDetailPage({
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
         <SponsorLeadsPanel
           leads={leadEnrichmentRows}
+          exportSponsorId={user && !access.readOnly && es.event.demoMode === false ? es.id : undefined}
           pagination={{
             page: leadsPage,
             pageSize,

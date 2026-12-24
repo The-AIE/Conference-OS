@@ -9,6 +9,7 @@
  */
 
 import Link from "next/link";
+import LeadExportButton from "./lead-export-button";
 
 export type SponsorLeadEnrichmentRow = {
   leadId: string;
@@ -61,9 +62,11 @@ function emptyStateMessage(status: SponsorLeadEnrichmentRow["status"]): string {
 
 export default function SponsorLeadsPanel({
   leads,
+  exportSponsorId,
   pagination,
 }: {
   leads: SponsorLeadEnrichmentRow[];
+  exportSponsorId?: string;
   pagination?: SponsorLeadsPagination;
 }) {
   const total = pagination?.total ?? leads.length;
@@ -90,6 +93,8 @@ export default function SponsorLeadsPanel({
         Enrichment is shown only for leads your booth captured. Entered CRM
         values stay separate from enriched values — neither overwrites the other.
       </p>
+
+      {exportSponsorId && <LeadExportButton eventSponsorId={exportSponsorId} />}
 
       {leads.length === 0 ? (
         <p className="mt-4 text-sm text-gray-500">
