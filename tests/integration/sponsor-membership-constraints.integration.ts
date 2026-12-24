@@ -3,10 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { expect, it } from "vitest";
 import { describeWithPostgres } from "../helpers/postgres-harness";
 
+const migration = readFileSync("prisma/migrations/20261224150925_sponsor_invite_sponsorship_862/migration.sql", "utf8");
 const violation = { code: "23503", constraint: "PartnerOnboardingInvite_eventSponsorId_sponsorId_fkey" };
 const insert = `INSERT INTO "PartnerOnboardingInvite"
   ("id", "eventSponsorId", "sponsorId", "email", "clerkKind", "expiresAt", "issuedByUserId", "updatedAt")
@@ -70,6 +72,77 @@ describeWithPostgres("partner invitation sponsorship integrity (#862)", getDb =>
     expect(await db.partnerOnboardingInvite.findUniqueOrThrow({ where: { id: linked.id } }))
       .toEqual({ ...linked, eventSponsorId: null });
     expect(await db.partnerOnboardingInvite.findUniqueOrThrow({ where: { id: unlinked.id } })).toEqual(unlinked);
+  });
+
+  it("also preserves history when the composite delete trigger runs first", async () => {
+    const { a, deal } = await fixture();
+    await withSql(async sql => {
+      // Simulate a restore that creates the single-column key last.
+      await sql.query("BEGIN");
+      try {
+        await sql.query(`ALTER TABLE "PartnerOnboardingInvite"
+          DROP CONSTRAINT "PartnerOnboardingInvite_eventSponsorId_fkey",
+          ADD CONSTRAINT "PartnerOnboardingInvite_eventSponsorId_fkey"
+          FOREIGN KEY ("eventSponsorId") REFERENCES "EventSponsor"(id) ON DELETE SET NULL ON UPDATE CASCADE`);
+        const id = randomUUID();
+        await sql.query(insert, [id, deal.id, a.id]);
+        await sql.query('DELETE FROM "EventSponsor" WHERE id = $1', [deal.id]);
+        const result = await sql.query('SELECT "eventSponsorId", "sponsorId" FROM "PartnerOnboardingInvite" WHERE id = $1', [id]);
+        expect(result.rows).toEqual([{ eventSponsorId: null, sponsorId: a.id }]);
+      } finally {
+        await sql.query("ROLLBACK");
+      }
+    });
+  });
+
+  it("preflights the actual index definition and counts mismatched rows without changing them", async () => {
+    const query = readFileSync("docs/release-architecture/sponsor-invite-preflight.sql", "utf8");
+    const { b, deal } = await fixture();
+    await withSql(async sql => {
+      const check = async () => (await sql.query(query)).rows[0];
+      await sql.query("BEGIN");
+      try {
+        expect(await check()).toMatchObject({ index_state: "reuse", mismatches: "0", ready: true });
+        await sql.query('ALTER TABLE "PartnerOnboardingInvite" DROP CONSTRAINT "PartnerOnboardingInvite_eventSponsorId_sponsorId_fkey"');
+        await sql.query('DROP INDEX "EventSponsor_id_sponsorId_key"');
+        expect(await check()).toMatchObject({ index_state: "absent", ready: true });
+        await sql.query('CREATE UNIQUE INDEX "EventSponsor_id_sponsorId_key" ON "EventSponsor" ("sponsorId", id)');
+        expect(await check()).toMatchObject({ index_state: "incompatible", ready: false });
+        await sql.query('DROP INDEX "EventSponsor_id_sponsorId_key"');
+        await sql.query(insert, [randomUUID(), deal.id, b.id]);
+        expect(await check()).toMatchObject({ index_state: "absent", mismatches: "1", ready: false });
+        await sql.query("SAVEPOINT before_apply");
+        await expect(sql.query(migration)).rejects.toMatchObject(violation);
+        await sql.query("ROLLBACK TO SAVEPOINT before_apply");
+        expect((await check()).mismatches).toBe("1");
+      } finally {
+        await sql.query("ROLLBACK");
+      }
+    });
+  });
+
+  it("reuses a compatible unique index without disturbing an existing reference", async () => {
+    await withSql(async sql => {
+      await sql.query("BEGIN");
+      try {
+        await sql.query('ALTER TABLE "PartnerOnboardingInvite" DROP CONSTRAINT "PartnerOnboardingInvite_eventSponsorId_sponsorId_fkey"');
+        await sql.query(`CREATE TABLE existing_reference (
+          sponsorship text, company text,
+          FOREIGN KEY (sponsorship, company) REFERENCES "EventSponsor" (id, "sponsorId")
+        )`);
+        const index = async () => (await sql.query(`SELECT '"EventSponsor_id_sponsorId_key"'::regclass::oid AS oid`)).rows[0].oid;
+        const before = await index();
+        await sql.query(migration);
+        expect(await index()).toBe(before);
+        expect((await sql.query(`SELECT conname FROM pg_constraint
+          WHERE conindid = $1 AND contype = 'f' ORDER BY conname`, [before])).rows).toEqual([
+          { conname: violation.constraint },
+          { conname: "existing_reference_sponsorship_company_fkey" },
+        ]);
+      } finally {
+        await sql.query("ROLLBACK");
+      }
+    });
   });
 
   it("serializes an invite and a concurrent change of sponsor without transferring the invite", async () => {
