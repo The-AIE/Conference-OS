@@ -508,4 +508,150 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
       expect.objectContaining({ code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' }),
     );
   });
+
+  it('retries an unconfirmed legacy-scope refund with the legacy capture key', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const legacyKey = `${name}:${registration.id}`;
+    await db.domainEvent.create({ data: {
+      id: activityRowId(event.id, name, legacyKey), name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        idempotencyKey: legacyKey, refundStatus: 'failed', stripePaymentId: 'pi_legacy_1', sessionId: 'cs_legacy_1',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 0, retryAt: now.getTime() - 1_000,
+      },
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).toHaveBeenCalledWith(
+      { payment_intent: 'pi_legacy_1' },
+      { idempotencyKey: `conference-os-refund-registration-${registration.id}` },
+    );
+  });
+
+  it('retries an unconfirmed refund with the scope recorded on its uncreated marker', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    await db.domainEvent.create({ data: {
+      id: `act_marker_${registration.id}`, name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        refundStatus: 'failed', stripePaymentId: 'pi_marker_1', sessionId: 'cs_marker_1',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 0, retryAt: now.getTime() - 1_000,
+      },
+    } });
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: `uncreated:registration-${registration.id}`, paymentIntentId: 'pi_marker_1', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'FAILED', createdAt: now,
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).toHaveBeenCalledWith(
+      { payment_intent: 'pi_marker_1' },
+      { idempotencyKey: `conference-os-refund-registration-${registration.id}` },
+    );
+  });
+
+  it('keeps an unconfirmed payment-suffixed refund on its suffixed capture key', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const activityKey = rejectedActivityKey(`${name}:${registration.id}`, false, 'pi_suffix_2');
+    await db.domainEvent.create({ data: {
+      id: activityRowId(event.id, name, activityKey), name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        idempotencyKey: activityKey, refundStatus: 'failed', stripePaymentId: 'pi_suffix_2', sessionId: 'cs_suffix_2',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 0, retryAt: now.getTime() - 1_000,
+      },
+    } });
+    await retryDueInvoiceRefunds({ now });
+    const scope = rejectedRefundScope(`registration-${registration.id}`, false, 'pi_suffix_2');
+    expect(seam.create).toHaveBeenCalledWith({ payment_intent: 'pi_suffix_2' }, { idempotencyKey: `conference-os-refund-${scope}` });
+  });
+
+  it('reaches a failed ledger orphan behind a full page of older failed rows', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    await db.pendingRefund.createMany({ data: Array.from({ length: 100 }, (_, i) => ({
+      id: `a_old_${String(i).padStart(3, '0')}`, stripeRefundId: `re_old_${i}`, paymentIntentId: `pi_old_${i}`,
+      subjectKind: 'REGISTRATION' as const, subjectId: `missing_${i}`, eventId: event.id, status: 'SUCCEEDED' as const, createdAt: old,
+    })) });
+    await db.pendingRefund.updateMany({ where: { id: { startsWith: 'a_old_' } }, data: { status: 'FAILED' } });
+    await db.pendingRefund.create({ data: {
+      id: 'z_orphan_new', stripeRefundId: 're_orphan_new', paymentIntentId: 'pi_orphan_new', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'FAILED', createdAt: now,
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).not.toHaveBeenCalledWith({ payment_intent: 'pi_orphan_new' }, expect.any(Object));
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).toHaveBeenCalledWith({ payment_intent: 'pi_orphan_new' }, expect.any(Object));
+  });
+
+  it('sends a failed ledger orphan older than the capture window to manual review', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const stale = new Date(now.getTime() - 8 * 24 * 3_600_000);
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_orphan_stale', paymentIntentId: 'pi_orphan_stale', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'FAILED', createdAt: stale,
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).not.toHaveBeenCalled();
+    expect(await db.auditLog.count({ where: { action: 'invoice.refund_review', entityId: registration.id } })).toBe(1);
+    const rows = await db.domainEvent.findMany({ where: { name } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.createdAt).toEqual(stale);
+    expect(rows[0]?.payload).toMatchObject({ disposition: 'manual_review' });
+  });
+
+  it('backs off a resumed unfinished claim instead of resending it on every run', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const key = `conference-os-refund-${rejectedRefundScope(`registration-${registration.id}`, false, 'pi_resume_1')}`;
+    await db.domainEvent.create({ data: {
+      id: 'a_resume', name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        refundStatus: 'failed', stripePaymentId: 'pi_resume_1', sessionId: 'in_resume_1',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 1,
+        refundIdempotencyScope: key, refundOutcomePending: true, retryAt: now.getTime() - 1_000,
+      },
+    } });
+    seam.create.mockRejectedValue(new Error('stripe unavailable'));
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).toHaveBeenCalledTimes(1);
+    expect(seam.create).toHaveBeenCalledWith({ payment_intent: 'pi_resume_1' }, { idempotencyKey: key });
+    const row = await db.domainEvent.findUnique({ where: { id: 'a_resume' } });
+    expect((row?.payload as { retryAt?: number }).retryAt).toBeGreaterThan(now.getTime());
+    await retryDueInvoiceRefunds({ now: new Date(now.getTime() + 5 * 60_000) });
+    expect(seam.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replace a newer bound refund with an older failed ledger row', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const createdAt = new Date(now.getTime() - 3 * 3_600_000);
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_bound_old', paymentIntentId: 'pi_bound_1', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'FAILED', createdAt,
+    } });
+    await db.domainEvent.create({ data: {
+      id: `act_bound_${registration.id}`, name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: createdAt, createdAt,
+      payload: {
+        refundStatus: 'pending', stripePaymentId: 'pi_bound_1', stripeRefundId: 're_bound_new', sessionId: 'in_bound_1',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 2, retryAt: null,
+      },
+    } });
+    await retryDueInvoiceRefunds({ now, cursor: 'zz_after_everything' });
+    expect(seam.create).not.toHaveBeenCalled();
+    expect(await db.domainEvent.findUnique({ where: { id: `act_bound_${registration.id}` } })).toMatchObject({
+      payload: { stripeRefundId: 're_bound_new', refundStatus: 'pending' },
+    });
+  });
+
+  it('applies a terminal delivery that lands after the retry inserted a PENDING row', async () => {
+    const { db, event, registration } = await seat();
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_late_1', paymentIntentId: 'pi_late_1', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'PENDING', createdAt: now,
+    } });
+    await expect(recordTerminalRefundUpdated({ id: 're_late_1', status: 'succeeded' })).resolves.toEqual({ stored: false });
+    expect(await db.pendingRefund.findUnique({ where: { stripeRefundId: 're_late_1' } })).toMatchObject({ status: 'SUCCEEDED' });
+    await expect(recordTerminalRefundUpdated({ id: 're_late_1', status: 'failed' })).resolves.toEqual({ stored: false });
+    expect(await db.pendingRefund.findUnique({ where: { stripeRefundId: 're_late_1' } })).toMatchObject({ status: 'SUCCEEDED' });
+  });
 }, { runChild: createSetsidPostgresRunner() });

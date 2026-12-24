@@ -11,7 +11,7 @@ import { stripe } from '@/lib/stripe';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 import { paymentAuditData } from './payment-audit';
 import { rejectedRefundScope } from './rejected-payment-refund';
-import { readTerminalRefundStatus } from './refund-terminal-delivery';
+import { readTerminalRefundStatus, terminalRefundLockKey } from './refund-terminal-delivery';
 import { stripeObjectId } from './stripe-object-id';
 
 const log = createLogger('invoice-refund-retries');
@@ -131,7 +131,29 @@ function originalCaptureKey(
     if (invoiceId) return `conference-os-refund-ticket-invoice-${invoiceId}`;
   }
   const rowScope = `${subjectKind === 'GROUP_ORDER' ? 'group-order' : 'registration'}-${subjectId}`;
+  // The original create recorded its own scope on the unconfirmed marker row.
+  const markerScope = payload.unconfirmedRefundScope;
+  if (typeof markerScope === 'string' && markerScope.length > 0) {
+    return `conference-os-refund-${markerScope}`;
+  }
+  // Legacy rows predate the marker. The activity key records which scope the
+  // original create used: a payment-suffixed key means a suffixed refund scope,
+  // an unsuffixed key means the legacy row scope.
+  const activityKey = payload.idempotencyKey;
+  if (typeof activityKey === 'string' && activityKey.startsWith(`${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:`)) {
+    const legacy = !activityKey.endsWith(`:${paymentIntent}`);
+    return `conference-os-refund-${rejectedRefundScope(rowScope, legacy, paymentIntent)}`;
+  }
   return `conference-os-refund-${rejectedRefundScope(rowScope, false, paymentIntent)}`;
+}
+
+const UNCREATED_PREFIX = 'uncreated:';
+const LEDGER_CURSOR_ID = 'invoice-refund-retry-ledger-cursor';
+
+async function storedLedgerCursor(tx: Prisma.TransactionClient): Promise<string> {
+  const row = await tx.auditLog.findUnique({ where: { id: LEDGER_CURSOR_ID }, select: { diff: true } });
+  const cursor = payloadOf(row?.diff)?.cursor;
+  return typeof cursor === 'string' ? cursor : '';
 }
 
 function claimFor(row: PageRow, payload: Payload, now: number): Claim | null {
@@ -144,9 +166,8 @@ function claimFor(row: PageRow, payload: Payload, now: number): Claim | null {
   const confirmed = stripeObjectId(payload.stripeRefundId, 're');
   const saved = unfinishedClaim(payload) ? savedKey(payload) : null;
   const attempt = saved ? current : current + 1;
-  const retryAt = saved && typeof payload.retryAt === 'number'
-    ? payload.retryAt
-    : now + DELAYS_MS[Math.min(Math.max(attempt - 1, 0), DELAYS_MS.length - 1)];
+  // Every send, including a resumed unfinished claim, schedules the next delay from now.
+  const retryAt = now + DELAYS_MS[Math.min(Math.max(attempt - 1, 0), DELAYS_MS.length - 1)];
   const rowScope = `${subjectKind === 'GROUP_ORDER' ? 'group-order' : 'registration'}-${subjectId}`;
   const idempotencyKey = saved
     ?? (confirmed
@@ -173,6 +194,8 @@ async function recordOutcome(claim: Claim, refund: { id: unknown; status?: strin
     const row = await tx.domainEvent.findUnique({ where: { id: claim.id }, select: { payload: true } });
     const payload = payloadOf(row?.payload);
     if (!payload || payload.refundAttempt !== claim.attempt) return;
+    // Serialize with an early terminal delivery for the same refund id.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${terminalRefundLockKey(refundId)}, 0))`;
     const delivered = await readTerminalRefundStatus(refundId, tx);
     const createTerminal = refund.status === 'succeeded' || refund.status === 'failed' || refund.status === 'canceled';
     const effective = createTerminal ? refund.status : delivered ?? refund.status;
@@ -262,11 +285,32 @@ export async function retryDueInvoiceRefunds(
         },
       })
       : [];
+    const ledgerCursor = await storedLedgerCursor(tx);
     const failedOnly = await tx.pendingRefund.findMany({
-      where: { status: 'FAILED' },
+      where: { status: 'FAILED', ...(ledgerCursor ? { id: { gt: ledgerCursor } } : {}) },
       orderBy: { id: 'asc' },
       take: PAGE_SIZE,
     });
+    const nextLedger = failedOnly.length < PAGE_SIZE ? '' : failedOnly[failedOnly.length - 1]?.id ?? '';
+    await tx.auditLog.upsert({
+      where: { id: LEDGER_CURSOR_ID },
+      update: { diff: { cursor: nextLedger } },
+      create: paymentAuditData(LEDGER_CURSOR_ID, 'invoice.refund_retry_cursor', 'invoice-refund-retries', { cursor: nextLedger }),
+    });
+    const markerPayments = [...new Set([...paymentIds, ...failedOnly.map(row => row.paymentIntentId)])];
+    const unconfirmedMarkers = markerPayments.length
+      ? await tx.pendingRefund.findMany({
+        where: { paymentIntentId: { in: markerPayments }, stripeRefundId: { startsWith: UNCREATED_PREFIX } },
+        select: { stripeRefundId: true, paymentIntentId: true, subjectId: true },
+      })
+      : [];
+    const withMarkerScope = (payload: Payload): Payload => {
+      if (stripeObjectId(payload.stripeRefundId, 're')) return payload;
+      const payment = stripeObjectId(payload.stripePaymentId, 'pi');
+      const marker = unconfirmedMarkers.find(row => row.paymentIntentId === payment && row.subjectId === payload.subjectId);
+      if (!marker) return payload;
+      return { ...payload, unconfirmedRefundScope: marker.stripeRefundId.slice(UNCREATED_PREFIX.length) };
+    };
     const knownPending = [...linked, ...failedOnly];
     const pendingFor = (payload: Payload) => {
       const refundId = stripeObjectId(payload.stripeRefundId, 're');
@@ -324,7 +368,7 @@ export async function retryDueInvoiceRefunds(
     for (const { row, payload } of parsed) {
       const enriched = eligible(row, payload);
       if (!enriched) continue;
-      await reserve(row, enriched);
+      await reserve(row, withMarkerScope(enriched));
     }
     for (const pending of failedOnly) {
       if (!stripeObjectId(pending.stripeRefundId, 're') || !stripeObjectId(pending.paymentIntentId, 'pi')) continue;
@@ -349,9 +393,13 @@ export async function retryDueInvoiceRefunds(
         if (rows.some(row => row.id === match.id)) continue;
         const payload = payloadOf(match.payload);
         if (!payload || payload.refundStatus === 'succeeded' || payload.disposition === 'manual_review') continue;
+        // An activity bound to a different, newer refund keeps that binding.
+        const bound = stripeObjectId(payload.stripeRefundId, 're');
+        if (bound && bound !== pending.stripeRefundId) continue;
+        if (unfinishedClaim(payload) && !retryDue(payload, match.createdAt, now)) continue;
         if (typeof payload.retryAt === 'number' && payload.retryAt > now && !exhausted(payload, match.createdAt, now)) continue;
         const enriched = eligible(match, { ...payload, stripeRefundId: pending.stripeRefundId, refundStatus: 'failed' });
-        if (enriched) await reserve(match, enriched);
+        if (enriched) await reserve(match, withMarkerScope(enriched));
         continue;
       }
       const name = ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected;
@@ -369,6 +417,16 @@ export async function retryDueInvoiceRefunds(
         retryAt: now - 1,
       };
       const row: PageRow = { id, eventId: pending.eventId, createdAt: pending.createdAt, payload: payload as Prisma.JsonValue };
+      // The 7-day window runs from the original ledger failure, not from this insert.
+      if (pending.createdAt.getTime() <= now - CAPTURE_WINDOW_MS) {
+        const insertedReview = await tx.domainEvent.createMany({
+          data: [{ id, eventId: pending.eventId, name, actorType: 'SYSTEM', dispatchedAt: new Date(now), createdAt: pending.createdAt,
+            payload: { ...payload, disposition: 'manual_review' } as Prisma.InputJsonValue }],
+          skipDuplicates: true,
+        });
+        if (insertedReview.count === 1) await markReview(tx, row, payload);
+        continue;
+      }
       const claim = claimFor(row, payload, now);
       if (!claim) continue;
       const inserted = await tx.domainEvent.createMany({
@@ -378,6 +436,7 @@ export async function retryDueInvoiceRefunds(
           name,
           actorType: 'SYSTEM',
           dispatchedAt: new Date(now),
+          createdAt: pending.createdAt,
           payload: {
             ...payload,
             refundAttempt: claim.attempt,
