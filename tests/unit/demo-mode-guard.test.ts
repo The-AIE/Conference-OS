@@ -47,7 +47,7 @@ const mocks = vi.hoisted(() => ({
   eventSponsorFindUnique: vi.fn(),
   eventSponsorFindFirst: vi.fn(),
   requireAuthOrDemoEventSponsor: vi.fn(),
-  sponsorForUser: vi.fn(),
+  sponsorAccessForUser: vi.fn(),
   eventEarlyAccessEmails: vi.fn(),
   sessionReviewCreate: vi.fn(),
   // Auth
@@ -86,6 +86,7 @@ const mocks = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
 }));
 
+vi.mock("@/lib/sponsor-access", () => ({ sponsorAccessForUser: mocks.sponsorAccessForUser }));
 vi.mock('@/lib/db', () => ({
   prisma: {
     $transaction: mocks.transaction,
@@ -275,7 +276,6 @@ vi.mock('@/lib/ticket-transfer', () => ({
   validateTransferIdentity: mocks.validateTransferIdentity,
 }));
 vi.mock('@/lib/services/sponsorship', () => ({
-  sponsorForUser: mocks.sponsorForUser,
   setBenefitStatus: mocks.setBenefitStatus,
   holdBooth: vi.fn(),
 }));
@@ -346,7 +346,7 @@ beforeEach(() => {
     readOnly: false,
     userId: 'user-1',
   });
-  mocks.sponsorForUser.mockResolvedValue(null);
+  mocks.sponsorAccessForUser.mockResolvedValue([]);
   mocks.setBenefitStatus.mockResolvedValue(undefined);
   mocks.requireAdmin.mockResolvedValue('admin-id');
   mocks.requireRole.mockResolvedValue('reviewer-id');
@@ -908,7 +908,7 @@ describe('Demo Mode Guard — wired into sponsor actions (authorize)', () => {
       email: 'user@test.com',
       role: 'attendee',
     });
-    mocks.sponsorForUser.mockResolvedValueOnce({ id: 'sp-1' });
+    mocks.sponsorAccessForUser.mockResolvedValueOnce([{ id: 'es-1', sponsorId: 'sp-1', eventId: DEMO_EVENT_ID }]);
     mocks.eventSponsorFindFirst.mockResolvedValueOnce({
       id: 'es-1',
       sponsorId: 'sp-1',

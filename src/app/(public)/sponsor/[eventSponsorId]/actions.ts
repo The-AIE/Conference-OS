@@ -13,6 +13,7 @@ import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { revalidatePath } from 'next/cache';
+import { sponsorAccessForUser } from '@/lib/sponsor-access';
 import * as sponsorship from '@/lib/services/sponsorship';
 import {
   consentedAttendeesToCsv,
@@ -32,17 +33,10 @@ function fail(error: unknown): ActionResult {
   return sponsorshipActionFailure(error);
 }
 
-/**
- * Authorize the signed-in user for this EventSponsor: linked Clerk id,
- * contact-email match (auto-links), or admin. Throws when not allowed.
- */
 async function authorize(eventSponsorId: string) {
   const user = await getCurrentUserOrTestIdentity();
   if (!user) throw appError('ERR_AUTH_001', { message: 'Sign in to manage your sponsorship.' });
 
-  // Admins may open any sponsorship. Everyone else is loaded only when the
-  // row's sponsorId is their own, so a signed-in non-owner does not receive
-  // another sponsor's record.
   if (user.role === 'admin') {
     const es = await prisma.eventSponsor.findUnique({
       where: { id: eventSponsorId },
@@ -52,13 +46,14 @@ async function authorize(eventSponsorId: string) {
     return { user, es };
   }
 
-  const sponsor = await sponsorship.sponsorForUser(user.id, user.email);
-  if (!sponsor) {
+  const grants = await sponsorAccessForUser(user.id, user.email, { id: eventSponsorId });
+  const grant = grants.find(row => row.id === eventSponsorId);
+  if (!grant) {
     throw appError('ERR_AUTH_002', { message: 'You do not have access to this sponsorship.' });
   }
 
   const es = await prisma.eventSponsor.findFirst({
-    where: { id: eventSponsorId, sponsorId: sponsor.id },
+    where: grant,
     include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
   });
   if (!es) {
