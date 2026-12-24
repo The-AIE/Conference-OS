@@ -289,7 +289,7 @@
   },
   {
     "path": "src/lib/partner-onboarding-server.ts",
-    "lines": 621
+    "lines": 614
   },
   {
     "path": "src/lib/public-preview-queries.ts",
