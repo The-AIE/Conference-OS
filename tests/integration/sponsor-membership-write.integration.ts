@@ -405,40 +405,62 @@ describeWithPostgres('sponsor organizer invitations (#870)', getDb => {
     return { ...f, original, independent };
   }
 
-  for (const prior of ['absent', 'booth']) {
-    it('denies the old wizard after staff re-add an independent admin (prior ' + prior + ')', async () => {
-      const f = await independentRegrant(prior === 'booth');
-      expect((await requireBoundInvite(f.original.id, f.alex)).ok).toBe(false);
-      expect((await f.redeem(f.original.id)).ok).toBe(false);
-      expect(await authorizePartnerLogoUpload(f.first.eventId, f.alex.id, f.alex.email)).toBeNull();
-      expect(await f.access()).toHaveLength(1);
-    });
-
-    it('preserves an independent re-grant after removing the old invite contact (prior ' + prior + ')', async () => {
-      const f = await independentRegrant(prior === 'booth');
-      await f.remove();
-      expect((await f.read(f.original.id)).status).toBe('REVOKED');
-      expect(await f.reps()).toEqual([f.independent]);
-      expect(await f.access()).toHaveLength(1);
-    });
-
-    it('starts fresh history after an independent re-grant (prior ' + prior + ')', async () => {
-      const f = await independentRegrant(prior === 'booth');
-      const fresh = await f.invite(f.sam.email);
-      const alias = { ...f.alex, email: f.sam.email };
-      expect((await f.redeem(fresh.id, alias)).ok).toBe(true);
-      expect((await f.read(f.original.id)).status).toBe('REVOKED');
-      expect((await requireBoundInvite(fresh.id, alias)).ok).toBe(true);
-      expect((await requireBoundInvite(f.original.id, f.alex)).ok).toBe(false);
-      const log = await f.db.auditLog.findFirstOrThrow({ where: { entityId: fresh.id } });
-      expect(log.diff).toMatchObject({ repId: f.independent.id, previous: 'independent' });
-      expect(JSON.stringify(log.diff)).not.toContain('new-organizer');
-      await f.remove();
-      await f.contact('replacement@example.org');
-      await f.remove(f.alternate.id);
-      expect(await f.reps()).toEqual([f.independent]);
-    });
+  async function expectOldWizardDenied(priorBooth: boolean) {
+    const f = await independentRegrant(priorBooth);
+    expect((await requireBoundInvite(f.original.id, f.alex)).ok).toBe(false);
+    expect((await f.redeem(f.original.id)).ok).toBe(false);
+    expect(await authorizePartnerLogoUpload(f.first.eventId, f.alex.id, f.alex.email)).toBeNull();
+    expect(await f.access()).toHaveLength(1);
   }
+
+  it('denies the old wizard after staff re-add an independent admin (prior absent)', async () => {
+    await expectOldWizardDenied(false);
+  });
+
+  it('denies the old wizard after staff re-add an independent admin (prior booth)', async () => {
+    await expectOldWizardDenied(true);
+  });
+
+  async function expectIndependentGrantPreserved(priorBooth: boolean) {
+    const f = await independentRegrant(priorBooth);
+    await f.remove();
+    expect((await f.read(f.original.id)).status).toBe('REVOKED');
+    expect(await f.reps()).toEqual([f.independent]);
+    expect(await f.access()).toHaveLength(1);
+  }
+
+  it('preserves an independent re-grant after removing the old invite contact (prior absent)', async () => {
+    await expectIndependentGrantPreserved(false);
+  });
+
+  it('preserves an independent re-grant after removing the old invite contact (prior booth)', async () => {
+    await expectIndependentGrantPreserved(true);
+  });
+
+  async function expectFreshGrantHistory(priorBooth: boolean) {
+    const f = await independentRegrant(priorBooth);
+    const fresh = await f.invite(f.sam.email);
+    const alias = { ...f.alex, email: f.sam.email };
+    expect((await f.redeem(fresh.id, alias)).ok).toBe(true);
+    expect((await f.read(f.original.id)).status).toBe('REVOKED');
+    expect((await requireBoundInvite(fresh.id, alias)).ok).toBe(true);
+    expect((await requireBoundInvite(f.original.id, f.alex)).ok).toBe(false);
+    const log = await f.db.auditLog.findFirstOrThrow({ where: { entityId: fresh.id } });
+    expect(log.diff).toMatchObject({ repId: f.independent.id, previous: 'independent' });
+    expect(JSON.stringify(log.diff)).not.toContain('new-organizer');
+    await f.remove();
+    await f.contact('replacement@example.org');
+    await f.remove(f.alternate.id);
+    expect(await f.reps()).toEqual([f.independent]);
+  }
+
+  it('starts fresh history after an independent re-grant (prior absent)', async () => {
+    await expectFreshGrantHistory(false);
+  });
+
+  it('starts fresh history after an independent re-grant (prior booth)', async () => {
+    await expectFreshGrantHistory(true);
+  });
 
   it('keeps the original booth operator in the receipt through overlapping invitation grants', async () => {
     const f = await fixture();
