@@ -33,12 +33,13 @@ export function RolePortalCards({ sections, statusById }: RolePortalCardsProps) 
         {portals.map((section) => {
           const status = statusById?.[section.id];
           return (
-            <li key={section.id}>
+            <li key={section.href}>
               <Link
                 href={section.href!}
-                className="flex items-center justify-between gap-4 rounded-xl border border-gray-200 bg-white p-5 transition-colors hover:border-[#0055FF] hover:bg-blue-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
+                prefetch={false}
+                className="flex flex-col items-start justify-between gap-3 rounded-xl sm:flex-row sm:items-center border border-gray-200 bg-white p-5 transition-colors hover:border-[#0055FF] hover:bg-blue-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 [overflow-wrap:anywhere]">
                   <p className="font-semibold text-gray-900">{section.title}</p>
                   <p className="mt-1 text-sm text-gray-600">
                     {section.description}

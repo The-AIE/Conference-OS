@@ -9,6 +9,19 @@ the schedule is published.
 _Figure 1 — The event home collects the published event description, date,
 location, participation links, sessions, speakers, sponsors, and policies._
 
+## Switch between portals
+
+Open your account menu or visit `/profile` to see your speaker portal,
+review queues and sponsorships. When you have several destinations, use
+**Switch portal** beside your account photo. Choose the company and event
+you want to manage. Booth representatives need sponsor administrator access
+to open a full sponsorship.
+
+Each portal checks your access when you visit. If an organizer removes one
+sponsorship, its bookmark stops working unless you still have another grant
+for it. Your other sponsorships, proposals, reviews and conflict restrictions
+stay in place.
+
 ## Find event information
 
 Use the link supplied by the event organizer and confirm the event name, dates,

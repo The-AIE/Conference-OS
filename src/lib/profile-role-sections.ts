@@ -9,6 +9,8 @@
  * /profile.
  */
 
+import type { PortalDestination } from "./account-menu";
+
 export type ProfileSectionId =
   | "identity"
   | "about"
@@ -21,7 +23,7 @@ export type ProfileSectionId =
   | "checkin";
 
 export type ProfileRoleSection = {
-  /** Stable key for React and tests */
+  /** Section family. Each linked destination has a distinct href. */
   id: ProfileSectionId;
   /** Section heading */
   title: string;
@@ -59,36 +61,6 @@ const ALWAYS_ON: ProfileRoleSection[] = [
 ];
 
 const ROLE_EXTRAS: Record<string, ProfileRoleSection[]> = {
-  speaker: [
-    {
-      id: "speaker",
-      title: "Speaker",
-      description:
-        "CFP submissions, acceptance status, and session logistics live in the speaker portal.",
-      href: "/speaker",
-      ctaLabel: "Open speaker portal",
-    },
-  ],
-  sponsor: [
-    {
-      id: "sponsor",
-      title: "Sponsor",
-      description:
-        "Company sponsorships, booth benefits, and assets live in the sponsor portal.",
-      href: "/sponsor",
-      ctaLabel: "Open sponsor portal",
-    },
-  ],
-  reviewer: [
-    {
-      id: "reviewer",
-      title: "Reviewer",
-      description:
-        "Assigned CFP submissions and your scoring queue live in the reviewer portal.",
-      href: "/reviewer",
-      ctaLabel: "Open review queue",
-    },
-  ],
   admin: [
     {
       id: "organizer",
@@ -133,30 +105,41 @@ const ROLE_EXTRAS: Record<string, ProfileRoleSection[]> = {
   ],
 };
 
-/**
- * Build ordered profile sections for a Clerk `publicMetadata.role` value.
- * Unknown / missing role → attendee baseline (always-on sections only).
- */
+const PORTAL_CONTENT = {
+  speaker: {
+    description: "Follow your proposals, invitations and session plans.",
+    ctaLabel: "Open speaker portal",
+  },
+  sponsor: {
+    description: "Manage this sponsorship’s booth, benefits and team.",
+    ctaLabel: "Open sponsorship",
+  },
+  reviewer: {
+    description: "See assigned proposals and record reviews or conflicts of interest.",
+    ctaLabel: "Open review queue",
+  },
+};
+
 export function getProfileRoleSections(
-  role: string | null | undefined
+  role: string | null | undefined,
+  memberships: readonly PortalDestination[] = [],
 ): ProfileRoleSection[] {
-  const extras = role ? ROLE_EXTRAS[role] ?? [] : [];
-  return [...ALWAYS_ON, ...extras];
+  const extras = role && Object.hasOwn(ROLE_EXTRAS, role) ? ROLE_EXTRAS[role] : [];
+  return [...ALWAYS_ON, ...extras, ...memberships.map(({ kind, label, href }) => ({
+    id: kind, title: label, href, ...PORTAL_CONTENT[kind],
+  }))];
 }
 
-/**
- * Role-portal link sections only (excludes always-on identity/about/tickets).
- * Handy for the page when rendering CTA cards separately from form + tickets.
- */
 export function getProfilePortalSections(
-  role: string | null | undefined
+  role: string | null | undefined,
+  memberships: readonly PortalDestination[] = [],
 ): ProfileRoleSection[] {
-  return getProfileRoleSections(role).filter((s) => Boolean(s.href));
+  return getProfileRoleSections(role, memberships).filter((s) => Boolean(s.href));
 }
 
-/** True when the role is treated as attendee baseline (no portal extras). */
 export function isAttendeeBaselineRole(
-  role: string | null | undefined
+  role: string | null | undefined,
+  memberships: readonly PortalDestination[] = [],
 ): boolean {
-  return getProfilePortalSections(role).length === 0;
+  return getProfilePortalSections(role, memberships).length === 0;
 }

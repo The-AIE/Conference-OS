@@ -4,14 +4,14 @@
  */
 import { redirect } from "next/navigation";
 import { requirePageActor } from "@/lib/auth";
-import { resolvePostSignInPath } from "@/lib/authz";
+import { portalHome } from "@/lib/portal-memberships";
 
-// Resolve the post-login destination from the actor's publicMetadata.role once. Do not use
+// Resolve the post-login destination from the authenticated actor once. Do not use
 // sessionClaims or a second best-effort identity lookup after the gate.
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const user = await requirePageActor("/dashboard");
   // Attendee / unrecognized role → attendee default (/profile hub).
-  redirect(resolvePostSignInPath(user.role));
+  redirect(await portalHome(user));
 }

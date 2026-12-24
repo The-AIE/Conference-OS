@@ -8,6 +8,7 @@
  * identity provider is unconfigured or no matching membership exists.
  */
 
+import { reviewerMembershipFilter } from '@/lib/reviewer-membership';
 import { redirect } from "next/navigation";
 import { isPubliclyListedVisibility, type EventVisibilityValue } from "@/lib/event-access";
 import type { EventMemberRole } from "@prisma/client";
@@ -140,15 +141,6 @@ export async function getEventMemberAccess(
     return null;
   }
 
-  const orFilters: Array<
-    { userId: string } | { email: { equals: string; mode: "insensitive" } }
-  > = [{ userId }];
-  if (verifiedEmail) {
-    orFilters.push({
-      email: { equals: verifiedEmail, mode: "insensitive" },
-    });
-  }
-
   let member: {
     id: string;
     role: EventMemberRole;
@@ -161,7 +153,7 @@ export async function getEventMemberAccess(
       where: {
         eventId,
         status: "ACTIVE",
-        OR: orFilters,
+        OR: reviewerMembershipFilter({ userId }, verifiedEmail),
       },
       select: {
         id: true,

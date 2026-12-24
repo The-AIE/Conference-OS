@@ -9,8 +9,14 @@
  * role by product design.
  */
 
+export type PortalDestination = {
+  kind: "speaker" | "sponsor" | "reviewer";
+  label: string;
+  href: string;
+};
+
 export type AccountMenuItem = {
-  /** Stable key for React and tests */
+  /** Icon family. Use href as the unique key. */
   id: string;
   label: string;
   href: string;
@@ -23,11 +29,11 @@ const BASE_ITEMS: AccountMenuItem[] = [
 ];
 
 /**
- * Build the account-menu links for a Clerk `publicMetadata.role` value.
- * Unknown / missing role → attendee baseline (Profile, My events, Help only).
+ * Preserve site-role shortcuts and append only server-resolved portals.
  */
 export function getAccountMenuItems(
-  role: string | null | undefined
+  role: string | null | undefined,
+  memberships: readonly PortalDestination[] = [],
 ): AccountMenuItem[] {
   const items = [...BASE_ITEMS];
   switch (role) {
@@ -36,22 +42,6 @@ export function getAccountMenuItems(
         id: "organizer",
         label: "Organizer",
         href: "/organizer",
-      });
-      break;
-    case "sponsor":
-      // "Sponsor-linked" in the product sense: Clerk role is sponsor
-      // (dashboard already fans sponsors to /sponsor).
-      items.push({
-        id: "sponsor",
-        label: "Sponsor portal",
-        href: "/sponsor",
-      });
-      break;
-    case "reviewer":
-      items.push({
-        id: "reviewer",
-        label: "Reviewer queue",
-        href: "/reviewer",
       });
       break;
     case "checkin":
@@ -64,5 +54,5 @@ export function getAccountMenuItems(
     default:
       break;
   }
-  return items;
+  return [...items, ...memberships.map(({ kind, label, href }) => ({ id: kind, label, href }))];
 }
