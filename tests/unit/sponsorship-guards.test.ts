@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { requireEventId } from "@/lib/services/sponsorship-guards";
+import { requireEventId, requireRecordId } from "@/lib/services/sponsorship-guards";
 
 describe("requireEventId", () => {
   it("accepts a non-empty event id", () => {
@@ -20,5 +20,15 @@ describe("requireEventId", () => {
     expect(() => requireEventId({ not: "" } as unknown as string)).toThrow("Event is required.");
     expect(() => requireEventId(undefined as unknown as string)).toThrow("Event is required.");
     expect(() => requireEventId(7 as unknown as string)).toThrow("Event is required.");
+  });
+});
+
+describe("requireRecordId", () => {
+  it("accepts a concrete booth ID", () => {
+    expect(() => requireRecordId("booth_1", "Booth")).not.toThrow();
+  });
+
+  it.each(["", { not: "" }, undefined, 42])("rejects invalid purchase ID %j", (id) => {
+    expect(() => requireRecordId(id as string, "Purchase")).toThrow("Purchase is required.");
   });
 });
