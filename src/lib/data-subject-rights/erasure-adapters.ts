@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type { Prisma } from "@prisma/client";
-import type { DataSubjectDb, ErasureWriteDb } from "./subject";
+import type { DataSubjectDb } from "./subject";
 import { releaseSponsorMemberships } from "@/lib/sponsor-membership-write";
 import { ERASURE_TOKEN, type ErasureDelta } from "./erasure-plan";
 import { freshErasedCapability } from "./alias";
@@ -88,7 +88,7 @@ export async function readErasureRows(db: DataSubjectDb, model: string, ids: rea
   return rows;
 }
 /** The closed dispatch casts a planner-validated payload to each concrete Prisma input. */
-export async function applyErasureDelta(db: ErasureWriteDb, model: string, row: ErasureRow, delta: ErasureDelta): Promise<ErasureDelta> {
+export async function applyErasureDelta(db: DataSubjectDb, model: string, row: ErasureRow, delta: ErasureDelta): Promise<ErasureDelta> {
   const data = Object.fromEntries(Object.entries(delta).map(([field, value]) => [field, value === ERASURE_TOKEN ? freshErasedCapability() : value]));
   const spec = [...PRIMARY_MODELS, ...COVERAGE_MODELS].find(s => s.model === model);
   const owning = [...spec?.email ?? [], ...(spec?.id ?? []).flatMap(([field, , kind]) => kind ? [field, kind] : [field]), ...(spec?.actor ? ["actorId"] : [])];

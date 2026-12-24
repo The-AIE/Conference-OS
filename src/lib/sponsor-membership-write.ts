@@ -6,6 +6,8 @@ import 'server-only';
 import type { EventSponsorRep, Prisma } from '@prisma/client';
 
 type Tx = Pick<Prisma.TransactionClient, 'auditLog' | 'partnerOnboardingInvite' | 'eventSponsorRep' | '$queryRaw'>;
+type ReceiptTx = Pick<Tx, 'auditLog' | 'partnerOnboardingInvite'>;
+type ReleaseTx = ReceiptTx & Partial<Pick<Tx, 'eventSponsorRep' | '$queryRaw'>>;
 type Previous = 'independent' | 'booth' | 'none';
 type Receipt = {
   repId: string;
@@ -22,7 +24,7 @@ const receiptType = {
 // An API grant or a backfill can also have null addedByUserId. Only a receipt
 // written with the claim can establish ownership of the change to a rep.
 // The invitation itself retains the issuer, account and redemption time.
-async function receipts(tx: Tx, ids: string[], repId?: string) {
+async function receipts(tx: ReceiptTx, ids: string[], repId?: string) {
   const result = new Map<string, Receipt>();
   if (!ids.length) return result;
   const rows = await tx.auditLog.findMany({
@@ -70,7 +72,7 @@ export async function hasWizardMembership(
 // The same invitation can be revoked first and anonymized later. Record
 // exactly one release, even if another assignment subsequently reuses the
 // rep row. A writer that only revoked the invite has no such marker.
-async function retireReceipts(tx: Tx, ids: string[]) {
+async function retireReceipts(tx: ReceiptTx, ids: string[]) {
   if (!ids.length) return new Set<string>();
   const created = await tx.auditLog.createManyAndReturn({
     data: ids.map(entityId => ({
@@ -82,7 +84,7 @@ async function retireReceipts(tx: Tx, ids: string[]) {
   return new Set(created.map(record => record.entityId));
 }
 
-async function liveReceipts(tx: Tx, eventSponsorId: string, repId: string) {
+async function liveReceipts(tx: ReceiptTx, eventSponsorId: string, repId: string) {
   const invites = await tx.partnerOnboardingInvite.findMany({
     where: { eventSponsorId, status: 'REDEEMED', revokedAt: null, clerkUserId: { not: null } },
     select: { id: true },
@@ -146,9 +148,15 @@ export async function claimSponsorMembership(
 /** Only unwind changes this invite made. Completed or time-expired wizards
  * can still own active memberships until the contact is removed. */
 export async function releaseSponsorMemberships(
-  tx: Tx, revoked: { id: string; eventSponsorId: string | null }[],
+  tx: ReleaseTx, revoked: { id: string; eventSponsorId: string | null }[],
 ) {
   const grants = await receipts(tx, revoked.map(i => i.id));
+  if (!grants.size) return new Set<string>();
+  // Erasure exposes a narrower view of the same Prisma transaction.
+  // Verify both capabilities before creating any release marker.
+  if (typeof tx.eventSponsorRep?.updateMany !== 'function' || typeof tx.$queryRaw !== 'function') {
+    throw new Error('Incomplete sponsor release transaction');
+  }
   const released = await retireReceipts(tx, [...grants.keys()]);
   const seen = new Set<string>();
   let removedAt: Date | undefined;

@@ -417,11 +417,9 @@ export {
   writeErasureGroups,
 };
 
-export type ErasureWriteDb = DataSubjectDb & Pick<Prisma.TransactionClient, 'eventSponsorRep' | '$queryRaw'>;
-
 /** Serializable retries preserve the caller's fixed discovery snapshot. */
 export async function runErasureTransaction<T>(
-  db: DataSubjectTransactionalDb, write: (tx: ErasureWriteDb) => Promise<T>,
+  db: DataSubjectTransactionalDb, write: (tx: DataSubjectDb) => Promise<T>,
 ): Promise<T> {
   for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
     try {

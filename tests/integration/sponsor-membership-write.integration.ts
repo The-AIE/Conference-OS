@@ -39,6 +39,7 @@ import {
   requireBoundInvite, issuePartnerOnboardingInviteWith,
 } from '@/lib/partner-onboarding-server';
 import { addOrgPartnerContact, deleteOrgPartnerContact, updateOrgPartnerContact } from '@/lib/org-partner-contacts';
+import { releaseSponsorMemberships } from '@/lib/sponsor-membership-write';
 import { sponsorAccessForUser } from '@/lib/sponsor-access';
 
 describeWithPostgres('sponsor organizer invitations (#870)', getDb => {
@@ -636,6 +637,21 @@ describeWithPostgres('sponsor organizer invitations (#870)', getDb => {
     const independent = await f.db.eventSponsorRep.update({ where: { id: removed.id }, data: { removedAt: null } });
     await erase(f.db, f.alex.email);
     expect(await f.reps()).toEqual([independent]);
+  });
+
+  it('refuses to retire a receipt without both membership writes and the transaction clock', async () => {
+    const f = await fixture();
+    const link = await f.invite();
+    await f.redeem(link.id);
+    await f.db.$transaction(async tx => {
+      const delegates = { auditLog: tx.auditLog, partnerOnboardingInvite: tx.partnerOnboardingInvite };
+      const revoked = [{ id: link.id, eventSponsorId: f.first.id }];
+      const message = 'Incomplete sponsor release transaction';
+      await expect(releaseSponsorMemberships({ ...delegates, $queryRaw: tx.$queryRaw }, revoked)).rejects.toThrow(message);
+      await expect(releaseSponsorMemberships({ ...delegates, eventSponsorRep: tx.eventSponsorRep }, revoked)).rejects.toThrow(message);
+      expect(await tx.auditLog.count({ where: { entityId: link.id, action: 'sponsor.invitation_released' } })).toBe(0);
+    });
+    expect(await f.access()).toHaveLength(1);
   });
 
   it('rolls back erasure of the contact and invitation on a failed grant release', async () => {
