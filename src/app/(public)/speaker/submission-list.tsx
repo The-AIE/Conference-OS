@@ -28,9 +28,6 @@ export function SubmissionList({ submissions }: { submissions: SpeakerSubmission
             </span>
           </div>
           <h2 className="mt-1 text-lg font-semibold text-gray-900">{submission.talkTitle}</h2>
-          {submission.declinedInvitation && (
-            <p className="mt-1 text-sm text-gray-700">You declined the invitation.</p>
-          )}
           {submission.editBlockReason ? (
             <p className="mt-2 text-sm text-gray-600">
               <span className="font-medium text-gray-800">Read-only</span> · {submission.editBlockReason}

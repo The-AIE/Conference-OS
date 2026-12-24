@@ -82,26 +82,48 @@ describe('speaker portal page (#818)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requirePageActor.mockResolvedValue(actor);
-    mocks.loadSpeakerSubmissions.mockResolvedValue([]);
+    mocks.loadSpeakerSubmissions.mockResolvedValue({ rows: [], partial: false });
   });
 
   it('lists editable and read-only proposals without giving them talk controls', async () => {
     mocks.loadSpeakerPortalTalks.mockResolvedValue([]);
-    mocks.loadSpeakerSubmissions.mockResolvedValue([
+    mocks.loadSpeakerSubmissions.mockResolvedValue({ partial: false, rows: [
       { id: 'a', eventName: 'Orbital Summit', talkTitle: 'Flight systems', status: 'UNDER_REVIEW', editBlockReason: null },
       { id: 'b', eventName: 'Harbor Forum', talkTitle: 'Lighthouse optics', status: 'SUBMITTED',
         editBlockReason: 'CFP submission deadline has passed' },
       { id: 'c', eventName: 'Harbor Forum', talkTitle: 'Signal lamps', status: 'WITHDRAWN',
-        declinedInvitation: true, editBlockReason: 'Only proposals awaiting a decision can be edited.' },
-    ]);
+        editBlockReason: 'Only proposals awaiting a decision can be edited.' },
+    ] });
     const markup = renderToStaticMarkup(await SpeakerPage());
     expect(mocks.loadSpeakerSubmissions).toHaveBeenCalledWith(actor);
     for (const text of ['Your submissions', 'Orbital Summit', 'Flight systems', 'Under Review',
       'Eligible for edits', 'Harbor Forum', 'Lighthouse optics', 'Read-only', 'CFP submission deadline has passed',
-      'Signal lamps', 'You declined the invitation.']) expect(markup).toContain(text);
+      'Signal lamps', 'Withdrawn']) expect(markup).toContain(text);
+    expect(markup).not.toContain('You declined');
     expect(markup).not.toContain('data-headshot');
     expect(markup).not.toContain('Review invitation');
     expect(markup).not.toContain('speaker-checklist-');
+  });
+
+  it('keeps the invitation, checklist and headshot available if the proposal list fails', async () => {
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([talk('live', 'Summit', 'Solar power', 'ACCEPTED')]);
+    mocks.loadSpeakerSubmissions.mockRejectedValueOnce(new Error('private database detail'));
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    for (const text of ['Could not load your submissions', 'Review invitation', 'speaker-checklist-live',
+      'data-headshot="live|Solar power']) expect(markup).toContain(text);
+    expect(markup).not.toMatch(/private database detail|No submissions found/);
+  });
+
+  it.each([true, false])('warns on a partial email lookup with linked proposals present = %s', async hasRows => {
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([]);
+    mocks.loadSpeakerSubmissions.mockResolvedValue({
+      partial: true,
+      rows: hasRows ? [{ id: 'a', eventName: 'Summit', talkTitle: 'Solar power', status: 'SUBMITTED' }] : [],
+    });
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    expect(markup).toContain('Could not check for unclaimed submissions');
+    expect(markup.includes('Solar power')).toBe(hasRows);
+    expect(markup).not.toMatch(/No submissions found|No accepted or confirmed talks are available/);
   });
 
   it('renders every talk with event, status, deadline, checklist, and headshot', async () => {
@@ -174,6 +196,8 @@ describe('speaker portal page (#818)', () => {
     mocks.loadSpeakerPortalTalks.mockResolvedValue([]);
     const markup = renderToStaticMarkup(await SpeakerPage());
     expect(markup).toContain('No accepted or confirmed talks are available for this account.');
+    expect(markup).toContain('No submissions found for this account.');
+    expect(markup).not.toContain('Could not check');
     expect(markup).not.toContain('Review invitation');
   });
 });

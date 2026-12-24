@@ -5,6 +5,7 @@
 import Link from 'next/link';
 import { requirePageActor } from '@/lib/auth';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
+import { logError } from '@/lib/logger';
 import { loadSpeakerPortalTalks } from '@/lib/speaker-portal';
 import { loadSpeakerSubmissions } from '@/lib/speaker-submissions';
 import { SubmissionList, statusLabel } from './submission-list';
@@ -40,7 +41,10 @@ export default async function SpeakerPage() {
   const actor = await requirePageActor('/speaker');
   const [talks, submissions] = await Promise.all([
     loadSpeakerPortalTalks(actor),
-    loadSpeakerSubmissions(actor),
+    loadSpeakerSubmissions(actor).catch(error => {
+      logError('Speaker portal submission list unavailable', error);
+      return null;
+    }),
   ]);
 
   return (
@@ -59,7 +63,20 @@ export default async function SpeakerPage() {
           </a>
         )}
       </p>
-      <SubmissionList submissions={submissions} />
+      {!submissions && (
+        <p role="status" className="mt-6 text-sm text-gray-700">
+          Could not load your submissions. Reload the page to try again.
+        </p>
+      )}
+      {submissions?.partial && (
+        <p role="status" className="mt-6 text-sm text-gray-700">
+          Could not check for unclaimed submissions. Only proposals and talks linked to your
+          account are shown. Reload the page to try again.
+        </p>
+      )}
+      {submissions && (!submissions.partial || submissions.rows.length > 0) && (
+        <SubmissionList submissions={submissions.rows} />
+      )}
       <h2 id="your-talks" className="mt-10 scroll-mt-24 text-2xl font-bold tracking-tight text-gray-900">
         Your talks
       </h2>
@@ -71,7 +88,9 @@ export default async function SpeakerPage() {
       )}
       {talks.length === 0 ? (
         <p className="mt-8 text-sm text-gray-600">
-          No accepted or confirmed talks are available for this account.
+          {submissions?.partial
+            ? 'No accepted or confirmed talks are linked to this account.'
+            : 'No accepted or confirmed talks are available for this account.'}
         </p>
       ) : (
         <ul className="mt-8 space-y-10">

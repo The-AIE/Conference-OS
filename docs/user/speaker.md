@@ -72,17 +72,24 @@ Open `/speaker` to see all your proposals, including unclaimed submissions
 whose email matches any verified address on your account. Each entry shows
 the event, proposal title, status and whether the proposal is eligible for
 edits. A submission must be **Submitted** or **Under Review** and the call
-for proposals must still be open. Read-only entries explain why. If you
-declined an invitation, your withdrawn proposal shows that response.
+for proposals must still be open. Read-only entries explain why. A proposal
+can show **Withdrawn** after you decline an invitation or after an organizer
+withdraws it. The portal shows the current status without naming who changed it.
+
+If the portal cannot check verified email matches, it warns you and shows
+only proposals and talks already linked to your account. If the proposal list
+fails to load, you can still use the talk controls that load successfully.
+Reload the page to retry either lookup.
 
 **Your talks** shows each accepted or confirmed talk with its readiness
-checklist, response deadline, and headshot upload. After the event has started,
-the portal no longer offers the invitation response. Opening the portal does
-not claim a submission. Claiming still happens on `/profile`. A talk linked to
-the wrong session, or a session whose presenter was replaced, does not pick
-up that other session's schedule or slides. If an organizer reassigns your talk, you
-can no longer update its headshot. The public speaker directory also stops
-using your proposal's profile details for the replacement presenter.
+checklist, headshot upload, and response deadline when applicable. After the
+event has started, the portal no longer offers the invitation response.
+Opening the portal does not claim a submission. Claiming still happens on
+`/profile`. A talk linked to the wrong session, or a session whose presenter
+was replaced, does not pick up that other session's schedule or slides. If
+an organizer reassigns your talk, you can no longer update its headshot. The
+public speaker directory also stops using your proposal's profile details
+for the replacement presenter.
 
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.

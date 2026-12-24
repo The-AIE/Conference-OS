@@ -50,17 +50,17 @@ describeWithPostgres('speaker submission list (#864)', getDb => {
       where: { eventId: { in: [event.id, closed.id] } }, orderBy: { id: 'asc' },
     });
     const before = await snapshot();
-    const rows = await db.$transaction(async tx => {
+    const { rows, partial } = await db.$transaction(async tx => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       state.client = tx;
       return loadSpeakerSubmissions(actor);
     });
     state.client = db;
+    expect(partial).toBe(false);
     expect(rows).toHaveLength(owned.length + 1);
     for (const row of owned) {
       expect(rows.find(item => item.id === row.id)).toEqual({
         id: row.id, eventName: event.name, talkTitle: row.talkTitle, status: row.status,
-        declinedInvitation: false,
         editBlockReason: ['SUBMITTED', 'UNDER_REVIEW'].includes(row.status)
           ? null : 'Only proposals awaiting a decision can be edited.',
       });
@@ -68,12 +68,12 @@ describeWithPostgres('speaker submission list (#864)', getDb => {
     expect(rows.find(item => item.id === unclaimed.id)).toMatchObject({
       eventName: closed.name, editBlockReason: 'CFP is not currently open for this event',
     });
-    const withoutEmail = await loadSpeakerSubmissions({ ...actor, verifiedEmails: [] });
+    const { rows: withoutEmail } = await loadSpeakerSubmissions({ ...actor, verifiedEmails: [] });
     expect(withoutEmail.map(row => row.id).sort()).toEqual(owned.map(row => row.id).sort());
     expect(await snapshot()).toEqual(before);
   });
 
-  it('keeps a decline visible to its speaker alone and leaves their other invitation actionable', async () => {
+  it('shows withdrawal without attributing cause and leaves the other invitation actionable', async () => {
     const { actor, db, createEvent, submit, email } = fixture();
     const first = await createEvent('First event');
     const second = await createEvent('Second event');
@@ -81,7 +81,7 @@ describeWithPostgres('speaker submission list (#864)', getDb => {
     const pending = await submit(second.id, 'ACCEPTED');
     const withdrawn = await submit(first.id, 'WITHDRAWN');
     await db.cfpSubmissionNote.create({ data: {
-      submissionId: withdrawn.id, authorClerkId: 'someone-else', authorName: 'Other',
+      submissionId: withdrawn.id, authorClerkId: actor.id, authorName: 'Organizer',
       stage: 'WITHDRAWN', body: 'Speaker declined the invitation.',
     } });
     for (const row of [declined, pending]) {
@@ -93,10 +93,23 @@ describeWithPostgres('speaker submission list (#864)', getDb => {
     }
     expect((await loadSpeakerPortalTalks(actor)).filter(talk => talk.canRespond)).toHaveLength(2);
     await respondToSpeakerInvitation(declined.id, actor, 'decline');
-    const rows = await loadSpeakerSubmissions(actor);
-    expect(rows.filter(row => row.declinedInvitation).map(row => row.id)).toEqual([declined.id]);
-    expect(rows.find(row => row.id === withdrawn.id)?.declinedInvitation).toBe(false);
-    expect(await loadSpeakerSubmissions({ ...actor, id: 'someone-else' })).toEqual([]);
+    // The same account can write a matching organizer note. A prior decline
+    // can also survive a later organizer decision. Neither indicates the cause.
+    async function checkWithdrawals() {
+      const { rows } = await loadSpeakerSubmissions(actor);
+      expect(rows.filter(row => row.status === 'WITHDRAWN').map(row => row.id).sort())
+        .toEqual([declined.id, withdrawn.id].sort());
+      for (const row of rows) {
+        expect(row).not.toHaveProperty('declinedInvitation');
+        expect(row).not.toHaveProperty('organizerNotes');
+      }
+    }
+    await checkWithdrawals();
+    for (const status of ['UNDER_REVIEW', 'WITHDRAWN'] as const) {
+      await db.cfpSubmission.update({ where: { id: declined.id }, data: { status } });
+    }
+    await checkWithdrawals();
+    expect((await loadSpeakerSubmissions({ ...actor, id: 'someone-else' })).rows).toEqual([]);
     expect(await loadSpeakerPortalTalks(actor)).toMatchObject([{ id: pending.id, canRespond: true }]);
   });
 });

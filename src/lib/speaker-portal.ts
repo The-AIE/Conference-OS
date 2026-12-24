@@ -56,14 +56,15 @@ export type SpeakerPortalTalk = {
  * speakerPortalSubmissionWhere directly for a fresh ownership predicate. */
 export const speakerPortalReadAccess = cache(async (actor: SpeakerPortalActor) => {
   const verifiedEmails = actorVerifiedEmails(actor);
-  const where = await speakerPortalSubmissionWhere(actor);
+  const { where, partial } = await resolveSubmissionAccess(actor);
   // Recheck the current address in case it changed after the ID lookup.
   function owns(row: { clerkUserId: string | null; email: string }) {
     if (row.clerkUserId !== null) return row.clerkUserId === actor.id;
+    if (partial) return false;
     const email = normalizeEmailAddress(row.email);
     return email !== null && verifiedEmails.includes(email);
   }
-  return { where, owns, verifiedEmails };
+  return { where, owns, verifiedEmails, partial };
 });
 
 /**
@@ -73,6 +74,12 @@ export const speakerPortalReadAccess = cache(async (actor: SpeakerPortalActor) =
 export async function speakerPortalSubmissionWhere(
   actor: SpeakerPortalActor,
 ): Promise<Prisma.CfpSubmissionWhereInput> {
+  return (await resolveSubmissionAccess(actor)).where;
+}
+
+async function resolveSubmissionAccess(
+  actor: SpeakerPortalActor,
+): Promise<{ where: Prisma.CfpSubmissionWhereInput; partial: boolean }> {
   const owned = { clerkUserId: actor.id };
   let unownedMatchIds: string[] = [];
   try {
@@ -82,14 +89,15 @@ export async function speakerPortalSubmissionWhere(
     );
   } catch (error) {
     logError(
-      "Speaker portal verified-email lookup failed; showing owned talks only",
+      "Speaker portal verified-email lookup failed; showing account-linked submissions only",
       error,
     );
-    return owned;
+    return { where: owned, partial: true };
   }
-  if (unownedMatchIds.length === 0) return owned;
+  if (unownedMatchIds.length === 0) return { where: owned, partial: false };
   return {
-    OR: [owned, { id: { in: unownedMatchIds }, clerkUserId: null }],
+    where: { OR: [owned, { id: { in: unownedMatchIds }, clerkUserId: null }] },
+    partial: false,
   };
 }
 
