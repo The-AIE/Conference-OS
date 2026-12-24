@@ -1679,12 +1679,14 @@ model EventSponsor {
   /// #1248: applications that were approved into this EventSponsor row.
   mediaPartnerApplications    MediaPartnerApplication[]
   /// #1222 onboarding wizard invites for this event-sponsor row.
-  onboardingInvites           PartnerOnboardingInvite[]
+  onboardingInvites           PartnerOnboardingInvite[] @relation("InviteSponsorship")
+  scopedOnboardingInvites     PartnerOnboardingInvite[] @relation("InviteSponsorPair")
   /// #119 (2107-c1): signed-in reps of this sponsor, and the badge scans
   /// they made.
   reps                        EventSponsorRep[]     @relation("EventSponsorRepMembership")
   badgeScanDisclosures        BadgeScanDisclosure[]
 
+  @@unique([id, sponsorId])
   @@index([pipelineStageId])
 }
 
@@ -5675,7 +5677,9 @@ model PartnerOnboardingInvite {
   sponsorId          String
   sponsor            Sponsor                        @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
   eventSponsorId     String?
-  eventSponsor       EventSponsor?                  @relation(fields: [eventSponsorId], references: [id], onDelete: SetNull)
+  eventSponsor       EventSponsor?                  @relation("InviteSponsorship", fields: [eventSponsorId], references: [id], onDelete: SetNull)
+  /// #862. The migration limits SET NULL to eventSponsorId. The invite always keeps its sponsor.
+  scopedEventSponsor EventSponsor?                  @relation("InviteSponsorPair", fields: [eventSponsorId, sponsorId], references: [id, sponsorId], onDelete: SetNull, onUpdate: NoAction)
   email              String
   clerkKind          PartnerOnboardingClerkKind
   clerkInvitationId  String?                        @unique

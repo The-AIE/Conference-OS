@@ -1,5 +1,37 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Sponsor invitation integrity (#862, 2026-12-24)
+
+An invitation with an event sponsorship must name the same company as that
+sponsorship. A company-only invitation remains valid. Changing a referenced
+sponsorship’s company fails while an invite still names the original company.
+Deleting the sponsorship keeps the invitation, its history and its company.
+
+Before applying `20261224150925_sponsor_invite_sponsorship_862`, run the
+[read-only preflight](release-architecture/sponsor-invite-preflight.sql)
+in the target schema. **Stop unless the single result has `ready = true`.**
+It requires PostgreSQL 15 or later, zero mismatched invitations and either
+an absent or a compatible `EventSponsor_id_sponsorId_key`. Record the index
+state. Investigate mismatches separately with the data owner. The migration
+does not repair data. PostgreSQL validates existing rows when it adds the
+foreign key. Its `IF NOT EXISTS` index clause checks the name alone, so the
+preflight also verifies the table, column order and index definition.
+
+The new unique index covers `EventSponsor(id, sponsorId)`. The original two
+foreign keys remain. The added composite key uses `ON UPDATE NO ACTION` and
+`ON DELETE SET NULL ("eventSponsorId")`. Prisma represents the latter as
+`SetNull` and warns about the required `sponsorId`. Preserve the explicit
+column list in SQL if the key is recreated. An unqualified composite
+`SET NULL` can try to clear the required company. Schedule the index build
+and foreign key validation when writes to both tables can wait.
+
+Existing clients can continue writing matching and company-only invitations
+after a code rollback. Leave the additive schema in place. For a disposable
+rollback rehearsal, reverse the actual diff against the captured baseline.
+A pre-existing index and its other references must survive. Only a newly
+created index belongs to this migration’s rollback. Verify the restored
+schema, migration history and invitation rows.
+
 ## Implemented: UTM registration and revenue attribution (#141, 2026-07-19)
 
 `PageView` now records bounded source, medium, campaign, content, and term UTM
