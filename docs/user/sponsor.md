@@ -147,6 +147,15 @@ You can redeem an onboarding link with an account you already use as a speaker, 
 
 The invitation opens the wizard for this company. The wizard accepts logo uploads only for the invited event. What the wizard saves is not limited to that event. The company name, website, description, and contacts are company-wide and show wherever this company appears, including its other events. Saving a logo updates both the company's shared logo and this event's logo. Any other event of this company that has no event-specific logo shows the new shared logo too.
 
+If deleting a contact or changing an email address would end a grant at
+another event, the wizard leaves the contact unchanged. Ask an organizer
+to make the company-wide change. Removing an address can invalidate
+pending invitations at other events too.
+
+When a privacy request removes the account link from an invitation, the
+access it granted ends immediately. Other invitations, independent
+assignments and previous booth access still apply.
+
 A company can also have an existing account link. It gives that account
 access to all events the company sponsors while the account’s verified
 email remains a current contact. Removing the last verified contact for that account

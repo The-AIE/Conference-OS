@@ -9,7 +9,7 @@ import { requirePageActor } from "@/lib/auth";
 import type { IdentityActor } from "@/lib/identity/types";
 import type { Prisma } from "@prisma/client";
 import { createLogger } from "@/lib/logger";
-import { type LegacyEvidence, withSponsorContactTransaction } from "@/lib/sponsor-contact-revocation";
+import { type LegacyEvidence, SponsorContactScopeError, withSponsorContactTransaction } from "@/lib/sponsor-contact-revocation";
 import { isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import {
   addOrgPartnerContact,
@@ -32,6 +32,11 @@ const log = createLogger("sponsor-onboarding");
 
 const SIGN_IN_ERROR = "Sign in to continue onboarding.";
 
+function contactParent(invite: { sponsorId: string; eventSponsorId: string | null }) {
+  if (!invite.eventSponsorId) throw new Error("Missing sponsorship");
+  return { kind: "sponsor" as const, id: invite.sponsorId, wizardEventSponsorId: invite.eventSponsorId };
+}
+
 async function boundAction(
   inviteId: string,
   actor: IdentityActor,
@@ -49,6 +54,7 @@ async function boundAction(
     }
     return result;
   } catch (error) {
+    if (error instanceof SponsorContactScopeError) return { success: false, error: error.message };
     // Error names and messages can contain subject data; log only fixed classifications.
     log.warn("Onboarding action failed", {
       errorClass: isPrismaSerializationConflict(error) ? "SerializationConflict" : error instanceof Error ? "Error" : "Unknown",
@@ -104,7 +110,7 @@ export async function addOnboardingContactAction(
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
   return boundAction(inviteId, actor, async (access, tx, proof) => {
     const result = await addOrgPartnerContact(
-      { kind: "sponsor", id: access.invite.sponsorId },
+      contactParent(access.invite),
       input, tx, proof
     );
     return { success: true, warning: result.warning };
@@ -120,7 +126,7 @@ export async function updateOnboardingContactAction(
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
   return boundAction(inviteId, actor, async (access, tx, proof) => {
     const result = await updateOrgPartnerContact(
-      { kind: "sponsor", id: access.invite.sponsorId },
+      contactParent(access.invite),
       contactId,
       input, tx, proof
     );
@@ -136,7 +142,7 @@ export async function deleteOnboardingContactAction(
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
   return boundAction(inviteId, actor, async (access, tx, proof) => {
     await deleteOrgPartnerContact(
-      { kind: "sponsor", id: access.invite.sponsorId },
+      contactParent(access.invite),
       contactId, tx, proof
     );
     return { success: true };

@@ -3,18 +3,24 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { randomUUID } from 'node:crypto';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 
 const state = vi.hoisted(() => ({
-  db: undefined as unknown, actor: { id: '', email: 'alex@example.org' }, verified: vi.fn(), alias: vi.fn(),
+  db: undefined as unknown, actor: { id: '', email: 'alex@example.org' }, verified: vi.fn(), alias: vi.fn(), benefit: vi.fn(),
 }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.db; } }));
 vi.mock('@/lib/auth', () => ({
   requireAuth: async () => state.actor.id, getCurrentUser: async () => state.actor,
   requirePageActor: async () => state.actor,
+  requireAuthOrDemoEventSponsor: async () => ({ readOnly: false, userId: state.actor.id }),
 }));
-vi.mock('@/lib/identity/provider', () => ({ findVerifiedEmailsForUser: state.verified }));
+vi.mock('@/lib/identity/provider', () => ({
+  findVerifiedEmailsForUser: state.verified, findUserIdsWithVerifiedEmail: async () => [],
+}));
+vi.mock('@/lib/test-mode-server', () => ({ getCurrentUserOrTestIdentity: async () => state.actor }));
+vi.mock('@/lib/demo-mode-guard', () => ({ assertNotDemoEvent: async () => {} }));
+vi.mock('@/lib/services/sponsorship', () => ({ setBenefitStatus: state.benefit }));
 vi.mock('@/lib/activity-write-server', () => ({ recordActivity: vi.fn() }));
 vi.mock('@/lib/data-subject-rights/alias', async original => ({
   ...await original<object>(), derivedErasedAlias: state.alias,
@@ -24,7 +30,10 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 import { IdentityAccountMissingError } from '@/lib/identity/types';
 import { updateCommunityPartner } from '@/lib/community-partners';
 import IndexPage from '@/app/(public)/sponsor/onboarding/page';
-import { deleteOnboardingContactAction } from '@/app/(public)/sponsor/onboarding/wizard-actions';
+import { eraseDataSubject } from '@/lib/data-subject-rights/erase';
+import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
+import { toggleBenefitAction } from '@/app/(public)/sponsor/[eventSponsorId]/actions';
+import { deleteOnboardingContactAction, updateOnboardingContactAction, addOnboardingContactAction } from '@/app/(public)/sponsor/onboarding/wizard-actions';
 import {
   authorizePartnerLogoUpload, createPrismaPartnerOnboardingPorts, redeemPartnerOnboardingInviteWith,
   requireBoundInvite, issuePartnerOnboardingInviteWith,
@@ -546,6 +555,175 @@ describeWithPostgres('sponsor organizer invitations (#870)', getDb => {
     await f.db.auditLog.updateMany({ where: { entityId: second.id }, data: { diff: { repId: otherRep!.id } } });
     await f.remove();
     expect(await f.access()).toEqual([]);
+    expect(await f.access(f.sam)).toHaveLength(1);
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  function erase(db: DataSubjectTransactionalDb, subjectEmail: string) {
+    vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', '71'.repeat(32));
+    return eraseDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_proof', confirm: true });
+  }
+
+  it('retires a detached invitation before the next signed-in portal action, preserving peers and unrelated grants', async () => {
+    const f = await fixture();
+    const link = await f.invite();
+    const peer = await f.invite(f.sam.email);
+    await f.redeem(link.id);
+    await f.redeem(peer.id, f.sam);
+    const outside = await f.db.eventSponsorRep.create({ data: {
+      eventSponsorId: f.second.id, clerkUserId: f.alex.id, isSponsorAdmin: true,
+    } });
+    const action = () => toggleBenefitAction(f.first.id, 'benefit', true);
+    state.benefit.mockClear();
+    expect((await action()).success).toBe(true);
+    const erased = await erase(f.db, f.alex.email);
+    expect(erased.status).toBe('COMPLETED');
+    const detached = await f.read(link.id);
+    expect(detached.clerkUserId).toBeNull();
+    expect(detached.email).not.toBe(f.alex.email);
+    expect((await action()).success).toBe(false);
+    expect(state.benefit).toHaveBeenCalledTimes(1);
+    expect(await f.access()).toEqual([expect.objectContaining({ id: f.second.id })]);
+    expect(await f.access(f.sam)).toEqual([expect.objectContaining({ id: f.first.id })]);
+    expect(await f.db.eventSponsorRep.findUnique({ where: { id: outside.id } })).toEqual(outside);
+    const retained = await f.reps();
+    expect(retained.find(r => r.clerkUserId === f.alex.id)?.removedAt).toBeInstanceOf(Date);
+    expect((await erase(f.db, f.alex.email)).alreadyErased).toBe(true);
+    expect(await f.reps()).toEqual(retained);
+  });
+
+  it('restores booth provenance when erasure detaches the last of two invitation grants', async () => {
+    const f = await fixture();
+    const booth = await f.db.eventSponsorRep.create({ data: {
+      eventSponsorId: f.first.id, clerkUserId: f.alex.id, addedByUserId: 'staff',
+    } });
+    await f.redeem((await f.invite()).id);
+    await f.redeem((await f.invite(f.sam.email)).id, { ...f.alex, email: f.sam.email });
+    await erase(f.db, f.alex.email);
+    expect(await f.access()).toHaveLength(1);
+    await erase(f.db, f.sam.email);
+    expect(await f.access()).toEqual([]);
+    expect(await f.reps()).toEqual([booth]);
+  });
+
+  it('does not downgrade a pre-existing administrator on erasure', async () => {
+    const f = await fixture();
+    const independent = await f.db.eventSponsorRep.create({ data: {
+      eventSponsorId: f.first.id, clerkUserId: f.alex.id, isSponsorAdmin: true,
+    } });
+    await f.redeem((await f.invite()).id);
+    await erase(f.db, f.alex.email);
+    expect(await f.reps()).toEqual([independent]);
+  });
+
+  it('retires a grant missed by an older writer when erasure detaches a previously revoked invitation', async () => {
+    const f = await fixture();
+    const link = await f.invite();
+    await f.redeem(link.id);
+    await f.db.partnerOnboardingInvite.update({ where: { id: link.id }, data: { status: 'REVOKED', revokedAt: new Date() } });
+    await erase(f.db, f.alex.email);
+    expect((await f.read(link.id)).clerkUserId).toBeNull();
+    expect(await f.access()).toEqual([]);
+  });
+
+  it('does not release the same receipt twice after a later independent assignment', async () => {
+    const f = await fixture();
+    const link = await f.invite();
+    await f.redeem(link.id);
+    await f.remove();
+    const [removed] = await f.reps();
+    const independent = await f.db.eventSponsorRep.update({ where: { id: removed.id }, data: { removedAt: null } });
+    await erase(f.db, f.alex.email);
+    expect(await f.reps()).toEqual([independent]);
+  });
+
+  it('rolls back erasure of the contact and invitation on a failed grant release', async () => {
+    const f = await fixture();
+    const link = await f.invite();
+    await f.redeem(link.id);
+    const failed = f.db.$extends({ query: { eventSponsorRep: {
+      async updateMany() { throw new Error('internal release failure'); },
+    } } });
+    await expect(erase(failed as unknown as DataSubjectTransactionalDb, f.alex.email)).rejects.toThrow('ERASURE_FAILED');
+    expect(await f.read(link.id)).toMatchObject({ clerkUserId: f.alex.id, email: f.alex.email });
+    expect((await f.db.orgPartnerContact.findUniqueOrThrow({ where: { id: f.primary.id } })).email).toBe(f.alex.email);
+    expect(await f.access()).toHaveLength(1);
+  });
+
+  const blocked = { success: false, error: 'This contact has access at another event. Ask an organizer to make this change.' };
+  it('blocks wizard deletion across sponsorships but allows organizer removal after onboarding', async () => {
+    const f = await fixture();
+    const wizard = await f.invite();
+    const sibling = await f.invite(f.sam.email, f.second.id);
+    await f.redeem(wizard.id);
+    await f.redeem(sibling.id, f.sam);
+    await f.db.partnerOnboardingInvite.update({ where: { id: sibling.id }, data: { wizardStep: 'complete', completedAt: new Date() } });
+    expect(await deleteOnboardingContactAction(wizard.id, f.alternate.id)).toEqual(blocked);
+    expect(await f.access(f.sam)).toHaveLength(1);
+    expect((await f.read(sibling.id)).status).toBe('REDEEMED');
+    await f.remove(f.alternate.id);
+    expect(await f.access(f.sam)).toEqual([]);
+    expect(await f.access()).toHaveLength(1);
+  });
+
+  it('blocks a wizard from releasing a sibling grant detached by an older writer', async () => {
+    const f = await fixture();
+    const wizard = await f.invite();
+    const sibling = await f.invite(f.sam.email, f.second.id);
+    await f.redeem(wizard.id);
+    await f.redeem(sibling.id, f.sam);
+    const alias = 'erased+' + 'c'.repeat(32);
+    const contact = alias + '@erased.invalid';
+    const invite = alias + '.' + 'd'.repeat(16) + '@erased.invalid';
+    state.alias.mockReset().mockReturnValue(invite);
+    await f.db.orgPartnerContact.update({ where: { id: f.alternate.id }, data: { email: contact } });
+    await f.db.partnerOnboardingInvite.update({ where: { id: sibling.id }, data: { email: invite, clerkUserId: null } });
+    expect(await deleteOnboardingContactAction(wizard.id, f.alternate.id)).toEqual(blocked);
+    expect(await f.access(f.sam)).toHaveLength(1);
+    expect((await f.read(sibling.id)).status).toBe('REDEEMED');
+    await f.remove(f.alternate.id);
+    expect(await f.access(f.sam)).toEqual([]);
+  });
+
+  it('rolls back primary replacement and all contact changes when the old address manages a sibling event', async () => {
+    const f = await fixture();
+    const wizard = await f.invite(f.sam.email);
+    await f.redeem(wizard.id, f.sam);
+    state.actor = f.sam;
+    await f.redeem((await f.invite(f.alex.email, f.second.id)).id);
+    expect(await updateOnboardingContactAction(wizard.id, f.primary.id, {
+      name: 'Replacement', email: 'change@example.org', isPrimary: true, role: 'OTHER',
+    })).toEqual(blocked);
+    expect((await f.db.sponsor.findUniqueOrThrow({ where: { id: f.parent.id } })).contactEmail).toBe(f.alex.email);
+    expect(await f.db.orgPartnerContact.findUnique({ where: { id: f.primary.id } })).toMatchObject({ email: f.alex.email, isPrimary: true });
+    expect(await f.access()).toHaveLength(1);
+  });
+
+  it('protects a sibling legacy grant on embedded primary replacement', async () => {
+    const f = await fixture(true);
+    await f.db.orgPartnerContact.deleteMany({ where: { sponsorId: f.parent.id } });
+    const wizard = await f.invite();
+    await f.redeem(wizard.id);
+    expect(await addOnboardingContactAction(wizard.id, {
+      name: 'New primary', email: 'other@example.org', isPrimary: true, role: 'OTHER',
+    })).toEqual(blocked);
+    expect(await f.binding()).toBe(f.alex.id);
+    expect(await f.access()).toHaveLength(2);
+    expect(await f.db.orgPartnerContact.count({ where: { sponsorId: f.parent.id } })).toBe(0);
+  });
+
+  it('permits same-event contact changes and deletion of a duplicate sibling email', async () => {
+    const f = await fixture();
+    const wizard = await f.invite();
+    await f.redeem(wizard.id);
+    await f.redeem((await f.invite(f.sam.email)).id, f.sam);
+    expect(await deleteOnboardingContactAction(wizard.id, f.alternate.id)).toEqual({ success: true });
+    expect(await f.access(f.sam)).toEqual([]);
+    await f.contact(f.sam.email);
+    const duplicate = await f.contact(f.sam.email.toUpperCase());
+    await f.redeem((await f.invite(f.sam.email, f.second.id)).id, f.sam);
+    expect(await deleteOnboardingContactAction(wizard.id, duplicate.id)).toEqual({ success: true });
     expect(await f.access(f.sam)).toHaveLength(1);
   });
 });

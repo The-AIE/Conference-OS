@@ -5,7 +5,7 @@
 import 'server-only';
 import type { EventSponsorRep, Prisma } from '@prisma/client';
 
-type Tx = Prisma.TransactionClient;
+type Tx = Pick<Prisma.TransactionClient, 'auditLog' | 'partnerOnboardingInvite' | 'eventSponsorRep' | '$queryRaw'>;
 type Previous = 'independent' | 'booth' | 'none';
 type Receipt = {
   repId: string;
@@ -67,9 +67,24 @@ export async function hasWizardMembership(
   return matches(rep, receipt);
 }
 
+// The same invitation can be revoked first and anonymized later. Record
+// exactly one release, even if another assignment subsequently reuses the
+// rep row. A writer that only revoked the invite has no such marker.
+async function retireReceipts(tx: Tx, ids: string[]) {
+  if (!ids.length) return new Set<string>();
+  const created = await tx.auditLog.createManyAndReturn({
+    data: ids.map(entityId => ({
+      ...receiptType, actorType: 'SYSTEM' as const, action: 'sponsor.invitation_released',
+      id: 'sponsor.invitation_released:' + entityId, entityId,
+    })),
+    select: { entityId: true }, skipDuplicates: true,
+  });
+  return new Set(created.map(record => record.entityId));
+}
+
 async function liveReceipts(tx: Tx, eventSponsorId: string, repId: string) {
   const invites = await tx.partnerOnboardingInvite.findMany({
-    where: { eventSponsorId, status: 'REDEEMED', revokedAt: null },
+    where: { eventSponsorId, status: 'REDEEMED', revokedAt: null, clerkUserId: { not: null } },
     select: { id: true },
   });
   return [...await receipts(tx, invites.map(i => i.id), repId)];
@@ -103,6 +118,7 @@ export async function claimSponsorMembership(
       where: { id: { in: stale }, status: 'REDEEMED' },
       data: { status: 'REVOKED', revokedAt: now },
     });
+    await retireReceipts(tx, stale);
   }
   const previous: Previous = !prior || prior.removedAt ? 'none'
     : !prior.isSponsorAdmin ? 'booth' : active?.previous ?? 'independent';
@@ -133,11 +149,12 @@ export async function releaseSponsorMemberships(
   tx: Tx, revoked: { id: string; eventSponsorId: string | null }[],
 ) {
   const grants = await receipts(tx, revoked.map(i => i.id));
+  const released = await retireReceipts(tx, [...grants.keys()]);
   const seen = new Set<string>();
   let removedAt: Date | undefined;
   for (const { id, eventSponsorId } of revoked) {
     const grant = grants.get(id);
-    if (!eventSponsorId || !grant || grant.previous === 'independent' || seen.has(grant.repId)) continue;
+    if (!released.has(id) || !eventSponsorId || !grant || grant.previous === 'independent' || seen.has(grant.repId)) continue;
     seen.add(grant.repId);
     const live = await liveReceipts(tx, eventSponsorId, grant.repId);
     if (live.some(([, other]) => !other.staffAdded)) continue;
@@ -153,4 +170,5 @@ export async function releaseSponsorMemberships(
         : { removedAt },
     });
   }
+  return released;
 }

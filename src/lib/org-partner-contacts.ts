@@ -63,6 +63,7 @@ export type ContactMutationResult = {
 };
 
 type Tx = Prisma.TransactionClient | typeof prisma;
+type ContactWriteParent = OrgPartnerParentRef & { wizardEventSponsorId?: string };
 
 function parentWhere(parent: OrgPartnerParentRef): Prisma.OrgPartnerContactWhereInput {
   return parent.kind === "sponsor"
@@ -190,7 +191,7 @@ export async function ensurePrimaryFromEmbedded(
 }
 
 export async function addOrgPartnerContact(
-  parent: OrgPartnerParentRef,
+  parent: ContactWriteParent,
   input: {
     name?: string | null;
     email?: string | null;
@@ -238,7 +239,7 @@ export async function addOrgPartnerContact(
       await syncEmbeddedPrimary(tx, parent, parsed.value);
     }
     if (legacy && normalizeContactEmail(legacy.contactEmail) !== parsed.value.email) {
-      await revokeSponsorContactInvites(tx, parent.id, legacy.contactEmail, proof);
+      await revokeSponsorContactInvites(tx, parent.id, legacy.contactEmail, proof, parent.wizardEventSponsorId);
     }
     return { contact: toView(row), warning };
   };
@@ -247,7 +248,7 @@ export async function addOrgPartnerContact(
 }
 
 export async function updateOrgPartnerContact(
-  parent: OrgPartnerParentRef,
+  parent: ContactWriteParent,
   contactId: string,
   input: {
     name?: string | null;
@@ -326,7 +327,7 @@ export async function updateOrgPartnerContact(
       await syncEmbeddedPrimary(tx, parent, parsed.value);
     }
     if (parent.kind === "sponsor" && normalizeContactEmail(current.email) !== parsed.value.email) {
-      await revokeSponsorContactInvites(tx, parent.id, current.email, proof);
+      await revokeSponsorContactInvites(tx, parent.id, current.email, proof, parent.wizardEventSponsorId);
     }
 
     return { contact: toView(row), warning };
@@ -336,7 +337,7 @@ export async function updateOrgPartnerContact(
 }
 
 export async function deleteOrgPartnerContact(
-  parent: OrgPartnerParentRef,
+  parent: ContactWriteParent,
   contactId: string,
   db?: Prisma.TransactionClient,
   evidence?: LegacyEvidence,
@@ -356,7 +357,7 @@ export async function deleteOrgPartnerContact(
       const decision = evaluatePrimaryDeletion(remaining);
       if (!decision.ok) throw new Error(decision.error);
       await tx.orgPartnerContact.delete({ where: { id: contactId } });
-      if (parent.kind === "sponsor") await revokeSponsorContactInvites(tx, parent.id, current.email, proof);
+      if (parent.kind === "sponsor") await revokeSponsorContactInvites(tx, parent.id, current.email, proof, parent.wizardEventSponsorId);
       const slots = primarySlotFields(parent, true);
       const promoted = await tx.orgPartnerContact.update({
         where: { id: decision.promoteId },
@@ -374,7 +375,7 @@ export async function deleteOrgPartnerContact(
     }
 
     await tx.orgPartnerContact.delete({ where: { id: contactId } });
-    if (parent.kind === "sponsor") await revokeSponsorContactInvites(tx, parent.id, current.email, proof);
+    if (parent.kind === "sponsor") await revokeSponsorContactInvites(tx, parent.id, current.email, proof, parent.wizardEventSponsorId);
     return { promotedId: null };
   };
   if (db) return run(db, evidence);

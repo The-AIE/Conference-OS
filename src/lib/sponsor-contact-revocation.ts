@@ -14,6 +14,9 @@ import { releaseSponsorMemberships } from '@/lib/sponsor-membership-write';
 type Tx = Prisma.TransactionClient;
 // null means the provider confirmed absence. An empty array is an existing user.
 export type LegacyEvidence = { userId: string; emails: string[] | null };
+export class SponsorContactScopeError extends Error {
+  constructor() { super('This contact has access at another event. Ask an organizer to make this change.'); }
+}
 class VerificationRequired extends Error {
   constructor(readonly userId: string) { super('Contact verification required'); }
 }
@@ -46,7 +49,7 @@ export async function withSponsorContactTransaction<T>(
 /** Run after editing contact rows, in the same transaction. Neither an
  * arbitrary historical invite nor the primary slot proves account ownership. */
 export async function revokeSponsorContactInvites(
-  tx: Tx, sponsorId: string, email: string, evidence?: LegacyEvidence,
+  tx: Tx, sponsorId: string, email: string, evidence?: LegacyEvidence, wizardEventSponsorId?: string,
 ) {
   const normalized = normalizeContactEmail(email);
   if (!normalized) return;
@@ -61,6 +64,9 @@ export async function revokeSponsorContactInvites(
     const verified = evidence.emails?.map(normalizeContactEmail);
     if (evidence.emails === null ||
         (verified?.includes(normalized) && !verified.some(address => address && remaining.has(address)))) {
+      if (wizardEventSponsorId && evidence.emails !== null && await tx.eventSponsor.findFirst({
+        where: { sponsorId, id: { not: wizardEventSponsorId } }, select: { id: true },
+      })) throw new SponsorContactScopeError();
       await tx.sponsor.updateMany({
         where: { id: sponsorId, clerkUserId: evidence.userId }, data: { clerkUserId: null },
       });
@@ -86,5 +92,11 @@ export async function revokeSponsorContactInvites(
     where: { ...where, id: { in: ids } }, data: { status: 'REVOKED', revokedAt: now },
     select: { id: true, eventSponsorId: true },
   });
-  await releaseSponsorMemberships(tx, revoked);
+  const released = await releaseSponsorMemberships(tx, revoked);
+  // Check the receipts actually retired, even for completed wizards or an
+  // earlier erasure that detached the account. Throw to roll back *all*
+  // contact, invitation and membership writes in this transaction.
+  if (wizardEventSponsorId && revoked.some(g => g.eventSponsorId && g.eventSponsorId !== wizardEventSponsorId && released.has(g.id))) {
+    throw new SponsorContactScopeError();
+  }
 }
