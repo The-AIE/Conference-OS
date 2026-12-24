@@ -17,12 +17,16 @@ both client versions before and after the migration.
   choice references a registration question in the same event and requires
   the training class. A name, price, role, booth or scan cannot grant access.
 - `SponsorEntitlementSource` refers to exactly one event-owned tier, add-on
-  or sponsorship. Each may appear once per event. A sponsorship exception
-  requires the approving organizer's account ID, approval time and a nonblank
-  business reason. Keep personal details out of that reason. Retain the
-  original approver as audit evidence. Global tiers continue to work as
-  before. They cannot receive direct event grants, but an individual
-  sponsorship on a global tier can receive an approved exception.
+  or sponsorship. Each may appear once per event and exposes a single
+  optional `entitlementSource`. Each unique key follows its foreign key
+  order (parent ID, event ID) so Prisma can validate the inferred inverse
+  after introspection. A separate event index supports event-wide lookups.
+  A sponsorship exception requires the approving organizer's account ID,
+  approval time and a nonblank business reason. Keep personal details out
+  of that reason. Retain the original approver as audit evidence. Global
+  tiers continue to work as before. They cannot receive direct event grants,
+  but an individual sponsorship on a global tier can receive an approved
+  exception.
 - A source can explicitly allow or deny the attendee report. Null records
   no decision. Each `SponsorTicketAllowance` links a source and ticket type
   in the same event, once per pair. Quantities must be nonnegative integers.
@@ -64,7 +68,9 @@ access (#880) still needs the separate event grant, consent and export audit.
 4. Verify each database before advancing its pin or routing traffic. Require
    a finished, unrolled ledger row and matching checksum for
    `20261224175600_sponsor_entitlements_874`, no unresolved migrations, and
-   zero unintended schema drift. Compare the five parent keys, eleven
+   zero unintended schema drift. Capture the post-apply schema with the
+   rehearsal helper and verify the normalized introspection also produces
+   an empty diff against the database. Compare the five parent keys, eleven
    validated foreign keys and four validated SQL checks with the
    [migration](../prisma/migrations/20261224175600_sponsor_entitlements_874/migration.sql).
    Prisma diff alone cannot verify checks. Confirm preserved index OIDs,

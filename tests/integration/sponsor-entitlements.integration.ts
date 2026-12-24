@@ -84,6 +84,21 @@ describeWithPostgres("sponsor entitlements (#874)", getDb => {
     await expect(db.registrationQuestion.delete({ where: { id: a.question.id } })).rejects.toMatchObject(fk);
   });
 
+  it("keeps source keys in foreign key order for Prisma introspection", async () => {
+    // Prisma db pull infers singular inverses from uniqueness, then validates the exact key order.
+    const keys = await getDb().client.$queryRaw<{ parent: string }[]>`
+      SELECT parent.relname::text AS parent
+      FROM pg_constraint fk
+      JOIN pg_class parent ON parent.oid = fk.confrelid
+      JOIN pg_index idx ON idx.indrelid = fk.conrelid
+        AND idx.indisvalid AND idx.indisunique AND idx.indpred IS NULL
+        AND ARRAY(SELECT unnest(idx.indkey)) = fk.conkey
+      WHERE fk.conrelid = '"SponsorEntitlementSource"'::regclass
+        AND fk.contype = 'f' AND cardinality(fk.conkey) = 2
+    `;
+    expect(keys.map(key => key.parent).sort()).toEqual(["EventSponsor", "SponsorAddOn", "SponsorTier"]);
+  });
+
   it("scopes each source, including an approved exception for a sponsorship on a global tier", async () => {
     const { db, global, a, b } = await fixture();
     const eventId = a.eventId;
@@ -108,6 +123,14 @@ describeWithPostgres("sponsor entitlements (#874)", getDb => {
       await expect(add(data)).rejects.toMatchObject({ code: "P2002" });
       await db.sponsorTicketAllowance.create({ data: { sourceId: source.id, eventId, ticketTypeId: a.ticket.id, quantity } });
     }
+    const select = { entitlementSource: true } as const;
+    expect((await db.sponsorTier.findUniqueOrThrow({ where: { id: global.id }, select })).entitlementSource).toBeNull();
+    expect((await db.sponsorTier.findUniqueOrThrow({ where: { id: a.tier.id }, select })).entitlementSource)
+      .toMatchObject({ eventId, tierId: a.tier.id });
+    expect((await db.sponsorAddOn.findUniqueOrThrow({ where: { id: a.addOn.id }, select })).entitlementSource)
+      .toMatchObject({ eventId, addOnId: a.addOn.id });
+    expect((await db.eventSponsor.findUniqueOrThrow({ where: { id: a.deal.id }, select })).entitlementSource)
+      .toMatchObject({ eventId, eventSponsorId: a.deal.id });
     expect(await db.sponsorTicketAllowance.count({ where: { eventId } })).toBe(3);
     await expect(db.eventSponsor.delete({ where: { id: a.deal.id } })).rejects.toMatchObject(fk);
     await expect(db.sponsorAddOn.delete({ where: { id: a.addOn.id } })).rejects.toMatchObject(fk);

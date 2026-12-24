@@ -1455,9 +1455,10 @@ model SponsorEntitlementSource {
   allowances            SponsorTicketAllowance[]
 
   @@unique([id, eventId])
-  @@unique([eventId, tierId])
-  @@unique([eventId, addOnId])
-  @@unique([eventId, eventSponsorId])
+  @@unique([tierId, eventId])
+  @@unique([addOnId, eventId])
+  @@unique([eventSponsorId, eventId])
+  @@index([eventId])
 }
 
 /// Quantity is nonnegative. Zero explicitly sets a limit of zero for this source.
@@ -1499,7 +1500,7 @@ model SponsorTier {
   mediaPartnerApplications MediaPartnerApplication[]
   /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch        String?
-  entitlementSources SponsorEntitlementSource[]
+  entitlementSource  SponsorEntitlementSource?
 
   @@unique([id, eventId])
 }
@@ -1563,7 +1564,7 @@ model SponsorAddOn {
   displayOrder Int                 @default(0)
   isActive     Boolean             @default(true)
   purchases    EventSponsorAddOn[]
-  entitlementSources SponsorEntitlementSource[]
+  entitlementSource  SponsorEntitlementSource?
 
   @@unique([id, eventId])
 }
@@ -1775,7 +1776,7 @@ model EventSponsor {
   /// they made.
   reps                        EventSponsorRep[]     @relation("EventSponsorRepMembership")
   badgeScanDisclosures        BadgeScanDisclosure[]
-  entitlementSources          SponsorEntitlementSource[]
+  entitlementSource           SponsorEntitlementSource?
 
   @@unique([id, eventId])
   @@unique([id, sponsorId])

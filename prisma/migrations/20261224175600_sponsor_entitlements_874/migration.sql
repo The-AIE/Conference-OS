@@ -71,16 +71,19 @@ CREATE INDEX "SponsorTicketRule_eventId_idx" ON "SponsorTicketRule"("eventId");
 CREATE INDEX "SponsorTicketRule_requiredTrainingQuestionId_eventId_idx" ON "SponsorTicketRule"("requiredTrainingQuestionId", "eventId");
 
 -- CreateIndex
+CREATE INDEX "SponsorEntitlementSource_eventId_idx" ON "SponsorEntitlementSource"("eventId");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "SponsorEntitlementSource_id_eventId_key" ON "SponsorEntitlementSource"("id", "eventId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "SponsorEntitlementSource_eventId_tierId_key" ON "SponsorEntitlementSource"("eventId", "tierId");
+CREATE UNIQUE INDEX "SponsorEntitlementSource_tierId_eventId_key" ON "SponsorEntitlementSource"("tierId", "eventId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "SponsorEntitlementSource_eventId_addOnId_key" ON "SponsorEntitlementSource"("eventId", "addOnId");
+CREATE UNIQUE INDEX "SponsorEntitlementSource_addOnId_eventId_key" ON "SponsorEntitlementSource"("addOnId", "eventId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "SponsorEntitlementSource_eventId_eventSponsorId_key" ON "SponsorEntitlementSource"("eventId", "eventSponsorId");
+CREATE UNIQUE INDEX "SponsorEntitlementSource_eventSponsorId_eventId_key" ON "SponsorEntitlementSource"("eventSponsorId", "eventId");
 
 -- CreateIndex
 CREATE INDEX "SponsorTicketAllowance_ticketTypeId_eventId_idx" ON "SponsorTicketAllowance"("ticketTypeId", "eventId");
