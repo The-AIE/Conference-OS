@@ -105,7 +105,14 @@ and the separately managed registration action are outside this link list.
 ## Build and publish the program
 
 - Configure the CFP before sending speakers to `/events/<event-slug>/cfp`.
-- Review proposals in the event CFP workspace.
+- Review proposals in the event CFP workspace. In the blind review queue,
+  **Speaker edited** shows the most recent speaker edit in the event time zone.
+  **Edited after your score** means the proposal changed after your first score.
+  Check the revised text before making a decision. The flag reflects only
+  your own score and stays visible if you rescore. An active recusal hides it.
+  If the event time zone is unsupported, the timestamp uses UTC. If you see
+  **Edit history unavailable**, refresh before relying on the edit history.
+  You can still review the proposal.
 - **External CFP reviewers:** under the event CFP page → **Reviewers**, invite
   by email (optional name). When Resend is configured, ConferenceOS sends a
   signed magic-link invite. The invitee opens the link to score that event's

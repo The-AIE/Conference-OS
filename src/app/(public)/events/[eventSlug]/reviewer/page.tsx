@@ -4,6 +4,7 @@
  */
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
+import { serializeReviewScore, withSpeakerEdits } from '@/lib/cfp-edit-signal';
 import { getEventCfpReviewerAccess } from '@/lib/cfp-reviewer-access';
 import { ReviewerQueueClient } from '@/app/(public)/reviewer/reviewer-queue-client';
 
@@ -27,7 +28,7 @@ export default async function EventReviewerQueuePage({
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { id: true, name: true, slug: true },
+    select: { id: true, name: true, slug: true, timezone: true },
   });
 
   if (!event) {
@@ -65,7 +66,7 @@ export default async function EventReviewerQueuePage({
 
   const reviewerClerkId = access.clerkUserId;
 
-  const submissions = await prisma.cfpSubmission.findMany({
+  const submissions = await withSpeakerEdits(tx => tx.cfpSubmission.findMany({
     where: {
       eventId: event.id,
       status: {
@@ -81,10 +82,15 @@ export default async function EventReviewerQueuePage({
       talkLevel: true,
       trackPreference: true,
       createdAt: true,
+      recusals: {
+        where: { reviewerClerkId, clearedAt: null },
+        select: { clearedAt: true },
+      },
       scores: {
         where: { reviewerClerkId },
         select: {
           id: true,
+          createdAt: true,
           relevance: true,
           clarity: true,
           speakerCred: true,
@@ -94,7 +100,7 @@ export default async function EventReviewerQueuePage({
       },
     },
     orderBy: { createdAt: 'desc' },
-  });
+  }));
 
   const queue = {
     eventId: event.id,
@@ -108,10 +114,9 @@ export default async function EventReviewerQueuePage({
       talkLevel: s.talkLevel,
       trackPreference: s.trackPreference,
       createdAt: s.createdAt.toISOString(),
-      scores: s.scores.map((sc) => ({
-        ...sc,
-        notes: sc.notes ?? undefined,
-      })),
+      speakerEdit: s.speakerEdit && { ...s.speakerEdit, timezone: event.timezone },
+      recused: s.recusals.length > 0,
+      scores: s.scores.map(serializeReviewScore),
     })),
   };
 
