@@ -98,7 +98,7 @@ describeWithPostgres('sponsor organizer invitations (#870)', getDb => {
       expect(rep).toMatchObject({ isSponsorAdmin: true, removedAt: null, addedByUserId: null });
       expect(await f.read(link.id)).toMatchObject({ issuedByUserId: f.data.issuedByUserId, clerkUserId: user.id, status: 'REDEEMED' });
       expect(await f.db.auditLog.findMany({ where: { entityId: link.id } })).toEqual([
-        expect.objectContaining({ diff: expect.objectContaining({ repId: rep?.id }) }),
+        expect.objectContaining({ actorType: 'SYSTEM', diff: expect.objectContaining({ repId: rep?.id }) }),
       ]);
     }
     expect(await f.redeem(a.id, f.alex, true)).toMatchObject({ ok: false, code: 'invite_replayed' });

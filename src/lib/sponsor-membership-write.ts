@@ -15,7 +15,7 @@ type Receipt = {
   boothOperator: string | null;
 };
 const receiptType = {
-  actorType: 'SYSTEM', actorId: 'partner-onboarding',
+  actorId: 'partner-onboarding',
   action: 'sponsor.invitation_granted', entityType: 'PartnerOnboardingInvite',
 } as const;
 
@@ -27,7 +27,7 @@ async function receipts(tx: Tx, ids: string[], repId?: string) {
   if (!ids.length) return result;
   const rows = await tx.auditLog.findMany({
     where: {
-      ...receiptType, entityId: { in: ids },
+      ...receiptType, actorType: 'SYSTEM', entityId: { in: ids },
       ...(repId ? { diff: { path: ['repId'], equals: repId } } : {}),
     },
     select: { entityId: true, diff: true },
@@ -121,7 +121,7 @@ export async function claimSponsorMembership(
   }
   if (!rep) throw new Error('Sponsor membership unavailable');
   await tx.auditLog.create({ data: {
-    ...receiptType, entityId: invite.id,
+    ...receiptType, actorType: 'SYSTEM', entityId: invite.id,
     diff: { repId: rep.id, previous, removedThrough, staffAdded: rep.addedByUserId != null, boothOperator },
   } });
   return true;
