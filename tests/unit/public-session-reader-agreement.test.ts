@@ -391,6 +391,9 @@ describe('public session readers agree on published state (#819)', () => {
   it.each([null, 'PUBLISHED'] as const)('treats a %s schedule state as public on every reader', async (scheduleStatus) => {
     updateReaderRow('event', EVENT_ID, { scheduleStatus });
 
+    // Pin the expected set so the case fails if readers and predicate both hide a null schedule.
+    expect(expectedPublicIds()).toEqual(['s-break', 's-builders', 's-keynote', 's-untracked']);
+    expect(expectedSpeakerIds()).toEqual(['s-builders', 's-keynote', 's-untracked']);
     expectAgreement(await readAll());
   });
 
