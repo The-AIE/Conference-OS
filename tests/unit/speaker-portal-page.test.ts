@@ -97,9 +97,11 @@ describe('speaker portal page (#818)', () => {
     const markup = renderToStaticMarkup(await SpeakerPage());
     expect(mocks.loadSpeakerSubmissions).toHaveBeenCalledWith(actor);
     for (const text of ['Your submissions', 'Orbital Summit', 'Flight systems', 'Under Review',
-      'Eligible for edits', 'Harbor Forum', 'Lighthouse optics', 'Read-only', 'CFP submission deadline has passed',
+      'Edit proposal', 'Harbor Forum', 'Lighthouse optics', 'Read-only', 'CFP submission deadline has passed',
       'Signal lamps', 'Withdrawn']) expect(markup).toContain(text);
     expect(markup).not.toContain('You declined');
+    expect(markup).toContain('href="/speaker/submissions/a/edit"');
+    expect(markup).not.toMatch(/submissions\/[bc]\/edit/);
     expect(markup).not.toContain('data-headshot');
     expect(markup).not.toContain('Review invitation');
     expect(markup).not.toContain('speaker-checklist-');

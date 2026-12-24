@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import Link from 'next/link';
 import type { SpeakerSubmission } from '@/lib/speaker-submissions';
 
 export function statusLabel(status: string): string {
@@ -33,7 +34,12 @@ export function SubmissionList({ submissions }: { submissions: SpeakerSubmission
               <span className="font-medium text-gray-800">Read-only</span> · {submission.editBlockReason}
             </p>
           ) : (
-            <p className="mt-2 text-sm font-medium text-green-800">Eligible for edits</p>
+            <Link
+              href={`/speaker/submissions/${encodeURIComponent(submission.id)}/edit`}
+              className="mt-2 inline-block py-1 text-sm font-semibold text-[#0055FF] underline underline-offset-2"
+            >
+              Edit proposal<span className="sr-only"> for {submission.talkTitle}</span>
+            </Link>
           )}
         </li>
       ))}
