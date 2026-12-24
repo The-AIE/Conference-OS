@@ -21,10 +21,8 @@ import {
   validateUploadCandidateFiles,
 } from '@/lib/project-collab-core';
 import {
-  EVENT_IMAGE_LOGO_MAX_BYTES,
-  EVENT_IMAGE_UPLOADTHING_ROUTES,
-  isAllowedEventImageContentType,
-  isAllowedEventImageSize,
+  EVENT_IMAGE_LOGO_MAX_BYTES, EVENT_IMAGE_UPLOADTHING_ROUTES,
+  isAllowedEventImageContentType, isAllowedEventImageSize,
   maxBytesForEventImageKind,
   validateEventImageUploadCandidate,
   type EventImageKind,
@@ -56,6 +54,7 @@ import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
+import { sponsorCompanyLogo } from './sponsor-company-logo';
 import { authorizePartnerLogoUpload } from '@/lib/partner-onboarding-server';
 
 const log = createLogger("api-uploadthing-core");
@@ -103,6 +102,7 @@ async function rejectUploadedFile<T extends { ok: false; error: string }>(
  * ProjectTaskAttachment row already owns the fileKey at the cleanup check.
  */
 export const ourFileRouter = {
+  sponsorCompanyLogo,
   projectTaskAttachment: f(PROJECT_ATTACHMENT_UPLOADTHING_ROUTES)
     .input(
       z.object({

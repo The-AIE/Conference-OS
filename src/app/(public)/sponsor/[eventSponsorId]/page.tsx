@@ -40,6 +40,9 @@ import {
 } from "@/lib/external-ticket";
 import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { notFound, redirect } from "next/navigation";
+import { companyEditor } from "@/lib/sponsor-company-access";
+import { isUploadThingConfigured } from "@/lib/uploadthing-cleanup";
+import CompanyProfilePanel from "./company-profile-panel";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
   type SponsorLeadEnrichmentRow,
@@ -111,7 +114,11 @@ export default async function SponsorshipDetailPage({
           },
         },
       },
-      sponsor: { select: { companyName: true, logoUrl: true } },
+      reps: user ? { where: companyEditor(user.id), select: { id: true } } : false,
+      sponsor: { select: {
+        companyName: true, logoUrl: true,
+        ...(!demoPreview ? { website: true, description: true } : {}),
+      } },
       tier: {
         select: {
           name: true,
@@ -465,6 +472,20 @@ export default async function SponsorshipDetailPage({
     <>
       <SponsorDashboard
         eventSponsor={dashboardEventSponsor}
+        companyProfile={user && es.reps?.length ? (
+          <CompanyProfilePanel
+            eventSponsorId={es.id}
+            eventName={es.event.name}
+            eventLogoUrl={es.logoUrl}
+            company={{
+              companyName: es.sponsor.companyName,
+              website: es.sponsor.website ?? null,
+              description: es.sponsor.description ?? null,
+              logoUrl: es.sponsor.logoUrl,
+            }}
+            uploadsEnabled={isUploadThingConfigured()}
+          />
+        ) : null}
         myBooth={dashboardBooth}
         pickableBooths={dashboardPickableBooths}
         addOns={dashboardAddOns}

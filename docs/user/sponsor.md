@@ -60,6 +60,23 @@ The portal can include:
 
 Availability varies by sponsorship level and event configuration.
 
+## Edit your company profile
+
+After onboarding, sign in at `/sponsor` and open an event where you are an
+active sponsor administrator. Choose **Edit profile** under **Company profile**.
+The invitation is only for setup. A booth assignment or a company contact
+record alone does not grant editing access.
+
+Your company name, website, description and shared logo apply across events.
+Enter an HTTPS logo URL or, when uploads are available, choose a PNG, JPEG
+or WebP file up to 4 MB. Clear the logo field to remove the shared logo.
+
+Check **Public preview** before choosing **Save changes**. It shows both the
+shared logo and the logo this event will use. Events with their own logo,
+including one set during onboarding, keep it. Other events inherit the shared
+logo. Uploading a file changes the preview only. **Cancel** discards the
+draft. Saving does not publish a hidden sponsorship.
+
 ## Complete the sponsor checklist
 
 1. Confirm the company name, event, level, payment state, and primary contact.
