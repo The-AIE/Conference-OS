@@ -7,7 +7,7 @@ import type * as LoggerModule from "@/lib/logger";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authorize } from "@/lib/authz";
 const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), updateUserMetadata: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn(), transaction: vi.fn(), sponsor: vi.fn(), bind: vi.fn(), redeem: vi.fn(), eventSponsor: vi.fn() }));
-vi.mock("@/lib/db", () => ({ prisma: { $transaction: m.transaction, partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites, update: m.redeem }, sponsor: { findFirst: m.find, update: m.update, findUnique: m.sponsor, updateMany: m.bind }, eventSponsor: { findUnique: m.eventSponsor } } }));
+vi.mock("@/lib/db", () => ({ prisma: { $transaction: m.transaction, auditLog: { findMany: async () => [] }, partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites, update: m.redeem }, sponsor: { findFirst: m.find, update: m.update, findUnique: m.sponsor, updateMany: m.bind }, eventSponsor: { findUnique: m.eventSponsor } } }));
 vi.mock("@clerk/backend", () => ({ createClerkClient: () => ({ users: { getUser: m.getUser, updateUser: m.updateUser, updateUserMetadata: m.updateUserMetadata } }) }));
 vi.mock("@/lib/resend", async (original) => ({ ...await original<typeof ResendModule>(), sendEmail: m.send }));
 vi.mock("@/lib/logger", async (original) => ({ ...await original<typeof LoggerModule>(), createLogger: () => ({ error: m.error }) }));
@@ -79,7 +79,7 @@ describe.each(LOGO_ROLES)("logo upload grant for a %s account", (role) => {
       expiresAt: state === "expired-at" ? new Date(0) : new Date("2099-01-01"),
       wizardStep: state === "complete" ? "complete" : "logo", completedAt: state === "completed-at" ? new Date(0) : null,
       revokedAt: state === "REVOKED" ? new Date(0) : null, sponsorId: "sponsor", eventSponsorId: "es",
-      sponsor: { id: "sponsor", contactEmail: state === "removed" ? "new@example.com" : "ada@example.com", contacts: [] },
+      sponsor: { id: "sponsor", clerkUserId: "actor", contactEmail: state === "removed" ? "new@example.com" : "ada@example.com", contacts: [] },
       eventSponsor: state === "no-event-sponsor" ? null : { id: "es", sponsorId: state === "wrong-company" ? "other" : "sponsor", eventId: state === "wrong-event" ? "other" : "event" },
     });
     const email = state === "wrong-email" ? "mallory@example.com" : "ada@example.com";
@@ -99,17 +99,19 @@ it("a skipped or failed delivery is not reported as a sent invitation", async ()
 });
 
 it.each(["valid", "same-account", "different-account", "removed", "revoked", "expired", "completed", "write-failure"])("redemption revalidates and commits atomically after provider work: %s", async (state) => {
-  const succeeds = state === "valid" || state === "same-account";
+  const succeeds = ["valid", "same-account", "different-account"].includes(state);
   const initialAccount = state === "same-account" ? "actor" : state === "different-account" ? "account-a" : null;
   let committed = {
     sponsor: { id: "sponsor", companyName: "Partner", contactEmail: "ada@example.com", contacts: [{ email: "ada@example.com" }], clerkUserId: initialAccount as string | null },
-    invite: { id: "invite", sponsorId: "sponsor", eventSponsorId: "es", email: "ada@example.com", status: "PENDING", clerkUserId: null as string | null, expiresAt: new Date("2099-01-01"), revokedAt: null, completedAt: null, wizardStep: "profile" },
+    rep: null as Record<string, unknown> | null,
+    receipt: null as Record<string, unknown> | null,
+    invite: { id: "invite", createdAt: new Date(), sponsorId: "sponsor", eventSponsorId: "es", email: "ada@example.com", status: "PENDING", clerkUserId: null as string | null, expiresAt: new Date("2099-01-01"), revokedAt: null, completedAt: null, wizardStep: "profile" },
     eventSponsor: { id: "es", sponsorId: "sponsor", eventId: "event" },
   };
   m.eventSponsor.mockImplementation(async () => { expect(inTransaction).toBe(false); return { ...committed.eventSponsor, event: { name: "Event", slug: "event" } }; });
   const initial = structuredClone(committed);
   let inTransaction = false;
-  let bindingWritten = false;
+  let membershipAttempted = false;
   m.invite.mockImplementation(async () => { expect(inTransaction).toBe(false); return structuredClone(committed.invite); });
   m.sponsor.mockImplementation(async () => { expect(inTransaction).toBe(false); return structuredClone(committed.sponsor); });
   m.bind.mockImplementation(async ({ data }) => { Object.assign(committed.sponsor, data); return { count: 1 }; });
@@ -120,11 +122,27 @@ it.each(["valid", "same-account", "different-account", "removed", "revoked", "ex
     inTransaction = true;
     try {
       const result = await run({
-        partnerOnboardingInvite: { findUnique: async () => ({ ...staged.invite, sponsor: staged.sponsor, eventSponsor: staged.eventSponsor }), update: async ({ data }: { data: object }) => { if (state === "write-failure") throw new Error("write failed"); Object.assign(staged.invite, data); } },
-        sponsor: { updateMany: async ({ where, data }: { where: { id: string; clerkUserId?: string | null; OR?: { clerkUserId: string | null }[] }; data: object }) => {
-          if (where.id !== staged.sponsor.id || !(where.OR ?? [where]).some((condition) => condition.clerkUserId === staged.sponsor.clerkUserId)) return { count: 0 };
-          bindingWritten = true; Object.assign(staged.sponsor, data); return { count: 1 };
-        } },
+        partnerOnboardingInvite: {
+          findUnique: async () => ({ ...staged.invite, sponsor: staged.sponsor, eventSponsor: staged.eventSponsor }),
+          updateMany: async ({ data }: { data: object }) => {
+            Object.assign(staged.invite, data);
+            return { count: 1 };
+          },
+        },
+        auditLog: {
+          findMany: async () => staged.receipt ? [staged.receipt] : [],
+          create: async ({ data }: { data: Record<string, unknown> }) => { staged.receipt = data; },
+        },
+        eventSponsorRep: {
+          findUnique: async () => staged.rep,
+          createManyAndReturn: async ({ data }: { data: object[] }) => {
+            expect(staged.invite.status).toBe("REDEEMED");
+            membershipAttempted = true;
+            if (state === "write-failure") throw new Error("write failed");
+            staged.rep = { id: "rep", ...data[0] };
+            return [staged.rep];
+          },
+        },
       });
       committed = staged;
       return result;
@@ -139,21 +157,20 @@ it.each(["valid", "same-account", "different-account", "removed", "revoked", "ex
     if (state === "completed") committed.invite.wizardStep = "complete";
   } } as never });
   const redeem = () => redeemPartnerOnboardingInviteWith(ports, { inviteId: "invite", sessionUserId: "actor", sessionEmail: "ada@example.com", ticketPresented: false, role: "sponsor" });
-  const result = await redeem().catch((error) => { expect(["write-failure", "different-account"]).toContain(state); expect(error.message).toBe(state === "write-failure" ? "write failed" : "Sponsor binding unavailable"); return { ok: false }; });
+  const result = await redeem().catch((error) => { expect(state).toBe("write-failure"); expect(error.message).toBe("write failed"); return { ok: false }; });
   expect(result.ok).toBe(succeeds);
-  expect(committed.sponsor.clerkUserId).toBe(succeeds ? "actor" : initialAccount);
+  expect(committed.sponsor.clerkUserId).toBe(initialAccount);
+  expect(committed.rep).toEqual(succeeds ? { id: "rep", eventSponsorId: "es", clerkUserId: "actor", isSponsorAdmin: true, addedByUserId: null } : null);
   expect(committed.invite.clerkUserId).toBe(succeeds ? "actor" : null);
   expect(committed.invite.status).toBe(succeeds ? "REDEEMED" : state === "revoked" ? "REVOKED" : "PENDING");
   expect(m.transaction).toHaveBeenCalledTimes(1);
-  expect(bindingWritten).toBe(succeeds || state === "write-failure");
+  expect(membershipAttempted).toBe(succeeds || state === "write-failure");
   expect(m.bind).not.toHaveBeenCalled();
   expect(m.redeem).not.toHaveBeenCalled();
   m.find.mockImplementation(async ({ where }) => committed.sponsor.clerkUserId === where.clerkUserId ? committed.sponsor : null);
-  expect(Boolean(await sponsorForUser("actor", "ada@example.com"))).toBe(succeeds);
-  if (state === "different-account" || state === "write-failure") expect(committed).toEqual(initial);
+  expect(Boolean(await sponsorForUser("actor", "ada@example.com"))).toBe(state === "same-account");
+  if (state === "write-failure") expect(committed).toEqual(initial);
   if (state === "different-account") {
-    await expect(redeem()).rejects.toThrow("Sponsor binding unavailable");
-    expect(committed).toEqual(initial);
     expect(await sponsorForUser("actor", "ada@example.com")).toBeNull();
     expect(await sponsorForUser("account-a", "ada@example.com")).toMatchObject({ clerkUserId: "account-a" });
   }
@@ -161,6 +178,6 @@ it.each(["valid", "same-account", "different-account", "removed", "revoked", "ex
     const after = structuredClone(committed);
     expect(await redeem()).toMatchObject({ ok: true, resumed: true });
     expect(committed).toEqual(after);
-    expect(m.transaction).toHaveBeenCalledTimes(1);
+    expect(m.transaction).toHaveBeenCalledTimes(2);
   }
 });

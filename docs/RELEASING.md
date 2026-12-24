@@ -73,6 +73,9 @@ Until every production install uses this repository as its release source (see R
 
 1. Pick a reviewed, green `main` commit (`SHA`) whose exact integration Preview
    is READY and whose affected journeys have been exercised.
+   **Sponsor invitation grants (#870).** Before enabling these writes on
+   any installation, [drain older writers and retain a compatible rollback
+   build](architecture-notes/sponsor-invitation-grants.md#deployment-and-rollback).
    **Migration-first exception for #869.** Before advancing `release` or
    any install pin to a build that selects `EventSponsor.affiliateOrganizationId`,
    complete the [per-install migration and read checks](schema-delta.md#869-migration-before-traffic).
@@ -187,6 +190,11 @@ Ship a fix to production **without** dragging in unfinished `main` work:
   [staged-promotion-pipeline.md](./release-architecture/staged-promotion-pipeline.md).
 
 ## Rollback
+
+**Check sponsor grant compatibility first.** Once an invitation has granted
+portal access, keep [receipt-aware writers](architecture-notes/sponsor-invitation-grants.md#deployment-and-rollback)
+in service until all affected grants have been resolved. This restriction
+applies to both rollback paths below.
 
 - **Instant:** Vercel → Deployments → promote the previous production deployment.
 - **By tag:** re-point `release` to the previous tag and push (only if no

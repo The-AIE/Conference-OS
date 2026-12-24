@@ -13,7 +13,7 @@ const imports: Record<string, Record<string, string[]>> = {
  "copied-identity": { "./paged-scan": ["readAll"], "./alias": ["isAnonymizedEmail", "subjectEmailLookupValues", "parseErasedAlias", "derivedErasedAlias", "volunteerErasedAlias"], "./redact": ["emailValueMatches"] },
  "erasure-discovery": { "./paged-scan": ["readAll"], "./copied-identity": ["readContactRegistrations", "parentIdentityEmail", "copiedEmailMatches"], "node:util": ["isDeepStrictEqual"], "./alias": ["discoverLedgerIds", "subjectLedgerKey"], "./coverage": ["coverageRowMatches", "contactOwnsDependents", "harvestSubjectCoverage", "subjectCoverageContext"], "./coverage-models": ["COVERAGE_MODELS"], "./primary-models": ["PRIMARY_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findReceiptIds"], "./receipts": ["canonicalReceiptDelta"], "./erasure-plan": ["planErasure"], "./erasure-adapters": ["readErasureRows"], "./subject": ["VolunteerWaiverErasureManualReviewError"] },
  "erasure-pass": { "./alias": ["PHONE_ONLY_RETENTION_NOTE", "accountErasureKey", "isAnonymizedEmail", "rewriteDiscoveredLedger", "subjectLedgerKey"], "./requests": ["assertErasureClaim", "progressErasureRequest"], "./receipts": ["ERASURE_PROCESS_ACTION", "processReceipt"], "./subject": ["runErasureTransaction"], "./erasure-discovery": ["ERASURE_POLICIES", "erasureRowCount", "inspectErasureObservation"], "./erasure-adapters": ["applyErasureDelta"] },
- "erasure-adapters": { "./primary-models": ["PRIMARY_MODELS"], "./coverage-models": ["COVERAGE_MODELS"], "./erasure-plan": ["ERASURE_TOKEN"], "./alias": ["freshErasedCapability"] },
+ "erasure-adapters": { "@/lib/sponsor-membership-write": ["releaseSponsorMemberships"], "./primary-models": ["PRIMARY_MODELS"], "./coverage-models": ["COVERAGE_MODELS"], "./erasure-plan": ["ERASURE_TOKEN"], "./alias": ["freshErasedCapability"] },
  coverage: { "./paged-scan": ["readAll"], "./copied-identity": ["COPIED_REGISTRATION_MODELS", "copiedEmailMatches"], "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "volunteerErasedAlias", "normalizeSubjectEmail", "subjectEmailLookupValues"], "./coverage-models": ["COVERAGE_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findIdsByLowerEmail", "findIdsByLowerPrefix", "findReceiptIds"], "./redact": ["emailValueMatches", "rewriteReceiptEmails"], "./phone-lookup": ["findIdsByPhone", "phoneValueMatches", "subjectPhoneDigits", "phoneDigitVariants"] },
 };
 function guard(files: Record<string, string>) {
@@ -39,6 +39,14 @@ function guard(files: Record<string, string>) {
     const parent = node.parent;
     if (ts.isParameter(parent) && parent.name === node) return;
     if (ts.isCallExpression(parent) && parent.arguments[0] === node && ts.isIdentifier(parent.expression)) {
+     if (name === "erasure-adapters" && parent.expression.text === "releaseSponsorMemberships") {
+      let branch: ts.Node = parent;
+      while (!ts.isCaseClause(branch) && branch.parent) branch = branch.parent;
+      if (!ts.isCaseClause(branch) || branch.expression.getText(file) !== '"PartnerOnboardingInvite"' ||
+          parent.getText(file) !== "releaseSponsorMemberships(db, [{ id: row.id, eventSponsorId: row.eventSponsorId }])" ||
+          !ts.isAwaitExpression(parent.parent)) throw new Error("Unscoped invitation release");
+      return;
+     }
      const helpers = name === "erasure-discovery" ? ["readContactRegistrations", "harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows", "discoverSubjectRows", "readSubjectRows"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
      if (helpers.includes(parent.expression.text) && !parent.arguments.some(ts.isSpreadElement)) return;
     }
@@ -97,4 +105,15 @@ it("rejects omitted and duplicated dispatch branches", () => {
   files["erasure-adapters"] = files["erasure-adapters"].replace(line, duplicate ? `${line}\n${line}` : "");
   expect(() => guard(files)).toThrow();
  }
+});
+
+it("confines invitation release to the exact current row and invitation branch", () => {
+ const files = sources(), text = files["erasure-adapters"];
+ const call = "await releaseSponsorMemberships(db, [{ id: row.id, eventSponsorId: row.eventSponsorId }]);";
+ expect(text.split(call)).toHaveLength(2);
+ for (const changed of [
+  text.replace(call, call.replace("id: row.id", "id: other.id")),
+  text.replace(call, call.replace("await ", "")),
+  text.replace('case "Registration": result', 'case "Registration": ' + call + ' result'),
+ ]) expect(() => guard({ ...files, "erasure-adapters": changed })).toThrow("Unscoped invitation release");
 });

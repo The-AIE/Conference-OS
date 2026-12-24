@@ -158,7 +158,11 @@ it.each([
   expect(m.transaction).toHaveBeenCalledTimes(1);
 });
 
-const invite = () => ({ id: 'invite', sponsorId: 'sponsor', email: 'actor@example.com', contactEmail: 'actor@example.com', contacts: [], status: 'PENDING', wizardStep: 'profile', expiresAt: new Date('2099-01-01'), clerkKind: 'INVITATION', clerkInvitationId: 'provider-invite',
+const membership = {
+  auditLog: { findMany: async () => [], create: async () => ({}) },
+  eventSponsorRep: { findUnique: async () => null, createManyAndReturn: async () => [{ id: 'rep' }] },
+};
+const invite = () => ({ id: 'invite', createdAt: new Date(), sponsorId: 'sponsor', email: 'actor@example.com', contactEmail: 'actor@example.com', contacts: [], status: 'PENDING', wizardStep: 'profile', expiresAt: new Date('2099-01-01'), clerkKind: 'INVITATION', clerkInvitationId: 'provider-invite',
   // #860: redemption rechecks the invite's event sponsorship pair, so the fixture carries one.
   eventSponsorId: 'es', eventId: 'event', event: { name: 'Event', slug: 'event' }, eventSponsor: { id: 'es', sponsorId: 'sponsor', eventId: 'event' } });
 it('redemption maps exhausted conflicts without repeating provider work', async () => {
@@ -171,9 +175,9 @@ it('redemption maps exhausted conflicts without repeating provider work', async 
 it('redemption retries only database work and revokes the provider invite once after commit', async () => {
   m.read.mockResolvedValue(invite());
   let attempts = 0;
-  const update = vi.fn();
+  const update = vi.fn().mockResolvedValue({ count: 1 });
   m.transaction.mockImplementation(async run => {
-    const result = await run({ partnerOnboardingInvite: { findUnique: async () => ({ ...invite(), sponsor: invite() }), update }, sponsor: { updateMany: async () => ({ count: 1 }) } });
+    const result = await run({ ...membership, partnerOnboardingInvite: { findUnique: async () => ({ ...invite(), sponsor: invite() }), updateMany: update }, sponsor: { updateMany: async () => ({ count: 1 }) } });
     if (++attempts === 1) throw conflict();
     return result;
   });
@@ -214,12 +218,12 @@ it('comp allocation re-reads an override between attempts and cannot overshoot t
 it.each(['same-user', 'different-user', 'revoked'] as const)('redemption retry handles %s committed state', async state => {
   m.read.mockResolvedValue(invite());
   let attempts = 0;
-  const update = vi.fn();
+  const update = vi.fn().mockResolvedValue({ count: 1 });
   m.transaction.mockImplementation(async run => {
     attempts++;
     const current = { ...invite(), sponsor: { ...invite(), clerkUserId: 'actor' },
       ...(attempts > 1 ? { status: state === 'revoked' ? 'REVOKED' : 'REDEEMED', clerkUserId: state === 'different-user' ? 'other' : 'actor' } : {}) };
-    const result = await run({ partnerOnboardingInvite: { findUnique: async () => current, update }, sponsor: { updateMany: async () => ({ count: 1 }) } });
+    const result = await run({ ...membership, partnerOnboardingInvite: { findUnique: async () => current, updateMany: update }, sponsor: { updateMany: async () => ({ count: 1 }) } });
     if (attempts === 1) throw conflict();
     return result;
   });

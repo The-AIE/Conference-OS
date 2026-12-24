@@ -4,6 +4,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { DataSubjectDb } from "./subject";
+import { releaseSponsorMemberships } from "@/lib/sponsor-membership-write";
 import { ERASURE_TOKEN, type ErasureDelta } from "./erasure-plan";
 import { freshErasedCapability } from "./alias";
 import { PRIMARY_MODELS } from "./primary-models";
@@ -128,7 +129,15 @@ export async function applyErasureDelta(db: DataSubjectDb, model: string, row: E
     case "MediaRegistration": result = await db.mediaRegistration.updateMany({ where, data: data as Prisma.MediaRegistrationUpdateManyMutationInput }); break;
     case "Lead": result = await db.lead.updateMany({ where, data: data as Prisma.LeadUpdateManyMutationInput }); break;
     case "OrgPartnerContact": result = await db.orgPartnerContact.updateMany({ where, data: data as Prisma.OrgPartnerContactUpdateManyMutationInput }); break;
-    case "PartnerOnboardingInvite": result = await db.partnerOnboardingInvite.updateMany({ where, data: data as Prisma.PartnerOnboardingInviteUpdateManyMutationInput }); break;
+    case "PartnerOnboardingInvite":
+      result = await db.partnerOnboardingInvite.updateMany({ where, data: data as Prisma.PartnerOnboardingInviteUpdateManyMutationInput });
+      // Detachment ends only this invitation's authority. Preserve the
+      // erasure projection, independent grants and the historical rep row.
+      if (result.count === 1 && data.clerkUserId === null && typeof row.clerkUserId === "string" &&
+          typeof row.eventSponsorId === "string") {
+        await releaseSponsorMemberships(db, [{ id: row.id, eventSponsorId: row.eventSponsorId }]);
+      }
+      break;
     case "DirectoryProfile": result = await db.directoryProfile.updateMany({ where, data: data as Prisma.DirectoryProfileUpdateManyMutationInput }); break;
     case "DirectoryConnectToken": result = await db.directoryConnectToken.updateMany({ where, data: data as Prisma.DirectoryConnectTokenUpdateManyMutationInput }); break;
     case "UserProfile": result = await db.userProfile.updateMany({ where, data: data as Prisma.UserProfileUpdateManyMutationInput }); break;

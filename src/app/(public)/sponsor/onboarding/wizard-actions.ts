@@ -9,7 +9,8 @@ import { requirePageActor } from "@/lib/auth";
 import type { IdentityActor } from "@/lib/identity/types";
 import type { Prisma } from "@prisma/client";
 import { createLogger } from "@/lib/logger";
-import { isPrismaSerializationConflict, withSerializableRetry } from "@/lib/prisma-retry";
+import { type LegacyEvidence, SponsorContactScopeError, withSponsorContactTransaction } from "@/lib/sponsor-contact-revocation";
+import { isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import {
   addOrgPartnerContact,
   deleteOrgPartnerContact,
@@ -31,16 +32,21 @@ const log = createLogger("sponsor-onboarding");
 
 const SIGN_IN_ERROR = "Sign in to continue onboarding.";
 
+function contactParent(invite: { sponsorId: string; eventSponsorId: string | null }) {
+  if (!invite.eventSponsorId) throw new Error("Missing sponsorship");
+  return { kind: "sponsor" as const, id: invite.sponsorId, wizardEventSponsorId: invite.eventSponsorId };
+}
+
 async function boundAction(
   inviteId: string,
   actor: IdentityActor,
-  run: (access: Extract<Awaited<ReturnType<typeof requireBoundInvite>>, { ok: true }>, tx: Prisma.TransactionClient) => Promise<ActionResult>,
+  run: (access: Extract<Awaited<ReturnType<typeof requireBoundInvite>>, { ok: true }>, tx: Prisma.TransactionClient, proof?: LegacyEvidence) => Promise<ActionResult>,
   complete = false,
 ): Promise<ActionResult> {
   try {
-    const result = await withSerializableRetry(async (tx) => {
+    const result = await withSponsorContactTransaction(async (tx, proof) => {
       const access = await requireBoundInvite(inviteId, actor, tx);
-      return access.ok ? run(access, tx) : { success: false, error: access.error };
+      return access.ok ? run(access, tx, proof) : { success: false, error: access.error };
     });
     if (result.success) {
       revalidatePath(`/sponsor/onboarding/${inviteId}`);
@@ -48,6 +54,7 @@ async function boundAction(
     }
     return result;
   } catch (error) {
+    if (error instanceof SponsorContactScopeError) return { success: false, error: error.message };
     // Error names and messages can contain subject data; log only fixed classifications.
     log.warn("Onboarding action failed", {
       errorClass: isPrismaSerializationConflict(error) ? "SerializationConflict" : error instanceof Error ? "Error" : "Unknown",
@@ -101,10 +108,10 @@ export async function addOnboardingContactAction(
 ): Promise<ActionResult> {
   const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  return boundAction(inviteId, actor, async (access, tx) => {
+  return boundAction(inviteId, actor, async (access, tx, proof) => {
     const result = await addOrgPartnerContact(
-      { kind: "sponsor", id: access.invite.sponsorId },
-      input, tx
+      contactParent(access.invite),
+      input, tx, proof
     );
     return { success: true, warning: result.warning };
   });
@@ -117,11 +124,11 @@ export async function updateOnboardingContactAction(
 ): Promise<ActionResult> {
   const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  return boundAction(inviteId, actor, async (access, tx) => {
+  return boundAction(inviteId, actor, async (access, tx, proof) => {
     const result = await updateOrgPartnerContact(
-      { kind: "sponsor", id: access.invite.sponsorId },
+      contactParent(access.invite),
       contactId,
-      input, tx
+      input, tx, proof
     );
     return { success: true, warning: result.warning };
   });
@@ -133,10 +140,10 @@ export async function deleteOnboardingContactAction(
 ): Promise<ActionResult> {
   const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
-  return boundAction(inviteId, actor, async (access, tx) => {
+  return boundAction(inviteId, actor, async (access, tx, proof) => {
     await deleteOrgPartnerContact(
-      { kind: "sponsor", id: access.invite.sponsorId },
-      contactId, tx
+      contactParent(access.invite),
+      contactId, tx, proof
     );
     return { success: true };
   });

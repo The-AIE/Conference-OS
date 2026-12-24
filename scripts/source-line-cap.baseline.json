@@ -288,10 +288,6 @@
     "lines": 606
   },
   {
-    "path": "src/lib/partner-onboarding-server.ts",
-    "lines": 614
-  },
-  {
     "path": "src/lib/public-preview-queries.ts",
     "lines": 732
   },
