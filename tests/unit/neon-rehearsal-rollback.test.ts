@@ -64,6 +64,7 @@ import {
   runCapture,
   runRestoreLedger,
   runRollback,
+  residualIndexDropStatements,
   safeErrorText,
   sanitizeRollbackSql,
   schemaPrismaChanged,
@@ -3560,5 +3561,137 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         "Delete Neon rehearsal branch",
       ]);
     });
+  });
+});
+
+describe("residualIndexDropStatements (raw-SQL expression indexes)", () => {
+  const pre = {
+    indexes: [
+      { tablename: "AffiliateOrganization", indexname: "AffiliateOrganization_pkey" },
+    ],
+  };
+
+  it("drops live indexes missing from the pre-apply capture", () => {
+    const live = {
+      indexes: [
+        { tablename: "AffiliateOrganization", indexname: "AffiliateOrganization_pkey", backs_constraint: true },
+        { tablename: "AffiliateOrganization", indexname: "AffiliateOrganization_contactEmail_lower_idx", backs_constraint: false },
+      ],
+    };
+    expect(residualIndexDropStatements(pre, live)).toEqual([
+      {
+        tablename: "AffiliateOrganization",
+        indexname: "AffiliateOrganization_contactEmail_lower_idx",
+        sql: 'DROP INDEX IF EXISTS "public"."AffiliateOrganization_contactEmail_lower_idx"',
+      },
+    ]);
+  });
+
+  it("leaves constraint-backed indexes and _prisma_migrations alone", () => {
+    const live = {
+      indexes: [
+        { tablename: "AffiliateOrganization", indexname: "AffiliateOrganization_eventId_name_key", backs_constraint: true },
+        { tablename: "_prisma_migrations", indexname: "_prisma_migrations_extra_idx", backs_constraint: false },
+      ],
+    };
+    expect(residualIndexDropStatements(pre, live)).toEqual([]);
+  });
+
+  it("quotes identifiers safely", () => {
+    const live = { indexes: [{ tablename: "T", indexname: 'we"ird', backs_constraint: false }] };
+    expect(residualIndexDropStatements(pre, live)[0].sql).toBe('DROP INDEX IF EXISTS "public"."we""ird"');
+  });
+
+  it("returns nothing when the catalogs already agree", () => {
+    expect(residualIndexDropStatements(pre, pre)).toEqual([]);
+  });
+});
+
+describe("runRollback residual raw-SQL index cleanup", () => {
+  const EXPR = {
+    tablename: "AffiliateOrganization",
+    indexname: "AffiliateOrganization_contactEmail_lower_idx",
+    indexdef:
+      'CREATE INDEX "AffiliateOrganization_contactEmail_lower_idx" ON public."AffiliateOrganization" USING btree (lower("contactEmail"))',
+    backs_constraint: false,
+  };
+
+  function setup(appliedAfter: Record<string, unknown>[]) {
+    const dir = tempDir();
+    writeFileSync(join(dir, "pre-apply.prisma"), PRE_APPLY_PRISMA);
+    writeFileSync(join(dir, "pre-apply-schema.sql"), PRE_APPLY_SQL);
+    writeFileSync(join(dir, "applied-migrations.json"), JSON.stringify([]));
+    writeFileSync(
+      join(dir, "pending-migrations.json"),
+      JSON.stringify(appliedAfter.length ? ["20261126200000_dsar_lower_email_indexes"] : []),
+    );
+    writeFileSync(join(dir, "pre-apply-catalog.json"), JSON.stringify(EMPTY_CATALOG));
+    return dir;
+  }
+
+  function statefulQuery(appliedRows: Record<string, unknown>[]) {
+    let indexes: Record<string, unknown>[] = [EXPR];
+    const drops: string[] = [];
+    const query = async (sql: string) => {
+      const text = String(sql);
+      if (/^\s*DROP INDEX IF EXISTS/i.test(text)) {
+        drops.push(text);
+        indexes = [];
+        return { rows: [] };
+      }
+      if (/information_schema\.tables/i.test(text) && /_prisma_migrations/i.test(text)) {
+        return { rows: [{ "?column?": 1 }] };
+      }
+      if (/FROM\s+"_prisma_migrations"/i.test(text) && /migration_name/i.test(text)) {
+        return { rows: appliedRows };
+      }
+      if (/pg_indexes/i.test(text)) return { rows: indexes };
+      return { rows: [] };
+    };
+    return { query, drops };
+  }
+
+  const emptyDiffPrisma = (args: string[]) => {
+    if (args[0] === "migrate" && args.includes("--to-schema")) {
+      return { stdout: "-- This is an empty migration.\n", stderr: "", status: 0 };
+    }
+    if (args[0] === "migrate" && args.includes("--from-empty")) {
+      return { stdout: PRE_APPLY_SQL, stderr: "", status: 0 };
+    }
+    throw new Error("unexpected prisma " + args.join(" "));
+  };
+
+  it("drops a residual expression index and PASSES when the reverse-diff is empty", async () => {
+    const rows = [prismaMigrationRow("20261126200000_dsar_lower_email_indexes", 0)];
+    const dir = setup(rows);
+    const fake = statefulQuery(rows);
+    const logs: string[] = [];
+    const out = await runRollback({
+      dir,
+      runPrisma: emptyDiffPrisma,
+      query: fake.query,
+      env: { DATABASE_URL: "postgresql://u:p@localhost:5432/proof" },
+      log: (line: string) => logs.push(String(line)),
+    });
+    expect(fake.drops).toEqual([
+      'DROP INDEX IF EXISTS "public"."AffiliateOrganization_contactEmail_lower_idx"',
+    ]);
+    expect(out.result).toBe("PASS");
+    expect(logs.join("\n")).toContain(
+      'NEON_REHEARSAL_ROLLBACK_RESIDUAL_INDEX_DROPPED="AffiliateOrganization.AffiliateOrganization_contactEmail_lower_idx"',
+    );
+  });
+
+  it("does not drop residual indexes when this PR applied no migrations", async () => {
+    const dir = setup([]);
+    const fake = statefulQuery([]);
+    await runRollback({
+      dir,
+      runPrisma: emptyDiffPrisma,
+      query: fake.query,
+      env: { DATABASE_URL: "postgresql://u:p@localhost:5432/proof" },
+      log: () => {},
+    }).catch(() => undefined);
+    expect(fake.drops).toEqual([]);
   });
 });

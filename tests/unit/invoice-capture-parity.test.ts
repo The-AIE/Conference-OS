@@ -20,11 +20,11 @@ function fixture() {
   const tx = { $executeRaw: vi.fn(), auditLog: {
     findUnique: vi.fn(async ({ where }) => where.id === captureId(capture.paymentId) ? receipt(capture) : null),
     findMany: vi.fn(async ({ where, take }) => { if (where.action === "invoice.capture" || where.OR) { expect(take).toBe(where.OR ? 121 : 21); return rows; } return []; }),
-    create: write, upsert: write, createMany: write,
+    create: write, upsert: vi.fn(async (input) => { await write(input); return input.create; }), createMany: write,
   }, ticketInvoice: { findUnique: vi.fn(async () => invoice) }, pendingRefund: { findUnique: vi.fn(async () => null) },
   registration: { findMany: vi.fn(async () => [{ id: "seat", stripePaymentId: capture.paymentId, status: "CONFIRMED" }]), updateMany: vi.fn(async (input: unknown) => write(input)) },
   groupSeat: { findMany: vi.fn(async () => []) } };
-  const db = { $transaction: (work: (client: typeof tx) => unknown) => work(tx) } as unknown as PrismaClient;
+  const db = { ...tx, $transaction: (work: (client: typeof tx) => unknown) => work(tx) } as unknown as PrismaClient;
   const run = (consumer: string) => consumer === "refund" ? createInvoiceRefundStore(db).apply(capture, {
     id: "re_owned", charge: capture.chargeId, payment_intent: capture.paymentId, amount: 100, currency: "usd", status: "pending",
   }, "evt_owned") : createInvoiceDisputeStore(db).apply({ id: "dp_owned", charge: capture.chargeId, payment_intent: capture.paymentId,
@@ -32,7 +32,7 @@ function fixture() {
     amount: 1000, amount_captured: 1000, currency: "usd", paid: true, captured: true, amount_refunded: 0, refunded: false },
   "evt_owned", "charge.dispute.created", { has_more: false, data: [{ id: "inpay_owned", object: "invoice_payment", invoice: "in_owned",
     payment: { type: "payment_intent", payment_intent: capture.paymentId }, status: "paid", amount_paid: 1000, currency: "usd" }] });
-  return { capture, rows, invoice, writes, run, receipt, tx };
+  return { capture, rows, invoice, writes, run, receipt, tx, db };
 }
 for (const consumer of ["refund", "dispute"]) {
   it(`accepts identical valid sibling evidence in ${consumer} capture inventory`, async () => {
@@ -62,7 +62,7 @@ it.each(["deleted", "mismatched", "unpaid"])("acknowledges positively owned disp
   if (mode === "deleted") f.tx.registration.findMany.mockResolvedValue([]);
   if (mode === "mismatched") f.tx.registration.findMany.mockResolvedValue([{ id: "seat", stripePaymentId: "pi_later", status: "CONFIRMED" }]);
   if (mode === "unpaid") f.invoice.status = "VOID";
-  expect(await f.run("dispute")).toEqual({ handled: true, replayed: false, transitions: [], audits: 1 });
+  expect(await f.run("dispute")).toEqual({ handled: true, replayed: false, transitions: [], audits: 3 });
   expect(f.writes).toContainEqual({ data: { id: "invoice-dispute-delivery:evt_owned", actorType: "SYSTEM", actorId: "stripe",
     action: "invoice.dispute_opened", entityType: "TicketInvoice", entityId: "invoice", diff: { ...f.capture,
       disputeId: "dp_owned", status: "needs_response", disputeAmountCents: 1000, disputeCurrency: "usd" } } });
@@ -75,9 +75,29 @@ it.each([0, 501])("keeps exact unknown dispute identifiers with %s candidate sea
   const f = fixture(); f.tx.auditLog.findUnique.mockResolvedValue(null);
   f.tx.registration.findMany.mockResolvedValue(Array.from({ length: count }, () => ({ id: "seat", stripePaymentId: f.capture.paymentId, status: "CONFIRMED" })));
   expect(await f.run("dispute")).toEqual({ handled: true, replayed: false, transitions: [], audits: 1 });
-  expect(f.writes).toEqual([{ where: { id: "invoice-dispute-unmapped:evt_owned" }, update: {}, create: {
-    id: "invoice-dispute-unmapped:evt_owned", actorType: "SYSTEM", actorId: "stripe", action: "invoice.dispute_review",
-    entityType: "TicketInvoice", entityId: "unmapped", diff: { reason: "dispute_ownership_unknown", disposition: "manual_review",
+  expect(f.writes).toEqual([{ where: { id: "invoice-dispute-unmapped:dp_owned" }, update: {}, create: {
+    id: "invoice-dispute-unmapped:dp_owned", actorType: "SYSTEM", actorId: "stripe", action: "invoice.dispute_review",
+    entityType: "StripeDispute", entityId: "dp_owned", diff: { reason: "dispute_ownership_unknown", disposition: "manual_review",
       disputeId: "dp_owned", chargeId: "ch_primary", paymentId: "pi_primary" } } }]);
-  expect(f.tx.registration.findMany).toHaveBeenCalledWith({ where: { stripePaymentId: f.capture.paymentId }, select: { ticketOrderId: true }, take: 501 });
+  expect(f.tx.registration.findMany).toHaveBeenCalledWith({ where: { stripePaymentId: f.capture.paymentId }, select: { ticketOrderId: true, ticketOrder: { select: { stripeInvoiceId: true } } }, take: 501 });
+});
+
+it.each((["classify", "apply"] as const).flatMap(caller => ["row id", "action", "entity type", "entity id", "schema", "payment binding"].map(mode => ({ caller, mode }))))("rejects $mode at the $caller receipt boundary", async ({ caller, mode }) => {
+  const f = fixture(), row = f.receipt({ ...f.capture });
+  if (mode === "row id") row.id = "foreign";
+  if (mode === "action") row.action = "other";
+  if (mode === "entity type") row.entityType = "Registration";
+  if (mode === "entity id") row.entityId = "pi_other";
+  if (mode === "schema") row.diff.amountCents = -1;
+  if (mode === "payment binding") { row.diff.paymentId = row.entityId = "pi_other"; row.id = captureId(row.entityId); }
+  f.tx.auditLog.findUnique.mockImplementation(async ({ where }) => where.id === captureId(f.capture.paymentId) ? row : null);
+  await expect(caller === "classify" ? createInvoiceDisputeStore(f.db).classify(f.capture.paymentId) : f.run("dispute")).rejects.toThrow();
+  expect(f.writes).toEqual([]);
+  expect(f.tx.$executeRaw).not.toHaveBeenCalled();
+});
+it("revalidates exact local receipt membership after the shared funding lock", async () => {
+  const f = fixture();
+  f.tx.$executeRaw.mockImplementation(async () => { f.rows[0] = { ...f.rows[0], diff: { ...f.rows[0].diff, capturedAt: 1700000001 } }; });
+  await expect(f.run("dispute")).rejects.toThrow();
+  expect(f.writes).toEqual([]);
 });

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   sponsorForUser: vi.fn(),
   effectiveBenefits: vi.fn(),
   listBooths: vi.fn(),
+  getCompTicketUsage: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -25,7 +26,7 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    eventSponsor: { findUnique: mocks.eventSponsorFindUnique },
+    eventSponsor: { findUnique: mocks.eventSponsorFindUnique, findMany: vi.fn(async () => []) },
     sponsorCompTicket: { findMany: mocks.compTicketFindMany },
     registration: { findMany: mocks.registrationFindMany },
     ticketType: { findMany: mocks.ticketTypeFindMany },
@@ -54,6 +55,7 @@ vi.mock("@/lib/services/sponsorship-read", async (importOriginal) => {
     ...actual,
     activeBoothFor: vi.fn(() => null),
     listBoothsForSponsor: mocks.listBooths,
+    getCompTicketUsage: mocks.getCompTicketUsage,
   };
 });
 
@@ -256,6 +258,21 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     mocks.ticketTypeFindMany.mockResolvedValue([
       { id: "ticket-real", name: "Sponsor pass", isComped: true, price: 0 },
     ]);
+    mocks.getCompTicketUsage.mockResolvedValue({
+      allotment: OVERRIDE_ALLOTMENT,
+      used: 1,
+      claimed: 1,
+      open: 0,
+      revoked: 0,
+      remaining: OVERRIDE_ALLOTMENT - 1,
+      canAllocate: () => true,
+      summaryLabel: `1 claimed · ${OVERRIDE_ALLOTMENT - 1} of ${OVERRIDE_ALLOTMENT} remaining`,
+      eventSponsorId: EVENT_SPONSOR_ID,
+      eventId: "event-demo",
+      eventSlug: "demo-event",
+      tierTicketsIncluded: 1,
+      overrideAllotment: OVERRIDE_ALLOTMENT,
+    });
   });
 
   it("omits real claimed-attendee identity for a demo-session viewer", async () => {
@@ -283,6 +300,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       }),
     );
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+    expect(mocks.getCompTicketUsage).not.toHaveBeenCalled();
   });
 
   it("serializes only the demo-safe dashboard projection", async () => {

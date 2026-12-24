@@ -731,4 +731,21 @@ describeWithPostgres("transactional invoice seat restoration (#665 unit 3)", get
     expect(await f.snapshot()).toBe(before); expect(await f.rows("invoice.refund_restoration")).toHaveLength(0);
     expect(await f.rows("invoice.refund_restoration_review")).toHaveLength(1);
   });
+  it("cites the seat dispute audit instead of a later group-only cancellation audit in restoration review", async () => {
+    const f = await fixture(); await f.seed();
+    const seatId = f.order.registrations[0].id;
+    const seatDispute = await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "stripe", action: "registration.dispute_opened", entityType: "Registration",
+      entityId: seatId, createdAt: new Date(Date.now() - 10_000), diff: { stripePaymentId: f.capture.paymentId, stripeChargeId: f.capture.chargeId,
+        stripeDisputeId: "dp_seat", previousStatus: "CONFIRMED", status: "DISPUTED", eventId: f.event.id } } });
+    const groupOnly = await f.db.auditLog.create({ data: { actorType: "SYSTEM", actorId: "stripe", action: "registration.dispute_closed", entityType: "Registration",
+      entityId: seatId, createdAt: new Date(Date.now() - 1_000), diff: { stripePaymentId: f.capture.paymentId, stripeChargeId: f.capture.chargeId,
+        stripeDisputeId: "dp_group", previousStatus: "CANCELLED", groupOrderCancelled: true, eventId: f.event.id } } });
+    await f.apply();
+    expect((await f.seats())[0].status).toBe("CANCELLED");
+    const reviews = await f.rows("invoice.refund_restoration_review");
+    expect(reviews).toHaveLength(1);
+    const vetoIds = (reviews[0].diff as { disputeVetoIds: string[] }).disputeVetoIds;
+    expect(vetoIds).toContain(seatDispute.id);
+    expect(vetoIds).not.toContain(groupOnly.id);
+  });
 }, { runChild: createSetsidPostgresRunner() });
