@@ -25,6 +25,7 @@ vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: state.
 vi.mock('@/lib/services/sponsorship', async original => ({ ...await original<object>(), setBenefitStatus: state.benefit }));
 vi.mock('@/lib/demo-mode-guard', () => ({ assertNotDemoEvent: async () => {} }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+import SponsorshipDetailPage from '@/app/(public)/sponsor/[eventSponsorId]/page';
 import SponsorPage from '@/app/(public)/sponsor/page';
 import { toggleBenefitAction } from '@/app/(public)/sponsor/[eventSponsorId]/actions';
 import { assembleMorningBrief, loadMorningBriefForUser, listMorningBriefRecipients } from '@/lib/morning-brief-data';
@@ -87,6 +88,27 @@ describeWithPostgres('event-scoped sponsor portal (#866)', getDb => {
     state.actor.id = peer;
     expect((await toggle(one.id)).success).toBe(true);
     expect((await toggle(other.id)).success).toBe(false);
+  });
+
+  it('denies another company’s detail URL and direct action to event admins and legacy owners', async () => {
+    const { actor, first, second, company, deal, admin } = await fixture();
+    const memberCompany = await company('Member company');
+    const member = await deal(memberCompany.id, first.id);
+    const legacy = await deal((await company('Linked company', actor.id)).id, first.id);
+    const other = await deal((await company('Unlinked company', randomUUID())).id, first.id);
+    const outside = await deal(memberCompany.id, second.id);
+    await admin(member.id);
+    const toggle = (id: string) => toggleBenefitAction(id, 'benefit', true);
+    expect((await toggle(member.id)).success).toBe(true);
+    expect((await toggle(legacy.id)).success).toBe(true);
+    for (const eventSponsorId of [other.id, outside.id]) {
+      await expect(SponsorshipDetailPage({
+        params: Promise.resolve({ eventSponsorId }),
+        searchParams: Promise.resolve({}),
+      })).rejects.toMatchObject({ digest: expect.stringContaining(';/sponsor;') });
+      expect((await toggle(eventSponsorId)).success).toBe(false);
+    }
+    expect(state.benefit).toHaveBeenCalledTimes(2);
   });
 
   it('keeps independent legacy grants for all matching companies and deduplicates overlaps', async () => {
