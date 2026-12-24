@@ -158,7 +158,9 @@ it.each([
   expect(m.transaction).toHaveBeenCalledTimes(1);
 });
 
-const invite = () => ({ id: 'invite', sponsorId: 'sponsor', email: 'actor@example.com', contactEmail: 'actor@example.com', contacts: [], status: 'PENDING', wizardStep: 'profile', expiresAt: new Date('2099-01-01'), clerkKind: 'INVITATION', clerkInvitationId: 'provider-invite', eventSponsorId: null });
+const invite = () => ({ id: 'invite', sponsorId: 'sponsor', email: 'actor@example.com', contactEmail: 'actor@example.com', contacts: [], status: 'PENDING', wizardStep: 'profile', expiresAt: new Date('2099-01-01'), clerkKind: 'INVITATION', clerkInvitationId: 'provider-invite',
+  // #860: redemption rechecks the invite's event sponsorship pair, so the fixture carries one.
+  eventSponsorId: 'es', eventId: 'event', event: { name: 'Event', slug: 'event' }, eventSponsor: { id: 'es', sponsorId: 'sponsor', eventId: 'event' } });
 it('redemption maps exhausted conflicts without repeating provider work', async () => {
   m.read.mockResolvedValue(invite());
   expect(await completePartnerOnboardingRedeemAction({ inviteId: 'invite', ticketPresented: false })).toEqual({ ok: false, code: 'ERR_API_006', status: 409, message: 'Request conflicts with current resource state' });

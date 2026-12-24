@@ -110,6 +110,12 @@ sitewide organizer access or attempt to reuse another sponsor's URL.
 
 An onboarding link works only for the account that redeemed it, while its email remains a current sponsor contact. The link expires after 24 hours and stops working when onboarding is completed or the organizer revokes it. Removing or replacing a sponsor contact revokes that contact's usable onboarding links. Ask the organizer for a new invitation if needed.
 
+You can redeem an onboarding link with an account you already use as a speaker, reviewer, promoter, or check-in volunteer. Your existing role and its access stay as they are. Attendee and new accounts become sponsor accounts. Onboarding never grants organizer or admin access. If you sign in again after a role change, open the onboarding page without the original link to resume. The emailed link itself works only once. Removing you as a sponsor contact ends your onboarding access but leaves your other roles in place.
+
+The onboarding grant is tied to the invitation: it opens the wizard for this company, and logo uploads are accepted only for the event in the invitation. What the wizard saves is not limited to that event. The company name, website, description, and contacts are company-wide and show wherever this company appears, including its other events. Saving a logo updates both the company's shared logo and this event's logo. Any other event of this company that has no event-specific logo shows the new shared logo too.
+
+Redeeming the link also links your account to this sponsor company and, while your email remains a current contact for it, can open the company's sponsor portal, which lists every event the company sponsors. The sponsor portal currently shows only one company per account. If your account is already linked to a different sponsor company, the portal may keep showing that company instead of this one, and it never shows both. This does not affect the wizard: your access to it for this invitation depends only on the invitation, not on which company the portal shows. Linking does not give access to any company you were not invited for.
+
 Removing a linked contact also clears its stored portal account binding. Adding a contact does not grant sponsor portal or attendee export access. Portal access requires an explicitly linked account whose email remains on the sponsor contact record.
 
 If a sponsorship change reports “Request conflicts with current resource state”, refresh the page and try again.
