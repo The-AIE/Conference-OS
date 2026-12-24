@@ -197,6 +197,9 @@ model Event {
   apiKeys                ApiKey[]
   pageViews              PageView[]
   sponsorTiers           SponsorTier[]
+  sponsorEntitlementPolicy SponsorEntitlementPolicy?
+  sponsorEntitlementSources SponsorEntitlementSource[]
+  sponsorTicketRules     SponsorTicketRule[]
   sponsorAddOns          SponsorAddOn[]
   boothSpaces            BoothSpace[]
   affiliateOrganizations AffiliateOrganization[]
@@ -572,7 +575,10 @@ model TicketType {
   registrations           Registration[]
   groupOrders             GroupOrder[]
   scholarshipApplications ScholarshipApplication[]
+  sponsorTicketRule       SponsorTicketRule?
+  sponsorAllowances       SponsorTicketAllowance[]
 
+  @@unique([id, eventId])
   @@index([eventId, tierGroup, tierOrder])
 }
 
@@ -731,7 +737,9 @@ model RegistrationQuestion {
   createdAt             DateTime                 @default(now())
   updatedAt             DateTime                 @updatedAt
   answers               RegistrationAnswer[]
+  requiredBySponsorTickets SponsorTicketRule[]
 
+  @@unique([id, eventId])
   @@index([eventId, active, displayOrder])
   @@index([conditionalQuestionId])
 }
@@ -1394,6 +1402,77 @@ enum SessionType {
 
 // ─── SPONSORS ─────────────────────────────────────────────
 
+/// #874. Missing policy or disabled category keeps that category's prior behavior.
+/// With a category enabled an empty grant set means no allowance.
+model SponsorEntitlementPolicy {
+  eventId           String                     @id
+  event             Event                      @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  ticketsConfigured Boolean                    @default(false)
+  reportsConfigured Boolean                    @default(false)
+  sources           SponsorEntitlementSource[]
+}
+
+enum SponsorTicketClass {
+  CONFERENCE
+  TRAINING
+}
+
+/// Sponsor-specific metadata is optional and independent of the ticket's role or price.
+/// A non-null question requires a choice at claim. SQL limits this to training.
+model SponsorTicketRule {
+  ticketTypeId               String
+  eventId                    String
+  event                      Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  ticketType                 TicketType            @relation(fields: [ticketTypeId, eventId], references: [id, eventId], onDelete: Cascade, onUpdate: Restrict)
+  classification             SponsorTicketClass?
+  restricted                 Boolean               @default(false)
+  requiredTrainingQuestionId String?
+  requiredTrainingQuestion   RegistrationQuestion? @relation(fields: [requiredTrainingQuestionId, eventId], references: [id, eventId], onDelete: NoAction, onUpdate: Restrict)
+
+  @@id([ticketTypeId, eventId])
+  @@index([eventId])
+  @@index([requiredTrainingQuestionId, eventId])
+}
+
+/// Exactly one event-owned tier, add-on or approved sponsorship exception.
+/// SQL enforces the source and approval shape. Null report access means no decision.
+model SponsorEntitlementSource {
+  id                    String                   @id @default(cuid())
+  eventId               String
+  event                 Event                    @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  policy                SponsorEntitlementPolicy @relation(fields: [eventId], references: [eventId], onDelete: NoAction, onUpdate: Restrict, map: "SponsorEntitlementSource_policy_fkey")
+  tierId                String?
+  tier                  SponsorTier?             @relation(fields: [tierId, eventId], references: [id, eventId], onDelete: NoAction, onUpdate: Restrict)
+  addOnId               String?
+  addOn                 SponsorAddOn?            @relation(fields: [addOnId, eventId], references: [id, eventId], onDelete: NoAction, onUpdate: Restrict)
+  eventSponsorId        String?
+  eventSponsor          EventSponsor?            @relation(fields: [eventSponsorId, eventId], references: [id, eventId], onDelete: NoAction, onUpdate: Restrict)
+  attendeeReportAllowed Boolean?
+  /// Clerk ID of the organizer authorizing this exception.
+  approvedByUserId      String?
+  approvedAt            DateTime?
+  approvalReason        String?
+  allowances            SponsorTicketAllowance[]
+
+  @@unique([id, eventId])
+  @@unique([eventId, tierId])
+  @@unique([eventId, addOnId])
+  @@unique([eventId, eventSponsorId])
+}
+
+/// Quantity is nonnegative. Zero explicitly sets a limit of zero for this source.
+model SponsorTicketAllowance {
+  sourceId     String
+  eventId      String
+  ticketTypeId String
+  quantity     Int
+  source       SponsorEntitlementSource @relation(fields: [sourceId, eventId], references: [id, eventId], onDelete: Cascade, onUpdate: Restrict)
+  ticketType   TicketType               @relation(fields: [ticketTypeId, eventId], references: [id, eventId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([sourceId, ticketTypeId])
+  @@index([ticketTypeId, eventId])
+}
+
 /// Sponsorship level (prospectus builder). `eventId` is nullable for
 /// backward-compat with the original global seed tiers; new tiers created
 /// through the prospectus builder are always event-scoped.
@@ -1420,6 +1499,9 @@ model SponsorTier {
   mediaPartnerApplications MediaPartnerApplication[]
   /// #1364/#1575: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch        String?
+  entitlementSources SponsorEntitlementSource[]
+
+  @@unique([id, eventId])
 }
 
 enum SponsorTierKind {
@@ -1481,6 +1563,9 @@ model SponsorAddOn {
   displayOrder Int                 @default(0)
   isActive     Boolean             @default(true)
   purchases    EventSponsorAddOn[]
+  entitlementSources SponsorEntitlementSource[]
+
+  @@unique([id, eventId])
 }
 
 enum SponsorInventoryItemKind {
@@ -1690,7 +1775,9 @@ model EventSponsor {
   /// they made.
   reps                        EventSponsorRep[]     @relation("EventSponsorRepMembership")
   badgeScanDisclosures        BadgeScanDisclosure[]
+  entitlementSources          SponsorEntitlementSource[]
 
+  @@unique([id, eventId])
   @@unique([id, sponsorId])
   @@unique([affiliateOrganizationId, eventId])
   @@index([pipelineStageId])

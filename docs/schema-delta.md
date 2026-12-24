@@ -1,5 +1,87 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Sponsor entitlements (#874, 2026-12-24)
+
+This migration adds storage only. It assigns no packages, classifies no
+tickets and changes no portal, pass, report or session-scan permissions.
+All four new tables start empty. Existing models gain relations and parent
+indexes without new scalar fields. Default reads of those models work with
+both client versions before and after the migration.
+
+- `SponsorEntitlementPolicy` belongs to one event. Missing policy or a false
+  switch preserves existing behavior for that category. Enable tickets and
+  attendee reports separately. In an enabled category, no applicable grant
+  means no allowance. Removing the last source leaves the switches intact.
+- `SponsorTicketRule` can classify an event ticket as conference or training.
+  A null class leaves it unclassified. Restriction is independent. A required
+  choice references a registration question in the same event and requires
+  the training class. A name, price, role, booth or scan cannot grant access.
+- `SponsorEntitlementSource` refers to exactly one event-owned tier, add-on
+  or sponsorship. Each may appear once per event. A sponsorship exception
+  requires the approving organizer's account ID, approval time and a nonblank
+  business reason. Keep personal details out of that reason. Retain the
+  original approver as audit evidence. Global tiers continue to work as
+  before. They cannot receive direct event grants, but an individual
+  sponsorship on a global tier can receive an approved exception.
+- A source can explicitly allow or deny the attendee report. Null records
+  no decision. Each `SponsorTicketAllowance` links a source and ticket type
+  in the same event, once per pair. Quantities must be nonnegative integers.
+  A stored zero is explicit. Deleting a source removes its allowances.
+  Deleting a ticket removes its rule and allowances. Remove references before
+  deleting a tier, add-on, sponsorship, required question or source policy.
+  Deleting an entire event cascades to its configuration.
+
+### Checks for consumers
+
+The organizer and pass workflows (#877 and #879) must verify authorization,
+source precedence and event ownership on writes. Count only actual qualifying
+purchases for this exact sponsorship and add-on. Deduplicate overlapping
+sources and enforce the shared pass budget and inventory in the transaction.
+Recheck each training question at configuration and claim. Require an active
+choice question applicable to the ticket and any conditions, and a submitted
+answer matching an available option. Reject missing or stale choices. Record
+configuration changes and exception approvals in the audit trail. Report
+access (#880) still needs the separate event grant, consent and export audit.
+
+### 874 release checks
+
+1. Preserve the previous production deployment ID and verify the built
+   artifact can still be promoted without rebuilding against a changed
+   database. Keep it serving. Stop if that fallback is unavailable.
+2. After owner approval on the reviewed revision and integration Preview
+   verification, rehearse the entire migration span on an isolated clone of
+   each target. Include the [#869 checks](#869-migration-before-traffic)
+   if that dependency is still pending. Before each apply run the
+   [read-only preflight](release-architecture/sponsor-entitlements-preflight.sql)
+   in the target schema. Require **five rows, all ready**. Save each parent
+   index state and OID. `IF NOT EXISTS` checks only the name. Plan for writes
+   to pause during index construction and foreign key validation.
+3. Dispatch `production-migrate` from trusted `main` with the install key,
+   full reviewed `payload_sha`, an isolated named `rehearsal_target` and
+   `ephemeral_rehearsal` false. Verify the rehearsal first. Only with separate
+   production authorization for that install and payload, repeat the
+   preflight and dispatch with the same inputs and an empty target.
+4. Verify each database before advancing its pin or routing traffic. Require
+   a finished, unrolled ledger row and matching checksum for
+   `20261224175600_sponsor_entitlements_874`, no unresolved migrations, and
+   zero unintended schema drift. Compare the five parent keys, eleven
+   validated foreign keys and four validated SQL checks with the
+   [migration](../prisma/migrations/20261224175600_sponsor_entitlements_874/migration.sql).
+   Prisma diff alone cannot verify checks. Confirm preserved index OIDs,
+   empty new tables on first apply and successful old and new client reads
+   of existing parents. Test new client reads of the four tables. For an
+   already applied migration, verify without replaying or clearing data.
+   Then advance the pin, wait for READY and smoke-test existing workflows.
+
+On failure keep or restore the saved build. Inspect the actual schema and
+ledger for partial application with the database owner before retrying.
+Leave the additive schema in place on a code rollback. Once enforcement
+ships, freeze dependent writes and exports before reverting to code that
+ignores these rules. Physical reversal is for disposable rehearsals only.
+It discards configuration. Compare against the recorded baseline, retain
+pre-existing parent keys and dependent constraints, then verify the original
+catalog, ledger and existing rows.
+
 ## Community organization links (#869, 2026-12-24)
 
 An event sponsorship may now identify one affiliate organization in its
