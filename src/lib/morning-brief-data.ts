@@ -14,7 +14,6 @@ import {
   buildOrganizerBrief,
   buildReviewerBrief,
   buildSpeakerBrief,
-  buildSponsorBrief,
   buildVendorBrief,
   buildVolunteerBrief,
   isEventDayForBrief,
@@ -28,8 +27,7 @@ import {
   type MorningBriefRole,
 } from '@/lib/morning-brief';
 import { ACTIVE_SESSION_SIGNUP_STATUSES } from '@/lib/session-signups';
-import { listSponsorBriefContacts, sponsorBriefAccess } from '@/lib/sponsor-brief-access';
-import type { SponsorAccess } from '@/lib/sponsor-access';
+import { assembleSponsorBrief, listSponsorBriefContacts, sponsorBriefAccess } from '@/lib/sponsor-brief-access';
 
 export type EventBriefContext = {
   id: string;
@@ -130,7 +128,7 @@ async function resolveRolesForPerson(input: {
   clerkUserId?: string | null;
   email: string;
   siteRole?: string | null;
-  sponsorship: SponsorAccess | null;
+  hasSponsorAccess: boolean;
 }): Promise<MorningBriefRole[]> {
   const email = input.email.trim().toLowerCase();
   const roles: MorningBriefRole[] = [];
@@ -204,7 +202,7 @@ async function resolveRolesForPerson(input: {
 
   if (reviewer) roles.push('reviewer');
   if (cfp) roles.push('speaker');
-  if (input.sponsorship) roles.push('sponsor');
+  if (input.hasSponsorAccess) roles.push('sponsor');
   if (volunteer) roles.push('volunteer');
   if (vendor) roles.push('vendor');
   if (registration) roles.push('attendee');
@@ -352,49 +350,6 @@ async function assembleSpeaker(
     dayKey,
     dayLabel,
     sessions,
-  });
-}
-
-async function assembleSponsor(
-  event: EventBriefContext,
-  dayKey: string,
-  dayLabel: string,
-  person: { name: string },
-  grant: SponsorAccess,
-): Promise<MorningBrief | null> {
-  const es = await prisma.eventSponsor.findFirst({
-    where: { ...grant, eventId: event.id },
-    select: {
-      id: true,
-      sponsor: { select: { companyName: true } },
-      boothNumber: true,
-      boothLocation: true,
-      benefitStatuses: {
-        where: { completed: false },
-        select: {
-          benefit: { select: { name: true } },
-        },
-        take: 12,
-      },
-    },
-  });
-  if (!es) return null;
-
-  return buildSponsorBrief({
-    recipientName: person.name || 'there',
-    eventName: event.name,
-    eventSlug: event.slug,
-    eventId: event.id,
-    timezone: event.timezone,
-    dayKey,
-    dayLabel,
-    companyName: es.sponsor.companyName,
-    boothNumber: es.boothNumber,
-    boothLocation: es.boothLocation,
-    incompleteBenefits: es.benefitStatuses
-      .map((b) => b.benefit?.name?.trim())
-      .filter((n): n is string => Boolean(n)),
-    eventSponsorId: es.id,
   });
 }
 
@@ -624,9 +579,9 @@ export async function assembleMorningBrief(input: {
     clerkUserId: input.clerkUserId ?? null,
   };
 
-  const sponsorship = !input.role || input.role === 'sponsor'
+  const sponsorships = !input.role || input.role === 'sponsor'
     ? await sponsorBriefAccess(input.event.id, person, input.role === 'sponsor')
-    : null;
+    : [];
   const roles = input.role
     ? [input.role]
     : await resolveRolesForPerson({
@@ -634,7 +589,7 @@ export async function assembleMorningBrief(input: {
         clerkUserId: person.clerkUserId,
         email,
         siteRole: input.siteRole,
-        sponsorship,
+        hasSponsorAccess: sponsorships.length > 0,
       });
   const role = pickPrimaryRole(roles);
 
@@ -646,7 +601,7 @@ export async function assembleMorningBrief(input: {
     case 'speaker':
       return assembleSpeaker(input.event, dayKey, dayLabel, person);
     case 'sponsor':
-      return sponsorship ? assembleSponsor(input.event, dayKey, dayLabel, person, sponsorship) : null;
+      return assembleSponsorBrief(input.event, dayKey, dayLabel, person.name, sponsorships);
     case 'volunteer':
       return assembleVolunteer(input.event, dayKey, dayLabel, person);
     case 'vendor':

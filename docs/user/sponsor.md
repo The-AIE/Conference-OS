@@ -29,9 +29,12 @@ speaker or reviewer. Being a booth representative alone does not open the
 dashboard. Removing an administrator assignment ends that access.
 
 A sponsor morning brief requires a verified email address for the account
-with access to that event. Scheduled sponsor briefs go to the primary contact
-only when that person has access. If a brief is missing, check your account
-and contact details with the organizer.
+with access to that event. If you manage several companies at the same event,
+your in-app brief groups their booths and open tasks by company. Your scheduled
+email combines only the companies where that verified address is the primary
+contact and your account has access. Open the sponsor portal to choose a
+dashboard. If a company is missing, check your account and contact details
+with the organizer.
 
 The portal can include:
 

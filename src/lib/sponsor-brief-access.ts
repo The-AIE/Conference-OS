@@ -4,6 +4,8 @@
  */
 import 'server-only';
 import { prisma } from '@/lib/db';
+import { buildSponsorBrief, type MorningBrief } from '@/lib/morning-brief';
+import type { EventBriefContext } from '@/lib/morning-brief-data';
 import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import { normalizeEmailAddress } from '@/lib/identity/verified-emails';
 import { emailIsOnSponsorRecord } from '@/lib/partner-onboarding-core';
@@ -25,13 +27,75 @@ export async function sponsorBriefAccess(
   eventId: string,
   person: { clerkUserId?: string | null; email: string },
   primaryContactOnly: boolean,
-): Promise<SponsorAccess | null> {
+): Promise<SponsorAccess[]> {
   const { clerkUserId } = person;
   const email = normalizeEmailAddress(person.email);
-  if (!clerkUserId || !email) return null;
-  const [grant] = await sponsorAccessForUser(clerkUserId, email, { eventId, primaryContactOnly });
-  if (!grant || await verifiedOwner(email) !== clerkUserId) return null;
-  return grant;
+  if (!clerkUserId || !email) return [];
+  const grants = await sponsorAccessForUser(clerkUserId, email, { eventId, primaryContactOnly });
+  if (!grants.length || await verifiedOwner(email) !== clerkUserId) return [];
+  return grants;
+}
+
+/** Load only the authorized company/sponsorship pairs for this event. */
+export async function assembleSponsorBrief(
+  event: EventBriefContext,
+  dayKey: string,
+  dayLabel: string,
+  recipientName: string,
+  grants: SponsorAccess[],
+): Promise<MorningBrief | null> {
+  if (!grants.length) return null;
+  const rows = await prisma.eventSponsor.findMany({
+    where: { eventId: event.id, OR: grants },
+    orderBy: { id: 'asc' },
+    select: {
+      id: true,
+      sponsor: { select: { companyName: true } },
+      boothNumber: true,
+      boothLocation: true,
+      benefitStatuses: {
+        where: { completed: false },
+        select: { benefit: { select: { name: true } } },
+        take: 12,
+      },
+    },
+  });
+  if (!rows.length) return null;
+
+  const briefs = rows.map(es => buildSponsorBrief({
+    recipientName,
+    eventName: event.name,
+    eventSlug: event.slug,
+    eventId: event.id,
+    timezone: event.timezone,
+    dayKey,
+    dayLabel,
+    companyName: es.sponsor.companyName,
+    boothNumber: es.boothNumber,
+    boothLocation: es.boothLocation,
+    incompleteBenefits: es.benefitStatuses
+      .map(b => b.benefit.name.trim())
+      .filter(Boolean),
+    eventSponsorId: es.id,
+  }));
+  if (briefs.length === 1) return briefs[0];
+
+  // SMS previews only the first section. Summarize the full set there and
+  // send every channel to the portal instead of favoring one dashboard.
+  return {
+    ...briefs[0],
+    deepLinkPath: '/sponsor',
+    sections: [
+      { id: 'sponsorships', title: 'Your companies', lines: [`${rows.length} sponsorships at this event`] },
+      ...briefs.flatMap((brief, index) => brief.sections.map(section => ({
+        ...section,
+        id: `${rows[index].id}-${section.id}`,
+        title: section.id === 'deliverables'
+          ? `${rows[index].sponsor.companyName} · ${section.title}`
+          : section.title,
+      }))),
+    ],
+  };
 }
 
 /** Keep scheduled delivery limited to primary contacts. A company's linked
@@ -52,7 +116,9 @@ export async function listSponsorBriefContacts(eventId: string) {
     },
     take: 300,
   });
-  const candidates = new Map<string, { name: string; ids: Set<string> }>();
+  // A shared address may appear on companies this account cannot access.
+  // Keep the contact name paired with the candidate account until verified.
+  const candidates = new Map<string, Map<string, string>>();
   for (const { sponsor, reps } of rows) {
     const primary = sponsor.contacts.length
       ? sponsor.contacts.find(contact => contact.isPrimary)
@@ -60,12 +126,13 @@ export async function listSponsorBriefContacts(eventId: string) {
     if (!primary) continue;
     const email = normalizeEmailAddress(primary.email);
     if (!email) continue;
-    const contact = candidates.get(email) ?? { name: primary.name || 'there', ids: new Set<string>() };
+    const names = candidates.get(email) ?? new Map<string, string>();
+    const name = primary.name || 'there';
     if (sponsor.clerkUserId && emailIsOnSponsorRecord(email, sponsor, sponsor.contacts)) {
-      contact.ids.add(sponsor.clerkUserId);
+      names.set(sponsor.clerkUserId, name);
     }
-    for (const rep of reps) contact.ids.add(rep.clerkUserId);
-    if (contact.ids.size) candidates.set(email, contact);
+    for (const rep of reps) names.set(rep.clerkUserId, name);
+    if (names.size) candidates.set(email, names);
   }
   const entries = [...candidates];
   const recipients: Array<{ email: string; name: string; clerkUserId: string }> = [];
@@ -73,9 +140,11 @@ export async function listSponsorBriefContacts(eventId: string) {
   for (let start = 0; start < entries.length; start += 6) {
     const batch = entries.slice(start, start + 6);
     const owners = await Promise.all(batch.map(([email]) => verifiedOwner(email)));
-    batch.forEach(([email, { name, ids }], i) => {
+    batch.forEach(([email, names], i) => {
       const clerkUserId = owners[i];
-      if (clerkUserId && ids.has(clerkUserId)) recipients.push({ email, name, clerkUserId });
+      if (!clerkUserId) return;
+      const name = names.get(clerkUserId);
+      if (name) recipients.push({ email, name, clerkUserId });
     });
   }
   return recipients;

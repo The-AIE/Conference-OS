@@ -28,6 +28,8 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 import SponsorshipDetailPage from '@/app/(public)/sponsor/[eventSponsorId]/page';
 import SponsorPage from '@/app/(public)/sponsor/page';
 import { toggleBenefitAction } from '@/app/(public)/sponsor/[eventSponsorId]/actions';
+import { MorningBriefCard } from '@/app/(public)/events/[eventSlug]/me/morning-brief-card';
+import { buildMorningBriefEmailBodies, buildMorningBriefPushPayload, buildMorningBriefSmsBody } from '@/lib/morning-brief';
 import { assembleMorningBrief, loadMorningBriefForUser, listMorningBriefRecipients } from '@/lib/morning-brief-data';
 
 describeWithPostgres('event-scoped sponsor portal (#866)', getDb => {
@@ -134,6 +136,62 @@ describeWithPostgres('event-scoped sponsor portal (#866)', getDb => {
     state.actor.email = 'alex@example.org';
     await db.sponsor.update({ where: { id: a.id }, data: { contactEmail: 'changed@example.org' } });
     expect(await render()).not.toContain(one.id);
+  });
+
+  it('renders one brief with both companies and filters each grant again at delivery', async () => {
+    const { db, actor, first, second, company, deal, admin } = await fixture();
+    const a = await company('Lake Garden', actor.id);
+    const b = await company('Cloud Works');
+    const one = await deal(a.id, first.id);
+    const two = await deal(b.id, first.id);
+    const outside = await deal(a.id, second.id);
+    await admin(one.id); // Overlaps a verified legacy grant.
+    const membership = await admin(two.id);
+    for (const [es, booth, name] of [
+      [one, 'A17', 'Submit brochure'],
+      [two, 'B23', 'Confirm demonstration'],
+      [outside, 'C99', 'Other event benefit'],
+    ] as const) {
+      await db.eventSponsor.update({ where: { id: es.id }, data: { boothNumber: booth } });
+      const benefit = await db.sponsorBenefit.create({ data: { tierId: es.tierId, name, description: name } });
+      await db.sponsorBenefitStatus.create({ data: { eventSponsorId: es.id, benefitId: benefit.id } });
+    }
+    const person = { clerkUserId: actor.id, name: 'Alex', email: actor.email, now };
+    const inApp = () => loadMorningBriefForUser({ eventSlug: first.slug, ...person });
+    const recipients = await listMorningBriefRecipients(first, now);
+    expect(recipients).toMatchObject([{ email: actor.email, clerkUserId: actor.id, role: 'sponsor', smsConsent: false }]);
+    const queued = () => assembleMorningBrief({ ...recipients[0], event: first, now });
+    const card = await inApp();
+    const scheduled = await queued();
+    if (!card || !scheduled) throw new Error('Expected both sponsor briefs');
+    const bodies = buildMorningBriefEmailBodies(scheduled);
+    for (const rendered of [renderToStaticMarkup(MorningBriefCard({ brief: card })), bodies.html, bodies.text]) {
+      for (const detail of ['Lake Garden', 'Booth A17', 'Submit brochure', 'Cloud Works', 'Booth B23', 'Confirm demonstration']) {
+        expect(rendered).toContain(detail);
+      }
+      expect(rendered.split('Booth A17')).toHaveLength(2);
+      expect(rendered).not.toMatch(/C99|Other event benefit/);
+    }
+    expect(new Set(card.sections.map(section => section.id)).size).toBe(card.sections.length);
+    expect(card.deepLinkPath).toBe('/sponsor');
+    expect(buildMorningBriefPushPayload(scheduled, 'https://example.org').url).toBe('https://example.org/sponsor');
+    expect(buildMorningBriefSmsBody(scheduled, 'https://example.org')).toContain('2 sponsorships');
+    expect(buildMorningBriefSmsBody(scheduled, 'https://example.org')).toContain('https://example.org/sponsor');
+
+    const other = await db.orgPartnerContact.create({ data: {
+      sponsorId: b.id, name: 'Other', email: 'other@example.org', isPrimary: true, sponsorPrimaryFor: b.id,
+    } });
+    state.verified.mockImplementation(async email => email === actor.email ? [actor.id] : [randomUUID()]);
+    expect(await listMorningBriefRecipients(first, now)).toHaveLength(1);
+    expect(await queued()).toMatchObject({ deepLinkPath: '/sponsor/' + one.id });
+    expect(JSON.stringify(await queued())).not.toMatch(/Cloud Works|B23|Confirm demonstration/);
+    expect(JSON.stringify(await inApp())).toContain('Confirm demonstration');
+    await db.orgPartnerContact.delete({ where: { id: other.id } });
+    await db.eventSponsorRep.update({ where: { id: membership.id }, data: { removedAt: now } });
+    for (const brief of [await inApp(), await queued()]) {
+      expect(brief?.deepLinkPath).toBe('/sponsor/' + one.id);
+      expect(JSON.stringify(brief)).not.toMatch(/Cloud Works|B23|Confirm demonstration/);
+    }
   });
 
   it('withholds legacy sponsor briefs from the wrong address even with a preselected role', async () => {

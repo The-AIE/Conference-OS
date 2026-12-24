@@ -61,8 +61,26 @@ describe('sponsorship authorization (#866)', () => {
 
   it('skips external identity lookup without an event grant', async () => {
     mocks.sponsors.mockResolvedValueOnce([]);
-    expect(await sponsorBriefAccess(event.id, { clerkUserId: 'admin', email }, true)).toBeNull();
+    expect(await sponsorBriefAccess(event.id, { clerkUserId: 'admin', email }, true)).toEqual([]);
     expect(mocks.verified).not.toHaveBeenCalled();
+  });
+
+  it('returns every eligible sponsorship after one verification and queues the address once', async () => {
+    const second = { ...grant, id: 'second', sponsorId: 'another' };
+    mocks.sponsors.mockResolvedValue([row, { ...row, ...second }]);
+    const actor = { clerkUserId: 'admin', email };
+    expect(await sponsorBriefAccess(event.id, actor, true)).toEqual([grant, second]);
+    expect(mocks.verified).toHaveBeenCalledTimes(1);
+    expect(await listMorningBriefRecipients(event)).toMatchObject([{ ...actor, role: 'sponsor' }]);
+    expect(mocks.verified).toHaveBeenCalledTimes(2);
+  });
+
+  it('only uses a contact name from a company eligible for the verified account', async () => {
+    mocks.sponsors.mockResolvedValue([
+      { ...row, reps: [{ clerkUserId: 'other' }], sponsor: { ...row.sponsor, contactName: 'Hidden' } },
+      row,
+    ]);
+    expect(await listMorningBriefRecipients(event)).toMatchObject([{ email, name: 'Alex', clerkUserId: 'admin' }]);
   });
 
   it('withholds the scheduled role when the same address has a conflicting account ID', async () => {
