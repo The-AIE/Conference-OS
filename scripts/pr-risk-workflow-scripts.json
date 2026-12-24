@@ -209,6 +209,8 @@
   "scripts/tiptap-version-alignment.test.mjs",
   "scripts/update-real-content-manifest-digests.mjs",
   "scripts/update-real-content-manifest-digests.test.mjs",
+  "scripts/upstream-sync-tracker.mjs",
+  "scripts/upstream-sync-tracker.test.mjs",
   "scripts/user-docs-integrity.test.mjs",
   "scripts/vercel-auto-create-guard.mjs",
   "scripts/vercel-auto-create-guard.test.mjs",

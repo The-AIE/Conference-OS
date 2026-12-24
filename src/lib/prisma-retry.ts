@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import "server-only";
-import { Prisma } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ERROR_CODES, appError } from "@/lib/errors";
 import { isDriverSerializationConflict, retrySerializationConflict } from "@/lib/serializable-retry-policy";
@@ -24,7 +24,7 @@ export type SerializableRetryOptions = {
   exhaustion?: "typed";
   /** Existing contended paths retain their bounded attempt budgets. */
   attempts?: 3 | 4 | 5;
-  /** Driver conflicts are opt-in for inventory and public session signup. */
+  /** Driver conflicts are opt-in for inventory, sponsor allocation and public session signup. */
   classifier?: "prisma" | "driver";
   /**
    * Max time (ms) the interactive transaction callback is allowed to run
@@ -46,8 +46,17 @@ export async function withSerializableRetry<T>(
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   options?: SerializableRetryOptions,
 ): Promise<T> {
+  return withSerializableRetryWithClient(prisma, fn, options);
+}
+
+/** Explicit client boundary for callers that own a separate connection pool. */
+export async function withSerializableRetryWithClient<T>(
+  client: Pick<PrismaClient, "$transaction">,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  options?: SerializableRetryOptions,
+): Promise<T> {
   try {
-    return await retrySerializationConflict(() => prisma.$transaction(fn, {
+    return await retrySerializationConflict(() => client.$transaction(fn, {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       ...(options?.timeout !== undefined ? { timeout: options.timeout } : {}),
       ...(options?.maxWait !== undefined ? { maxWait: options.maxWait } : {}),

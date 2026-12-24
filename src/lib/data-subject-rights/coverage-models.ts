@@ -402,7 +402,7 @@ export const REMOVED_LINKED_MODELS = [
   'SupportCaseMessage',
   'SupportCaseNote',
   'SupportMessage',
-  'UnroutedInboundEmail',
+  'UnroutedInboundEmail', 'BadgeScanDisclosure', 'EventSponsorRep',
 ] as const;
 
 /** Company rows may contain multiple contacts; never infer personal ownership. */

@@ -28,7 +28,17 @@ import {
   SPONSOR_LEADS_DEFAULT_PAGE_SIZE,
 } from "@/lib/booth-lead-capture";
 import { getLeadsEnrichmentForSponsor } from "@/lib/crm/enrichment";
-import { loadPartnerDiscountCodeView } from "@/lib/partner-discount-code-server";
+import {
+  getEventSponsorPagePaths,
+  getPartnerPagePaths,
+  loadPartnerDiscountCodeView,
+} from "@/lib/partner-discount-code-server";
+import { isPartnerDiscountCodePublished } from "@/lib/partner-discount-code";
+import {
+  hasExternalTicketConfigured,
+  isEventRegistrationClosed,
+} from "@/lib/external-ticket";
+import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
@@ -66,6 +76,8 @@ export default async function SponsorshipDetailPage({
       eventId: true,
       sponsorId: true,
       customBenefits: true,
+      publishCodeOnPartnerPage: true,
+      pipelineStage: true,
       logoUrl: true,
       paid: true,
       event: {
@@ -74,6 +86,9 @@ export default async function SponsorshipDetailPage({
           name: true,
           slug: true,
           timezone: true,
+          status: true,
+          endDate: true,
+          externalTicketUrl: true,
           sponsorAddOns: {
             where: { isActive: true },
             orderBy: { displayOrder: "asc" },
@@ -360,6 +375,31 @@ export default async function SponsorshipDetailPage({
     }));
   }
 
+  const boothPath = demoPreview
+    ? `/events/${es.event.slug}/sponsors/${es.id}`
+    : ((await getEventSponsorPagePaths(es.event.id, es.event.slug, "sponsors")).get(es.id) ??
+      `/events/${es.event.slug}/sponsors/${es.id}`);
+
+  // Share the partner page only when registration is open, the partner is
+  // publicly listed, and the organizer has published the linked code;
+  // otherwise share a registration link while registration is open. Demo
+  // preview shows a masked code, so it gets neither.
+  const registrationOpen =
+    !isEventRegistrationClosed({
+      status: es.event.status,
+      endDate: es.event.endDate,
+    }) && !hasExternalTicketConfigured(es.event.externalTicketUrl);
+  const shareCode = partnerDiscount && !demoPreview && registrationOpen;
+  const partnerPagePath =
+    shareCode && isPartnerDiscountCodePublished(es) && isPublicEventSponsor(es)
+      ? ((await getPartnerPagePaths(es.event.id, es.event.slug)).get(es.id) ??
+        `/events/${es.event.slug}/partners/${es.id}`)
+      : null;
+  const registerLinkPath =
+    shareCode && !partnerPagePath
+      ? `/events/${es.event.slug}/register?code=${encodeURIComponent(partnerDiscount.code)}`
+      : null;
+
   // Client boundary: project only fields SponsorDashboard renders. Demo
   // preview does not prove sponsor ownership, so payment state and unpublished
   // virtual-booth drafts are omitted; comp usage uses only the tier default.
@@ -457,6 +497,9 @@ export default async function SponsorshipDetailPage({
         }))}
         successChecklist={successChecklist}
         partnerDiscount={partnerDiscount}
+        partnerPagePath={partnerPagePath}
+        registerLinkPath={registerLinkPath}
+        boothPath={boothPath}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
         <SponsorLeadsPanel

@@ -46,6 +46,7 @@ import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
 import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { runValidateDiscountCode, type ValidateDiscountCodeResult } from './validate-discount-helper';
 import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
@@ -237,42 +238,9 @@ function discountedPrice(
 // server-action-guard: public — /events/[eventSlug]/register rate-limits public:register-validate-discount (publicBurst)
 export async function validateDiscountCode(
   input: ValidateDiscountCodeInput
-): Promise<{
-  data?: Pick<DiscountCode, 'id' | 'discountPercent' | 'discountAmount'>;
-  error?: string;
-}> {
-  const rl = await assertPublicActionRateLimit(
-    'public:register-validate-discount',
-    'publicBurst'
-  );
-  if (!rl.ok) return { error: rl.error };
-
-  try {
-    const discountCode = await assertDiscountUsable(prisma, {
-      eventId: input.eventId,
-      code: input.code,
-      seats: 1,
-    });
-    if (!discountCode) {
-      return { error: 'Discount code not found' };
-    }
-
-    return {
-      data: {
-        id: discountCode.id,
-        discountPercent: discountCode.discountPercent,
-        discountAmount: discountCode.discountAmount,
-      },
-    };
-  } catch (error) {
-    if (error instanceof DiscountNotUsableError) {
-      return { error: error.message };
-    }
-    log.error('Error validating discount code:', error);
-    return { error: 'Failed to validate discount code' };
-  }
+): Promise<ValidateDiscountCodeResult> {
+  return runValidateDiscountCode(input);
 }
-
 // server-action-guard: public — /events/[eventSlug]/register rate-limits public:register and calls assertNotBot
 export async function createRegistration(
   input: CreateRegistrationInput

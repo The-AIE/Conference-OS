@@ -33,7 +33,20 @@ export type AccountReferenceEntry = {
   jsonPath?: string;
   policy: AccountReferencePolicy;
   reason: string;
+  /**
+   * Credential rows only: what marks the row inactive, as data the planner
+   * reads. Either the name of a nullable DateTime field on the same model
+   * whose non-null value marks it inactive (`removedAt`), or a String field
+   * and the value that marks it inactive (`{ field: "status", equals:
+   * "REMOVED" }`, #357 r4691063131). An inactive row grants nothing; the
+   * planner leaves it on the merged-away account and doesn't block on it.
+   * Required for a credential in a composite unique key.
+   */
+  inactiveWhen?: InactiveMarker;
 };
+
+/** See AccountReferenceEntry.inactiveWhen. */
+export type InactiveMarker = string | { field: string; equals: string };
 
 export type JsonFieldClass = "identity-bearing" | "no-identity";
 
@@ -93,7 +106,10 @@ function jsonRow(
 }
 
 export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
-  row("EventCheckinAssignment", "userId", "credential", "Event-scoped check-in authority. Never transfer or collapse; an organizer must explicitly re-grant access."),
+  {
+    ...row("EventCheckinAssignment", "userId", "credential", "Event-scoped check-in authority. Never transfer or collapse; an organizer must explicitly re-grant access."),
+    inactiveWhen: "revokedAt",
+  },
   row("EventCheckinAssignment", "createdBy", "immutable", "Actor who created the current check-in grant. Account merge must preserve attribution."),
   row("EventCheckinAssignment", "revokedBy", "immutable", "Actor who revoked the check-in grant. Account merge must preserve attribution."),
   row("Registration", "clerkUserId", "financial", "Payment-bearing registration. Also stores synthetic placeholders (media_, scholarship_, group_, invite_claim_, sponsor_comp_, anon_transfer_), not only Clerk ids. Planner decides; do not blindly reassign."),
@@ -126,7 +142,10 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("VolunteerWaiverVersion", "approvedById", "immutable", "Organizer Clerk id that approved a waiver text version. Approval attribution on the version row is not rewritten by account merge."),
   row("VolunteerBenefitGrant", "fulfilledById", "move", "Organizer Clerk id that marked a configured volunteer benefit fulfilled. Fulfillment does not issue a ticket. Attribution follows the kept account."),
   row("SessionSignup", "clerkUserId", "domain-collision", "One active reservation per user per session (schedule/actions.ts findFirst on SIGNED_UP/WAITLISTED). No @@unique on the Clerk id."),
-  row("CfpReviewer", "clerkUserId", "credential", "Links a CFP reviewer assignment to a Clerk user. An assignment that is not REMOVED grants review access and must not transfer; planner blocks."),
+  {
+    ...row("CfpReviewer", "clerkUserId", "credential", "Links a CFP reviewer assignment to a Clerk user. An assignment that is not REMOVED grants review access and must not transfer; planner blocks. A REMOVED one grants nothing and stays on the merged-away account as history (inactiveWhen)."),
+    inactiveWhen: { field: "status", equals: "REMOVED" },
+  },
   row("CfpReviewer", "invitedByClerkId", "move", "Clerk user who sent the reviewer invite. Attribution, not the access grant."),
   row("EventReview", "clerkUserId", "domain-collision", "One review per signed-in attendee per event (review/actions.ts findFirst). No @@unique on the Clerk id."),
   row("EulaAcceptance", "acceptedByClerkId", "move", "Clerk user who accepted the EULA. Reassign so the surviving account keeps the acceptance record."),
@@ -180,6 +199,14 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("MediaRegistration", "reviewedBy", "move", "Acting organizer Clerk id (media-comped-approval.ts sets reviewedBy to actorId). Seed data has also stored an email; planner rewrites only Clerk ids."),
   row("MediaPartnerApplication", "reviewedBy", "move", "Acting organizer Clerk id (media-partners/actions.ts sets reviewedBy to actorId). Seed data has also stored an email; planner rewrites only Clerk ids."),
   row("BoothStaffToken", "issuedByUserId", "move", "Schema comment: Clerk user id of the organizer who issued the token. The token secret itself is not a Clerk id."),
+  row("Lead", "capturedByUserId", "move", "#119: Clerk user of the sponsor rep who captured the lead. Audit context only; eventSponsorId owns the lead. Attribution follows the person."),
+  row("Lead", "assignedToUserId", "move", "#119: Clerk user of the rep the lead is assigned to. An assignment grants nothing by itself: lead access comes from an active EventSponsorRep row for the lead's sponsor, which is the credential (planner blocks; an owner re-grants it to the kept account by hand). So the assignment follows the person: moved to the kept account, it gives access again once the rep row is re-granted, and no lead is left assigned to a retired Clerk id (#357 r4691062043, r4691062432)."),
+  {
+    ...row("EventSponsorRep", "clerkUserId", "credential", "#119: Clerk user acting for an EventSponsor (with isSponsorAdmin, access to the sponsor's leads); @@unique([eventSponsorId, clerkUserId]). An active row (removedAt null) is sponsor-rep access: moving it transfers that access, so the planner blocks and an owner re-grants by hand. A removed row (removedAt set) grants nothing and stays on the merged-away account as history; it is never moved, so it never collides with the kept account's row for the same sponsor."),
+    inactiveWhen: "removedAt",
+  },
+  row("EventSponsorRep", "addedByUserId", "move", "#119: Clerk user who added the rep."),
+  row("BadgeScanDisclosure", "scannerClerkUserId", "move", "#119: Clerk user who scanned the badge, on a per-scan disclosure record; a scalar, so it survives removal of the user, rep or sponsor. For a sponsor scan it names the same person as Lead.capturedByUserId, so it follows the person on merge like that column, and an attendee's list of people they scanned follows them to the kept account."),
   row("McpOAuthAuthorizationCode", "clerkUserId", "credential", "Clerk user the authorization code was issued to. The code mints an API key without rechecking mcpAdmin. Never transfer; planner blocks."),
   row("PartnerOnboardingInvite", "clerkInvitationId", "not-a-clerk-id", "Clerk Backend invitation id, not a user id."),
   row("PartnerOnboardingInvite", "clerkSignInTokenId", "not-a-clerk-id", "Clerk sign-in token id, not a user id."),
@@ -252,342 +279,41 @@ export const JSON_FIELD_CLASSIFICATION: Readonly<
   "VolunteerProgram.benefits": noIdentity("Configured volunteer benefit options {id, label, conditions, enabled}. Benefit keys are not Clerk user ids."),
 };
 
-export type ParsedPrismaField = {
-  name: string;
-  typeName: string;
-  list: boolean;
-  optional: boolean;
-  fieldUnique: boolean;
+import {
+  parsePrismaSchema,
+  type ParsedPrismaField,
+  type ParsedPrismaModel,
+  type ParsedPrismaSchema,
+} from "./prisma-schema-parser";
+export {
+  parsePrismaSchema,
+  type ParsedPrismaField,
+  type ParsedPrismaModel,
+  type ParsedPrismaSchema,
 };
 
-export type ParsedPrismaModel = {
-  name: string;
-  fields: ParsedPrismaField[];
-  /** Bare field names from @@unique and @@id on this model. */
-  uniqueSets: string[][];
-};
-
-export type ParsedPrismaSchema = {
-  models: ParsedPrismaModel[];
-  /** Lines the text parser refused. Empty when the schema uses supported syntax. */
-  problems: string[];
-};
-
-const FIELD_RE = /^([A-Za-z_]\w*)\s+([A-Za-z_]\w*)(\[\])?(\?)?/;
-const MODEL_OPEN_RE = /^model\s+([A-Za-z_]\w*)\s*\{$/;
-const ENUM_OPEN_RE = /^enum\s+[A-Za-z_]\w*\s*\{$/;
-const CONFIG_OPEN_RE = /^(?:generator|datasource)\s+[A-Za-z_]\w*\s*\{$/;
-
-function snippet(line: string): string {
-  const compact = line.replace(/\s+/g, " ").trim();
-  return compact.length > 160 ? `${compact.slice(0, 157)}...` : compact;
-}
-
-/**
- * Remove line comments and block comments, including ones that span lines.
- * Quoted strings are left intact. Newlines inside a block comment are kept
- * so later lines stay on their own line.
- */
-function stripPrismaComments(schemaText: string): {
-  text: string;
-  problems: string[];
-} {
-  const problems: string[] = [];
-  let out = "";
-  let quote: "'" | '"' | null = null;
-
-  for (let i = 0; i < schemaText.length; i += 1) {
-    const c = schemaText[i];
-    const next = schemaText[i + 1];
-    if (quote) {
-      out += c;
-      if (c === "\\") {
-        if (next !== undefined) {
-          out += next;
-          i += 1;
-        }
-        continue;
-      }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      quote = c;
-      out += c;
-      continue;
-    }
-    if (c === "/" && next === "/") {
-      i += 1;
-      while (i + 1 < schemaText.length && schemaText[i + 1] !== "\n") i += 1;
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      i += 2;
-      let closed = false;
-      while (i < schemaText.length) {
-        if (schemaText[i] === "*" && schemaText[i + 1] === "/") {
-          i += 1;
-          closed = true;
-          break;
-        }
-        if (schemaText[i] === "\n") out += "\n";
-        i += 1;
-      }
-      if (!closed) problems.push("unclosed block comment");
-      continue;
-    }
-    out += c;
+function inactiveMarkerProblems(
+  key: string,
+  entry: AccountReferenceEntry,
+  fields: Map<string, ParsedPrismaField & { model: string; uniqueSets: string[][] }>,
+): string[] {
+  const marker = entry.inactiveWhen!;
+  const name = typeof marker === "string" ? marker : marker.field;
+  const field = fields.get(fieldKey(entry.model, name));
+  if (!field) return [`${key} inactiveWhen ${name} is not a field of ${entry.model}`];
+  if (name === entry.field) return [`${key} inactiveWhen ${name} is the Clerk-id field itself`];
+  if (field.uniqueSets.some((set) => set.includes(name) && set.includes(entry.field))) {
+    return [`${key} inactiveWhen ${name} is in a unique key with ${entry.field}`];
   }
-
-  if (quote) problems.push("unclosed string");
-  return { text: out, problems };
-}
-
-function extractBalanced(
-  source: string,
-  openIndex: number,
-  open: string,
-  close: string,
-): { inner: string; end: number } | null {
-  if (source[openIndex] !== open) return null;
-  let depth = 0;
-  let quote: "'" | '"' | null = null;
-  for (let i = openIndex; i < source.length; i += 1) {
-    const c = source[i];
-    if (quote) {
-      if (c === "\\") {
-        i += 1;
-        continue;
-      }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      quote = c;
-      continue;
-    }
-    if (c === open) depth += 1;
-    else if (c === close) {
-      depth -= 1;
-      if (depth === 0) {
-        return { inner: source.slice(openIndex + 1, i), end: i + 1 };
-      }
-    }
+  if (typeof marker === "string") {
+    return field.typeName === "DateTime" && field.optional && !field.list
+      ? []
+      : [`${key} inactiveWhen ${name} must be a nullable DateTime field (got ${typeLabel(field)})`];
   }
-  return null;
-}
-
-function splitTopLevel(source: string, separator: string): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  let paren = 0;
-  let bracket = 0;
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < source.length; i += 1) {
-    const c = source[i];
-    if (quote) {
-      if (c === "\\") {
-        i += 1;
-        continue;
-      }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      quote = c;
-      continue;
-    }
-    if (c === "(") paren += 1;
-    else if (c === ")") paren -= 1;
-    else if (c === "[") bracket += 1;
-    else if (c === "]") bracket -= 1;
-    else if (c === separator && paren === 0 && bracket === 0) {
-      parts.push(source.slice(start, i));
-      start = i + 1;
-    }
+  if (field.typeName !== "String" || field.list) {
+    return [`${key} inactiveWhen ${name} must be a String field to compare with a value (got ${typeLabel(field)})`];
   }
-  parts.push(source.slice(start));
-  return parts;
-}
-
-/** `name` or `name(sort: Desc)` / `name(length: 10)` → `name`. */
-function bareFieldName(token: string): string | null {
-  const trimmed = token.trim();
-  const match = trimmed.match(/^([A-Za-z_]\w*)(.*)$/);
-  if (!match) return null;
-  const rest = match[2].trim();
-  if (rest === "") return match[1];
-  if (!rest.startsWith("(")) return null;
-  const wrapped = extractBalanced(rest, 0, "(", ")");
-  if (!wrapped || rest.slice(wrapped.end).trim() !== "") return null;
-  return match[1];
-}
-
-/**
- * Index of the `[` opening the field list in a `@@unique` / `@@id`
- * argument list. Top-level only: `fields:` inside a quoted `map` or
- * `name` is not a field list. Null when the list is missing or ambiguous.
- */
-function fieldListAt(argsInner: string): number | null {
-  let offset = 0;
-  let found: number | null = null;
-  const parts = splitTopLevel(argsInner, ",");
-  for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index];
-    const trimmed = part.trim();
-    const lead = part.length - part.trimStart().length;
-    let here: number | null = null;
-    if (trimmed.startsWith("[")) {
-      here = offset + lead;
-    } else {
-      const named = /^fields\s*:/.exec(trimmed);
-      if (named) {
-        const after = lead + named[0].length;
-        const tail = part.slice(after);
-        const tailLead = tail.length - tail.trimStart().length;
-        const bracket = after + tailLead;
-        if (part[bracket] !== "[") return null;
-        here = offset + bracket;
-      }
-    }
-    if (here !== null) {
-      if (found !== null) return null;
-      found = here;
-    }
-    offset += part.length;
-    if (index < parts.length - 1) offset += 1;
-  }
-  return found;
-}
-
-/**
- * Field names from `@@unique` / `@@id`, positional `[...]` or
- * `fields: [...]`, with per-field arguments stripped.
- * Returns null when the attribute is not a form this parser accepts.
- */
-function parseKeyFieldNames(line: string): string[] | null {
-  const header = line.match(/^@@(?:unique|id)\b/);
-  if (!header) return null;
-  const open = line.indexOf("(", header[0].length);
-  if (open < 0 || line.slice(header[0].length, open).trim() !== "") return null;
-  const args = extractBalanced(line, open, "(", ")");
-  if (!args || line.slice(args.end).trim() !== "") return null;
-
-  const listAt = fieldListAt(args.inner);
-  if (listAt === null) return null;
-  const list = extractBalanced(args.inner, listAt, "[", "]");
-  if (!list) return null;
-
-  const names: string[] = [];
-  for (const part of splitTopLevel(list.inner, ",")) {
-    if (part.trim() === "") continue;
-    const name = bareFieldName(part);
-    if (!name) return null;
-    names.push(name);
-  }
-  return names.length > 0 ? names : null;
-}
-
-type OpenBlock =
-  | { kind: "model"; model: ParsedPrismaModel }
-  | { kind: "enum" }
-  | { kind: "config" };
-
-/**
- * Text parser for prisma/schema.prisma. Prisma.dmmf is not available from
- * the prisma-client generator this repo uses. Block comments are stripped
- * first. A non-empty line that is not a supported declaration, field, `@@`
- * attribute, or closing brace is reported in `problems` rather than skipped.
- */
-export function parsePrismaSchema(schemaText: string): ParsedPrismaSchema {
-  const stripped = stripPrismaComments(schemaText);
-  const problems = [...stripped.problems];
-  const models: ParsedPrismaModel[] = [];
-  let block: OpenBlock | null = null;
-
-  for (const rawLine of stripped.text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-
-    if (!block) {
-      const opened = line.match(MODEL_OPEN_RE);
-      if (opened) {
-        block = {
-          kind: "model",
-          model: { name: opened[1], fields: [], uniqueSets: [] },
-        };
-        continue;
-      }
-      if (ENUM_OPEN_RE.test(line)) {
-        block = { kind: "enum" };
-        continue;
-      }
-      if (CONFIG_OPEN_RE.test(line)) {
-        block = { kind: "config" };
-        continue;
-      }
-      problems.push(`unrecognized schema line: ${snippet(line)}`);
-      continue;
-    }
-
-    if (line === "}") {
-      if (block.kind === "model") models.push(block.model);
-      block = null;
-      continue;
-    }
-
-    if (block.kind === "enum") {
-      if (/^[A-Za-z_]\w*(?:\s+@|$)/.test(line) || line.startsWith("@@")) continue;
-      problems.push(`unrecognized schema line: ${snippet(line)}`);
-      continue;
-    }
-
-    if (block.kind === "config") {
-      if (/^[A-Za-z_]\w*\s*=/.test(line)) continue;
-      problems.push(`unrecognized schema line: ${snippet(line)}`);
-      continue;
-    }
-
-    const model = block.model;
-    if (line.startsWith("@@")) {
-      const keyAttr = line.match(/^@@(unique|id)\b/);
-      if (keyAttr) {
-        const names = parseKeyFieldNames(line);
-        if (!names) {
-          problems.push(
-            `unparsed @@${keyAttr[1]} on ${model.name}: ${snippet(line)}`,
-          );
-        } else {
-          model.uniqueSets.push(names);
-        }
-      }
-      continue;
-    }
-
-    const field = line.match(FIELD_RE);
-    const rest = field ? line.slice(field[0].length).trim() : "";
-    if (!field || (rest !== "" && !rest.startsWith("@"))) {
-      problems.push(
-        `unrecognized schema line in ${model.name}: ${snippet(line)}`,
-      );
-      continue;
-    }
-    model.fields.push({
-      name: field[1],
-      typeName: field[2],
-      list: Boolean(field[3]),
-      optional: Boolean(field[4]),
-      fieldUnique: /(?<!@)@(?:unique|id)\b/.test(rest),
-    });
-  }
-
-  if (block?.kind === "model") {
-    problems.push(`unclosed model ${block.model.name}`);
-  } else if (block) {
-    problems.push(`unclosed ${block.kind} block`);
-  }
-
-  return { models, problems };
+  return marker.equals.trim() ? [] : [`${key} inactiveWhen ${name} needs a non-empty value`];
 }
 
 function fieldKey(model: string, field: string): string {
@@ -599,11 +325,16 @@ function typeLabel(field: ParsedPrismaField): string {
 }
 
 /**
- * Problems in the registry relative to `schemaText`. Pure: the real registry
- * and JSON classification are closed over, so a test proves non-vacuity by
- * editing the schema string rather than the collected set.
+ * Problems in the registry relative to `schemaText`. Pure. The registry is a
+ * parameter (the real one by default), so a test of a registry rule passes an
+ * edited registry; JSON_FIELD_CLASSIFICATION is still closed over, so a test
+ * of a schema rule or a JSON classification edits the schema string instead
+ * (#357 r4691063394).
  */
-export function checkRegistryCompleteness(schemaText: string): string[] {
+export function checkRegistryCompleteness(
+  schemaText: string,
+  registry: readonly AccountReferenceEntry[] = ACCOUNT_REFERENCE_REGISTRY,
+): string[] {
   const parsed = parsePrismaSchema(schemaText);
   const problems = [...parsed.problems];
   if (parsed.models.length <= MIN_PARSED_MODELS) {
@@ -629,7 +360,7 @@ export function checkRegistryCompleteness(schemaText: string): string[] {
   const coveredScalars = new Set<string>();
   const jsonPathCounts = new Map<string, number>();
 
-  for (const entry of ACCOUNT_REFERENCE_REGISTRY) {
+  for (const entry of registry) {
     const key = fieldKey(entry.model, entry.field);
     if (!entry.reason.trim()) {
       problems.push(`${key} has an empty reason`);
@@ -654,17 +385,45 @@ export function checkRegistryCompleteness(schemaText: string): string[] {
         );
       }
       coveredScalars.add(key);
-      const inUnique =
+      const inSingleColumnKey =
         field.fieldUnique ||
-        field.uniqueSets.some((set) => set.includes(field.name));
-      if (
-        inUnique &&
-        entry.policy !== "unique-collapse" &&
-        entry.policy !== "not-a-clerk-id" &&
-        !(entry.model === "EventCheckinAssignment" && entry.field === "userId" && entry.policy === "credential")
-      ) {
+        field.uniqueSets.some(
+          (set) => set.length === 1 && set[0] === field.name,
+        );
+      const inCompositeKey = field.uniqueSets.some(
+        (set) => set.length > 1 && set.includes(field.name),
+      );
+      // A credential row never moves: an active grant makes the planner
+      // block, and an inactive one (its inactiveWhen field set) stays on the
+      // merged-away account as history. So it can't collide in a composite
+      // key such as (eventSponsorId, clerkUserId), where it is the stricter
+      // answer for an access grant (#357 r4685328460, r4686757097). A key on
+      // the Clerk id alone is one row per account, like UserProfile, so
+      // credential there would block every merge (#357 r4686759170). In a
+      // composite key the inactive marker is data, not prose, so the planner
+      // can read it (#357 r4687944428).
+      const allowed =
+        entry.policy === "unique-collapse" ||
+        entry.policy === "not-a-clerk-id" ||
+        (entry.policy === "credential" && !inSingleColumnKey);
+      if ((inSingleColumnKey || inCompositeKey) && !allowed) {
+        // Offer credential only where it would pass (#357 r4687943906).
+        const expected = inSingleColumnKey
+          ? "unique-collapse"
+          : "unique-collapse, or credential with inactiveWhen for an access grant";
         problems.push(
-          `${key} is part of a unique key but policy is ${entry.policy}; expected unique-collapse`,
+          `${key} is part of a unique key but policy is ${entry.policy}; expected ${expected}`,
+        );
+      }
+      if (entry.inactiveWhen !== undefined) {
+        if (entry.policy !== "credential") {
+          problems.push(`${key} sets inactiveWhen but policy is ${entry.policy}; only credential rows use it`);
+        } else {
+          problems.push(...inactiveMarkerProblems(key, entry, fields));
+        }
+      } else if (entry.policy === "credential" && inCompositeKey && !inSingleColumnKey) {
+        problems.push(
+          `${key} is a credential in a composite unique key but has no inactiveWhen; name the field that marks an inactive row`,
         );
       }
       continue;
