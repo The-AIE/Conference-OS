@@ -126,6 +126,7 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("Session", "speakerClerkUserId", "move", "Clerk user of the primary speaker. Reassign the link."),
   row("SessionSpeaker", "clerkUserId", "move", "Clerk user linked to this speaker row. Reassign the link."),
   row("SponsorBenefitStatus", "completedBy", "move", "Schema comment: Clerk user id of the sponsor or organizer who completed the benefit."),
+  row("SponsorEntitlementSource", "approvedByUserId", "immutable", "Original organizer who approved an event sponsorship exception. Retain the recorded identity for audit."),
   row("SponsorInventoryCommitment", "updatedBy", "move", "Schema comment: Clerk user id of the organizer who updated the commitment."),
   row("Sponsor", "clerkUserId", "credential", "Clerk user linked to the sponsor. sponsorForUser reads this id before the contact email, and sponsor portal actions permit sponsorship mutations from that row. authorizePartnerLogoUpload accepts it too. Moving it transfers the grant. Planner blocks; an owner re-grants by hand."),
   row("ApiKey", "createdBy", "credential", "Clerk user who owns the key (mcp-oauth.ts writes createdBy from clerkUserId). The key grants access and must never transfer; planner blocks."),
