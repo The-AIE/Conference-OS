@@ -22,10 +22,27 @@ not proof of contract terms, payment, or benefit fulfillment.
 
 ## Sponsor access
 
-Sponsor workspace access is not granted by knowing a URL. It depends on an
-event-specific sponsor association and, in a live installation, the account or
-invitation the organizer configured. Use the exact portal link supplied by the
-organizer and confirm the event and organization at the top of the page.
+Open `/sponsor` to see your sponsorships. Choose a company and event to
+open its dashboard. An active sponsor administrator can manage the specific
+sponsorship they were assigned, even if they also use their account as a
+speaker or reviewer. Being a booth representative alone does not open the
+dashboard. Removing an administrator assignment ends that access.
+
+A sponsor morning brief requires a verified email address for the account
+with access to that event. If you manage several companies at the same event,
+your in-app brief groups their booths and open tasks by company. Your scheduled
+email combines only the companies where that verified address is the primary
+contact and your account has access. Open the sponsor portal to choose a
+dashboard. If a company is missing, check your account and contact details
+with the organizer.
+
+Scheduled sponsor briefs use a general greeting. Text reminders require SMS
+consent on your active event registration with the same account, email and
+phone number. Push notifications go only to active devices linked to that
+account and email address. Your communication preferences still apply.
+If account verification stays unavailable after retries, the event skips
+scheduled sponsor briefs for that morning. Other event roles remain eligible
+for their own briefs.
 
 The portal can include:
 
@@ -63,9 +80,12 @@ Use approved image, video, PDF, and URL assets. Check that links use HTTPS, that
 you own or have permission to publish the content, and that the public booth
 does not expose contracts, internal notes, credentials, or attendee data.
 
-Physical booth inventory may not be available until the organizer publishes
-it. A temporary hold is not a final assignment; follow the confirmation shown
-by the portal.
+Physical booths become available after the organizer publishes inventory.
+Your level may include a booth, the organizer may list your level for a
+specific booth, or a purchased add-on may grant access. Size and level
+restrictions still apply. Confirm your hold within 30 minutes. If eligibility
+changes before confirmation, you can release the hold or ask the organizer
+for help. Existing assignments stay visible.
 
 ## Leads and attendee consent
 
@@ -114,9 +134,12 @@ You can redeem an onboarding link with an account you already use as a speaker, 
 
 The onboarding grant is tied to the invitation: it opens the wizard for this company, and logo uploads are accepted only for the event in the invitation. What the wizard saves is not limited to that event. The company name, website, description, and contacts are company-wide and show wherever this company appears, including its other events. Saving a logo updates both the company's shared logo and this event's logo. Any other event of this company that has no event-specific logo shows the new shared logo too.
 
-Redeeming the link also links your account to this sponsor company and, while your email remains a current contact for it, can open the company's sponsor portal, which lists every event the company sponsors. The sponsor portal currently shows only one company per account. If your account is already linked to a different sponsor company, the portal may keep showing that company instead of this one, and it never shows both. This does not affect the wizard: your access to it for this invitation depends only on the invitation, not on which company the portal shows. Linking does not give access to any company you were not invited for.
-
-Removing a linked contact also clears its stored portal account binding. Adding a contact does not grant sponsor portal or attendee export access. Portal access requires an explicitly linked account whose email remains on the sponsor contact record.
+A company can also have an existing account link. It gives that account
+access to all events the company sponsors while the account’s verified
+email remains a current contact. Removing a linked contact clears that
+company link. Separate event administrator assignments still apply. An
+organization with both kinds of access appears once per sponsorship.
+Adding a contact alone never grants portal or attendee export access.
 
 If a sponsorship change reports “Request conflicts with current resource state”, refresh the page and try again.
 

@@ -77,7 +77,7 @@ export async function sendMorningBriefToRecipient(
     };
   }
 
-  const brief = await assembleMorningBrief({
+  const brief = recipient.role === 'sponsor' && recipient.eventId !== event.id ? null : await assembleMorningBrief({
     event,
     email: recipient.email,
     name: recipient.name,
@@ -97,7 +97,7 @@ export async function sendMorningBriefToRecipient(
 
   const emailOutcome = await sendMorningBriefEmail(brief, recipient.email);
   const smsOutcome = await sendMorningBriefSms(brief, recipient);
-  const pushOutcome = await sendMorningBriefPush(brief, recipient.email);
+  const pushOutcome = await sendMorningBriefPush(brief, recipient.email, recipient.clerkUserId);
 
   return {
     email: recipient.email,
@@ -181,7 +181,7 @@ async function sendMorningBriefSms(
   brief: MorningBrief,
   recipient: Pick<
     MorningBriefRecipientData,
-    'email' | 'phone' | 'smsConsent'
+    'email' | 'phone' | 'smsConsent' | 'clerkUserId'
   >
 ): Promise<{ sent: boolean; reason: string }> {
   const phone = normalizePhone(recipient.phone);
@@ -198,7 +198,7 @@ async function sendMorningBriefSms(
   // For registration rows, smsConsent must be true. For other roles without
   // the flag, require explicit opted-in... defaults are opted-in, so we only
   // skip when consent is false. Attendee path sets smsConsent from reg.
-  if (recipient.smsConsent !== true && brief.role === 'attendee') {
+  if (recipient.smsConsent !== true && (brief.role === 'attendee' || brief.role === 'sponsor')) {
     return { sent: false, reason: 'no_sms_consent' };
   }
 
@@ -229,6 +229,25 @@ async function sendMorningBriefSms(
   }
 
   const baseUrl = resolvePublicAppOrigin();
+  if (brief.role === 'sponsor') {
+    // A queued number can be a former company phone. Require this exact
+    // destination on a current consenting registration for the verified user.
+    if (!recipient.clerkUserId) return { sent: false, reason: 'no_sms_consent' };
+    const registrations = await prisma.registration.findMany({
+      where: {
+        eventId: brief.eventId,
+        clerkUserId: recipient.clerkUserId,
+        status: { in: ['CONFIRMED', 'CHECKED_IN'] },
+        smsConsent: true,
+      },
+      select: { email: true, phone: true },
+    });
+    if (!registrations.some(row =>
+      row.email.trim().toLowerCase() === email && normalizePhone(row.phone) === phone
+    )) {
+      return { sent: false, reason: 'no_sms_consent' };
+    }
+  }
   const body = buildMorningBriefSmsBody(brief, baseUrl);
   const result = await sendSms({ to: phone, body });
 
@@ -248,13 +267,38 @@ async function sendMorningBriefSms(
   return { sent: true, reason: 'ok' };
 }
 
+// Keep the relay's preference and delivery logic. Scope both device lookup
+// and stale-endpoint cleanup to the verified sponsor account and address.
+function sponsorDevices(email: string, clerkUserId: string): PushSubscriptionSendDb {
+  return {
+    pushSubscription: {
+      findMany: ({ take }) => prisma.pushSubscription.findMany({
+        where: {
+          email, clerkUserId,
+          OR: [{ expirationTime: null }, { expirationTime: { gt: BigInt(Date.now()) } }],
+        },
+        take,
+      }),
+      deleteMany: ({ where }) => prisma.pushSubscription.deleteMany({
+        where: { ...where, email, clerkUserId },
+      }),
+    },
+  };
+}
+
 export async function sendMorningBriefPush(
   brief: MorningBrief,
-  toEmail: string
+  toEmail: string,
+  clerkUserId?: string | null,
 ): Promise<{ sent: boolean; reason: string }> {
   const email = toEmail.trim().toLowerCase();
   if (!email) return { sent: false, reason: 'no_email' };
 
+  let pushDb = prisma as unknown as PushSubscriptionSendDb;
+  if (brief.role === 'sponsor') {
+    if (!clerkUserId) return { sent: false, reason: 'no_subscription' };
+    pushDb = sponsorDevices(email, clerkUserId);
+  }
   const baseUrl = resolvePublicAppOrigin();
   const payload = buildMorningBriefPushPayload(brief, baseUrl);
 
@@ -266,7 +310,7 @@ export async function sendMorningBriefPush(
   let result: Awaited<ReturnType<typeof sendPushToEmail>>;
   try {
     result = await sendPushToEmail(email, payload, {
-      pushDb: prisma as unknown as PushSubscriptionSendDb,
+      pushDb,
       prefDb: prisma as unknown as CommPreferenceDb,
       category: 'event_updates',
     });

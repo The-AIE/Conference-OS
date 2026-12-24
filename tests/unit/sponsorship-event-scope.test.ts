@@ -504,10 +504,11 @@ describe("offer and asset ids are strings before they reach Prisma (#418)", () =
 });
 
 describe("sponsorship export census (#411)", () => {
-  // #861: the comp-pass commands live in sponsor-passes.ts; the census covers both modules.
+  // Cover the core, comp-pass and physical booth command modules.
   const source = [
     readFileSync("src/lib/services/sponsorship.ts", "utf8"),
     readFileSync("src/lib/services/sponsor-passes.ts", "utf8"),
+    readFileSync("src/lib/services/sponsor-booths.ts", "utf8"),
   ].join("\n");
   const exported = [...source.matchAll(/export async function (\w+)/g)].map((match) => match[1]!);
 
@@ -529,7 +530,7 @@ describe("sponsorship export census (#411)", () => {
     const missing = exported.filter((name) => !signatureOf(name).includes("eventId"));
     // Both allocation entry points carry eventId in the same validated input schema.
     expect(missing.sort()).toEqual(["allocateCompTickets", "allocateCompTicketsWithClient", "claimCompTicket", "sponsorForUser"]);
-    expect(exported).toHaveLength(41);
+    expect(exported).toHaveLength(43);
     expect(source).toContain("eventId: z.string().min(1)");
     expect(source).toContain("where: { claimTokenHash: tokenHash, eventId: event.id }");
     expect(source).toContain(

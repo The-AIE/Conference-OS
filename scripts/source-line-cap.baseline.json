@@ -273,7 +273,7 @@
   },
   {
     "path": "src/lib/morning-brief-data.ts",
-    "lines": 889
+    "lines": 815
   },
   {
     "path": "src/lib/morning-brief.ts",
@@ -301,7 +301,7 @@
   },
   {
     "path": "src/lib/services/sponsorship.ts",
-    "lines": 1123
+    "lines": 995
   },
   {
     "path": "src/lib/site-chrome-config.ts",

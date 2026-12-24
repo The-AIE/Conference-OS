@@ -174,7 +174,7 @@ describe('RETIRED is terminal (#992 service mutations)', () => {
   it('confirmBooth refuses a RETIRED row (stale hold confirm)', async () => {
     mocks.eventSponsorFindFirst.mockResolvedValue({ id: 'es_1', eventId: 'event_1' });
     mocks.updateMany.mockResolvedValue({ count: 0 });
-    mocks.findFirst.mockResolvedValue({ ...RETIRED });
+    mocks.findFirst.mockResolvedValueOnce(null).mockResolvedValue({ ...RETIRED });
     await expect(confirmBooth('event_1', 'es_1', 'booth_89')).rejects.toMatchObject(retiredFailure);
     expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
     expect(mocks.eventSponsorUpdateMany).not.toHaveBeenCalled();
@@ -202,7 +202,7 @@ describe('RETIRED is terminal (#992 service mutations)', () => {
     mocks.updateMany.mockResolvedValue({ count: 0 });
     await expect(releaseBooth('event_1', 'booth_89')).rejects.toMatchObject(retiredFailure);
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { id: 'booth_89', eventId: 'event_1', status: { not: 'RETIRED' } },
+      where: { id: 'booth_89', eventId: 'event_1', status: 'AVAILABLE', eventSponsorId: 'es_1' },
       data: { status: 'AVAILABLE', eventSponsorId: null, heldUntil: null },
     });
     expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();

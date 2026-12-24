@@ -9,9 +9,9 @@ import {
   requireAuthOrDemoEventSponsor,
 } from "@/lib/auth";
 import { buildSignInUrl } from "@/lib/auth-redirect";
+import { sponsorAccessForUser } from "@/lib/sponsor-access";
 import { prisma } from "@/lib/db";
 import {
-  sponsorForUser,
   computeCompAllotmentUsage,
   getEffectiveBenefitsForEventSponsor,
   resolveCompAllotment,
@@ -69,8 +69,16 @@ export default async function SponsorshipDetailPage({
   const user = demoPreview ? null : await getCurrentUser();
   if (!demoPreview && !user) redirect(buildSignInUrl(returnPath));
 
+  // Authorize before loading any private dashboard fields. Only a verified
+  // demo session or a site administrator may skip the sponsorship check.
+  const grant = user && user.role !== "admin"
+    ? (await sponsorAccessForUser(user.id, user.email, { id: eventSponsorId }))
+        .find((row) => row.id === eventSponsorId)
+    : null;
+  if (user && user.role !== "admin" && !grant) redirect("/sponsor");
+
   const es = await prisma.eventSponsor.findUnique({
-    where: { id: eventSponsorId },
+    where: grant ?? { id: eventSponsorId },
     select: {
       id: true,
       eventId: true,
@@ -161,18 +169,6 @@ export default async function SponsorshipDetailPage({
   });
 
   if (!es) notFound();
-
-  // Access: linked sponsor account, contact-email match (auto-link), or admin.
-  // Demo Mode: already verified demoMode EventSponsor in the gate above.
-  if (!demoPreview) {
-    if (!user) redirect(buildSignInUrl(returnPath));
-    if (user.role !== "admin") {
-      const sponsor = await sponsorForUser(user.id, user.email);
-      if (!sponsor || sponsor.id !== es.sponsorId) {
-        redirect("/sponsor");
-      }
-    }
-  }
 
   const pickableBooths = await listBoothsForSponsor(es.id);
   const myBooth = activeBoothFor(es.booths) ?? null;
