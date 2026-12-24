@@ -19,7 +19,9 @@ const mocks = vi.hoisted(() => ({
   getCompTicketUsage: vi.fn(),
 }));
 
-vi.mock("@/lib/sponsor-access", () => ({ sponsorAccessForUser: mocks.sponsorAccessForUser }));
+vi.mock("@/lib/sponsor-access", async original => ({
+  ...await original<object>(), sponsorAccessForUser: mocks.sponsorAccessForUser,
+}));
 vi.mock("@/lib/auth", () => ({
   requireAuthOrDemoEventSponsor: mocks.access,
   getCurrentUser: mocks.currentUser,
@@ -118,6 +120,7 @@ function pageProps() {
 }
 
 type DashboardProps = {
+  companyProfile: ReactElement<{ company: object }> | null;
   eventSponsor: Record<string, unknown>;
   passesPanel: CompPassesPanel;
   addOns: Array<Record<string, unknown>>;
@@ -365,6 +368,8 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         }),
       }),
     );
+    expect(query.select.reps).toBe(false);
+    expect(props.companyProfile).toBeNull();
     expect(query.select).not.toHaveProperty("contractUrl");
     expect(query.select).not.toHaveProperty("stripePaymentId");
     expect(query.select).not.toHaveProperty("notes");
@@ -387,8 +392,28 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "site-admin" });
     mocks.currentUser.mockResolvedValue({ id: "site-admin", role: "admin" });
     const page = (await SponsorshipDetailPage(pageProps())) as SponsorPageElement;
+    expect(dashboardPropsFrom(page).companyProfile).toBeNull();
     expect(dashboardPropsFrom(page).eventSponsor.id).toBe(EVENT_SPONSOR_ID);
     expect(mocks.sponsorAccessForUser).not.toHaveBeenCalled();
+  });
+
+  it("only sends the four company fields to a current membership editor", async () => {
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
+    const row = await mocks.eventSponsorFindUnique();
+    mocks.eventSponsorFindUnique.mockResolvedValue({ ...row, reps: [] });
+    const legacy = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
+    expect(dashboardPropsFrom(legacy).companyProfile).toBeNull();
+    const query = mocks.eventSponsorFindUnique.mock.calls.at(-1)?.[0];
+    expect(query.select.reps.where).toEqual({
+      clerkUserId: "owner-user", isSponsorAdmin: true, removedAt: null,
+      eventSponsor: { event: { demoMode: false } },
+    });
+    const company = { companyName: "Garden", website: null, logoUrl: null, description: "Tools" };
+    mocks.eventSponsorFindUnique.mockResolvedValue({
+      ...row, reps: [{ id: "admin" }], sponsor: { ...row.sponsor, ...company },
+    });
+    const admin = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
+    expect(dashboardPropsFrom(admin).companyProfile?.props.company).toEqual(company);
   });
 
   it("shows only the claimed attendee name to the owning sponsor", async () => {

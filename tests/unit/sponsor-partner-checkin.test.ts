@@ -35,7 +35,9 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock("@/lib/sponsor-access", () => ({ sponsorAccessForUser: mocks.sponsorAccessForUser }));
+vi.mock("@/lib/sponsor-access", async original => ({
+  ...await original<object>(), sponsorAccessForUser: mocks.sponsorAccessForUser,
+}));
 vi.mock("@/lib/db", () => ({
   prisma: {
     discountCode: {

@@ -16,7 +16,7 @@ import {
   deleteOrgPartnerContact,
   updateOrgPartnerContact,
 } from "@/lib/org-partner-contacts";
-import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
+import { companyFields, companyLogo } from "@/lib/sponsor-company-profile";
 import { recordActivity } from "@/lib/activity-write-server";
 import { ACTIVITY_EVENT_NAMES } from "@/lib/activity-write";
 import {
@@ -71,31 +71,14 @@ export async function saveOnboardingProfileAction(
   const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
   return boundAction(inviteId, actor, async (access, tx) => {
-    const companyName = input.companyName.trim();
-    if (!companyName || companyName.length > 120) {
-      return { success: false, error: "Enter a company name (max 120 characters)." };
+    const parsed = companyFields.safeParse(input);
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.issues[0]?.path[0] === "companyName"
+        ? "Enter a company name (max 120 characters)." : "Check the website and description." };
     }
-
-    let website: string | null = null;
-    try {
-      website =
-        input.website.trim() === ""
-          ? null
-          : normalizeOptionalHttpUrl(input.website, { label: "Website" });
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : "Enter a valid website URL.",
-      };
-    }
-
     await tx.sponsor.update({
       where: { id: access.invite.sponsorId },
-      data: {
-        companyName,
-        website,
-        description: input.description.trim() || null,
-      },
+      data: parsed.data,
     });
     await saveWizardStep(inviteId, "contacts", tx);
     return { success: true };
@@ -156,19 +139,9 @@ export async function saveOnboardingLogoAction(
   const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(() => null);
   if (!actor) return { success: false, error: SIGN_IN_ERROR };
   return boundAction(inviteId, actor, async (access, tx) => {
-    let normalized: string | null = null;
-    try {
-      normalized =
-        logoUrl.trim() === ""
-          ? null
-          : normalizeOptionalHttpUrl(logoUrl, { label: "Logo URL", kind: "image" });
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : "Enter a valid image URL.",
-      };
-    }
-
+    const parsed = companyLogo.safeParse(logoUrl);
+    if (!parsed.success) return { success: false, error: "Enter a valid HTTPS image URL." };
+    const normalized = parsed.data;
     await tx.sponsor.update({
       where: { id: access.invite.sponsorId },
       data: { logoUrl: normalized },

@@ -8,10 +8,7 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  CheckSquare,
-  Square,
-  Gift,
-  Monitor,
+  CheckSquare, Square, Gift, Monitor,
   Plus,
   Trash2,
   ExternalLink,
@@ -105,6 +102,7 @@ import type {
 } from './sponsor-dashboard-types';
 
 interface Props {
+  companyProfile?: React.ReactNode;
   eventSponsor: EventSponsorDashboardView;
   /** Receive the sponsor success checklist assembled from page-level state. */
   successChecklist?: SuccessChecklist | null;
@@ -132,6 +130,7 @@ interface Props {
 
 export default function SponsorDashboard({
   eventSponsor: es,
+  companyProfile,
   successChecklist = null,
   myBooth,
   pickableBooths,
@@ -195,6 +194,8 @@ export default function SponsorDashboard({
         {es.sponsor.companyName} · benefits used: {done}/{effectiveBenefits.length}
         {myBooth ? ` · booth ${myBooth.boothNumber} (${myBooth.sizeLabel})` : ''}
       </p>
+
+      {companyProfile}
 
       {partnerDiscount ? <PartnerDiscountCodePanel discount={partnerDiscount} partnerPagePath={partnerPagePath} registerLinkPath={registerLinkPath} /> : null}
 
