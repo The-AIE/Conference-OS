@@ -141,7 +141,7 @@
   },
   {
     "path": "src/app/(public)/sponsor/[eventSponsorId]/sponsor-dashboard.tsx",
-    "lines": 1049
+    "lines": 645
   },
   {
     "path": "src/app/api/uploadthing/core.ts",
