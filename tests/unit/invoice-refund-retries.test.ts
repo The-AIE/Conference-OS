@@ -21,6 +21,7 @@ function tx(id: number) {
   return {
     $queryRaw: async () => { guard(); if (mem.held || mem.owner) return [{ locked: false }]; mem.owner = id; return [{ locked: true }]; },
     auditLog: {
+      findMany: async () => { guard(); return []; },
       findUnique: async ({ where }: { where: { id: string } }) => { guard(); return byId(mem.audits, where.id); },
       upsert: async ({ where, update, create }: { where: { id: string }; update: { diff?: unknown }; create: Row }) => {
         guard();
@@ -39,6 +40,9 @@ function tx(id: number) {
       update: async ({ where, data }: { where: { id: string }; data: { payload: unknown } }) => { guard(); const row = byId(mem.events, where.id); if (!row) throw new Error('missing event'); row.payload = data.payload; return row; },
       createMany: async ({ data }: { data: Row[] }) => { guard(); let count = 0; for (const row of data) { if (byId(mem.events, String(row.id))) continue; mem.events.push({ id: String(row.id), eventId: row.eventId, name: row.name, createdAt: row.createdAt ?? new Date(), payload: row.payload }); count += 1; } return { count }; },
     },
+    // Subjects in this mock are invoice-owned; ownership filtering is covered by the integration suite.
+    registration: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => { guard(); return where.id.in.map(id => ({ id })); } },
+    groupOrder: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => { guard(); return where.id.in.map(id => ({ id })); } },
     pendingRefund: {
       findMany: async ({ where, take }: { where: { status?: string; id?: { gt?: string }; OR?: Array<{ stripeRefundId?: { in: string[] }; paymentIntentId?: { in: string[] } }> }; take?: number }) => {
         guard();

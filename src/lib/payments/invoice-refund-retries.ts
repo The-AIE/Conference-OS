@@ -9,6 +9,7 @@ import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
 import { stripe } from '@/lib/stripe';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
+import { captureId } from './invoice-capture-evidence';
 import { paymentAuditData } from './payment-audit';
 import { rejectedRefundScope } from './rejected-payment-refund';
 import { readTerminalRefundStatus } from './refund-terminal-delivery';
@@ -329,7 +330,38 @@ export async function retryDueInvoiceRefunds(
       orderBy: { id: 'asc' },
       take: PAGE_SIZE,
     });
+    // A succeeded refund for the same subject and payment means the money already went back.
+    const orphanPayments = [...new Set(failedOnly.map(row => row.paymentIntentId))];
+    const orphanSucceeded = orphanPayments.length
+      ? await tx.pendingRefund.findMany({
+        where: { status: 'SUCCEEDED', paymentIntentId: { in: orphanPayments } },
+        select: { subjectId: true, paymentIntentId: true },
+      })
+      : [];
+    // An orphan has no activity row, so invoice ownership comes from the subject or its capture evidence.
+    const orphanSubjects = async (kind: 'REGISTRATION' | 'GROUP_ORDER') => {
+      const ids = [...new Set(failedOnly.filter(row => (row.subjectKind === 'GROUP_ORDER') === (kind === 'GROUP_ORDER')).map(row => row.subjectId))];
+      if (!ids.length) return new Set<string>();
+      const found = kind === 'GROUP_ORDER'
+        ? await tx.groupOrder.findMany({ where: { id: { in: ids }, ticketOrderId: { not: null } }, select: { id: true } })
+        : await tx.registration.findMany({ where: { id: { in: ids }, ticketOrderId: { not: null } }, select: { id: true } });
+      return new Set(found.map(row => row.id));
+    };
+    const invoiceRegistrations = await orphanSubjects('REGISTRATION');
+    const invoiceGroups = await orphanSubjects('GROUP_ORDER');
+    const captureRows = orphanPayments.length
+      ? await tx.auditLog.findMany({ where: { id: { in: orphanPayments.map(captureId) }, action: 'invoice.capture' }, select: { id: true } })
+      : [];
+    const capturedPayments = new Set(captureRows.map(row => row.id));
+    const orphanInvoiceOwned = (pending: { subjectKind: string; subjectId: string; paymentIntentId: string }) =>
+      (pending.subjectKind === 'GROUP_ORDER' ? invoiceGroups : invoiceRegistrations).has(pending.subjectId)
+      || capturedPayments.has(captureId(pending.paymentIntentId));
     const knownPending = [...linked, ...failedOnly];
+    const alreadyRefunded = (subjectId: unknown, payment: string | null) => {
+      if (typeof subjectId !== 'string' || !payment) return false;
+      return knownPending.some(row => row.status === 'SUCCEEDED' && row.subjectId === subjectId && row.paymentIntentId === payment)
+        || orphanSucceeded.some(row => row.subjectId === subjectId && row.paymentIntentId === payment);
+    };
     const pendingFor = (payload: Payload) => {
       const refundId = stripeObjectId(payload.stripeRefundId, 're');
       if (refundId) {
@@ -343,6 +375,8 @@ export async function retryDueInvoiceRefunds(
     };
     const eligible = (row: PageRow, payload: Payload) => {
       if (payload.disposition === 'manual_review') return null;
+      // The activity can still read failed when a later succeeded delivery did not update it.
+      if (alreadyRefunded(payload.subjectId, stripeObjectId(payload.stripePaymentId, 'pi') ?? stripeObjectId(pendingFor(payload)?.paymentIntentId, 'pi'))) return null;
       if (typeof payload.sessionId === 'string' && payload.sessionId.startsWith('cs_') && !invoiceOwned(payload)) return null;
       const pending = pendingFor(payload);
       const failedActivity = payload.refundStatus === 'failed';
@@ -392,6 +426,7 @@ export async function retryDueInvoiceRefunds(
     for (const pending of failedOnly) {
       if (!stripeObjectId(pending.stripeRefundId, 're') || !stripeObjectId(pending.paymentIntentId, 'pi')) continue;
       if (claimed.has(`${pending.subjectId}:${pending.paymentIntentId}`)) continue;
+      if (alreadyRefunded(pending.subjectId, pending.paymentIntentId)) continue;
       const candidates = await tx.domainEvent.findMany({
         where: {
           name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
@@ -420,6 +455,8 @@ export async function retryDueInvoiceRefunds(
         if (enriched) await reserve(match, enriched);
         continue;
       }
+      // Without an activity row nothing else shows invoice ownership; ordinary checkout orphans are left alone.
+      if (!orphanInvoiceOwned(pending)) continue;
       const name = ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected;
       const idempotencyKey = `${name}:${pending.subjectKind === 'GROUP_ORDER' ? 'group:' : ''}${pending.subjectId}:${pending.paymentIntentId}`;
       const id = activityRowId(pending.eventId, name, idempotencyKey);

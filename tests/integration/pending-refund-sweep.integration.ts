@@ -57,6 +57,14 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
     return { db, event, registration, ticket };
   }
 
+  async function invoiceOwn(db: PrismaClient, eventId: string, registrationId: string) {
+    const order = await db.ticketOrder.create({ data: {
+      requestKey: randomUUID(), eventId, purchaserFirstName: 'Test', purchaserLastName: 'Buyer',
+      purchaserEmail: 'test@example.com', billingCompany: 'Co', billingContactName: 'Test Buyer',
+      billingEmail: 'test@example.com', billingAddress: '1 Main St', amountCents: 1000, dueAt: now,
+    } });
+    await db.registration.update({ where: { id: registrationId }, data: { ticketOrderId: order.id } });
+  }
   it('pages 150 stuck rows and a held lock does not scan', async () => {
     const db = getDb().client;
     await db.pendingRefund.createMany({ data: Array.from({ length: 150 }, (_, index) => ({
@@ -338,6 +346,7 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
 
   it('selects a failed PendingRefund that has no activity row', async () => {
     const { db, event, registration } = await seat();
+    await invoiceOwn(db, event.id, registration.id);
     vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
     await db.pendingRefund.create({ data: {
       stripeRefundId: 're_orphan_1', paymentIntentId: 'pi_orphan_1', subjectKind: 'REGISTRATION',
@@ -576,6 +585,52 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
       payload: { refundStatus: 'succeeded', stripeRefundId: 're_other_done' },
     });
     expect((await db.domainEvent.findUnique({ where: { id } }))?.payload).not.toMatchObject({ disposition: 'manual_review' });
+  });
+
+
+  it('does not retry a failed activity whose bound refund later succeeded in the ledger', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    await db.domainEvent.create({ data: {
+      id: `act_${registration.id}`, name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        refundStatus: 'failed', stripePaymentId: 'pi_late_ok', sessionId: 'in_late_ok', stripeRefundId: 're_late_ok',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 1, retryAt: now.getTime() - 1_000,
+      },
+    } });
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_late_ok', paymentIntentId: 'pi_late_ok', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'SUCCEEDED', resolvedAt: now,
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it('does not recover a failed orphan ledger row when the same payment already has a succeeded refund', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_orphan_failed', paymentIntentId: 'pi_orphan_ok', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'FAILED', resolvedAt: old,
+    } });
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_orphan_ok', paymentIntentId: 'pi_orphan_ok', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'SUCCEEDED', resolvedAt: now,
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it('does not recover a failed orphan ledger row for an ordinary checkout subject', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_checkout_orphan', paymentIntentId: 'pi_checkout_orphan', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'FAILED', createdAt: now,
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).not.toHaveBeenCalled();
+    expect(await db.domainEvent.count({ where: { name } })).toBe(0);
   });
 
 }, { runChild: createSetsidPostgresRunner() });
