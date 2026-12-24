@@ -22,6 +22,7 @@ const MAX_ATTEMPTS = 3;
 const CAPTURE_WINDOW_MS = 7 * 24 * 3_600_000;
 const MISSING_RETRY_DELAY_MS = 3_600_000;
 const CURSOR_ID = 'invoice-refund-retry-cursor';
+const ORPHAN_CURSOR_ID = 'invoice-refund-orphan-cursor';
 
 export type InvoiceRefundRetryResult = {
   attempted: number;
@@ -85,10 +86,21 @@ function providerPending(payload: Payload, now: number): boolean {
   return !(typeof payload.retryAt === 'number' && payload.retryAt <= now);
 }
 
-async function storedCursor(tx: Prisma.TransactionClient): Promise<string> {
-  const row = await tx.auditLog.findUnique({ where: { id: CURSOR_ID }, select: { diff: true } });
+async function storedCursor(tx: Prisma.TransactionClient, id = CURSOR_ID): Promise<string> {
+  const row = await tx.auditLog.findUnique({ where: { id }, select: { diff: true } });
   const cursor = payloadOf(row?.diff)?.cursor;
   return typeof cursor === 'string' ? cursor : '';
+}
+
+async function saveCursor(tx: Prisma.TransactionClient, id: string, action: string, cursor: string): Promise<void> {
+  await tx.auditLog.upsert({ where: { id }, update: { diff: { cursor } }, create: paymentAuditData(id, action, 'invoice-refund-retries', { cursor }) });
+}
+
+function invoiceOwned(payload: Payload): boolean {
+  return payload.reason === 'invoice_owned' || (stripeObjectId(payload.sessionId, 'in') ?? stripeObjectId(payload.ticketInvoiceId, 'in') ?? stripeObjectId(payload.invoiceId, 'in')) != null;
+}
+function usedLegacyScope(payload: Payload, subjectKind: Claim['subjectKind'], subjectId: string): boolean {
+  return payload.reason === 'inventory_reassigned' || payload.reason === 'discount_unavailable' || payload.reason === 'demo_mode' || payload.idempotencyKey === `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${subjectKind === 'GROUP_ORDER' ? 'group:' : ''}${subjectId}`;
 }
 
 function reviewOwner(payload: Payload): string | null {
@@ -131,6 +143,7 @@ function originalCaptureKey(
     if (invoiceId) return `conference-os-refund-ticket-invoice-${invoiceId}`;
   }
   const rowScope = `${subjectKind === 'GROUP_ORDER' ? 'group-order' : 'registration'}-${subjectId}`;
+  if (usedLegacyScope(payload, subjectKind, subjectId)) return `conference-os-refund-${rowScope}`;
   return `conference-os-refund-${rejectedRefundScope(rowScope, false, paymentIntent)}`;
 }
 
@@ -217,7 +230,7 @@ async function recordOutcome(claim: Claim, refund: { id: unknown; status?: strin
 }
 
 /**
- * Retry one page of due failed capture-owned refunds. The flag must be the exact string true;
+ * Retry one page of due failed invoice-owned refunds. The flag must be the exact string true;
  * every other value returns before a read, a write, or a provider call.
  */
 export async function retryDueInvoiceRefunds(
@@ -262,8 +275,9 @@ export async function retryDueInvoiceRefunds(
         },
       })
       : [];
+    const orphanCursor = await storedCursor(tx, ORPHAN_CURSOR_ID);
     const failedOnly = await tx.pendingRefund.findMany({
-      where: { status: 'FAILED' },
+      where: { status: 'FAILED', ...(orphanCursor ? { id: { gt: orphanCursor } } : {}) },
       orderBy: { id: 'asc' },
       take: PAGE_SIZE,
     });
@@ -281,6 +295,7 @@ export async function retryDueInvoiceRefunds(
     };
     const eligible = (row: PageRow, payload: Payload) => {
       if (payload.disposition === 'manual_review') return null;
+      if (typeof payload.sessionId === 'string' && payload.sessionId.startsWith('cs_') && !invoiceOwned(payload)) return null;
       const pending = pendingFor(payload);
       const failedActivity = payload.refundStatus === 'failed';
       // Pending activity whose ledger later failed is due now. A failed activity still waits on retryAt.
@@ -369,6 +384,11 @@ export async function retryDueInvoiceRefunds(
         retryAt: now - 1,
       };
       const row: PageRow = { id, eventId: pending.eventId, createdAt: pending.createdAt, payload: payload as Prisma.JsonValue };
+      if (pending.createdAt.getTime() <= now - CAPTURE_WINDOW_MS) {
+        await tx.domainEvent.createMany({ data: [{ id, eventId: pending.eventId, name, actorType: 'SYSTEM', dispatchedAt: pending.createdAt, createdAt: pending.createdAt, payload: payload as Prisma.InputJsonValue }], skipDuplicates: true });
+        await markReview(tx, row, payload);
+        continue;
+      }
       const claim = claimFor(row, payload, now);
       if (!claim) continue;
       const inserted = await tx.domainEvent.createMany({
@@ -377,7 +397,8 @@ export async function retryDueInvoiceRefunds(
           eventId: pending.eventId,
           name,
           actorType: 'SYSTEM',
-          dispatchedAt: new Date(now),
+          dispatchedAt: pending.createdAt,
+          createdAt: pending.createdAt,
           payload: {
             ...payload,
             refundAttempt: claim.attempt,
@@ -394,11 +415,9 @@ export async function retryDueInvoiceRefunds(
       claims.push(claim);
     }
     const next = rows.length < PAGE_SIZE ? '' : rows[rows.length - 1]?.id ?? '';
-    await tx.auditLog.upsert({
-      where: { id: CURSOR_ID },
-      update: { diff: { cursor: next } },
-      create: paymentAuditData(CURSOR_ID, 'invoice.refund_retry_cursor', 'invoice-refund-retries', { cursor: next }),
-    });
+    const orphanNext = failedOnly.length < PAGE_SIZE ? '' : failedOnly.at(-1)?.id ?? '';
+    await saveCursor(tx, CURSOR_ID, 'invoice.refund_retry_cursor', next);
+    await saveCursor(tx, ORPHAN_CURSOR_ID, 'invoice.refund_orphan_cursor', orphanNext);
     return { claims, hasMore: rows.length === PAGE_SIZE, cursor: rows.at(-1)?.id ?? null };
   });
   if (!page) return { attempted: 0, hasMore: false, cursor: null };
