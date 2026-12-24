@@ -192,7 +192,7 @@ describeWithPostgres('sponsor organizer invitations (#870)', getDb => {
     const two = await f.invite(f.sam.email);
     await f.redeem(one.id);
     await f.redeem(two.id, { ...f.alex, email: f.sam.email });
-    expect((await f.reps())[0].isSponsorAdmin).toBe(true);
+    expect((await f.reps())[0]).toMatchObject({ isSponsorAdmin: true, addedByUserId: null });
     await f.remove();
     expect((await f.reps())[0].isSponsorAdmin).toBe(true);
     await f.contact('other@example.org');
@@ -386,5 +386,110 @@ describeWithPostgres('sponsor organizer invitations (#870)', getDb => {
     expect(await f.access()).toEqual([]);
     expect((await f.read(link.id)).status).toBe('REVOKED');
     expect((await f.db.sponsor.findUniqueOrThrow({ where: { id: f.parent.id } })).contactEmail).toBe(f.sam.email);
+  });
+
+  async function independentRegrant(previousBooth: boolean) {
+    const f = await fixture();
+    const pair = { eventSponsorId: f.first.id, clerkUserId: f.alex.id };
+    if (previousBooth) await f.db.eventSponsorRep.create({ data: {
+      ...pair, isSponsorAdmin: false, addedByUserId: 'original-staff',
+    } });
+    const original = await f.invite();
+    expect((await f.redeem(original.id)).ok).toBe(true);
+    const [rep] = await f.reps();
+    const where = { id: rep.id };
+    await f.db.eventSponsorRep.update({ where, data: { removedAt: new Date() } });
+    const independent = await f.db.eventSponsorRep.update({ where, data: {
+      removedAt: null, isSponsorAdmin: true, addedByUserId: 'new-organizer',
+    } });
+    return { ...f, original, independent };
+  }
+
+  for (const prior of ['absent', 'booth']) {
+    it('denies the old wizard after staff re-add an independent admin (prior ' + prior + ')', async () => {
+      const f = await independentRegrant(prior === 'booth');
+      expect((await requireBoundInvite(f.original.id, f.alex)).ok).toBe(false);
+      expect((await f.redeem(f.original.id)).ok).toBe(false);
+      expect(await authorizePartnerLogoUpload(f.first.eventId, f.alex.id, f.alex.email)).toBeNull();
+      expect(await f.access()).toHaveLength(1);
+    });
+
+    it('preserves an independent re-grant after removing the old invite contact (prior ' + prior + ')', async () => {
+      const f = await independentRegrant(prior === 'booth');
+      await f.remove();
+      expect((await f.read(f.original.id)).status).toBe('REVOKED');
+      expect(await f.reps()).toEqual([f.independent]);
+      expect(await f.access()).toHaveLength(1);
+    });
+
+    it('starts fresh history after an independent re-grant (prior ' + prior + ')', async () => {
+      const f = await independentRegrant(prior === 'booth');
+      const fresh = await f.invite(f.sam.email);
+      const alias = { ...f.alex, email: f.sam.email };
+      expect((await f.redeem(fresh.id, alias)).ok).toBe(true);
+      expect((await f.read(f.original.id)).status).toBe('REVOKED');
+      expect((await requireBoundInvite(fresh.id, alias)).ok).toBe(true);
+      expect((await requireBoundInvite(f.original.id, f.alex)).ok).toBe(false);
+      const log = await f.db.auditLog.findFirstOrThrow({ where: { entityId: fresh.id } });
+      expect(log.diff).toMatchObject({ repId: f.independent.id, previous: 'independent' });
+      expect(JSON.stringify(log.diff)).not.toContain('new-organizer');
+      await f.remove();
+      await f.contact('replacement@example.org');
+      await f.remove(f.alternate.id);
+      expect(await f.reps()).toEqual([f.independent]);
+    });
+  }
+
+  it('keeps the original booth operator in the receipt through overlapping invitation grants', async () => {
+    const f = await fixture();
+    const prior = await f.db.eventSponsorRep.create({ data: {
+      clerkUserId: f.alex.id, eventSponsorId: f.first.id, addedByUserId: 'booth-organizer', isSponsorAdmin: false,
+    } });
+    const first = await f.invite();
+    const second = await f.invite(f.sam.email);
+    await f.redeem(first.id);
+    await f.redeem(second.id, { ...f.alex, email: f.sam.email });
+    const promoted = (await f.reps())[0];
+    expect(promoted).toMatchObject({ id: prior.id, isSponsorAdmin: true, addedByUserId: null });
+    const moved = await f.db.eventSponsorRep.updateMany({
+      where: { id: prior.id, addedByUserId: 'booth-organizer' }, data: { addedByUserId: 'kept-account' },
+    });
+    expect(moved.count).toBe(0);
+    for (const link of [first, second]) {
+      const log = await f.db.auditLog.findFirstOrThrow({ where: { entityId: link.id } });
+      expect(log.diff).toMatchObject({ repId: prior.id, previous: 'booth', boothOperator: 'booth-organizer' });
+      expect(JSON.stringify(log.diff)).not.toContain(f.alex.email);
+    }
+    await f.remove();
+    expect(await f.reps()).toEqual([promoted]);
+    await f.contact('replacement@example.org');
+    await f.remove(f.alternate.id);
+    expect(await f.reps()).toEqual([prior]);
+  });
+
+  it('keeps a pre-existing staff-assigned admin byte-for-byte unchanged', async () => {
+    const f = await fixture();
+    const prior = await f.db.eventSponsorRep.create({ data: {
+      clerkUserId: f.alex.id, eventSponsorId: f.first.id, addedByUserId: 'staff', isSponsorAdmin: true,
+    } });
+    const link = await f.invite();
+    expect((await f.redeem(link.id)).ok).toBe(true);
+    expect((await requireBoundInvite(link.id, f.alex)).ok).toBe(true);
+    expect(await f.reps()).toEqual([prior]);
+    await f.remove();
+    expect(await f.reps()).toEqual([prior]);
+  });
+
+  it('isolates malformed receipts for other reps on the same sponsorship', async () => {
+    const f = await fixture();
+    const first = await f.invite();
+    const second = await f.invite(f.sam.email);
+    await f.redeem(first.id);
+    await f.redeem(second.id, f.sam);
+    const otherRep = (await f.reps()).find(r => r.clerkUserId === f.sam.id);
+    await f.db.auditLog.updateMany({ where: { entityId: second.id }, data: { diff: { repId: otherRep!.id } } });
+    await f.remove();
+    expect(await f.access()).toEqual([]);
+    expect(await f.access(f.sam)).toHaveLength(1);
   });
 });

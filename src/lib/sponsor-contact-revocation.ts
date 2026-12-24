@@ -76,5 +76,5 @@ export async function revokeSponsorContactInvites(
     where: { ...where, id: { in: ids } }, data: { status: 'REVOKED', revokedAt: now },
     select: { id: true, eventSponsorId: true },
   });
-  await releaseSponsorMemberships(tx, revoked, now);
+  await releaseSponsorMemberships(tx, revoked);
 }
