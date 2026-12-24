@@ -83,8 +83,8 @@ function memoryPorts(opts?: {
         return { id, token };
       },
       async revokeSignInToken() {},
-      async ensureSponsorRole(userId, extra) {
-        roles.push({ userId, extras: extra ?? {} });
+      async ensureSponsorRole(userId, binding) {
+        roles.push({ userId, extras: binding });
       },
     },
     async checkIssueRateLimit() {
