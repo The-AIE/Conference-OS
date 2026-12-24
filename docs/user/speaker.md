@@ -90,7 +90,12 @@ time, room, speaker attribution, and description, and report discrepancies
 before the event.
 
 The speaker portal at `/speaker` shows a readiness checklist for each accepted
-or confirmed talk. An optional public share-kit link appears on that checklist
+or confirmed talk. Both the checklist and the organizer report count slides
+only when the current session has a deck and the presenter matches. A sample
+deck from your proposal does not count. Organizers can also see no-shows in
+the report. They are marked incomplete and hidden from your checklist.
+
+An optional public share-kit link appears on that checklist
 only when you are the confirmed presenter and the session is publicly listed
 on a released schedule. Private events, draft schedules, unpublished sessions,
 and talks assigned to another presenter do not offer that public link, including
