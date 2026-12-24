@@ -254,15 +254,27 @@ async function markLeaseUnknown(lease: Lease): Promise<boolean> {
 
 /** Release the lease, fenced on its claim time so a stale holder can't release another's. */
 async function releaseLease(lease: Lease): Promise<void> {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await prismaIdempotencyStore.complete({
+        id: lease.id,
+        claimedAt: lease.claimedAt,
+        result: null,
+        completedAt: new Date(),
+      });
+      return;
+    } catch (error) {
+      logError("Users & roles revocation lease release failed", error, { scope: "users-and-roles", attempt });
+    }
+  }
+  // The outcome is known, so the unknown-outcome mark no longer applies:
+  // clear it so the lease expires after its TTL instead of blocking revocations.
   try {
-    await prismaIdempotencyStore.complete({
-      id: lease.id,
-      claimedAt: lease.claimedAt,
-      result: null,
-      completedAt: new Date(),
+    await prisma.idempotencyClaim.updateMany({
+      where: { id: lease.id, status: "CLAIMED", claimedAt: lease.claimedAt, lastError: LEASE_UNKNOWN },
+      data: { lastError: null },
     });
   } catch (error) {
-    // The lease then expires after its TTL; revocations wait until then.
-    logError("Users & roles revocation lease release failed", error, { scope: "users-and-roles" });
+    logError("Users & roles revocation lease release fallback failed", error, { scope: "users-and-roles" });
   }
 }

@@ -139,6 +139,7 @@ export function UsersAndRolesClient({
     action: () => Promise<UsersAndRolesResult>,
     options: { refreshOnFailure?: boolean } = {}
   ): Promise<boolean> {
+    confirmGeneration.current += 1;
     setBusyKey(key);
     setError(null);
     setMessage(null);
@@ -192,18 +193,21 @@ export function UsersAndRolesClient({
     } catch {
       if (generation === confirmGeneration.current) setError("Couldn't read their current access. Try again.");
     } finally {
-      setBusyKey(null);
+      // Only clear the busy state this preview set, never a newer write's.
+      setBusyKey((current) => (current === "delete-preview:" + row.key ? null : current));
     }
   }
 
   const onSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    confirmGeneration.current += 1;
     setError(null);
     setMessage(null);
     void runSearch(query);
   };
 
   const clearSearch = () => {
+    confirmGeneration.current += 1;
     searchGeneration.current += 1;
     shownSearch.current = latestSearch.current = null;
     setSearching(false);
@@ -350,6 +354,7 @@ export function UsersAndRolesClient({
             type="button"
             disabled={busy}
             onClick={() => {
+              confirmGeneration.current += 1;
               setPending(null);
               setEditingKey(editKey);
             }}
