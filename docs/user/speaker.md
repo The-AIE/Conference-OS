@@ -52,9 +52,9 @@ the abstract.
 ## After submission
 
 Organizers review proposals and may accept, decline, or waitlist them.
-ConferenceOS reviewers score proposals; only organizers make decisions. Use the
-organizer's contact channel for corrections, changes to the co-presenters you
-listed, availability, accessibility, travel, or AV requirements.
+Reviewers score proposals and organizers make decisions. Contact the organizer
+about availability, accessibility, travel, or AV requirements. If your
+proposal is read-only, ask the organizer for corrections.
 
 An acceptance email includes a link to `/speaker/respond/<submission-id>` for
 that talk. Sign in with the invited email address. When you are the only
@@ -80,6 +80,17 @@ If the portal cannot check verified email matches, it warns you and shows
 only proposals and talks already linked to your account. If the proposal list
 fails to load, you can still use the talk controls that load successfully.
 Reload the page to retry either lookup.
+
+Select **Edit proposal** to update your talk, co-presenters, or speaker
+profile for that submission. Your email is locked. If a track is no longer
+offered, you can keep it, choose another, or select **No preference**.
+Selecting **I’m a first-time speaker** skips the past-talk links and leaves
+any saved links unchanged. To remove a link, clear it with the box unchecked.
+
+Choose **Save changes**. The form keeps your entries if a field needs fixing
+or a newer version exists. If someone else saved first, copy your edits
+before selecting **Reload latest version**. Reapply them to the latest
+proposal if it is still editable. Changes do not reset any review scores.
 
 **Your talks** shows each accepted or confirmed talk with its readiness
 checklist, headshot upload, and response deadline when applicable. After the
