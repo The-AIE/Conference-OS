@@ -34,7 +34,7 @@ const mocks = vi.hoisted(() => ({
   requireAdminOrDemoEvent: vi.fn(),
   listCommunityPartners: vi.fn(),
   getCurrentUser: vi.fn(),
-  sponsorForUser: vi.fn(),
+  sponsorAccessForUser: vi.fn(),
   revalidatePath: vi.fn(),
   transaction: vi.fn(),
   redirect: vi.fn((to: string) => {
@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
+vi.mock("@/lib/sponsor-access", () => ({ sponsorAccessForUser: mocks.sponsorAccessForUser }));
 vi.mock("@/lib/db", () => ({
   prisma: {
     discountCode: {
@@ -98,7 +99,6 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/services/sponsorship", () => ({
-  sponsorForUser: mocks.sponsorForUser,
   getEffectiveBenefitsForEventSponsor: vi.fn(async () => ({
     benefits: [],
     statuses: [],
@@ -884,7 +884,7 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
   it("shows the owning partner exactly their own linked code", async () => {
     mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
     mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
-    mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+    mocks.sponsorAccessForUser.mockResolvedValue([{ id: "es_echo", sponsorId: "sp_echo", eventId: "event_1" }]);
     mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo"));
     mocks.discountCodeFindFirst.mockResolvedValue(code25);
 
@@ -901,7 +901,7 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
   it("shares a registration link instead of the partner page when the page does not apply the code", async () => {
     mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
     mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
-    mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+    mocks.sponsorAccessForUser.mockResolvedValue([{ id: "es_echo", sponsorId: "sp_echo", eventId: "event_1" }]);
     mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo", false));
     mocks.discountCodeFindFirst.mockResolvedValue(code25);
 
@@ -913,7 +913,7 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
   it("links the owning partner to their name-slug partner page when it is unique", async () => {
     mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
     mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
-    mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+    mocks.sponsorAccessForUser.mockResolvedValue([{ id: "es_echo", sponsorId: "sp_echo", eventId: "event_1" }]);
     mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo"));
     mocks.discountCodeFindFirst.mockResolvedValue(code25);
     mocks.eventSponsorFindMany.mockResolvedValue([
@@ -930,7 +930,7 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
   it("redirects a signed-in user from a different partner before any code is read", async () => {
     mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u2" });
     mocks.getCurrentUser.mockResolvedValue({ id: "u2", email: "lead@other.org", role: "sponsor" });
-    mocks.sponsorForUser.mockResolvedValue({ id: "sp_other" });
+    mocks.sponsorAccessForUser.mockResolvedValue([{ id: "es_other", sponsorId: "sp_other", eventId: "event_1" }]);
     mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo"));
 
     await expect(render("es_echo")).rejects.toThrow("REDIRECT:/sponsor");
@@ -952,14 +952,14 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
     mocks.discountCodeFindFirst.mockResolvedValue(code25);
 
     const props = await render("es_echo");
-    expect(mocks.sponsorForUser).not.toHaveBeenCalled();
+    expect(mocks.sponsorAccessForUser).not.toHaveBeenCalled();
     expect((props.partnerDiscount as { code: string }).code).toBe("ECHO25");
   });
 
   it("shows no code panel when the partner has nothing linked", async () => {
     mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
     mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
-    mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+    mocks.sponsorAccessForUser.mockResolvedValue([{ id: "es_echo", sponsorId: "sp_echo", eventId: "event_1" }]);
     mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", null));
 
     const props = await render("es_echo");

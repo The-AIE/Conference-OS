@@ -34,7 +34,7 @@ describeWithPostgres('event-scoped sponsor portal (#866)', getDb => {
   async function fixture() {
     const db = getDb().client;
     state.client = db;
-    const actor = { ...state.actor, id: randomUUID() };
+    const actor = { id: randomUUID(), email: 'alex@example.org', role: 'speaker' };
     state.actor = actor;
     state.verified.mockReset().mockResolvedValue([actor.id]);
     state.benefit.mockClear();
@@ -114,6 +114,17 @@ describeWithPostgres('event-scoped sponsor portal (#866)', getDb => {
     expect(await render()).not.toContain(one.id);
   });
 
+  it('withholds legacy sponsor briefs from the wrong address even with a preselected role', async () => {
+    const { actor, first, company, deal } = await fixture();
+    const sponsor = await company('Legacy Group', actor.id);
+    const es = await deal(sponsor.id, first.id);
+    const queued = { clerkUserId: actor.id, name: 'Alex', email: actor.email, now, event: first, role: 'sponsor' as const };
+    expect((await assembleMorningBrief(queued))?.deepLinkPath).toBe('/sponsor/' + es.id);
+    state.verified.mockResolvedValue([randomUUID()]);
+    expect(await assembleMorningBrief(queued)).toBeNull();
+    expect(await listMorningBriefRecipients(first, now)).toEqual([]);
+  });
+
   it('matches grant, event and verified recipient in both brief paths, including preselected roles', async () => {
     const { db, actor, first, second, company, deal, admin } = await fixture();
     const a = await company('North Garden');
@@ -129,6 +140,8 @@ describeWithPostgres('event-scoped sponsor portal (#866)', getDb => {
     expect(await listMorningBriefRecipients(first, now)).toContainEqual(expect.objectContaining({
       email: actor.email, clerkUserId: actor.id, role: 'sponsor',
     }));
+    state.verified.mockResolvedValue([actor.id, randomUUID()]);
+    expect(await scheduled()).toBeNull();
     state.verified.mockResolvedValue([randomUUID()]);
     expect((await scheduled())?.role).not.toBe('sponsor');
     expect((await inApp(first.slug))?.role).not.toBe('sponsor');
@@ -136,6 +149,10 @@ describeWithPostgres('event-scoped sponsor portal (#866)', getDb => {
     state.verified.mockRejectedValue(new Error('provider unavailable'));
     expect((await scheduled())?.role).not.toBe('sponsor');
     state.verified.mockResolvedValue([actor.id]);
+    await db.sponsor.update({ where: { id: a.id }, data: { contactEmail: 'new@example.org' } });
+    expect(await scheduled()).toBeNull();
+    expect((await inApp(first.slug))?.deepLinkPath).toBe('/sponsor/' + one.id);
+    await db.sponsor.update({ where: { id: a.id }, data: { contactEmail: actor.email } });
     await db.eventSponsorRep.update({ where: { id: grant.id }, data: { removedAt: now } });
     expect((await scheduled())?.role).not.toBe('sponsor');
   });
