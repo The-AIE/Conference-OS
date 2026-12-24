@@ -2,9 +2,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { expect, it } from "vitest";
+import { encodeCommunityPartnerNotes } from "@/lib/community-partners-core";
+import { readCommunityPartnerLink } from "@/lib/community-partner-link";
 import { describeWithPostgres } from "../helpers/postgres-harness";
 
 const attach = 'UPDATE "EventSponsor" SET "affiliateOrganizationId" = $1 WHERE id = $2';
@@ -68,6 +71,69 @@ describeWithPostgres("community partner links (#869)", getDb => {
     ])));
     expect(results.filter(row => row.status === "fulfilled")).toHaveLength(1);
     expect(results.filter(row => row.status === "rejected")).toMatchObject([{ reason: duplicate }]);
+  });
+
+  it("uses the scoped typed link first and accepts reciprocal notes without backfilling", async () => {
+    const { db, current, other, local, foreign, one, two } = await fixture();
+    const read = () => readCommunityPartnerLink(db, current.id, one.id);
+    const annotate = (notes: string) => db.eventSponsor.update({ where: { id: one.id }, data: { notes } });
+    const legacy = encodeCommunityPartnerNotes({ affiliateOrgId: local.id, freeText: "Unchanged" });
+    const reverse = encodeCommunityPartnerNotes({ eventSponsorId: one.id });
+    expect(await read()).toEqual({ status: "unlinked" });
+    expect(await readCommunityPartnerLink(db, "", one.id)).toEqual({ status: "invalid" });
+    expect(await readCommunityPartnerLink(db, current.id, "")).toEqual({ status: "invalid" });
+    await annotate(legacy);
+    expect(await read()).toEqual({ status: "invalid" });
+    await db.affiliateOrganization.update({ where: { id: local.id }, data: { notes: reverse } });
+    expect(await read()).toEqual({ status: "notes", affiliateOrganizationId: local.id });
+    expect(await db.eventSponsor.findUnique({ where: { id: one.id } })).toEqual({ ...one, notes: legacy });
+
+    await withSql(async sql => {
+      await sql.query(attach, [local.id, two.id]);
+      expect(await read()).toEqual({ status: "invalid" });
+      await sql.query(attach, [null, two.id]);
+      await sql.query(attach, [local.id, one.id]);
+    });
+    expect(await read()).toEqual({ status: "typed", affiliateOrganizationId: local.id });
+    expect(await readCommunityPartnerLink(db, other.id, one.id)).toEqual({ status: "invalid" });
+    await annotate(encodeCommunityPartnerNotes({ affiliateOrgId: local.id, eventSponsorId: two.id }));
+    expect(await read()).toEqual({ status: "invalid" });
+    await annotate("[cos:communityPartner malformed]");
+    expect(await read()).toEqual({ status: "invalid" });
+    await annotate(encodeCommunityPartnerNotes({ affiliateOrgId: foreign.id }));
+    expect(await read()).toEqual({ status: "invalid" });
+    await annotate(legacy + "\n" + encodeCommunityPartnerNotes({ affiliateOrgId: "different" }));
+    expect(await read()).toEqual({ status: "invalid" });
+    await annotate("Unstructured text");
+    await db.affiliateOrganization.update({ where: { id: local.id }, data: { notes: null } });
+    expect(await read()).toEqual({ status: "typed", affiliateOrganizationId: local.id });
+    await db.affiliateOrganization.update({ where: { id: local.id }, data: {
+      notes: encodeCommunityPartnerNotes({ eventSponsorId: two.id }),
+    } });
+    expect(await read()).toEqual({ status: "invalid" });
+    await withSql(sql => sql.query(attach, [null, one.id]));
+    await annotate(encodeCommunityPartnerNotes({ affiliateOrgId: foreign.id }));
+    await db.affiliateOrganization.update({ where: { id: foreign.id }, data: { notes: reverse } });
+    expect(await read()).toEqual({ status: "invalid" });
+  });
+
+  it("requires an absent or exactly compatible parent key before migration", async () => {
+    const preflight = readFileSync("docs/release-architecture/community-partner-link-preflight.sql", "utf8");
+    await withSql(async sql => {
+      const check = async () => (await sql.query(preflight)).rows[0];
+      await sql.query("BEGIN");
+      try {
+        expect(await check()).toMatchObject({ new_link: false, ready: false });
+        await sql.query('ALTER TABLE "EventSponsor" DROP COLUMN "affiliateOrganizationId"');
+        expect(await check()).toMatchObject({ index_state: "reuse", ready: true });
+        await sql.query('DROP INDEX "AffiliateOrganization_id_eventId_key"');
+        expect(await check()).toMatchObject({ index_state: "absent", ready: true });
+        await sql.query('CREATE UNIQUE INDEX "AffiliateOrganization_id_eventId_key" ON "AffiliateOrganization" ("eventId", id)');
+        expect(await check()).toMatchObject({ index_state: "incompatible", ready: false });
+      } finally {
+        await sql.query("ROLLBACK");
+      }
+    });
   });
 
   it("retains each parent independently and allows deletion of a linked event", async () => {

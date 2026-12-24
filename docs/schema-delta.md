@@ -1,5 +1,48 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Community organization links (#869, 2026-12-24)
+
+An event sponsorship may now identify one affiliate organization in its
+own event. Each affiliate can belong to at most one such sponsorship.
+The new `EventSponsor.affiliateOrganizationId` is nullable. Existing rows
+keep their notes and start with no typed link. The migration performs no
+backfill. It changes no quotas, contacts, pass balances or permissions.
+
+`readCommunityPartnerLink` is a read-only lookup for an authorized event.
+It resolves associations as follows.
+
+1. Read the sponsorship in the requested event. Prefer its typed ID. Verify
+   the reverse link and check any existing markers for conflicts. A typed
+   pair may have plain notes.
+2. Only if no typed link exists, follow a note naming an affiliate in this
+   event. Require the affiliate to name this sponsorship in return and have
+   no typed owner. Self-identifiers in the markers must agree.
+3. A sponsorship with neither marker nor typed ID is unlinked. Missing,
+   malformed, duplicated, conflicting or foreign references are invalid.
+   Never choose a different target from a conflicting note or merge records
+   by name or email. Reading does not write a link.
+
+The existing manager and pass workflows still use notes. Preserve both
+reciprocal markers for their readers and for older clients. A typed link
+alone does not activate those workflows. Use the caller’s transaction
+snapshot for decisions and check authorization separately.
+
+Before migration `20261224160043_community_partner_link_869`, run the
+[read-only check](release-architecture/community-partner-link-preflight.sql)
+in the target schema. Stop unless `ready` is true and record the index
+state. The parent index can be reused only if its definition matches.
+`IF NOT EXISTS` alone checks its name. Allow for write locks on both tables.
+
+The composite foreign key checks the event and restricts reassignment of
+the referenced key. On deletion, PostgreSQL 15+ clears only the affiliate
+ID. Preserve the SQL column list if recreating the key. Prisma represents
+this as `SetNull` and warns about the required event ID. Deleting a
+sponsorship leaves the affiliate intact. For a code rollback keep the
+additive schema. In a disposable schema reversal compare against the actual
+baseline, preserve any pre-existing parent index and its dependencies, and
+verify the restored ledger and legacy notes. Reversing the schema discards
+any newly populated typed links.
+
 ## Sponsor invitation integrity (#862, 2026-12-24)
 
 An invitation with an event sponsorship must name the same company as that
