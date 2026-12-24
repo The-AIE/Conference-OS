@@ -508,4 +508,74 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
       expect.objectContaining({ code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' }),
     );
   });
+
+  it('backs off a resumed unfinished claim instead of resending it on every run', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const key = `conference-os-refund-${rejectedRefundScope(`registration-${registration.id}`, false, 'pi_resume_1')}`;
+    await db.domainEvent.create({ data: {
+      id: 'a_resume', name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        refundStatus: 'failed', stripePaymentId: 'pi_resume_1', sessionId: 'in_resume_1',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 1,
+        refundIdempotencyScope: key, refundOutcomePending: true, retryAt: now.getTime() - 1_000,
+      },
+    } });
+    seam.create.mockRejectedValue(new Error('stripe unavailable'));
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).toHaveBeenCalledTimes(1);
+    expect(seam.create).toHaveBeenCalledWith({ payment_intent: 'pi_resume_1' }, { idempotencyKey: key });
+    const row = await db.domainEvent.findUnique({ where: { id: 'a_resume' } });
+    expect((row?.payload as { retryAt?: number }).retryAt).toBeGreaterThan(now.getTime());
+    await retryDueInvoiceRefunds({ now: new Date(now.getTime() + 5 * 60_000) });
+    expect(seam.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replace a newer bound refund with an older failed ledger row', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const createdAt = new Date(now.getTime() - 3 * 3_600_000);
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_bound_old', paymentIntentId: 'pi_bound_1', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'FAILED', createdAt,
+    } });
+    await db.domainEvent.create({ data: {
+      id: `act_bound_${registration.id}`, name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: createdAt, createdAt,
+      payload: {
+        refundStatus: 'pending', stripePaymentId: 'pi_bound_1', stripeRefundId: 're_bound_new', sessionId: 'in_bound_1',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 2, retryAt: null,
+      },
+    } });
+    await retryDueInvoiceRefunds({ now, cursor: 'zz_after_everything' });
+    expect(seam.create).not.toHaveBeenCalled();
+    expect(await db.domainEvent.findUnique({ where: { id: `act_bound_${registration.id}` } })).toMatchObject({
+      payload: { stripeRefundId: 're_bound_new', refundStatus: 'pending' },
+    });
+  });
+
+  it('does not overwrite an existing succeeded activity row when an old orphan ledger row is reviewed', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const stale = new Date(now.getTime() - 8 * 24 * 3_600_000);
+    await db.pendingRefund.create({ data: {
+      stripeRefundId: 're_orphan_done', paymentIntentId: 'pi_orphan_done', subjectKind: 'REGISTRATION',
+      subjectId: registration.id, eventId: event.id, status: 'FAILED', createdAt: stale,
+    } });
+    const idempotencyKey = `${name}:${registration.id}:pi_orphan_done`;
+    const id = activityRowId(event.id, name, idempotencyKey);
+    await db.domainEvent.create({ data: {
+      id, name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        idempotencyKey, refundStatus: 'succeeded', stripePaymentId: 'pi_other_done', stripeRefundId: 're_other_done',
+        sessionId: 'in_done_1', subjectKind: 'registration', subjectId: registration.id,
+      },
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).not.toHaveBeenCalled();
+    expect(await db.domainEvent.findUnique({ where: { id } })).toMatchObject({
+      payload: { refundStatus: 'succeeded', stripeRefundId: 're_other_done' },
+    });
+    expect((await db.domainEvent.findUnique({ where: { id } }))?.payload).not.toMatchObject({ disposition: 'manual_review' });
+  });
+
 }, { runChild: createSetsidPostgresRunner() });

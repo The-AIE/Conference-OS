@@ -157,9 +157,8 @@ function claimFor(row: PageRow, payload: Payload, now: number): Claim | null {
   const confirmed = stripeObjectId(payload.stripeRefundId, 're');
   const saved = unfinishedClaim(payload) ? savedKey(payload) : null;
   const attempt = saved ? current : current + 1;
-  const retryAt = saved && typeof payload.retryAt === 'number'
-    ? payload.retryAt
-    : now + DELAYS_MS[Math.min(Math.max(attempt - 1, 0), DELAYS_MS.length - 1)];
+  // Every send, including a resumed unfinished claim, schedules the next delay from now.
+  const retryAt = now + DELAYS_MS[Math.min(Math.max(attempt - 1, 0), DELAYS_MS.length - 1)];
   const rowScope = `${subjectKind === 'GROUP_ORDER' ? 'group-order' : 'registration'}-${subjectId}`;
   const idempotencyKey = saved
     ?? (confirmed
@@ -186,6 +185,8 @@ async function recordOutcome(claim: Claim, refund: { id: unknown; status?: strin
     const row = await tx.domainEvent.findUnique({ where: { id: claim.id }, select: { payload: true } });
     const payload = payloadOf(row?.payload);
     if (!payload || payload.refundAttempt !== claim.attempt) return;
+    // A webhook may already have recorded this attempt as succeeded.
+    if (payload.refundStatus === 'succeeded' && stripeObjectId(payload.stripeRefundId, 're') === refundId) return;
     const delivered = await readTerminalRefundStatus(refundId, tx);
     const createTerminal = refund.status === 'succeeded' || refund.status === 'failed' || refund.status === 'canceled';
     const effective = createTerminal ? refund.status : delivered ?? refund.status;
@@ -208,6 +209,27 @@ async function recordOutcome(claim: Claim, refund: { id: unknown; status?: strin
         },
       },
     });
+    const existingLedger = await tx.pendingRefund.findUnique({ where: { stripeRefundId: refundId }, select: { status: true } });
+    if (existingLedger && existingLedger.status !== 'PENDING' && mapped.pending === 'PENDING') {
+      // The ledger already holds a terminal outcome for this refund; mirror it on the activity row.
+      const ledgerStatus = existingLedger.status === 'SUCCEEDED' ? 'succeeded' : 'failed';
+      await tx.domainEvent.update({
+        where: { id: claim.id },
+        data: { payload: {
+          ...payload,
+          refundStatus: ledgerStatus,
+          refundAttempt: claim.attempt,
+          sweepAttempt: claim.attempt,
+          retryAt: ledgerStatus === 'failed' ? claim.retryAt : null,
+          stripeRefundId: refundId,
+          refundIdempotencyScope: claim.idempotencyKey,
+          refundOutcomePending: false,
+          summary: capturedPaymentRejectedSummary(label, ledgerStatus),
+          code: ledgerStatus === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+        } },
+      });
+      return;
+    }
     await tx.pendingRefund.upsert({
       where: { stripeRefundId: refundId },
       update: mapped.pending === 'PENDING' ? {} : {
@@ -226,6 +248,32 @@ async function recordOutcome(claim: Claim, refund: { id: unknown; status?: strin
         resolvedAt: mapped.succeeded || mapped.failed ? new Date() : null,
       },
     });
+    if (mapped.pending === 'PENDING') {
+      // An early terminal delivery can commit between the read above and this insert.
+      const late = await readTerminalRefundStatus(refundId, tx);
+      if (late) {
+        const settled = outcomeStatus(late);
+        await tx.pendingRefund.updateMany({
+          where: { stripeRefundId: refundId, status: 'PENDING' },
+          data: { status: settled.pending, lastError: settled.failed ? 'refund_failed' : null, resolvedAt: new Date() },
+        });
+        await tx.domainEvent.update({
+          where: { id: claim.id },
+          data: { payload: {
+            ...payload,
+            refundStatus: settled.refundStatus,
+            refundAttempt: claim.attempt,
+            sweepAttempt: claim.attempt,
+            retryAt: settled.failed ? claim.retryAt : null,
+            stripeRefundId: refundId,
+            refundIdempotencyScope: claim.idempotencyKey,
+            refundOutcomePending: false,
+            summary: capturedPaymentRejectedSummary(label, settled.refundStatus),
+            code: settled.failed ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+          } },
+        });
+      }
+    }
   });
 }
 
@@ -351,7 +399,6 @@ export async function retryDueInvoiceRefunds(
           payload: { path: ['subjectId'], equals: pending.subjectId },
         },
         orderBy: { id: 'asc' },
-        take: 10,
         select: { id: true, eventId: true, createdAt: true, payload: true },
       });
       const match = candidates.find(row => {
@@ -364,6 +411,10 @@ export async function retryDueInvoiceRefunds(
         if (rows.some(row => row.id === match.id)) continue;
         const payload = payloadOf(match.payload);
         if (!payload || payload.refundStatus === 'succeeded' || payload.disposition === 'manual_review') continue;
+        // An activity bound to a different, newer refund keeps that binding.
+        const bound = stripeObjectId(payload.stripeRefundId, 're');
+        if (bound && bound !== pending.stripeRefundId) continue;
+        if (unfinishedClaim(payload) && !retryDue(payload, match.createdAt, now)) continue;
         if (typeof payload.retryAt === 'number' && payload.retryAt > now && !exhausted(payload, match.createdAt, now)) continue;
         const enriched = eligible(match, { ...payload, stripeRefundId: pending.stripeRefundId, refundStatus: 'failed' });
         if (enriched) await reserve(match, enriched);
@@ -385,8 +436,9 @@ export async function retryDueInvoiceRefunds(
       };
       const row: PageRow = { id, eventId: pending.eventId, createdAt: pending.createdAt, payload: payload as Prisma.JsonValue };
       if (pending.createdAt.getTime() <= now - CAPTURE_WINDOW_MS) {
-        await tx.domainEvent.createMany({ data: [{ id, eventId: pending.eventId, name, actorType: 'SYSTEM', dispatchedAt: pending.createdAt, createdAt: pending.createdAt, payload: payload as Prisma.InputJsonValue }], skipDuplicates: true });
-        await markReview(tx, row, payload);
+        const insertedReview = await tx.domainEvent.createMany({ data: [{ id, eventId: pending.eventId, name, actorType: 'SYSTEM', dispatchedAt: pending.createdAt, createdAt: pending.createdAt, payload: { ...payload, disposition: 'manual_review' } as Prisma.InputJsonValue }], skipDuplicates: true });
+        // An existing deterministic row keeps its recorded outcome.
+        if (insertedReview.count === 1) await markReview(tx, row, payload);
         continue;
       }
       const claim = claimFor(row, payload, now);
