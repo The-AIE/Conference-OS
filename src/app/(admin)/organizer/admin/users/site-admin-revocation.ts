@@ -84,7 +84,7 @@ export async function revokeSiteAdminSerialized(input: {
   // Mark the lease unknown before Clerk is called: if the write's outcome is
   // never confirmed (including a crash mid-write), no TTL takeover follows.
   // A confirmed or refused outcome releases it below.
-  if (!(await markLeaseUnknown(lease))) {
+  if (!(await markLeaseUnknown(lease, input))) {
     await releaseLease(lease);
     return refused("Couldn't start the change, so nothing was changed. Try again.");
   }
@@ -159,7 +159,7 @@ function unknown(): SerializedRevocation {
   return {
     ok: false,
     error:
-      "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals are paused for up to 15 minutes while it settles.",
+      "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals stay paused until an operator confirms the outcome and releases the lease.",
     outcome: "unknown",
   };
 }
@@ -230,26 +230,38 @@ async function tryAcquireLease(requestHash: string): Promise<Lease | null> {
 const LEASE_UNKNOWN = "unknown-outcome";
 
 // Manual recovery for a lease marked unknown-outcome (it is never taken over
-// by time). An operator first checks Clerk: the earlier revocation has landed
-// or not, and at least one site admin remains. Then release the lease:
+// by time). The lease's result names the actor and target. Seeing the target
+// still an admin does not prove the earlier Clerk write won't land late, so
+// release only when the outcome is settled: the target is no longer a site
+// admin, or a site admin other than the target and the actor exists and will
+// not be revoked meanwhile. Then release the lease:
 //   UPDATE "IdempotencyClaim" SET status = 'COMPLETED', "lastError" = NULL
 //   WHERE scope = 'users-and-roles.site-admin-revocation'
 //     AND "idempotencyKey" = 'lease' AND "lastError" = 'unknown-outcome';
 // Until then, site admin removals stay paused rather than risk the last admin.
 
 /** Record an unknown outcome on the lease, fenced on its claim time, so no TTL takeover follows. */
-async function markLeaseUnknown(lease: Lease): Promise<boolean> {
+async function markLeaseUnknown(
+  lease: Lease,
+  subject: { actorId: string | null; userId: string }
+): Promise<boolean> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       await prisma.idempotencyClaim.updateMany({
         where: { id: lease.id, status: "CLAIMED", claimedAt: lease.claimedAt },
-        data: { lastError: LEASE_UNKNOWN },
+        // Keep the actor and target on the lease so an operator can see whose
+        // revocation is unresolved (the request hash alone doesn't name them).
+        data: {
+          lastError: LEASE_UNKNOWN,
+          result: { actorId: subject.actorId, userId: subject.userId, markedAt: new Date().toISOString() },
+        },
       });
       return true;
     } catch (error) {
       logError("Users & roles revocation lease unknown-outcome mark failed", error, { scope: "users-and-roles", attempt });
     }
-  }  return false;
+  }
+  return false;
 }
 
 /** Release the lease, fenced on its claim time so a stale holder can't release another's. */

@@ -319,7 +319,9 @@ export function deletePreviewVersion(
   account: Pick<AccessAccount, "role" | "mcpAdmin"> | null,
   found: DeleteMemberships
 ): string {
-  const ids = (rows: readonly AccessMembership[]) => rows.map((row) => row.memberId).sort();
+  // The role is part of the inventory: a listed row whose role changed since
+  // the preview is changed access, so it needs a new confirmation.
+  const ids = (rows: readonly AccessMembership[]) => rows.map((row) => `${row.memberId}:${row.role}`).sort();
   const inventory = {
     userId,
     invitationKeys: [...invitationKeys].sort(),

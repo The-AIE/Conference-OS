@@ -168,15 +168,20 @@ export async function removeEventTeamMember(params: {
     // role change that lands between the read and the write leaves the row
     // alone; a role change is re-read and retried, so the audit's
     // previousRole is always the role this write removed.
+    // A retry after a miss is only for a role change, which keeps the row
+    // ACTIVE. If the row was not ACTIVE after a miss, a later active row with
+    // this id is a replacement grant, and the retry stops instead of removing it.
+    let seenInactive = false;
     for (let attempt = 0; attempt < WRITE_RACE_ATTEMPTS && !removed; attempt++) {
       const row = await prisma.eventMember.findFirst({
         where: { id: params.memberId, eventId: event.id, status: "ACTIVE" },
-        select: { id: true, role: true, email: true, userId: true },
+        select: { id: true, role: true, email: true, userId: true, updatedAt: true },
       });
       // The row is chosen by id, so record and report its own address, never
       // whatever email the caller sent with the id.
       if (row?.email) email = row.email;
       if (!row) break; // gone (or never active): nothing to remove
+      if (seenInactive) break;
       if (ownerCheck && !ownerMatches(row.userId)) return ownerChanged(row);
       existing = { id: row.id, role: row.role };
       const result = await prisma.eventMember.updateMany({
@@ -184,11 +189,19 @@ export async function removeEventTeamMember(params: {
           id: row.id,
           status: "ACTIVE",
           role: row.role,
+          updatedAt: row.updatedAt,
           ...(!ownerCheck ? {} : owners.length === 1 ? { userId: owners[0] } : { OR: owners.map((userId) => ({ userId })) }),
         },
         data: { status: "REMOVED" },
       });
       removed = result.count > 0;
+      if (!removed) {
+        const now = await prisma.eventMember.findFirst({
+          where: { id: row.id, eventId: event.id },
+          select: { status: true },
+        });
+        if (now?.status !== "ACTIVE") seenInactive = true;
+      }
     }
     if (existing && !removed) {
       // The guarded write changed nothing. Re-read to say why: linked to
@@ -222,7 +235,7 @@ export async function removeEventTeamMember(params: {
     // The removal has committed. An activity-log failure must not hide that
     // from the caller, which audits and counts only removals it committed.
     try {
-      await recordActivity({
+      const recorded = await recordActivity({
         eventId: event.id,
         name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
         summary: `${email.trim()} removed from the team`,
@@ -230,6 +243,8 @@ export async function removeEventTeamMember(params: {
         actorType: "HUMAN",
         actorId: params.actorId,
       });
+      // recordActivity reports a failed write by returning ok: false.
+      if (!recorded.ok) activityRecorded = false;
     } catch (error) {
       logError("Team member removal activity write failed", error, { scope: "event-team" });
       activityRecorded = false;

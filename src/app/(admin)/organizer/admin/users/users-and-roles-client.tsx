@@ -26,6 +26,7 @@ import {
   setMcpAccessAction,
   setSiteAdminAction,
   type UsersAndRolesResult,
+  type DeletePreviewResult,
 } from "./actions";
 import {
   BUTTON_BASE,
@@ -46,7 +47,13 @@ type TableScope = "directory" | "search";
 type PendingConfirm =
   | { scope: TableScope; kind: "grant-site-admin"; row: AccessPersonRow }
   | { scope: TableScope; kind: "revoke-site-admin"; row: AccessPersonRow }
-  | { scope: TableScope; kind: "delete-person"; row: AccessPersonRow; previewVersion?: string }
+  | {
+      scope: TableScope;
+      kind: "delete-person";
+      row: AccessPersonRow;
+      previewVersion?: string;
+      access?: Extract<DeletePreviewResult, { success: true }>["access"];
+    }
   | {
       scope: TableScope;
       kind: "remove-membership";
@@ -189,7 +196,7 @@ export function UsersAndRolesClient({
       const preview = await previewDeletePersonAction({ userId: row.userId, emails: deleteEmails(row) });
       if (generation !== confirmGeneration.current) return;
       if (!preview.success) return setError(preview.error);
-      setPending({ scope, kind: "delete-person", row, previewVersion: preview.previewVersion });
+      setPending({ scope, kind: "delete-person", row, previewVersion: preview.previewVersion, access: preview.access });
     } catch {
       if (generation === confirmGeneration.current) setError("Couldn't read their current access. Try again.");
     } finally {
@@ -255,13 +262,15 @@ export function UsersAndRolesClient({
     }
     if (confirm.kind === "delete-person") {
       const { row } = confirm;
+      // List the access the server preview read, which is what the version binds.
+      const shown = confirm.access ?? row;
       const key = `delete:${row.key}`;
       const losing: string[] = [];
-      if (row.siteAdmin) losing.push("site admin");
-      if (row.mcpAdmin) losing.push("MCP access");
-      if (row.memberships.length > 0) {
+      if (shown.siteAdmin) losing.push("site admin");
+      if (shown.mcpAdmin) losing.push("MCP access");
+      if (shown.memberships.length > 0) {
         losing.push(
-          `${row.memberships.length} event ${row.memberships.length === 1 ? "role" : "roles"} (${row.memberships
+          `${shown.memberships.length} event ${shown.memberships.length === 1 ? "role" : "roles"} (${shown.memberships
             .map((membership) => membership.eventName)
             .join(", ")})`
         );

@@ -827,7 +827,7 @@ describe("site admin revocation guards", () => {
     expect(result).toEqual({
       success: false,
       error:
-        "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals are paused for up to 15 minutes while it settles.",
+        "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals stay paused until an operator confirms the outcome and releases the lease.",
     });
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKE_UNCONFIRMED"]);
     expect(claimTable.row?.status).toBe("CLAIMED");
@@ -867,7 +867,7 @@ describe("site admin revocation guards", () => {
     expect(result).toEqual({
       success: false,
       error:
-        "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals are paused for up to 15 minutes while it settles.",
+        "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals stay paused until an operator confirms the outcome and releases the lease.",
     });
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKE_UNCONFIRMED"]);
     expect(mocks.auditCreate.mock.calls[0][0].data).toMatchObject({
@@ -1520,7 +1520,8 @@ describe("delete a person from Users & roles", () => {
     const result = await deletePerson({ userId: "user_bob", confirmed: true });
 
     expect(result).toMatchObject({ success: true });
-    expect(ownerReads).toBe(4);
+    // Plus the extra read after a late row queued by the final read was removed.
+    expect(ownerReads).toBe(5);
     expect(removedIds()).toEqual([linked.memberId, invitation.memberId]);
     expect(JSON.stringify(mocks.memberUpdateMany.mock.calls[1][0].where)).toContain('"userId":"user_bob"');
     expect(result.success && result.message).not.toMatch(/Left in place/);
@@ -1656,7 +1657,7 @@ describe("delete a person from Users & roles", () => {
       const row = activeMembership("evt_a", "bob@example.com", "user_bob");
       let reads = 0;
       mocks.listActiveAccessMembershipsFor.mockImplementation(async () =>
-        ++reads <= 2 ? [row] : [{ ...row, userId: null }]
+        mocks.memberUpdateMany.mock.calls.length > 0 ? [] : ++reads <= 2 ? [row] : [{ ...row, userId: null }]
       );
       mocks.listActiveAccessMemberships.mockImplementation(async () =>
         reads <= 2 ? [{ ...row, userId: "user_carol" }] : [{ ...row, userId: null }]
@@ -2256,6 +2257,8 @@ describe("delete a person from Users & roles", () => {
     // finds it linked to them.
     mocks.memberFindFirst
       .mockResolvedValueOnce({ id: invite.memberId, role: "ADMIN", email: "jennifer@example.org", userId: null })
+      // The status read right after the missed write: still active.
+      .mockResolvedValueOnce({ status: "ACTIVE", userId: "user_jennifer" })
       .mockResolvedValueOnce({ id: invite.memberId, role: "ADMIN", email: "jennifer@example.org", userId: "user_jennifer" });
     mocks.memberUpdateMany.mockResolvedValue({ count: 0 });
 
@@ -2267,7 +2270,7 @@ describe("delete a person from Users & roles", () => {
 
     expect(result).toMatchObject({ success: true });
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { id: invite.memberId, status: "ACTIVE", role: "ADMIN", userId: null },
+      where: { id: invite.memberId, status: "ACTIVE", role: "ADMIN", updatedAt: undefined, userId: null },
       data: { status: "REMOVED" },
     });
     expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
@@ -2304,6 +2307,8 @@ describe("delete a person from Users & roles", () => {
     mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
     mocks.memberFindFirst
       .mockResolvedValueOnce({ id: BOB_ROLE.memberId, role: "ADMIN", email: BOB_ROLE.email, userId: "user_bob" })
+      // The status read right after the missed write: still active.
+      .mockResolvedValueOnce({ status: "ACTIVE", userId: "user_bob" })
       .mockResolvedValueOnce({ id: BOB_ROLE.memberId, role: "REVIEWER", email: BOB_ROLE.email, userId: "user_bob" });
     mocks.memberUpdateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
 

@@ -51,6 +51,7 @@ import {
   normalizeSearchQuery,
   parseAccessChoice,
   type AccessAccount,
+  type AccessEventRole,
   type AccessMembership,
   type AccessPersonRow,
 } from "@/lib/access-directory";
@@ -362,6 +363,9 @@ export async function removeEventMembershipAction(input: {
     });
     if (!result.ok) return failure(result.error);
     afterWrite([teamPath(result.event.slug)]);
+    if (result.removed && result.activityRecorded === false) {
+      return failure(`Removed ${result.email} from ${result.event.name}, but the removal couldn't be recorded in the event activity log.`);
+    }
     return {
       success: true,
       message: result.removed
@@ -377,7 +381,12 @@ export async function removeEventMembershipAction(input: {
 }
 
 export type DeletePreviewResult =
-  | { success: true; previewVersion: string }
+  | {
+      success: true;
+      previewVersion: string;
+      /** The access the preview read, which the confirm step lists. */
+      access: { siteAdmin: boolean; mcpAdmin: boolean; memberships: { memberId: string; eventName: string; role: AccessEventRole }[] };
+    }
   | { success: false; error: string };
 
 /**
@@ -399,7 +408,14 @@ export async function previewDeletePersonAction(input: {
   try {
     const account = userId ? await getAccessAccount(userId) : null;
     const found = await currentDeleteMemberships(userId, invitationKeys);
-    return { success: true, previewVersion: deletePreviewVersion(userId, invitationKeys, account, found) };
+    const memberships = [...found.targets, ...found.linkedElsewhere, ...found.sharedEmail, ...found.unconfirmedEmail].map(
+      ({ memberId, eventName, role }) => ({ memberId, eventName, role })
+    );
+    return {
+      success: true,
+      previewVersion: deletePreviewVersion(userId, invitationKeys, account, found),
+      access: { siteAdmin: account?.role === SITE_ADMIN_ROLE, mcpAdmin: account?.mcpAdmin === true, memberships },
+    };
   } catch (error) {
     logError("Users & roles delete preview failed", error, { scope: "users-and-roles" });
     return failure("Couldn't read their current access. Try again.");
@@ -591,6 +607,9 @@ export async function deletePersonAccessAction(input: {
     found.targets.find((target) => target.memberId === membership.memberId);
   // Then one more read: roles still this person's join the list (r4696390820).
   let swept = !userId;
+  // Set when a late row queued by the final read was removed; one more read then checks for restored roles.
+  let removedAfterSweep = false;
+  let removingLate = false;
   for (let index = 0; index < selected.length || !swept; index += 1) {
     if (index === selected.length) {
       swept = true;
@@ -602,6 +621,7 @@ export async function deletePersonAccessAction(input: {
         return stopped("every role", "their access changed since you confirmed; review it and confirm again", done);
       }
       selected.push(...late);
+      removingLate = late.length > 0;
       ownerCheckStale = true;
       if (index === selected.length) break;
     }
@@ -678,11 +698,16 @@ export async function deletePersonAccessAction(input: {
     // another admin removed it since the read. That role is already gone.
     if (!result.removed) continue;
     removedRoles += 1;
+    if (removingLate) removedAfterSweep = true;
     done.push(`${result.event.name} role`);
   }
 
   afterWrite(touchedPaths);
   const leftNote = leftInPlaceNote(found, who);
+  if (userId && removedAfterSweep) {
+    const recheck = await lateDeleteTargets(userId, found, selected);
+    if (!recheck) return failure(`Deleted access for ${who}, but the final check for roles still theirs failed.${leftNote} Check the event Team pages.`);
+  }
   const parts: string[] = [];
   if (siteAdminRevoked) parts.push("site admin");
   if (mcpRevoked) parts.push("MCP access");
