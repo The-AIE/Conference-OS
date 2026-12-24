@@ -289,6 +289,7 @@ model Event {
   mediaRegistrations     MediaRegistration[]
   /// #1248: media partner organization applications (Logo / Email tiers).
   mediaPartnerApplications MediaPartnerApplication[]
+  communityPartnerApplications CommunityPartnerApplication[]
   pageSections           EventPageSection[] // #1213 public landing section order/visibility
   /// #917: per-event sizzle reel (click-to-play). Null = section omitted.
   /// Mirrors Organization.sizzleVideoUrl / sizzlePosterUrl — no org fallback.
@@ -1766,6 +1767,7 @@ model EventSponsor {
   sponsoredMediaRegistrations MediaRegistration[]
   /// #1248: applications that were approved into this EventSponsor row.
   mediaPartnerApplications    MediaPartnerApplication[]
+  communityPartnerApplications CommunityPartnerApplication[]
   /// #1222 onboarding wizard invites for this event-sponsor row.
   onboardingInvites           PartnerOnboardingInvite[] @relation("InviteSponsorship")
   scopedOnboardingInvites     PartnerOnboardingInvite[] @relation("InviteSponsorPair")
@@ -5247,6 +5249,63 @@ model MediaResourceFile {
   @@index([eventId, isPublished])
 }
 
+enum CommunityPartnerApplicationStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+/// #881. Shared group details only. Contact identities live on the organizer rows.
+model CommunityPartnerApplication {
+  id             String                            @id @default(cuid())
+  eventId        String
+  event          Event                             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  retryKey       String
+  groupName      String
+  website        String?
+  description    String?
+  status         CommunityPartnerApplicationStatus @default(PENDING)
+  reviewedBy     String?
+  reviewedAt     DateTime?
+  eventSponsorId String?
+  /// PostgreSQL clears only eventSponsorId on deletion. The decision and event survive.
+  eventSponsor   EventSponsor?                     @relation(fields: [eventSponsorId, eventId], references: [id, eventId], onDelete: SetNull, onUpdate: Restrict)
+  organizers     CommunityPartnerOrganizer[]
+  createdAt      DateTime                          @default(now())
+  updatedAt      DateTime                          @updatedAt
+
+  @@unique([eventId, retryKey])
+  @@index([eventId, status])
+  @@index([eventSponsorId, eventId])
+}
+
+enum CommunityPartnerDeliveryState {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+}
+
+/// #881. One current invite per recipient. Its own lifecycle governs redemption and expiry.
+model CommunityPartnerOrganizer {
+  id                String                         @id @default(cuid())
+  applicationId     String
+  application       CommunityPartnerApplication    @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  name              String
+  /// Canonical lowercase address. Never log applicant details.
+  email             String
+  inviteId          String?                        @unique
+  invite            PartnerOnboardingInvite?       @relation(fields: [inviteId], references: [id], onDelete: SetNull)
+  /// Null until approval and after erasure. Only SENDING holds a delivery claim.
+  deliveryState     CommunityPartnerDeliveryState?
+  deliveryClaimedAt DateTime?
+  createdAt         DateTime                       @default(now())
+  updatedAt         DateTime                       @updatedAt
+
+  @@unique([applicationId, email])
+  @@index([deliveryState, deliveryClaimedAt])
+}
+
 /// #1248: public "become a media partner" application (org-level, not #791
 /// individual press credentials). On approve, creates Sponsor + EventSponsor
 /// under the chosen MEDIA tier.
@@ -5773,6 +5832,7 @@ enum PartnerOnboardingClerkKind {
 }
 
 model PartnerOnboardingInvite {
+  communityPartnerOrganizer CommunityPartnerOrganizer?
   id                 String                         @id @default(cuid())
   sponsorId          String
   sponsor            Sponsor                        @relation(fields: [sponsorId], references: [id], onDelete: Cascade)

@@ -35,7 +35,7 @@ it.each(policies.map(s => s.model))("%s stores its complete terminal and preserv
 it("commits one serializable pass and rechecks rows and registration contact links before writing", async () => {
  const state = setup(), observation = await discoverErasure(state.db, subject);
  const result = await executeErasurePass(state.db, observation, state.claim);
- expect(result.rowsUpdated).toBe(49);
+ expect(result.rowsUpdated).toBe(50);
  const calls = state.calls.filter(c => c.transaction);
  expect(calls[0]).toMatchObject({ delegate: "dataSubjectRequest", method: "findUnique", args: { where: { id: "request" } } });
  for (const call of calls.filter(c => c.method === "findMany")) {
@@ -49,7 +49,7 @@ it("commits one serializable pass and rechecks rows and registration contact lin
  }
  expect(state.rows("dataSubjectRequest")[0].status).toBe("PROCESSING");
  const receipt = state.rows("auditLog").at(-1)!;
- expect(receipt.diff).toEqual({ subjectKey: state.claim.subjectEmail, requestId: "request", status: "PROCESSING", pass: 1, counts: { rowsUpdated: 49 } });
+ expect(receipt.diff).toEqual({ subjectKey: state.claim.subjectEmail, requestId: "request", status: "PROCESSING", pass: 1, counts: { rowsUpdated: 50 } });
  expect(JSON.stringify(receipt)).not.toContain(email);
 });
 it("rediscovers aliases and verifies selector-less rows using only committed projections", async () => {
@@ -154,7 +154,7 @@ it.each(["auditLog", "dataSubjectRequest", "volunteerProfile"])("a %s failure ro
 it("two P2034 rollbacks contribute neither counts nor receipts to the committed third attempt", async () => {
  const state = setup(); state.control.conflicts = 2;
  const result = await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
- expect(state.attempts()).toBe(3); expect(result.rowsUpdated).toBe(49);
+ expect(state.attempts()).toBe(3); expect(result.rowsUpdated).toBe(50);
  expect(state.rows("auditLog")).toHaveLength(3);
  expect(result.retained.filter(r => r.model === "Registration")).toHaveLength(1);
 });

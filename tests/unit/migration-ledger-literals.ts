@@ -561,4 +561,7 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261224175600_sponsor_entitlements_874",
   "20261224202400_sponsor_pass_assignee_878",
   "20261224202401_dsar_lower_email_indexes_sponsor_assignee_878",
+  "20261224231700_community_partner_applications_881",
+  "20261224231701_dsar_lower_email_indexes_community_organizer_881",
+  "20261224231702_dsar_identifier_indexes_community_organizer_881",
 ] as const;

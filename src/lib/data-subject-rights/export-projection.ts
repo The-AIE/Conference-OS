@@ -230,6 +230,7 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
        props.createdAt.value.getTime() !== provenance.rowCreatedAt.getTime())) invalid();
   const partyMatches = (field: string) => typeof props[field]?.value === "string" &&
     emailValueMatches(normalizeSubjectEmail(props[field]!.value), fixed.emails);
+  if (model === "CommunityPartnerOrganizer" && !partyMatches("email")) invalid();
   if (model === "TicketOrder" && !partyMatches("purchaserEmail") && !partyMatches("billingEmail")) invalid();
   const pass = model === "SponsorCompTicket";
   const assigned = pass && partyMatches("assigneeEmail");
