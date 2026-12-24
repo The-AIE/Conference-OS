@@ -1,5 +1,87 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Community organization links (#869, 2026-12-24)
+
+An event sponsorship may now identify one affiliate organization in its
+own event. Each affiliate can belong to at most one such sponsorship.
+The new `EventSponsor.affiliateOrganizationId` is nullable. Existing rows
+keep their notes and start with no typed link. The migration performs no
+backfill. It changes no quotas, contacts, pass balances or permissions.
+
+`readCommunityPartnerLink` is a read-only lookup for an authorized event.
+It resolves associations as follows.
+
+1. Read the sponsorship in the requested event. Prefer its typed ID. Verify
+   the reverse link and check any existing markers for conflicts. A typed
+   pair may have plain notes.
+2. Only if no typed link exists, follow a note naming an affiliate in this
+   event. Require the affiliate to name this sponsorship in return and have
+   no typed owner. Self-identifiers in the markers must agree.
+3. A sponsorship with neither marker nor typed ID is unlinked. Missing,
+   malformed, duplicated, conflicting or foreign references are invalid.
+   Never choose a different target from a conflicting note or merge records
+   by name or email. Reading does not write a link.
+
+The resolver treats a line starting with `[cos:communityPartner` after
+optional whitespace as a marker. A mention within prose does not count.
+A second marker or malformed marker line invalidates the association.
+
+The existing manager and pass workflows still use notes. Preserve both
+reciprocal markers for their readers and for older clients. A typed link
+alone does not activate those workflows. Use the caller’s transaction
+snapshot for decisions and check authorization separately.
+
+The composite foreign key checks the event and restricts reassignment of
+the referenced key. On deletion, PostgreSQL 15+ clears only the affiliate
+ID. Preserve the SQL column list if recreating the key. Prisma represents
+this as `SetNull` and warns about the required event ID. Deleting a
+sponsorship leaves the affiliate intact. For a code rollback keep the
+additive schema. In a disposable schema reversal compare against the actual
+baseline, preserve any pre-existing parent index and its dependencies, and
+verify the restored ledger and legacy notes. Reversing the schema discards
+any newly populated typed links.
+
+### 869 migration before traffic
+
+The generated client selects `EventSponsor.affiliateOrganizationId` on
+default reads. The sponsor portal and partner manager can fail with
+`P2022` even when no typed links exist. Complete this exception to the
+[release order](RELEASING.md#cut-a-release-normal-path) for each install.
+Keep the old build serving until all checks pass. If this migration has
+already finished, verify steps 3 and 4 without replaying it.
+
+1. After the reviewed `main` commit passes integration Preview and drift
+   checks, rehearse the full pending migration span on an isolated clone of
+   the install's database. Before each apply, run the [read-only preflight](release-architecture/community-partner-link-preflight.sql)
+   in the target schema. Require `ready = true` and record `index_state`.
+   The parent index must match exactly because `IF NOT EXISTS` checks
+   only its name. Plan for write locks on both tables.
+2. Dispatch **Actions → production-migrate** from `main` with the exact
+   `install` key, full 40-hex `payload_sha` and named `rehearsal_target`.
+   Leave `ephemeral_rehearsal` false. Verify the clone as below. Only with
+   separate release-captain authorization for this deployment and install,
+   preflight production and repeat with the same payload and an empty
+   `rehearsal_target`. This second dispatch applies to production.
+3. On **each target**, require a finished, unrolled ledger entry for
+   `20261224160043_community_partner_link_869`, no unresolved migrations
+   and zero drift against the reviewed schema. Check the nullable text
+   column and compare both unique indexes and the validated composite
+   foreign key with the [migration](../prisma/migrations/20261224160043_community_partner_link_869/migration.sql).
+   Require both indexes valid and ready. Confirm `ON UPDATE RESTRICT`
+   and `ON DELETE SET NULL` limited to `affiliateOrganizationId`.
+4. Before routing traffic, use the candidate build's generated Prisma
+   client against that target to run the sponsor portal and partner manager
+   `eventSponsor.findMany` queries with their normal `include` clauses.
+   A column-only probe or a narrow `select` skips this check. Verify both
+   default reads succeed. Only then advance the pin, wait for READY and
+   smoke-test both paths.
+
+On failure, stop promotion and retain the old build. Save the logs and
+compare the ledger and actual objects against the recorded baseline.
+Resolve partial DDL and ledger discrepancies with the database owner
+before any retry. Repeat verification after recovery. If already promoted,
+restore the previous build and retain the additive schema and link data.
+
 ## Sponsor invitation integrity (#862, 2026-12-24)
 
 An invitation with an event sponsorship must name the same company as that
