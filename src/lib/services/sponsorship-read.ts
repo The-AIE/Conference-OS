@@ -4,8 +4,10 @@
  */
 
 import "server-only";
+import { boothRestriction, expiredHold, boothSponsorSelect } from "@/lib/sponsor-booth-eligibility";
+import { requireRecordId } from "./sponsorship-guards";
 
-import { Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { withOpenedEventSponsorContractUrl } from "@/lib/event-sponsor-contract-encryption";
 import {
@@ -183,37 +185,23 @@ export async function getSponsorshipInventory(eventId: string) {
 
 /** Booths this sponsor's level is allowed to pick, with live availability. */
 export async function listBoothsForSponsor(eventSponsorId: string) {
+  requireRecordId(eventSponsorId, "Sponsorship");
   const eventSponsor = await prisma.eventSponsor.findUniqueOrThrow({
     where: { id: eventSponsorId },
-    include: { tier: true },
+    select: boothSponsorSelect,
   });
   const booths = await prisma.boothSpace.findMany({
     where: { eventId: eventSponsor.eventId },
     orderBy: [{ sizeLabel: "asc" }, { boothNumber: "asc" }],
   });
-  const sizeOptions = eventSponsor.tier.boothSizeOptions;
   const now = new Date();
   return booths
-    .filter((booth) => {
-      if (booth.status === "BLOCKED" || booth.status === "RETIRED") {
-        return false;
-      }
-      if (sizeOptions.length > 0 && !sizeOptions.includes(booth.sizeLabel)) {
-        return false;
-      }
-      if (
-        booth.tierIds.length > 0 &&
-        !booth.tierIds.includes(eventSponsor.tierId)
-      ) {
-        return false;
-      }
-      return true;
-    })
+    .filter(booth => boothRestriction(eventSponsor, booth) === null)
     .map((booth) => ({
       ...booth,
       isFree:
         booth.status === "AVAILABLE" ||
-        (booth.status === "HELD" && !!booth.heldUntil && booth.heldUntil < now),
+        expiredHold(booth, now),
     }));
 }
 
@@ -243,7 +231,7 @@ export async function boothAvailability(eventId: string) {
     summary[booth.sizeLabel].total += 1;
     const free =
       booth.status === "AVAILABLE" ||
-      (booth.status === "HELD" && !!booth.heldUntil && booth.heldUntil < now);
+      expiredHold(booth, now);
     if (free) summary[booth.sizeLabel].available += 1;
   }
   return summary;

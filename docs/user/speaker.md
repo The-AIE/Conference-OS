@@ -52,9 +52,9 @@ the abstract.
 ## After submission
 
 Organizers review proposals and may accept, decline, or waitlist them.
-ConferenceOS reviewers score proposals; only organizers make decisions. Use the
-organizer's contact channel for corrections, changes to the co-presenters you
-listed, availability, accessibility, travel, or AV requirements.
+Reviewers score proposals and organizers make decisions. Contact the organizer
+about availability, accessibility, travel, or AV requirements. If your
+proposal is read-only, ask the organizer for corrections.
 
 An acceptance email includes a link to `/speaker/respond/<submission-id>` for
 that talk. Sign in with the invited email address. When you are the only
@@ -68,16 +68,39 @@ seven-day deadline, after the event has started, for a demo event, or when
 the invitation does not name a single recipient. A missed third-day reminder
 is not sent later together with the sixth-day reminder.
 
-The speaker portal at `/speaker` lists every accepted or confirmed talk you
-own, plus unclaimed talks whose email matches a verified address on your
-account. Each talk shows its event, status, readiness checklist, response
-deadline, and headshot upload. After the event has started, the portal no
-longer offers the invitation response. Opening the portal does not claim a
-submission; claiming still happens on `/profile`. A talk linked to the wrong
-session, or a session whose presenter was replaced, does not pick up that
-other session's schedule or slides. If an organizer reassigns your talk, you
-can no longer update its headshot. The public speaker directory also stops
-using your proposal's profile details for the replacement presenter.
+Open `/speaker` to see all your proposals, including unclaimed submissions
+whose email matches any verified address on your account. Each entry shows
+the event, proposal title, status and whether the proposal is eligible for
+edits. A submission must be **Submitted** or **Under Review** and the call
+for proposals must still be open. Read-only entries explain why. A proposal
+can show **Withdrawn** after you decline an invitation or after an organizer
+withdraws it. The portal shows the current status without naming who changed it.
+
+If the portal cannot check verified email matches, it warns you and shows
+only proposals and talks already linked to your account. If the proposal list
+fails to load, you can still use the talk controls that load successfully.
+Reload the page to retry either lookup.
+
+Select **Edit proposal** to update your talk, co-presenters, or speaker
+profile for that submission. Your email is locked. If a track is no longer
+offered, you can keep it, choose another, or select **No preference**.
+Selecting **I’m a first-time speaker** skips the past-talk links and leaves
+any saved links unchanged. To remove a link, clear it with the box unchecked.
+
+Choose **Save changes**. The form keeps your entries if a field needs fixing
+or a newer version exists. If someone else saved first, copy your edits
+before selecting **Reload latest version**. Reapply them to the latest
+proposal if it is still editable. Changes do not reset any review scores.
+
+**Your talks** shows each accepted or confirmed talk with its readiness
+checklist, headshot upload, and response deadline when applicable. After the
+event has started, the portal no longer offers the invitation response.
+Opening the portal does not claim a submission. Claiming still happens on
+`/profile`. A talk linked to the wrong session, or a session whose presenter
+was replaced, does not pick up that other session's schedule or slides. If
+an organizer reassigns your talk, you can no longer update its headshot. The
+public speaker directory also stops using your proposal's profile details
+for the replacement presenter.
 
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.

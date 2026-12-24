@@ -121,11 +121,12 @@ describe("sponsorship read boundary queries", () => {
     mocks.eventSponsorFindUniqueOrThrow.mockResolvedValue({
       eventId: "event_1",
       tierId: "tier_1",
-      tier: { boothSizeOptions: ["10x10"] },
+      tier: { boothSizeOptions: ["10x10"], eventId: "event_1", boothIncluded: true },
     });
     mocks.boothSpaceFindMany.mockResolvedValue([
       {
         id: "available",
+        eventId: "event_1",
         sizeLabel: "10x10",
         boothNumber: "1",
         status: "AVAILABLE",
@@ -134,6 +135,7 @@ describe("sponsorship read boundary queries", () => {
       },
       {
         id: "expired-hold",
+        eventId: "event_1",
         sizeLabel: "10x10",
         boothNumber: "2",
         status: "HELD",
@@ -142,6 +144,7 @@ describe("sponsorship read boundary queries", () => {
       },
       {
         id: "wrong-size",
+        eventId: "event_1",
         sizeLabel: "20x20",
         boothNumber: "3",
         status: "AVAILABLE",
@@ -150,6 +153,7 @@ describe("sponsorship read boundary queries", () => {
       },
       {
         id: "blocked",
+        eventId: "event_1",
         sizeLabel: "10x10",
         boothNumber: "4",
         status: "BLOCKED",

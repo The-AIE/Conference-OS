@@ -41,6 +41,16 @@ does not grant the organizer workspace.
 4. Save the score once and verify progress before moving to the next proposal.
 5. Contact the organizer if a score was submitted in error.
 
+**Speaker edited** shows the latest change made by the speaker in the event
+time zone. If you see **Edited after your score**, read the revised proposal
+again. Your score stays in place. Updating it does not clear the flag because
+the comparison uses the time you first scored the proposal. The flag stays
+hidden while you are recused.
+
+If the event time zone is unsupported, the timestamp uses UTC. If you see
+**Edit history unavailable**, you can still review the proposal. Refresh to
+check whether the speaker has made changes.
+
 Do not create another account to evade duplicate-score protection. Never copy
 unpublished proposal content into a public channel or an unapproved external
 tool.

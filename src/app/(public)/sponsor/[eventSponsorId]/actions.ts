@@ -150,13 +150,7 @@ export async function releaseMyBoothAction(eventSponsorId: string, boothId: stri
 
   try {
     const { es } = await authorize(eventSponsorId);
-    const booth = await prisma.boothSpace.findFirst({
-      where: { id: boothId, eventId: es.event.id, eventSponsorId },
-    });
-    if (!booth) {
-      throw appError('ERR_API_001', { message: 'That booth is not yours to release.' });
-    }
-    await sponsorship.releaseBooth(es.event.id, boothId);
+    await sponsorship.releaseBooth(es.event.id, boothId, { eventSponsorId });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {

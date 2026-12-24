@@ -557,4 +557,5 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261223201000_badge_scan_and_sponsor_reps",
   "20261223202000_partner_page_publish_code",
   "20261224150925_sponsor_invite_sponsorship_862",
+  "20261224160043_community_partner_link_869",
 ] as const;

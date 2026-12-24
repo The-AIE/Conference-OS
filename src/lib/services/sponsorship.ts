@@ -17,7 +17,8 @@ import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
 import { sponsorshipPublicError, sponsorshipUniqueConflict, sponsorshipTransactionConflict } from '@/lib/services/sponsorship-public-errors';
 import { z } from "zod";
-import { requireEventId } from "@/lib/services/sponsorship-guards";
+import { throwIfBoothRetired } from "./sponsor-booths";
+import { requireRecordId, requireEventId } from "@/lib/services/sponsorship-guards";
 import { mediumText } from "@/lib/schemas";
 import type { Prisma } from "@prisma/client";
 import {
@@ -82,32 +83,7 @@ export type {
 
 const log = createLogger("lib-services-sponsorship");
 
-/** Structured failure when a mutation targets a terminal RETIRED BoothSpace. */
-export const BOOTH_RETIRED_ERROR_MESSAGE = "Booth is retired and read-only";
-
-export class BoothRetiredError extends Error {
-  readonly code = "BOOTH_RETIRED" as const;
-  constructor() {
-    super(BOOTH_RETIRED_ERROR_MESSAGE);
-    this.name = "BoothRetiredError";
-  }
-}
-
-function throwIfBoothRetired(status: string): void {
-  if (status === "RETIRED") {
-    throw new BoothRetiredError();
-  }
-}
-
-/**
- * A non-string id is a Prisma filter (`{ not: "" }` matches every row) and
- * is rejected before any lookup or write. A blank id is not a record id.
- */
-function requireRecordId(id: string, label: string): void {
-  if (typeof id !== "string" || id.length === 0) {
-    throw new Error(`${label} is required.`);
-  }
-}
+export { BOOTH_RETIRED_ERROR_MESSAGE, BoothRetiredError, holdBooth, confirmBooth, releaseBooth } from "./sponsor-booths";
 
 /**
  * Legacy catalog tiers (`eventId === null`, the original global seed) may be
@@ -151,7 +127,6 @@ export {
 } from "@/lib/sponsorship-effective-benefits";
 
 const MAX_OFFERS_PER_BOOTH = 3;
-const BOOTH_HOLD_MINUTES = 30;
 
 // ─── Zod schemas ──────────────────────────────────────────
 
@@ -877,131 +852,6 @@ export async function deleteBooth(eventId: string, boothId: string) {
     throw new Error("Booth could not be deleted.");
   }
   return booth;
-}
-
-function boothIsClaimable(booth: { status: string; heldUntil: Date | null; eventSponsorId: string | null }, eventSponsorId: string) {
-  if (booth.status === "AVAILABLE") return true;
-  if (booth.status === "HELD" && booth.eventSponsorId === eventSponsorId) return true;
-  if (booth.status === "HELD" && booth.heldUntil && booth.heldUntil < new Date()) return true;
-  return false;
-}
-
-/**
- * Place a 30-minute hold on a booth. Transactional & conflict-safe:
- * a concurrent claim of the same booth loses. Any prior un-confirmed hold
- * by the same sponsor is released.
- */
-export async function holdBooth(eventId: string, eventSponsorId: string, boothId: string) {
-  requireEventId(eventId);
-  return withSerializableRetry(async (tx) => {
-    const es = await tx.eventSponsor.findFirst({
-      where: { id: eventSponsorId, eventId },
-      include: { tier: true },
-    });
-    if (!es) throw new Error("Sponsorship not found for this event.");
-    const existing = await tx.boothSpace.findFirst({
-      where: { eventSponsorId, eventId, status: "ASSIGNED" },
-    });
-    if (existing) {
-      throw sponsorshipPublicError.existingBooth(existing.boothNumber);
-    }
-
-    const booth = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
-    if (!booth) throw new Error("Booth not found for this event.");
-    throwIfBoothRetired(booth.status);
-    if (booth.eventId !== es.eventId) throw new Error("Booth belongs to a different event.");
-    if (es.tier.boothSizeOptions.length > 0 && !es.tier.boothSizeOptions.includes(booth.sizeLabel)) {
-      throw sponsorshipPublicError.boothAllowance(es.tier.boothSizeOptions);
-    }
-    if (booth.tierIds.length > 0 && !booth.tierIds.includes(es.tierId)) {
-      throw sponsorshipPublicError.boothReserved();
-    }
-    if (!boothIsClaimable(booth, eventSponsorId)) {
-      throw sponsorshipPublicError.boothTaken(booth.boothNumber);
-    }
-
-    // Release any prior hold by this sponsor
-    await tx.boothSpace.updateMany({
-      where: { eventSponsorId, eventId, status: "HELD", id: { not: boothId } },
-      data: { status: "AVAILABLE", eventSponsorId: null, heldUntil: null },
-    });
-
-    const heldUntil = new Date(Date.now() + BOOTH_HOLD_MINUTES * 60 * 1000);
-    const updated = await tx.boothSpace.updateMany({
-      where: {
-        id: boothId,
-        eventId,
-        OR: [
-          { status: "AVAILABLE" },
-          { status: "HELD", eventSponsorId },
-          { status: "HELD", heldUntil: { lt: new Date() } },
-        ],
-      },
-      data: { status: "HELD", eventSponsorId, heldUntil },
-    });
-    if (updated.count === 0) {
-      const current = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
-      if (!current) throw new Error("Booth not found for this event.");
-      throwIfBoothRetired(current.status);
-      throw sponsorshipPublicError.boothTaken(booth.boothNumber);
-    }
-    return tx.boothSpace.findFirstOrThrow({ where: { id: boothId, eventId } });
-  }, { exhaustion: "typed" });
-}
-
-/** Confirm the held booth → ASSIGNED, and denormalize onto EventSponsor. */
-export async function confirmBooth(eventId: string, eventSponsorId: string, boothId: string) {
-  requireEventId(eventId);
-  return prisma.$transaction(async (tx) => {
-    const es = await tx.eventSponsor.findFirst({
-      where: { id: eventSponsorId, eventId },
-      select: { id: true },
-    });
-    if (!es) throw new Error("Sponsorship not found for this event.");
-    const updated = await tx.boothSpace.updateMany({
-      where: { id: boothId, eventId, eventSponsorId, status: "HELD" },
-      data: { status: "ASSIGNED", heldUntil: null },
-    });
-    if (updated.count === 0) {
-      const current = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
-      if (!current) throw new Error("Booth not found for this event.");
-      throwIfBoothRetired(current.status);
-      throw new Error("Your hold expired or the booth was released. Pick again.");
-    }
-    const booth = await tx.boothSpace.findFirstOrThrow({ where: { id: boothId, eventId } });
-    const sponsor = await tx.eventSponsor.updateMany({
-      where: { id: eventSponsorId, eventId },
-      data: { boothNumber: booth.boothNumber, boothLocation: `${booth.sizeLabel} booth ${booth.boothNumber}` },
-    });
-    if (sponsor.count !== 1) throw new Error("Sponsorship not found for this event.");
-    return booth;
-  }).catch(sponsorshipTransactionConflict);
-}
-
-export async function releaseBooth(eventId: string, boothId: string) {
-  requireEventId(eventId);
-  return prisma.$transaction(async (tx) => {
-    const booth = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
-    if (!booth) throw new Error("Booth not found for this event.");
-    throwIfBoothRetired(booth.status);
-    const updated = await tx.boothSpace.updateMany({
-      where: { id: boothId, eventId, status: { not: "RETIRED" } },
-      data: { status: "AVAILABLE", eventSponsorId: null, heldUntil: null },
-    });
-    if (updated.count !== 1) {
-      const current = await tx.boothSpace.findFirst({ where: { id: boothId, eventId } });
-      if (!current) throw new Error("Booth not found for this event.");
-      throwIfBoothRetired(current.status);
-      throw new Error("Booth could not be released.");
-    }
-    if (booth.eventSponsorId) {
-      await tx.eventSponsor.updateMany({
-        where: { id: booth.eventSponsorId, eventId },
-        data: { boothNumber: null, boothLocation: null },
-      });
-    }
-    return tx.boothSpace.findFirstOrThrow({ where: { id: boothId, eventId } });
-  }).catch(sponsorshipTransactionConflict);
 }
 
 // ─── Virtual tradeshow booth ──────────────────────────────

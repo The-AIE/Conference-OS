@@ -8,6 +8,7 @@ import type { CfpStatus } from '@prisma/client';
 import { expect, it, vi } from 'vitest';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { editCfpSubmission } from '@/app/(public)/speaker/submission-actions';
+import { loadSpeakerProposalEditor } from '@/lib/speaker-proposal-editor';
 import { decideCfpSubmission } from '@/lib/cfp-decision';
 
 const state = vi.hoisted(() => ({ client: undefined as unknown, actor: vi.fn() }));
@@ -47,6 +48,33 @@ describeWithPostgres('speaker edits (#859)', getDb => {
     const audits = () => db.auditLog.findMany({ where: { entityId: original.id } });
     return { db, event, original, request, read, audits };
   }
+
+  it('limits the editor to owned records and maps the selected event track back to its ID (#873)', async () => {
+    const { db, event, original, read, audits } = await fixture('UNDER_REVIEW', null);
+    const actor = { id: 'speaker', email: undefined, verifiedEmails: [email.toUpperCase()] };
+    const load = () => loadSpeakerProposalEditor(actor, original.id);
+    const track = await db.track.create({ data: { eventId: event.id, name: 'Systems' } });
+    await db.track.create({ data: { eventId: (await fixture()).event.id, name: 'Former track' } });
+    expect(await loadSpeakerProposalEditor({ ...actor, verifiedEmails: [] }, original.id)).toBeNull();
+    const proposal = await load();
+    expect(proposal?.editor).toMatchObject({
+      previousTrack: 'Former track', email, tracks: [{ id: track.id, name: track.name }],
+      expectedUpdatedAt: original.updatedAt.toISOString(),
+    });
+    expect(await read()).toEqual(original);
+    expect(await audits()).toEqual([]);
+    state.actor.mockResolvedValue(actor);
+    const editor = proposal!.editor!;
+    expect(await editCfpSubmission({
+      submissionId: editor.submissionId, expectedUpdatedAt: editor.expectedUpdatedAt,
+      fields: { ...editor.fields, trackPreference: track.id },
+    })).toMatchObject({ ok: true });
+    expect((await load())?.editor?.fields.trackPreference).toBe(track.id);
+    expect(await read()).toMatchObject({ clerkUserId: null, trackPreference: track.name });
+    expect((await audits()).map(entry => entry.diff)).toEqual([{ changedFields: ['trackPreference'] }]);
+    await db.cfpSubmission.update({ where: { id: original.id }, data: { clerkUserId: 'other' } });
+    expect(await load()).toBeNull();
+  });
 
   it('edits a scored proposal, preserves omitted fields and records only changed names', async () => {
     const { db, event, original, request, read, audits } = await fixture('UNDER_REVIEW');

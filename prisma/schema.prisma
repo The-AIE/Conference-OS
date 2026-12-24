@@ -997,7 +997,9 @@ model AffiliateOrganization {
   /// #1221 multiple contacts; embedded contactName/contactEmail stay as source.
   contacts                OrgPartnerContact[]
   scholarshipApplications ScholarshipApplication[]
+  eventSponsor            EventSponsor?
 
+  @@unique([id, eventId])
   @@unique([eventId, name])
 }
 
@@ -1681,12 +1683,16 @@ model EventSponsor {
   /// #1222 onboarding wizard invites for this event-sponsor row.
   onboardingInvites           PartnerOnboardingInvite[] @relation("InviteSponsorship")
   scopedOnboardingInvites     PartnerOnboardingInvite[] @relation("InviteSponsorPair")
+  /// #869. The SQL delete action clears only the affiliate ID, never eventId.
+  affiliateOrganizationId     String?
+  affiliateOrganization       AffiliateOrganization? @relation(fields: [affiliateOrganizationId, eventId], references: [id, eventId], onDelete: SetNull, onUpdate: Restrict)
   /// #119 (2107-c1): signed-in reps of this sponsor, and the badge scans
   /// they made.
   reps                        EventSponsorRep[]     @relation("EventSponsorRepMembership")
   badgeScanDisclosures        BadgeScanDisclosure[]
 
   @@unique([id, sponsorId])
+  @@unique([affiliateOrganizationId, eventId])
   @@index([pipelineStageId])
 }
 
