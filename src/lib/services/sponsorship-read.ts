@@ -296,7 +296,10 @@ export async function findCompTicketByClaimToken(claimToken: string) {
   const tokenHash = hashCompClaimToken(claimToken);
   return prisma.sponsorCompTicket.findUnique({
     where: { claimTokenHash: tokenHash },
-    include: {
+    select: {
+      status: true,
+      claimTokenExpiresAt: true,
+      ticketTypeId: true,
       event: {
         select: {
           id: true,

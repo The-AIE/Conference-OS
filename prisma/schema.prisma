@@ -2650,6 +2650,12 @@ model SponsorCompTicket {
   ticketTypeId            String?
   claimTokenHash          String           @unique
   claimTokenExpiresAt     DateTime?
+  /// Intended recipient, independent of the person redeeming the link. @pii
+  assigneeName            String?
+  /// @pii
+  assigneeEmail           String?
+  /// Successful provider acceptance for the current assignment and token only.
+  lastSentAt              DateTime?
   claimedByEmail          String?
   claimedByRegistrationId String?
   status                  CompTicketStatus @default(ALLOCATED)

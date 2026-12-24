@@ -1,5 +1,65 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Sponsor pass recipients (#878, 2026-12-24)
+
+`SponsorCompTicket.assigneeName`, `assigneeEmail` and `lastSentAt` are nullable
+and have no defaults. No data is backfilled. Existing allocated, sent,
+claimed and revoked passes keep their IDs, status, token hashes, expiry,
+registration links and inventory impact. This change assigns no passes
+and sends no messages.
+
+### Recipient and claimant privacy
+
+The intended recipient may differ from the person who redeems a link.
+Never derive either identity from the other. The public lookup omits both
+identities. Subject exports match the two email addresses independently.
+Only a matching recipient gets the stored recipient name and delivery time.
+A claimant can export their own redemption email. Neither party receives
+the registration ID or the token fields from this row.
+
+Recipient erasure clears all three assignment fields. Claimant erasure
+applies the existing alias to the redemption email. A matching address in
+both roles receives both treatments. Preserve a different person's data
+and the underlying seat. Recheck current ownership before writing.
+
+### Delivery contract for #882
+
+1. Require a valid, trimmed recipient email for any assignment. Authorize
+   the exact event, sponsorship and unused seat. On assignment, reassignment
+   or resend, commit a fresh token hash and expiry, the recipient, ALLOCATED
+   status and a null `lastSentAt` on that same seat before contacting the
+   provider. Keep the raw link out of logs and audit records.
+2. Only provider acceptance of the current assignment may set SENT and
+   `lastSentAt` together. Match the recipient, token hash, event, sponsorship
+   and still-unused seat atomically. Failure leaves the same seat retryable.
+   A stale response cannot confirm newer delivery. A legacy SENT flag alone
+   provides no proof of delivery. Block manual marking of assigned passes.
+3. Recheck the current token hash, expiry, unclaimed state and scope in the
+   final claim transaction. Roll back the registration if the claim loses
+   a race. Never send to a cleared address or reassign a claimed seat.
+
+### #878 release checks
+
+- Keep the previous build available. Wait for owner approval of the reviewed
+  revision and follow the [migration checklist](release-architecture/migration-safety-checklist.md).
+  Rehearse the full pending span on a fresh isolated target. Apply before
+  serving the new client. Check lock availability for the additive ALTER.
+- Apply `20261224202400_sponsor_pass_assignee_878` first, then
+  `20261224202401_dsar_lower_email_indexes_sponsor_assignee_878` alone,
+  outside a transaction. Verify both finished ledger rows and checksums,
+  no unresolved entries and no drift from the authored or normalized
+  post-apply schema. Run `node scripts/dsar-index-validity.mjs` on the
+  approved target. It checks the definition and readiness of the concurrent
+  lower-email index, which Prisma diff does not verify. Stop on invalid,
+  missing or conflicting indexes. A matching name alone is insufficient.
+- Confirm old-client reads and writes, unchanged legacy links and pass
+  counts. Roll back application traffic to the saved build if needed,
+  leaving additive storage in place. Before reverting to code without
+  recipient privacy support, suspend assignment and subject processing
+  if any recipient data exists. Physical rollback is for disposable
+  rehearsals with empty assignment fields only. Verify the original catalog,
+  ledger and legacy rows after reversal.
+
 ## Sponsor entitlements (#874, 2026-12-24)
 
 This migration adds storage only. It assigns no packages, classifies no

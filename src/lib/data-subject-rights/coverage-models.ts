@@ -28,6 +28,7 @@ function model(
     ownershipJustification?: string;
     ownedVia?: readonly string[];
     ownedColumns?: readonly string[];
+    mailboxPartitions?: CoverageModel['mailboxPartitions'];
   },
 ): CoverageModel {
   const exportJustification = EXPORT_JUSTIFICATION[schemaModel];
@@ -35,6 +36,7 @@ function model(
     delegate,
     model: schemaModel, ownership: extra?.config ? 'config' : 'owned',
     ...(email ? { email } : {}),
+    ...(extra?.mailboxPartitions ? { mailboxPartitions: extra.mailboxPartitions } : {}),
     ...(id ? { id } : {}),
     ...(extra?.phone ? { phone: extra.phone } : {}),
     ...(extra?.emailList ? { emailList: extra.emailList } : {}),
@@ -113,8 +115,15 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
   model(
     'sponsorCompTicket',
     'SponsorCompTicket',
-    { claimedByEmail: 'alias' },
-    ['claimedByEmail'],
+    { claimedByEmail: 'alias', assigneeName: 'null', assigneeEmail: 'null', lastSentAt: 'null' },
+    ['claimedByEmail', 'assigneeEmail'],
+    undefined,
+    {
+      mailboxPartitions: [
+        { email: 'claimedByEmail', fields: ['claimedByEmail'] },
+        { email: 'assigneeEmail', fields: ['assigneeEmail', 'assigneeName', 'lastSentAt'] },
+      ],
+    },
   ),
   model(
     'cfpReviewer',

@@ -232,6 +232,19 @@ it.each(singleFields)("%s.%s: one dirty field is exactly the pending write, or l
  }
  const targets = await inspectErasureObservation(state.db, observation);
  const target = targets.find(t => t.model === model && t.row.id === "subject")!;
+ if (model === "SponsorCompTicket" && (field === "assigneeName" || field === "lastSentAt")) {
+  // The claimed-by alias still matches, but an assignee cannot be inferred after their mailbox was cleared.
+  expect(target.delta).toEqual({});
+  expect((await executeErasurePass(state.db, observation, state.claim)).rowsUpdated).toBe(0);
+  expect(state.rows(spec.delegate)[0][field]).toEqual(original[field]);
+  state.rows(spec.delegate)[0].assigneeEmail = original.assigneeEmail;
+  const reassigned = await discoverErasure(state.db, subject);
+  const next = (await inspectErasureObservation(state.db, reassigned)).find(t => t.model === model && t.row.id === "subject")!;
+  expect(next.delta).toEqual({ assigneeEmail: null, [field]: null });
+  expect((await executeErasurePass(state.db, reassigned, state.claim)).rowsUpdated).toBe(1);
+  expect(state.rows(spec.delegate)[0]).toEqual(terminal);
+  return;
+ }
  expect(Object.keys(target.delta)).toEqual([field]);
  const result = await executeErasurePass(state.db, observation, state.claim);
  expect(result.rowsUpdated).toBe(1);

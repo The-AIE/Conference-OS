@@ -106,7 +106,7 @@ describe("export policy schema and drift guards", () => {
       "SessionReview.attendeeName", "SessionSignup.name", "SessionSpeaker.company",
       "SessionSpeaker.name", "SessionSpeaker.title", "SpeakerApplicant.firstName",
       "SpeakerApplicant.jobTitle", "SpeakerApplicant.lastName", "SpeakerApplicant.organization",
-      "SpeakerComm.recipientName",
+      "SpeakerComm.recipientName", "SponsorCompTicket.assigneeName",
       "SupportChat.visitorName", "TicketOrder.purchaserFirstName", "TicketOrder.purchaserLastName",
       "UserProfile.jobTitle", "UserProfile.workplace", "VirtualRegistration.firstName",
       "VirtualRegistration.lastName", "VirtualRegistration.organization", "VolunteerProfile.name",

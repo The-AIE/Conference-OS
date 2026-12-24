@@ -30,7 +30,7 @@ export const fields: Record<string, Record<string, string>> = {
  BroadcastRecipient: { name: "name", row: "email", null: "phone" },
  VolunteerSignup: { name: "name", row: "email", null: "phone clerkUserId", text: "notes" },
  SessionSignup: { name: "name", alias: "email", null: "clerkUserId" },
- SponsorCompTicket: { alias: "claimedByEmail" },
+ SponsorCompTicket: { alias: "claimedByEmail", null: "assigneeEmail assigneeName lastSentAt" },
  CfpReviewer: { row: "email", name: "name", null: "clerkUserId inviteTokenJti inviteTokenExpiresAt inviteTokenUsedAt" },
  EulaAcceptance: { alias: "acceptedByEmail", null: "ipAddress" },
  BugReport: { row: "reporterEmail", name: "reporterName", null: "reporterClerkId pageUrl screenshotUrl", json: "pageContext" },
