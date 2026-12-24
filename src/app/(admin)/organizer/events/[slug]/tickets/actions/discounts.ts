@@ -6,6 +6,7 @@
  */
 import { prisma } from "@/lib/db";
 import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
+import { normalizeDiscountCodeParam } from "@/lib/partner-discount-code";
 import { log, revalidateEventTickets } from "./_shared";
 
 interface CreateDiscountCodeInput {
@@ -23,6 +24,11 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
 
     if (!input.code || input.code.trim().length === 0) {
       return { error: 'Discount code is required' };
+    }
+
+    const normalizedCode = normalizeDiscountCodeParam(input.code);
+    if (!normalizedCode) {
+      return { error: 'Use letters, numbers, dashes, or underscores (64 max).' };
     }
 
     if (
@@ -51,7 +57,7 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
 
     const existingCode = await prisma.discountCode.findUnique({
       where: {
-        code: input.code.toUpperCase(),
+        code: normalizedCode,
       },
     });
 
@@ -62,7 +68,7 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
     const discountCode = await prisma.discountCode.create({
       data: {
         eventId: input.eventId,
-        code: input.code.toUpperCase(),
+        code: normalizedCode,
         discountPercent: input.discountPercent,
         discountAmount: input.discountAmount,
         maxUses: input.maxUses,

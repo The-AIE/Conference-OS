@@ -6,10 +6,12 @@
 
 import { Fragment, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Handshake, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Handshake, Pencil, Plus, Ticket, Trash2, X } from 'lucide-react';
 import type { CommunityPartnerRow } from '@/lib/community-partners';
 import type { CommunityPartnerFormInput } from '@/lib/community-partners-core';
+import PartnerManagePanel, { type PartnerPassesView } from './partner-manage-panel';
 import {
+  createAllPartnerCodesAction,
   createCommunityPartnerAction,
   updateCommunityPartnerAction,
   deleteCommunityPartnerAction,
@@ -19,7 +21,10 @@ import {
   setPartnerDiscountCodeAction,
 } from './actions';
 import type { LinkableDiscountCode } from '@/lib/partner-discount-code-server';
-import { formatPartnerDiscount } from '@/lib/partner-discount-code';
+import {
+  formatPartnerDiscount,
+  type PartnerDiscountCodeView,
+} from '@/lib/partner-discount-code';
 import { HostedImageField } from '@/components/hosted-image-field';
 import OrgPartnerContactsPanel from '@/components/organizer/org-partner-contacts-panel';
 
@@ -77,12 +82,27 @@ export default function CommunityPartnersManager({
   eventName,
   partners,
   discountCodes = [],
+  codes = {},
+  passes = {},
+  pagePaths = {},
+  publishCode = {},
+  publishWarnings = {},
 }: {
   eventId: string;
   slug: string;
   eventName: string;
   partners: CommunityPartnerRow[];
   discountCodes?: LinkableDiscountCode[];
+  /** Linked code view (usage, status) per EventSponsor id; empty for demo viewers. */
+  codes?: Record<string, PartnerDiscountCodeView>;
+  /** Staff-pass usage per EventSponsor id. */
+  passes?: Record<string, PartnerPassesView>;
+  /** Public partner page path per EventSponsor id. */
+  pagePaths?: Record<string, string>;
+  /** Whether the code goes in the partner page's Register link, per EventSponsor id. */
+  publishCode?: Record<string, boolean>;
+  /** Organizer warnings for publishing each partner's code, per EventSponsor id. */
+  publishWarnings?: Record<string, string[]>;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +111,25 @@ export default function CommunityPartnersManager({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<PartnerFormState>(EMPTY_FORM);
   const [contactsOpenId, setContactsOpenId] = useState<string | null>(null);
+  const [manageOpenId, setManageOpenId] = useState<string | null>(null);
+  const [bulkLines, setBulkLines] = useState<Array<{ name: string; outcome: string }> | null>(
+    null
+  );
+  const missingCodes = partners.filter((p) => !p.discountCodeId).length;
+
+  const handleCreateAllCodes = () => {
+    setError(null);
+    setBulkLines(null);
+    startTransition(async () => {
+      const result = await createAllPartnerCodesAction(slug);
+      if (!result.success) {
+        setError(result.error ?? 'Could not create the codes.');
+        return;
+      }
+      setBulkLines(result.lines ?? []);
+      router.refresh();
+    });
+  };
 
   const openCreate = () => {
     setEditingId(null);
@@ -172,15 +211,43 @@ export default function CommunityPartnersManager({
             scholarship free-pass quota (via affiliate organizations).
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-          Add partner
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {missingCodes > 0 && (
+            <button
+              type="button"
+              onClick={handleCreateAllCodes}
+              disabled={isPending}
+              className="inline-flex items-center gap-2 rounded-md border border-gray-600 px-4 py-2 text-sm font-medium text-gray-200 hover:bg-gray-800 disabled:opacity-50"
+            >
+              <Ticket className="h-4 w-4" aria-hidden />
+              Create 25% codes for {missingCodes} partner{missingCodes === 1 ? '' : 's'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
+          >
+            <Plus className="h-4 w-4" aria-hidden />
+            Add partner
+          </button>
+        </div>
       </div>
+
+      {bulkLines && (
+        <div
+          role="status"
+          className="rounded-md border border-gray-700 bg-gray-900/60 px-4 py-3 text-sm text-gray-200"
+        >
+          <ul className="space-y-1">
+            {bulkLines.map((line) => (
+              <li key={line.name}>
+                <span className="font-medium">{line.name}:</span> {line.outcome}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {error && (
         <div
@@ -416,8 +483,16 @@ export default function CommunityPartnersManager({
                       ))}
                     </select>
                     {discountCodes.length === 0 && (
-                      <p className="mt-1 text-xs text-gray-500">Create a code under Discount codes first.</p>
+                      <p className="mt-1 text-xs text-gray-500">Create one below, or under Discount codes.</p>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setManageOpenId((id) => (id === p.id ? null : p.id))}
+                      className="mt-1 block text-xs text-blue-400 hover:underline"
+                      aria-expanded={manageOpenId === p.id}
+                    >
+                      {manageOpenId === p.id ? 'Hide' : 'Code, passes & portal'}
+                    </button>
                   </td>
                   <td className="px-4 py-3 text-gray-300">
                     <div className="text-sm">{p.contactName || '—'}</div>
@@ -457,6 +532,25 @@ export default function CommunityPartnersManager({
                     </div>
                   </td>
                 </tr>
+                {manageOpenId === p.id && (
+                  <tr>
+                    <td colSpan={7} className="bg-gray-950/50 px-4 py-4">
+                      <PartnerManagePanel
+                        slug={slug}
+                        partnerId={p.id}
+                        partnerName={p.name}
+                        eventSponsorId={p.eventSponsorId}
+                        code={codes[p.eventSponsorId] ?? null}
+                        linked={Boolean(p.discountCodeId)}
+                        linkedCodeId={p.discountCodeId}
+                        passes={passes[p.eventSponsorId] ?? null}
+                        pagePath={pagePaths[p.eventSponsorId] ?? null}
+                        publishCode={publishCode[p.eventSponsorId] ?? false}
+                        publishWarnings={publishWarnings[p.eventSponsorId] ?? []}
+                      />
+                    </td>
+                  </tr>
+                )}
                 {contactsOpenId === p.id && (
                   <tr>
                     <td colSpan={7} className="bg-gray-950/50 px-4 py-4">

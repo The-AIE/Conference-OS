@@ -23,10 +23,16 @@ import {
   deleteOrgPartnerContact,
   updateOrgPartnerContact,
 } from '@/lib/org-partner-contacts';
+import { listCommunityPartners } from '@/lib/community-partners';
 import {
   PartnerDiscountLinkError,
+  createMissingPartnerDiscountCodes,
+  createPartnerDiscountCode,
+  eventSponsorCompanyName,
+  setPartnerCodePublished,
   setPartnerDiscountCode,
 } from '@/lib/partner-discount-code-server';
+import { slugify } from '@/lib/slug';
 
 const log = createLogger("slug-community-partners-actions");
 
@@ -49,6 +55,22 @@ function refresh(slug: string) {
   revalidatePath(`/organizer/events/${slug}/sponsorship`);
   revalidatePath(`/events/${slug}`);
   revalidatePath(`/events/${slug}/sponsors`);
+  revalidatePath(`/events/${slug}/partners`);
+  revalidatePath(`/organizer/events/${slug}/discount-codes`);
+}
+
+/** #27: the public pages that show a partner's code-aware Register button. */
+function refreshPartnerPages(
+  slug: string,
+  partners: Array<{ eventSponsorId: string; name: string }>
+) {
+  for (const { eventSponsorId, name } of partners) {
+    const segments = [eventSponsorId, slugify(name)].filter(Boolean);
+    for (const segment of segments) {
+      revalidatePath(`/events/${slug}/partners/${segment}`);
+      revalidatePath(`/events/${slug}/sponsors/${segment}`);
+    }
+  }
 }
 
 export async function createCommunityPartnerAction(
@@ -146,6 +168,83 @@ async function requirePartnerOnEvent(slug: string, partnerId: string) {
   return event;
 }
 
+/** #27: create and link this partner's community code (default 25% off). */
+export async function createPartnerCodeAction(
+  slug: string,
+  partnerId: string,
+  code?: string | null
+): Promise<ActionResult> {
+  try {
+    const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await requirePartnerOnEvent(slug, partnerId);
+    const org = await prisma.affiliateOrganization.findFirst({
+      where: { id: partnerId, eventId: event.id },
+      select: { notes: true, name: true },
+    });
+    const eventSponsorId = parseCommunityPartnerNotes(org?.notes).eventSponsorId;
+    if (!eventSponsorId) {
+      return { success: false, error: 'This partner has no listing record.' };
+    }
+    const result = await createPartnerDiscountCode({
+      eventId: event.id,
+      eventSponsorId,
+      actorId,
+      code,
+    });
+    if (result.status === 'error') return { success: false, error: result.error };
+    refresh(slug);
+    revalidatePath(`/sponsor/${eventSponsorId}`);
+    refreshPartnerPages(slug, [{ eventSponsorId, name: org?.name ?? '' }]);
+    return { success: true };
+  } catch (error) {
+    log.error('createPartnerCodeAction failed:', error);
+    return { success: false, error: 'Could not create the code.' };
+  }
+}
+
+export interface BulkCodeActionResult {
+  success: boolean;
+  error?: string;
+  lines?: Array<{ name: string; outcome: string }>;
+}
+
+/** #27: create a 25% community code for every partner that lacks one. */
+export async function createAllPartnerCodesAction(
+  slug: string
+): Promise<BulkCodeActionResult> {
+  try {
+    const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const partners = await listCommunityPartners(event.id);
+    const targets = partners.map((p) => ({ eventSponsorId: p.eventSponsorId, name: p.name }));
+    const results = await createMissingPartnerDiscountCodes({
+      eventId: event.id,
+      actorId,
+      partners: targets,
+    });
+    refresh(slug);
+    const linked = targets.filter((t) => t.eventSponsorId);
+    for (const { eventSponsorId } of linked) revalidatePath(`/sponsor/${eventSponsorId}`);
+    refreshPartnerPages(slug, linked);
+    return {
+      success: true,
+      lines: results.map(({ name, result }) => ({
+        name,
+        outcome:
+          result.status === 'error'
+            ? result.error
+            : result.status === 'created'
+              ? `Created ${result.code}`
+              : `Already had ${result.code}`,
+      })),
+    };
+  } catch (error) {
+    log.error('createAllPartnerCodesAction failed:', error);
+    return { success: false, error: 'Could not create the codes.' };
+  }
+}
+
 export async function addPartnerContactAction(
   slug: string,
   partnerId: string,
@@ -227,8 +326,10 @@ export async function setPartnerDiscountCodeAction(
       return { success: false, error: 'Community partner not found for this event.' };
     }
     await setPartnerDiscountCode(event.id, eventSponsorId, discountCodeId?.trim() || null);
+    const name = (await eventSponsorCompanyName(event.id, eventSponsorId)) ?? '';
     refresh(slug);
     revalidatePath(`/sponsor/${eventSponsorId}`);
+    refreshPartnerPages(slug, [{ eventSponsorId, name }]);
     return { success: true, id: eventSponsorId };
   } catch (error) {
     if (error instanceof PartnerDiscountLinkError) {
@@ -236,5 +337,43 @@ export async function setPartnerDiscountCodeAction(
     }
     log.error('setPartnerDiscountCodeAction failed:', error);
     return { success: false, error: 'Failed to update the partner discount code' };
+  }
+}
+
+/**
+ * Opt a partner in or out of putting its code in the partner page's Register
+ * link. Publishing names the DiscountCode whose warnings the organizer confirmed.
+ */
+export async function setPartnerCodePublishedAction(
+  slug: string,
+  eventSponsorId: string,
+  publish: boolean,
+  expectedDiscountCodeId: string | null = null
+): Promise<ActionResult> {
+  try {
+    const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!eventSponsorId) {
+      return { success: false, error: 'Community partner not found for this event.' };
+    }
+    const { companyName } = await setPartnerCodePublished({
+      eventId: event.id,
+      eventSponsorId,
+      publish: publish === true,
+      expectedDiscountCodeId:
+        typeof expectedDiscountCodeId === 'string' ? expectedDiscountCodeId : null,
+      actorId,
+    });
+    refresh(slug);
+    revalidatePath(`/sponsor/${eventSponsorId}`);
+    refreshPartnerPages(slug, [{ eventSponsorId, name: companyName }]);
+    return { success: true, id: eventSponsorId };
+  } catch (error) {
+    if (error instanceof PartnerDiscountLinkError) {
+      return { success: false, error: error.message };
+    }
+    log.error('setPartnerCodePublishedAction failed:', error);
+    return { success: false, error: 'Failed to update the partner page setting' };
   }
 }

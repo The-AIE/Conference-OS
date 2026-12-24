@@ -48,6 +48,7 @@ import {
   loadEventPaidSponsors,
 } from '@/lib/public-preview-queries';
 import { EventLandingSections } from './components/event-landing-sections';
+import { getEventSponsorPagePaths } from '@/lib/partner-discount-code-server';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import { resolveCfpPublicPresentation } from '@/lib/cfp-public-copy';
 import { buildEventMetadata } from '@/lib/event-metadata';
@@ -334,6 +335,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     keynoteSessions,
     sponsorsByTier,
     communityPartnerRows,
+    sponsorPagePaths,
     attendeeOrgsPage,
     demoPublishedSessionCount,
     capacityAvailability,
@@ -356,6 +358,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     }),
     loadEventPaidSponsors(event.id),
     loadEventCommunityPartners(event.id),
+    getEventSponsorPagePaths(event.id, eventSlug, 'sponsors'),
     loadEventAttendeeOrganizationsPage({ eventId: event.id }),
     validDemoRole
       ? countEventPublishedSessions(event.id)
@@ -548,6 +551,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
                   website: es.sponsor.website ?? null,
                 }))
               : []
+          }
+          sponsorPaths={
+            typeCapabilities.showSponsors
+              ? Object.fromEntries(sponsorPagePaths)
+              : undefined
           }
           tracks={
             typePresentation.showTracksSection
