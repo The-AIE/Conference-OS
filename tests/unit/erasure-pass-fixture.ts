@@ -76,6 +76,7 @@ export function fixture(model: string, neighbour = false) {
   terminal[field] = ({ name: "Redacted", text: "[redacted]", actor: "[redacted]", null: null, blank: "", withdrawn: "WITHDRAWN", empty: [], off: false,
    alias: anonymizeEmail(email), row: volunteerErasedAlias(email, id), token: expect.stringMatching(/^erased\.[a-f0-9]{64}$/), json: { [anonymizeEmail(email)]: anonymizeEmail(email), foreign } } as Record<string, unknown>)[op];
  }
+ // Seed email selectors after placeholders. Even fields erased to null (e.g. assigneeEmail) start with the row's address.
  for (const field of spec.email ?? []) row[field] = address;
  for (const field of spec.phone ?? []) row[field] = neighbour ? "5559998888" : "5551234567";
  for (const [field, anchor] of spec.id ?? []) row[field] = anchor === "clerk" ? neighbour ? "user_Bob" : "user_Ada" : neighbour ? "neighbor" : "subject";
