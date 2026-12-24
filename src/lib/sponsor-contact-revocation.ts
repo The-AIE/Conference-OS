@@ -5,13 +5,15 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { derivedErasedAlias, parseErasedAlias } from '@/lib/data-subject-rights/alias';
+import { IdentityAccountMissingError } from '@/lib/identity/types';
 import { findVerifiedEmailsForUser } from '@/lib/identity/provider';
 import { normalizeContactEmail } from '@/lib/org-partner-contacts-core';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import { releaseSponsorMemberships } from '@/lib/sponsor-membership-write';
 
 type Tx = Prisma.TransactionClient;
-export type LegacyEvidence = { userId: string; emails: string[] };
+// null means the provider confirmed absence. An empty array is an existing user.
+export type LegacyEvidence = { userId: string; emails: string[] | null };
 class VerificationRequired extends Error {
   constructor(readonly userId: string) { super('Contact verification required'); }
 }
@@ -27,9 +29,16 @@ export async function withSponsorContactTransaction<T>(
   } catch (error) {
     if (!(error instanceof VerificationRequired)) throw error;
     const userId = error.userId;
-    const emails = await findVerifiedEmailsForUser(userId).catch(() => {
-      throw new Error('Unable to verify sponsor contact. Please retry.');
-    });
+    let emails: string[] | null;
+    try {
+      emails = await findVerifiedEmailsForUser(userId);
+      if (!Array.isArray(emails) || emails.some(email => !normalizeContactEmail(email))) {
+        throw new Error('Invalid verified address response');
+      }
+    } catch (cause) {
+      if (!(cause instanceof IdentityAccountMissingError)) throw new Error('Unable to verify sponsor contact. Please retry.');
+      emails = null;
+    }
     return withSerializableRetry(tx => run(tx, { userId, emails }), { classifier: 'driver' });
   }
 }
@@ -49,8 +58,9 @@ export async function revokeSponsorContactInvites(
   if (sponsor?.clerkUserId) {
     if (!evidence) throw new VerificationRequired(sponsor.clerkUserId);
     if (evidence.userId !== sponsor.clerkUserId) throw new Error('Sponsor account changed. Please retry.');
-    const verified = evidence.emails.map(normalizeContactEmail);
-    if (verified.includes(normalized) && !verified.some(address => address && remaining.has(address))) {
+    const verified = evidence.emails?.map(normalizeContactEmail);
+    if (evidence.emails === null ||
+        (verified?.includes(normalized) && !verified.some(address => address && remaining.has(address)))) {
       await tx.sponsor.updateMany({
         where: { id: sponsorId, clerkUserId: evidence.userId }, data: { clerkUserId: null },
       });

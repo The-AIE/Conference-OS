@@ -150,7 +150,10 @@ The invitation opens the wizard for this company. The wizard accepts logo upload
 A company can also have an existing account link. It gives that account
 access to all events the company sponsors while the account’s verified
 email remains a current contact. Removing the last verified contact for that account
-clears the company link. Separate event administrator assignments still apply. An
+clears the company link. If the sign-in service confirms the linked account
+no longer exists, the contact removal clears that obsolete link too. If
+verification fails, the edit stays unsaved and you can retry.
+Separate event administrator assignments still apply. An
 organization with both kinds of access appears once per sponsorship.
 Adding a contact alone never grants portal or attendee export access.
 

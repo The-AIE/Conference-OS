@@ -21,6 +21,7 @@ vi.mock('@/lib/data-subject-rights/alias', async original => ({
 }));
 vi.mock('@/lib/resend', () => ({ sendEmail: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+import { IdentityAccountMissingError } from '@/lib/identity/types';
 import { updateCommunityPartner } from '@/lib/community-partners';
 import IndexPage from '@/app/(public)/sponsor/onboarding/page';
 import { deleteOnboardingContactAction } from '@/app/(public)/sponsor/onboarding/wizard-actions';
@@ -314,6 +315,39 @@ describeWithPostgres('sponsor organizer invitations (#870)', getDb => {
     expect((await f.read(link.id)).status).toBe('REDEEMED');
     expect((await requireBoundInvite(link.id, f.alex)).ok).toBe(true);
     expect(state.verified).toHaveBeenCalledTimes(2);
+  });
+
+  it('can remove an unrelated contact after the legacy account is confirmed missing', async () => {
+    const f = await fixture(true);
+    const link = await f.invite(f.sam.email);
+    expect((await f.redeem(link.id, f.sam)).ok).toBe(true);
+    state.verified.mockRejectedValueOnce(new IdentityAccountMissingError());
+    await f.remove(f.alternate.id);
+    expect(state.verified).toHaveBeenCalledWith(f.alex.id);
+    expect(await f.binding()).toBeNull();
+    expect(await f.access(f.sam)).toEqual([]);
+    expect((await f.read(link.id)).status).toBe('REVOKED');
+    expect(await f.db.orgPartnerContact.findUnique({ where: { id: f.primary.id } })).not.toBeNull();
+  });
+
+  it('never clears a replacement binding on stale missing-account evidence', async () => {
+    const f = await fixture(true);
+    const link = await f.invite(f.sam.email);
+    state.verified.mockImplementationOnce(async () => {
+      await f.db.sponsor.update({ where: { id: f.parent.id }, data: { clerkUserId: f.sam.id } });
+      throw new IdentityAccountMissingError();
+    });
+    await expect(f.remove(f.alternate.id)).rejects.toThrow('Sponsor account changed');
+    expect(await f.binding()).toBe(f.sam.id);
+    expect((await f.read(link.id)).status).toBe('PENDING');
+    expect(await f.access(f.sam)).toHaveLength(2);
+  });
+
+  it('keeps an existing account with no verified mailboxes separate from a deleted account', async () => {
+    const f = await fixture(true);
+    state.verified.mockResolvedValueOnce([]);
+    await f.remove(f.alternate.id);
+    expect(await f.binding()).toBe(f.alex.id);
   });
 
   it('resumes pre-membership invitations only against their current legacy binding', async () => {

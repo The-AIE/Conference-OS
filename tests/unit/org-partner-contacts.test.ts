@@ -179,7 +179,8 @@ function resetStore() {
   store.nextId = 1;
 }
 
-vi.mock("@/lib/identity/provider", () => ({ findVerifiedEmailsForUser: async () => ["old@example.com", "embedded@acme.com"] }));
+const verifiedEmails = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ["old@example.com", "embedded@acme.com"]));
+vi.mock("@/lib/identity/provider", () => ({ findVerifiedEmailsForUser: verifiedEmails }));
 vi.mock("@/lib/db", () => ({ prisma: prismaMock }));
 
 import {
@@ -401,4 +402,15 @@ it("replacing a legacy embedded contact clears its grant and portal binding", as
   await addOrgPartnerContact({ kind: "sponsor", id: "s1" }, { name: "New", email: "new@example.com" });
   expect(store.sponsors.get("s1")!.clerkUserId).toBeNull();
   expect(store.invites[0].status).toBe("REVOKED");
+});
+
+it("rolls back a legacy-bound contact edit if the provider returns an invalid result", async () => {
+  const parent = { kind: "sponsor" as const, id: "s1" };
+  await addOrgPartnerContact(parent, { name: "Owner", email: "owner@example.com" });
+  const { contact } = await addOrgPartnerContact(parent, { name: "Other", email: "other@example.com" });
+  store.sponsors.get(parent.id)!.clerkUserId = "owner";
+  verifiedEmails.mockResolvedValueOnce(null);
+  await expect(deleteOrgPartnerContact(parent, contact.id)).rejects.toThrow("Unable to verify sponsor contact");
+  expect(store.sponsors.get(parent.id)!.clerkUserId).toBe("owner");
+  expect(store.rows.some(row => row.id === contact.id)).toBe(true);
 });
