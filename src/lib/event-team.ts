@@ -191,7 +191,12 @@ export async function removeEventTeamMember(params: {
             id: row.id,
             status: "ACTIVE",
             role: row.role,
-            updatedAt: row.updatedAt,
+            // Pinned to the version read, except that an invitation read
+            // unlinked may since have linked to the person (orUserId) on
+            // sign-in, which moves updatedAt; the role and owner still match.
+            ...(row.userId === null && params.orUserId
+              ? { AND: [{ OR: [{ updatedAt: row.updatedAt }, { userId: params.orUserId }] }] }
+              : { updatedAt: row.updatedAt }),
             ...(!ownerCheck ? {} : owners.length === 1 ? { userId: owners[0] } : { OR: owners.map((userId) => ({ userId })) }),
           },
           data: { status: "REMOVED" },

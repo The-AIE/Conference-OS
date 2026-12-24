@@ -298,9 +298,9 @@ export function UsersAndRolesClient({
             )
           }
         >
-          They lose {losing.length > 0 ? losing.join(", ") : "all management access"}.
+          They lose {losing.length > 0 ? losing.join(", ") : confirm.access?.kept?.length ? "no access listed for removal" : "all management access"}.
           {confirm.access?.kept && confirm.access.kept.length > 0 && (
-            <> Left in place: {confirm.access.kept.join(", ")}.</>
+            <> Left in place unless they link it to this account before Delete finishes: {confirm.access.kept.join(", ")}.</>
           )}
           Their sign-in account, registrations, and history stay, and you can add
           access back later.

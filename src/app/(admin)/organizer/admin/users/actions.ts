@@ -62,7 +62,6 @@ import {
   lateDeleteTargets,
   deleteNotes,
   keptEventNames,
-  leftInPlaceNote,
   ownInvitationError,
   recheckInvitationOwner,
   type DeleteMemberships,
@@ -506,6 +505,8 @@ export async function deletePersonAccessAction(input: {
 
   const who = accountLabel(account, targets[0]?.email ?? [...invitationKeys][0] ?? userId ?? "this person");
   const done: string[] = [];
+  // Events whose removal committed but whose activity entry was not written.
+  const unlogged: string[] = [];
   const touchedPaths: string[] = [];
   // Whether this request wrote, or may have written, anything: caches are
   // dropped then, and "Nothing was changed" is said only when it didn't.
@@ -525,7 +526,7 @@ export async function deletePersonAccessAction(input: {
     // Roles already set aside (another account's, or an address Delete
     // couldn't confirm) are listed too, apart from the failed one, so the
     // operator knows they are still there.
-    return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already}${mcpOffNote(completed)}${leftInPlaceNote(found, who)} Try again.`);
+    return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already}${mcpOffNote(completed)}${deleteNotes(found, who, unlogged)} Try again.`);
   };
   const unknownNote = (what: string) => ` Whether ${what} was removed is unknown; check their access.`;
 
@@ -590,7 +591,6 @@ export async function deletePersonAccessAction(input: {
 
   let removedRoles = 0;
   // Events whose removal committed but whose activity entry was not written.
-  const unlogged: string[] = [];
   // Whether the address check is stale: a removal ran, or the final read added
   // rows, since it was last read. Before an unlinked invitation then, every
   // invitation still to go is checked again; one set aside is never removed
