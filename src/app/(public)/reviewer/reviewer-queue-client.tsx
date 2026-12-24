@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { CfpEditNotice } from '@/components/cfp-edit-notice';
 import { useMemo, useState } from 'react';
 import { Save } from 'lucide-react';
 import {
@@ -180,6 +181,7 @@ export function ReviewerQueueClient({ queues }: ReviewerQueueClientProps) {
                 recused: true,
                 recusalReason: recusalReason.trim() || null,
                 scores: [],
+                speakerEdit: item.speakerEdit && { ...item.speakerEdit, afterScore: false },
               }
             : item
         )
@@ -239,6 +241,7 @@ export function ReviewerQueueClient({ queues }: ReviewerQueueClientProps) {
           <h2 className="mb-4 text-2xl font-bold text-white">
             {current.talkTitle}
           </h2>
+          <CfpEditNotice edit={current.speakerEdit} />
           <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
             <div>
               <p className="text-sm text-gray-400">Format</p>

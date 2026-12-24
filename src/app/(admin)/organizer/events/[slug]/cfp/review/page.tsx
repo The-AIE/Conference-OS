@@ -5,6 +5,7 @@
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
+import { serializeReviewScore, withSpeakerEdits } from '@/lib/cfp-edit-signal';
 import { notFound } from 'next/navigation';
 import { getCurrentUser, requireAdminOrDemoEvent } from '@/lib/auth';
 import { ReviewQueueContent } from './review-content';
@@ -27,7 +28,7 @@ export default async function ReviewQueuePage({
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    select: { id: true, name: true },
+    select: { id: true, name: true, timezone: true },
   });
 
   if (!event) {
@@ -37,7 +38,7 @@ export default async function ReviewQueuePage({
   // Load only this reviewer's scores so the form can hydrate without
   // leaking other reviewers' notes (blind review) and without overwriting
   // prior scores on re-save with default 3s.
-  const submissions = await prisma.cfpSubmission.findMany({
+  const submissions = await withSpeakerEdits(tx => tx.cfpSubmission.findMany({
     where: { eventId: event.id },
     select: {
       id: true,
@@ -51,6 +52,7 @@ export default async function ReviewQueuePage({
         where: { reviewerClerkId: reviewerId },
         select: {
           id: true,
+          createdAt: true,
           relevance: true,
           clarity: true,
           speakerCred: true,
@@ -60,14 +62,15 @@ export default async function ReviewQueuePage({
       },
     },
     orderBy: { createdAt: 'desc' },
-  });
+  }));
 
   // Serialize dates for client component
   const serializedSubmissions = submissions.map((s) => ({
     ...s,
     createdAt: s.createdAt.toISOString(),
+    speakerEdit: s.speakerEdit && { ...s.speakerEdit, timezone: event.timezone },
     trackPreference: s.trackPreference ?? undefined,
-    scores: s.scores.map((sc) => ({ ...sc, notes: sc.notes ?? undefined })),
+    scores: s.scores.map(serializeReviewScore),
   }));
 
   return (

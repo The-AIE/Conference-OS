@@ -4,9 +4,10 @@
  */
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
+import { serializeReviewScore, withSpeakerEdits } from '@/lib/cfp-edit-signal';
 import { getCurrentUser, isClerkConfigured, requireAuth } from '@/lib/auth';
 import { buildSignInUrl } from '@/lib/auth-redirect';
-import { ReviewerQueueClient } from './reviewer-queue-client';
+import { ReviewerQueueClient, type ReviewerEventQueue } from './reviewer-queue-client';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,7 +56,7 @@ export default async function ReviewerPage() {
       eventId: true,
       clerkUserId: true,
       status: true,
-      event: { select: { id: true, name: true, slug: true } },
+      event: { select: { id: true, name: true, slug: true, timezone: true } },
     },
   });
 
@@ -106,11 +107,11 @@ export default async function ReviewerPage() {
   const eventMeta = new Map(
     assignmentRows.map((r) => [
       r.eventId,
-      { name: r.event.name, slug: r.event.slug },
+      r.event,
     ])
   );
 
-  const submissions = await prisma.cfpSubmission.findMany({
+  const submissions = await withSpeakerEdits(tx => tx.cfpSubmission.findMany({
     where: {
       eventId: { in: eventIds },
       // Reviewers score open pipeline states; organizers still control status.
@@ -132,6 +133,7 @@ export default async function ReviewerPage() {
         where: { reviewerClerkId: user.id },
         select: {
           id: true,
+          createdAt: true,
           relevance: true,
           clarity: true,
           speakerCred: true,
@@ -154,35 +156,9 @@ export default async function ReviewerPage() {
       },
     },
     orderBy: { createdAt: 'desc' },
-  });
+  }));
 
-  const byEvent = new Map<
-    string,
-    {
-      eventId: string;
-      eventName: string;
-      eventSlug: string;
-      submissions: Array<{
-        id: string;
-        talkTitle: string;
-        talkAbstract: string;
-        talkFormat: string;
-        talkLevel: string;
-        trackPreference?: string | null;
-        createdAt: string;
-        scores: Array<{
-          id: string;
-          relevance: number;
-          clarity: number;
-          speakerCred: number;
-          overall: number;
-          notes?: string;
-        }>;
-        recused: boolean;
-        recusalReason?: string | null;
-      }>;
-    }
-  >();
+  const byEvent = new Map<string, ReviewerEventQueue>();
 
   for (const eventId of eventIds) {
     const meta = eventMeta.get(eventId);
@@ -197,7 +173,8 @@ export default async function ReviewerPage() {
 
   for (const s of submissions) {
     const bucket = byEvent.get(s.eventId);
-    if (!bucket) continue;
+    const event = eventMeta.get(s.eventId);
+    if (!bucket || !event) continue;
     const activeRecusal = s.recusals[0];
     bucket.submissions.push({
       id: s.id,
@@ -207,10 +184,8 @@ export default async function ReviewerPage() {
       talkLevel: s.talkLevel,
       trackPreference: s.trackPreference,
       createdAt: s.createdAt.toISOString(),
-      scores: s.scores.map((sc) => ({
-        ...sc,
-        notes: sc.notes ?? undefined,
-      })),
+      speakerEdit: s.speakerEdit && { ...s.speakerEdit, timezone: event.timezone },
+      scores: s.scores.map(serializeReviewScore),
       recused: Boolean(activeRecusal),
       recusalReason: activeRecusal?.reason ?? null,
     });
