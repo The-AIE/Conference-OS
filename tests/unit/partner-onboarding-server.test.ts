@@ -112,9 +112,9 @@ function memoryPorts(opts?: {
     async listRecentInvites(email) {
       return invites.filter((i) => i.email === email);
     },
-    async revokePendingInvites(email, sponsorId) {
+    async revokePendingInvites(email, sponsorId, eventSponsorId) {
       const prior = invites.filter(
-        (i) => i.email === email && i.sponsorId === sponsorId && i.status === "PENDING"
+        (i) => i.email === email && i.sponsorId === sponsorId && i.eventSponsorId === eventSponsorId && i.status === "PENDING"
       );
       for (const row of prior) {
         row.status = "REVOKED";
@@ -163,6 +163,7 @@ function memoryPorts(opts?: {
       return row ? { ...row, eventId: "evt_1" } : null;
     },
     async redeemInvite(invite, clerkUserId) {
+      if (invite.status === "REDEEMED") return "resumed";
       await ports.markStatus(invite.id, "REDEEMED", { redeemedAt: now, clerkUserId });
       return true;
     },

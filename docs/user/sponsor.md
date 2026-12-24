@@ -128,16 +128,29 @@ sitewide organizer access or attempt to reuse another sponsor's URL.
 
 ### Onboarding access
 
-An onboarding link works only for the account that redeemed it, while its email remains a current sponsor contact. The link expires after 24 hours and stops working when onboarding is completed or the organizer revokes it. Removing or replacing a sponsor contact revokes that contact's usable onboarding links. Ask the organizer for a new invitation if needed.
+An organizer can invite more than one person to manage the same event
+sponsorship. Each person redeems a separate invitation using their own
+account. This opens the full sponsor portal for the company at that event.
+It does not grant access to the company's other events. Finishing the
+wizard or letting its link expire leaves the event membership in place.
 
-You can redeem an onboarding link with an account you already use as a speaker, reviewer, promoter, or check-in volunteer. Your existing role and its access stay as they are. Attendee and new accounts become sponsor accounts. Onboarding never grants organizer or admin access. If you sign in again after a role change, open the onboarding page without the original link to resume. The emailed link itself works only once. Removing you as a sponsor contact ends your onboarding access but leaves your other roles in place.
+Only the account that redeemed the invitation can resume onboarding while
+its email remains a current sponsor contact. The link expires after 24
+hours and stops working when onboarding is completed or the organizer
+revokes it. Removing the last contact entry for an email address revokes its invitations
+and the access they granted, including after onboarding. Other invitations
+and independent event roles still apply. A booth representative who had
+only booth access before the invitation returns to that role. Adding an
+address back does not restore old invitations. Ask for a new one.
 
-The onboarding grant is tied to the invitation: it opens the wizard for this company, and logo uploads are accepted only for the event in the invitation. What the wizard saves is not limited to that event. The company name, website, description, and contacts are company-wide and show wherever this company appears, including its other events. Saving a logo updates both the company's shared logo and this event's logo. Any other event of this company that has no event-specific logo shows the new shared logo too.
+You can redeem an onboarding link with an account you already use as a speaker, reviewer, promoter, or check-in volunteer. Your existing role and its access stay as they are. Attendee and new accounts become sponsor accounts. Onboarding never grants event organizer or site administrator access. If you sign in again after a role change, open the onboarding page without the original link to resume. The emailed link itself works only once. Removing you as a sponsor contact ends your onboarding access but leaves your other roles in place.
+
+The invitation opens the wizard for this company. The wizard accepts logo uploads only for the invited event. What the wizard saves is not limited to that event. The company name, website, description, and contacts are company-wide and show wherever this company appears, including its other events. Saving a logo updates both the company's shared logo and this event's logo. Any other event of this company that has no event-specific logo shows the new shared logo too.
 
 A company can also have an existing account link. It gives that account
 access to all events the company sponsors while the account’s verified
-email remains a current contact. Removing a linked contact clears that
-company link. Separate event administrator assignments still apply. An
+email remains a current contact. Removing the last verified contact for that account
+clears the company link. Separate event administrator assignments still apply. An
 organization with both kinds of access appears once per sponsorship.
 Adding a contact alone never grants portal or attendee export access.
 

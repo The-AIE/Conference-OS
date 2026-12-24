@@ -15,6 +15,9 @@ type Meta = Record<string, unknown>;
 type Store = {
   clerk: Record<string, Meta>;
   clerkWrites: number;
+  failMembership?: boolean;
+  rep?: Meta;
+  receipt?: Meta;
   /** Every publicMetadata patch the writer sent, in order. */
   payloads: { method: string; userId: string; params: { publicMetadata: Meta } }[];
   sponsor: { id: string; companyName: string; contactEmail: string; clerkUserId: string | null; contacts: { email: string }[]; website: string | null; description: string | null; logoUrl: string | null };
@@ -55,12 +58,32 @@ function inviteWithRelations() {
 
 vi.mock("@/lib/db", () => {
   const prisma = {
-    $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(prisma),
+    $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
+      const before = structuredClone(h.store.invite);
+      try { return await run(prisma); }
+      catch (error) { h.store.invite = before; throw error; }
+    },
+    auditLog: {
+      findMany: async () => h.store.receipt ? [h.store.receipt] : [],
+      create: async ({ data }: { data: Meta }) => { h.store.receipt = data; },
+    },
+    eventSponsorRep: {
+      findUnique: async () => h.store.rep ?? null,
+      createManyAndReturn: async ({ data }: { data: Meta[] }) => {
+        if (h.store.failMembership) throw new Error("Membership unavailable");
+        h.store.rep = { id: "rep", ...data[0] };
+        return [h.store.rep];
+      },
+    },
     partnerOnboardingInvite: {
       findUnique: async () => inviteWithRelations(),
       findMany: async ({ where }: { where: { clerkUserId: string; status: string; eventSponsor: { eventId: string } } }) => {
         const row = inviteWithRelations();
         return row.clerkUserId === where.clerkUserId && row.status === where.status && row.eventSponsor?.eventId === where.eventSponsor.eventId ? [{ id: row.id }] : [];
+      },
+      updateMany: async ({ data }: { data: object }) => {
+        Object.assign(h.store.invite, data);
+        return { count: 1 };
       },
       update: async ({ data }: { data: object }) => { Object.assign(h.store.invite, data); },
     },
@@ -190,7 +213,8 @@ describe("existing role first (#860)", () => {
     expect(result).toMatchObject({ ok: true, resumed: false });
     expect(storedRole()).toBe(role);
     expect(h.store.clerk.actor).toMatchObject({ speakerNote: "keep-me", partnerOnboardingInviteId: "invite", partnerOnboardingSponsorId: "sponsor" });
-    expect(h.store.sponsor.clerkUserId).toBe("actor");
+    expect(h.store.sponsor.clerkUserId).toBeNull();
+    expect(h.store.rep).toMatchObject({ isSponsorAdmin: true, clerkUserId: "actor", eventSponsorId: "es" });
     expect(h.store.invite).toMatchObject({ status: "REDEEMED", clerkUserId: "actor" });
     expect(await wizardOk()).toBe(true);
     signIn();
@@ -254,7 +278,9 @@ describe("provider update before the binding transaction (#860)", () => {
   it.each([...PRESERVED, "attendee"])("a failed binding leaves a %s with no sponsor access and its role intact", async (role) => {
     reset(role);
     h.store.sponsor.clerkUserId = "account-a";
-    await expect(redeem()).rejects.toThrow("Sponsor binding unavailable");
+    h.store.failMembership = true;
+    await expect(redeem()).rejects.toThrow("Membership unavailable");
+    expect(h.store.sponsor.clerkUserId).toBe("account-a");
     expect(h.store.invite).toMatchObject({ status: "PENDING", clerkUserId: null });
     expect(storedRole()).toBe(role === "attendee" ? "sponsor" : role);
     expect(await wizardOk()).toBe(false);
