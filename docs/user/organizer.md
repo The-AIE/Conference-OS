@@ -232,6 +232,15 @@ they are not shown on the public link-only page.
 
 Use the event sponsorship workspace to manage sponsor tiers, organizations, public assets, offers, and virtual-booth information. Review every public logo, link, description, and benefit before publishing it. Sponsor access is organizer-provisioned, and private contracts or internal notes must not be exposed on public sponsor pages.
 
+To grant physical booth access for a specific purchase, open **Sponsors** in
+the event sponsorship workspace, expand the sponsor, and check **Booth access**
+beside that purchase under **Add-ons**. Removing and re-adding a purchase
+requires a fresh grant. A level that includes booths or a booth explicitly
+listing the sponsor’s level also grants access. An empty level list leaves
+the booth unrestricted but grants no access on its own. Size and level
+restrictions still apply. Changing eligibility leaves assignments intact.
+Before rollout, review the [booth access impact query](../release-architecture/booth-access-impact.sql).
+
 Provision sponsor access only for the intended organization and event. Check
 payment state, level, benefit inventory, pass allotment, physical booth, and
 public virtual-booth content separately. Consent governs attendee-list access;

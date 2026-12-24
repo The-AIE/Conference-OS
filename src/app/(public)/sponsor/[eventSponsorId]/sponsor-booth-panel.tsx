@@ -33,15 +33,16 @@ export default function SponsorBoothPanel({
   isPending,
   run,
 }: Props) {
-  if (!(boothIncluded || pickableBooths.length > 0)) return null;
+  if (!myBooth && !boothIncluded && !pickableBooths.length) return null;
+  const canConfirm = pickableBooths.some(booth => booth.id === myBooth?.id);
   return (
     <section className="mt-10">
       <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
         <Store className="h-5 w-5 text-[#0055FF]" /> Physical booth
       </h2>
-      {boothSizeOptions.length > 0 && (
+      {!myBooth && boothSizeOptions.length > 0 && (
         <p className="mt-1 text-sm text-gray-600">
-          Your level includes a {boothSizeOptions.join(' or ')} booth. Pick from what&apos;s available —
+          Eligible booth sizes include {boothSizeOptions.join(' or ')}. Pick from what&apos;s available —
           a booth is held for 30 minutes while you confirm.
         </p>
       )}
@@ -68,14 +69,15 @@ export default function SponsorBoothPanel({
                 Booth {myBooth.boothNumber} ({myBooth.sizeLabel}) held until{' '}
                 {myBooth.heldUntil ? new Date(myBooth.heldUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}
               </p>
-              <div className="flex gap-2">
-                <button
+              {!canConfirm && <p className="text-sm text-gray-700">This booth is no longer eligible. Release the hold or contact the organizer.</p>}
+              <div className="flex flex-wrap gap-2">
+                {canConfirm && <button
                   disabled={isPending}
                   onClick={() => run(() => confirmBoothAction(eventSponsorId, myBooth.id))}
                   className="rounded-md bg-[#0055FF] px-4 py-1.5 text-sm font-semibold text-white hover:bg-[#0044CC] disabled:opacity-50"
                 >
                   Confirm booth
-                </button>
+                </button>}
                 <button
                   disabled={isPending}
                   onClick={() => run(() => releaseMyBoothAction(eventSponsorId, myBooth.id))}

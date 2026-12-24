@@ -159,3 +159,21 @@ it('confirms or releases a held booth and releases an assigned one', async () =>
   await flush();
   expect(mocks.release).toHaveBeenLastCalledWith('es-1', 'bt2');
 });
+
+it('keeps release available without offering confirmation after booth eligibility changes', async () => {
+  mocks.release.mockResolvedValue({ success: true });
+  for (const status of ['HELD', 'ASSIGNED']) {
+    const view = render(createElement(SponsorDashboard, props({
+      boothIncluded: false, pickable: false,
+      myBooth: { id: 'bt1', boothNumber: '101', sizeLabel: '10x10', status, heldUntil: null },
+    })));
+    expect(screen.queryByRole('button', { name: 'Confirm booth' })).toBeNull();
+    if (status === 'HELD') expect(screen.getByText(/no longer eligible/)).toBeTruthy();
+    else expect(screen.getByText(/101 .* is yours/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: status === 'HELD' ? 'Let it go' : 'Release booth' }));
+    await flush();
+    view.unmount();
+  }
+  expect(mocks.release).toHaveBeenCalledTimes(2);
+  expect(mocks.confirm).not.toHaveBeenCalled();
+});

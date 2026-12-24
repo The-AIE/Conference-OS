@@ -63,9 +63,12 @@ Use approved image, video, PDF, and URL assets. Check that links use HTTPS, that
 you own or have permission to publish the content, and that the public booth
 does not expose contracts, internal notes, credentials, or attendee data.
 
-Physical booth inventory may not be available until the organizer publishes
-it. A temporary hold is not a final assignment; follow the confirmation shown
-by the portal.
+Physical booths become available after the organizer publishes inventory.
+Your level may include a booth, the organizer may list your level for a
+specific booth, or a purchased add-on may grant access. Size and level
+restrictions still apply. Confirm your hold within 30 minutes. If eligibility
+changes before confirmation, you can release the hold or ask the organizer
+for help. Existing assignments stay visible.
 
 ## Leads and attendee consent
 
