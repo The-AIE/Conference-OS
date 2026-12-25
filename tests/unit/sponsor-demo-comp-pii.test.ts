@@ -24,6 +24,7 @@ vi.mock("@/lib/sponsor-access", async original => ({
 }));
 vi.mock("@/lib/auth", () => ({
   requireAuthOrDemoEventSponsor: mocks.access,
+  requireAdminOrDemoEvent: vi.fn(),
   getCurrentUser: mocks.currentUser,
 }));
 
@@ -152,6 +153,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       id: EVENT_SPONSOR_ID,
       eventId: "event-demo",
       sponsorId: "sponsor-real",
+      deliverables: [],
       customBenefits: { compTicketAllotment: OVERRIDE_ALLOTMENT },
       logoUrl: null,
       event: {
@@ -369,6 +371,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       }),
     );
     expect(query.select.reps).toBe(false);
+    expect(query.select.deliverables).toBe(false);
     expect(props.companyProfile).toBeNull();
     expect(query.select).not.toHaveProperty("contractUrl");
     expect(query.select).not.toHaveProperty("stripePaymentId");
@@ -386,6 +389,28 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     expect(mocks.eventSponsorFindUnique).not.toHaveBeenCalled();
     expect(mocks.listBooths).not.toHaveBeenCalled();
     expect(mocks.compTicketFindMany).not.toHaveBeenCalled();
+  });
+
+  it("reads current deadlines inside the authorized deal and rechecks access on reload", async () => {
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
+    const row = await mocks.eventSponsorFindUnique();
+    mocks.eventSponsorFindUnique.mockClear();
+    const item = { id: "a", name: "Logo", status: "PENDING", dueAt: null };
+    const getPanel = async (status: string) => {
+      mocks.eventSponsorFindUnique.mockResolvedValue({ ...row, deliverables: [{ ...item, status }] });
+      const page = await SponsorshipDetailPage(pageProps());
+      return page.props.children[1].props.children[0].props;
+    };
+    expect(await getPanel("PENDING")).toMatchObject({ items: [item], timeZone: "UTC" });
+    const query = mocks.eventSponsorFindUnique.mock.calls[0][0];
+    expect(query.where).toEqual({ id: EVENT_SPONSOR_ID, eventId: row.eventId, sponsorId: row.sponsorId });
+    expect(query.select.deliverables.where).toMatchObject({
+      eventId: row.eventId, eventSponsorId: EVENT_SPONSOR_ID,
+    });
+    expect(await getPanel("RECEIVED")).toMatchObject({ items: [{ ...item, status: "RECEIVED" }] });
+    mocks.sponsorAccessForUser.mockResolvedValue([]);
+    await expect(SponsorshipDetailPage(pageProps())).rejects.toThrow("NEXT_REDIRECT:/sponsor");
+    expect(mocks.eventSponsorFindUnique).toHaveBeenCalledTimes(2);
   });
 
   it("keeps site admin access without a sponsor assignment", async () => {

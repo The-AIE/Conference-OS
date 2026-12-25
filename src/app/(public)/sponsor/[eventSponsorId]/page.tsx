@@ -43,6 +43,8 @@ import { notFound, redirect } from "next/navigation";
 import { companyEditor } from "@/lib/sponsor-company-access";
 import { isUploadThingConfigured } from "@/lib/uploadthing-cleanup";
 import CompanyProfilePanel from "./company-profile-panel";
+import { sponsorDeliverablesSelect } from "@/lib/sponsor-deliverables-read";
+import DeliverablesPanel from "./deliverables-panel";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
   type SponsorLeadEnrichmentRow,
@@ -86,6 +88,7 @@ export default async function SponsorshipDetailPage({
       id: true,
       eventId: true,
       sponsorId: true,
+      deliverables: grant ? sponsorDeliverablesSelect(grant) : false,
       customBenefits: true,
       publishCodeOnPartnerPage: true,
       pipelineStage: true,
@@ -520,6 +523,9 @@ export default async function SponsorshipDetailPage({
         boothPath={boothPath}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
+        {grant && (
+          <DeliverablesPanel items={es.deliverables} timeZone={es.event.timezone} />
+        )}
         <SponsorLeadsPanel
           leads={leadEnrichmentRows}
           exportSponsorId={user && !access.readOnly && es.event.demoMode === false ? es.id : undefined}
