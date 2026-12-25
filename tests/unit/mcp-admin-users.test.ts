@@ -60,6 +60,9 @@ import {
   lookupAccessAccountsByEmails,
   scanSiteAccessAccounts,
   searchAccessAccounts,
+  ACCOUNT_READ_FAILED,
+  ACCOUNT_WRITE_FAILED,
+  ACCOUNT_WRITE_RATE_LIMITED,
   setUserMcpAdmin,
   setUserSiteAdmin,
   toAccessAccount,
@@ -434,6 +437,37 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     expect(clerk.users[0].publicMetadata).toEqual({ mcpAdmin: true, theme: "dark" });
   });
 
+  it("sends nothing when the caller's writeBy passes while the account is read", async () => {
+    // the deadline is checked after the read, right
+    // before the write, so a read that stalls can't lead to a late write.
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin" } })];
+    const writeBy = Date.now() + 1_000;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      clerk.getUser.mockImplementationOnce(async (userId: string) => {
+        vi.setSystemTime(writeBy + 1);
+        return findUser(userId);
+      });
+
+      const result = await setUserSiteAdmin("user_00001", false, { writeBy });
+
+      expect(result).toMatchObject({ ok: false, reason: "deadline" });
+      expect(clerk.updateUserMetadata).not.toHaveBeenCalled();
+      expect(clerk.users[0].publicMetadata).toEqual({ role: "admin" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes when writeBy hasn't passed", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin" } })];
+
+    const result = await setUserSiteAdmin("user_00001", false, { writeBy: Date.now() + 60_000 });
+
+    expect(result).toMatchObject({ ok: true, previousRole: "admin" });
+    expect(clerk.users[0].publicMetadata).toEqual({});
+  });
+
   it("never clears a non-admin role when revoking", async () => {
     clerk.users = [fakeUser(1, { publicMetadata: { role: "checkin" } })];
 
@@ -457,6 +491,112 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     expect(off).toMatchObject({ ok: true, account: { mcpAdmin: false, role: "admin" } });
     expect(clerk.users[0].publicMetadata).toEqual({ role: "admin", theme: "dark" });
     expect(clerk.replaceUserMetadata).not.toHaveBeenCalled();
+  });
+
+  it("hides Clerk's error text behind a fixed message for both setters", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin", mcpAdmin: true } })];
+    clerk.updateUserMetadata.mockRejectedValue(new Error("Clerk 500: internal trace id abc123"));
+
+    const site = await setUserSiteAdmin("user_00001", false);
+    const mcp = await setUserMcpAdmin("user_00001", false);
+
+    expect(site).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" });
+    expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" });
+  });
+
+  it("reports Clerk's 429 as a rejection that wasn't applied, for both setters", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin", mcpAdmin: true } })];
+    clerk.updateUserMetadata.mockRejectedValue(
+      Object.assign(new Error("Too Many Requests"), { status: 429, retryAfter: 10 })
+    );
+
+    const site = await setUserSiteAdmin("user_00001", false);
+    const mcp = await setUserMcpAdmin("user_00001", false);
+
+    expect(site).toEqual({ ok: false, error: ACCOUNT_WRITE_RATE_LIMITED, reason: "rejected" });
+    expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_RATE_LIMITED, reason: "rejected" });
+    expect(clerk.users[0].publicMetadata).toEqual({ role: "admin", mcpAdmin: true });
+  });
+
+  it("keeps a 5xx or a lost response as a write that may have landed", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin" } })];
+    clerk.updateUserMetadata.mockRejectedValueOnce(Object.assign(new Error("Bad Gateway"), { status: 502 }));
+    clerk.updateUserMetadata.mockRejectedValueOnce(new TypeError("fetch failed"));
+
+    await expect(setUserSiteAdmin("user_00001", false)).resolves.toMatchObject({ reason: "write-failed" });
+    await expect(setUserSiteAdmin("user_00001", false)).resolves.toMatchObject({ reason: "write-failed" });
+  });
+
+  it("reports a failed read before the write as nothing sent, for both setters", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin", mcpAdmin: true } })];
+    clerk.getUser.mockRejectedValue(new Error("Clerk 503"));
+
+    const site = await setUserSiteAdmin("user_00001", false);
+    const mcp = await setUserMcpAdmin("user_00001", false);
+
+    // Distinct from a failed write, whose outcome callers must treat as unknown.
+    expect(site).toEqual({ ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" });
+    expect(mcp).toEqual({ ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" });
+    expect(clerk.updateUserMetadata).not.toHaveBeenCalled();
+    expect(clerk.users[0].publicMetadata).toEqual({ role: "admin", mcpAdmin: true });
+  });
+
+  it("reports whether MCP was on, and still writes the clear when the flag read as off", async () => {
+    // Skipping the write
+    // when the read showed "off" let a grant landing after that read survive
+    // a reported turn-off.
+    clerk.users = [
+      fakeUser(1, { publicMetadata: { mcpAdmin: true } }),
+      fakeUser(2, { publicMetadata: { role: "checkin" } }),
+    ];
+
+    await expect(setUserMcpAdmin("user_00001", false)).resolves.toMatchObject({
+      ok: true,
+      previousMcpAdmin: true,
+      account: { mcpAdmin: false },
+    });
+    clerk.updateUserMetadata.mockClear();
+
+    await expect(setUserMcpAdmin("user_00002", false)).resolves.toMatchObject({
+      ok: true,
+      previousMcpAdmin: false,
+      account: { mcpAdmin: false, role: "checkin" },
+    });
+    expect(clerk.updateUserMetadata).toHaveBeenCalledWith("user_00002", {
+      publicMetadata: { mcpAdmin: null },
+    });
+    expect(clerk.users[1].publicMetadata).toEqual({ role: "checkin" });
+  });
+
+  it("turns off a grant that lands after the read", async () => {
+    clerk.users = [fakeUser(1)];
+    // Another admin grants MCP access between this call's read and its write.
+    clerk.getUser.mockImplementationOnce(async (userId: string) => {
+      const user = clerk.users.find((u) => u.id === userId) as FakeUser;
+      const snapshot = { ...user, publicMetadata: { ...user.publicMetadata } };
+      user.publicMetadata = { ...user.publicMetadata, mcpAdmin: true };
+      return snapshot;
+    });
+
+    await expect(setUserMcpAdmin("user_00001", false)).resolves.toMatchObject({
+      ok: true,
+      previousMcpAdmin: false,
+      account: { mcpAdmin: false },
+    });
+    expect(clerk.users[0].publicMetadata).toEqual({});
+  });
+
+  it("doesn't report a turn-off whose write still shows MCP on", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { mcpAdmin: true } })];
+    clerk.updateUserMetadata.mockImplementationOnce(async (userId: string) =>
+      clerk.users.find((u) => u.id === userId) as FakeUser
+    );
+
+    await expect(setUserMcpAdmin("user_00001", false)).resolves.toEqual({
+      ok: false,
+      error: expect.any(String),
+      reason: "write-failed",
+    });
   });
 });
 

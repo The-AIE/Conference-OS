@@ -5,27 +5,33 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { Fragment, useState, useTransition } from "react";
+import { Fragment, useRef, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ACCESS_EVENT_ROLE_LABELS,
+  accessEmailKey,
+  hasAnyAccess,
   type AccessMembership,
   type AccessPersonRow,
 } from "@/lib/access-directory";
 import {
   addOrganizerAction,
   changeEventRoleAction,
+  deletePersonAccessAction,
+  previewDeletePersonAction,
   refreshAccessDirectoryAction,
   removeEventMembershipAction,
   searchAccessAction,
   setMcpAccessAction,
   setSiteAdminAction,
   type UsersAndRolesResult,
+  type DeletePreviewResult,
 } from "./actions";
 import {
   BUTTON_BASE,
   ConfirmPanel,
+  DANGER_BUTTON,
   FIELD,
   MembershipEditor,
   PRIMARY_BUTTON,
@@ -43,10 +49,22 @@ type PendingConfirm =
   | { scope: TableScope; kind: "revoke-site-admin"; row: AccessPersonRow }
   | {
       scope: TableScope;
+      kind: "delete-person";
+      row: AccessPersonRow;
+      previewVersion?: string;
+      access?: Extract<DeletePreviewResult, { success: true }>["access"];
+    }
+  | {
+      scope: TableScope;
       kind: "remove-membership";
       row: AccessPersonRow;
       membership: AccessMembership;
     };
+
+/** Only an invitation-only row is identified by its emails (case variants sent once). */
+function deleteEmails(row: AccessPersonRow): string[] | undefined {
+  return row.userId ? undefined : [...new Set(row.memberships.map((m) => accessEmailKey(m.email)))];
+}
 
 function EmptyCell({ label }: { label: string }) {
   return (
@@ -83,27 +101,52 @@ export function UsersAndRolesClient({
 
   const busy = busyKey !== null;
 
-  async function runSearch(value: string): Promise<void> {
+  // The search on screen; the latest asked for (still loading, or null once
+  // cleared); and a counter so a slow search can't undo a newer one.
+  const shownSearch = useRef<string | null>(null);
+  const latestSearch = useRef<string | null>(null);
+  const searchGeneration = useRef(0);
+  // Counts confirm-panel changes, so a Delete preview that resolves late
+  // can't open a panel for a person the operator no longer chose.
+  const confirmGeneration = useRef(0);
+
+  /** "ok" when the results now reflect the server; "stale" if superseded. */
+  async function runSearch(value: string): Promise<"ok" | "failed" | "stale"> {
+    const generation = ++searchGeneration.current;
+    if (value.trim()) latestSearch.current = value.trim(); // an empty Find is always rejected
     setSearching(true);
+    // A failed search leaves the rows on screen, so a later refresh re-runs theirs.
+    const failed = (error: string) => ((latestSearch.current = shownSearch.current), setError(error), "failed" as const);
     try {
       const result = await searchAccessAction(value);
-      if (!result.success) {
-        setError(result.error);
-        return;
-      }
+      if (generation !== searchGeneration.current) return "stale";
+      if (!result.success) return failed(result.error);
       setResults(result.rows);
       setSearchedFor(value.trim());
+      shownSearch.current = value.trim();
+      return "ok";
     } catch {
-      setError("Search failed. Try again.");
+      return generation !== searchGeneration.current ? "stale" : failed("Search failed. Try again.");
     } finally {
-      setSearching(false);
+      if (generation === searchGeneration.current) setSearching(false);
+    }
+  }
+
+  /** Re-run the latest search, not an older one on screen; on failure drop stale results. */
+  async function refreshSearch(): Promise<void> {
+    const current = latestSearch.current;
+    if (current && (await runSearch(current)) === "failed") {
+      setResults(null);
+      shownSearch.current = latestSearch.current = null;
     }
   }
 
   async function runWrite(
     key: string,
-    action: () => Promise<UsersAndRolesResult>
+    action: () => Promise<UsersAndRolesResult>,
+    options: { refreshOnFailure?: boolean } = {}
   ): Promise<boolean> {
+    confirmGeneration.current += 1;
     setBusyKey(key);
     setError(null);
     setMessage(null);
@@ -111,30 +154,70 @@ export function UsersAndRolesClient({
       const result = await action();
       if (!result.success) {
         setError(result.error);
+        // A delete can stop part way; show what is left. Its message is the
+        // only record of what was removed, so it stays if the refresh fails.
+        if (options.refreshOnFailure) {
+          setPending(null);
+          await refreshSearch();
+          setError(result.error);
+          startRefresh(() => router.refresh());
+        }
         return false;
       }
       setMessage(result.message);
       setPending(null);
       setEditingKey(null);
-      if (searchedFor) await runSearch(searchedFor);
+      await refreshSearch();
       startRefresh(() => router.refresh());
       return true;
     } catch {
       setError("Something went wrong, so nothing may have changed. Reload and try again.");
+      // A delete can commit and still lose its response; show what's there now.
+      if (options.refreshOnFailure) {
+        setPending(null);
+        await refreshSearch();
+        setError("Something went wrong, so some access may have been removed. Check the row and try again.");
+        startRefresh(() => router.refresh());
+      }
       return false;
     } finally {
       setBusyKey(null);
     }
   }
 
+  // Take the server's preview of the access as the confirm step opens, so the
+  // Delete is bound to what the operator then confirms (#326).
+  async function openDeleteConfirm(scope: TableScope, row: AccessPersonRow) {
+    const generation = ++confirmGeneration.current;
+    setBusyKey("delete-preview:" + row.key);
+    setError(null);
+    setMessage(null);
+    try {
+      const preview = await previewDeletePersonAction({ userId: row.userId, emails: deleteEmails(row) });
+      if (generation !== confirmGeneration.current) return;
+      if (!preview.success) return setError(preview.error);
+      setPending({ scope, kind: "delete-person", row, previewVersion: preview.previewVersion, access: preview.access });
+    } catch {
+      if (generation === confirmGeneration.current) setError("Couldn't read their current access. Try again.");
+    } finally {
+      // Only clear the busy state this preview set, never a newer write's.
+      setBusyKey((current) => (current === "delete-preview:" + row.key ? null : current));
+    }
+  }
+
   const onSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    confirmGeneration.current += 1;
     setError(null);
     setMessage(null);
     void runSearch(query);
   };
 
   const clearSearch = () => {
+    confirmGeneration.current += 1;
+    searchGeneration.current += 1;
+    shownSearch.current = latestSearch.current = null;
+    setSearching(false);
     setResults(null);
     setSearchedFor(null);
     setQuery("");
@@ -142,7 +225,10 @@ export function UsersAndRolesClient({
 
   function renderConfirm(confirm: PendingConfirm) {
     const who = personLabel(confirm.row);
-    const cancel = () => setPending(null);
+    const cancel = () => {
+      confirmGeneration.current += 1;
+      setPending(null);
+    };
     if (confirm.kind === "grant-site-admin" || confirm.kind === "revoke-site-admin") {
       const grant = confirm.kind === "grant-site-admin";
       const key = `site:${confirm.row.userId}`;
@@ -174,6 +260,53 @@ export function UsersAndRolesClient({
         </ConfirmPanel>
       );
     }
+    if (confirm.kind === "delete-person") {
+      const { row } = confirm;
+      // List the access the server preview read, which is what the version binds.
+      const shown = confirm.access ?? row;
+      const key = `delete:${row.key}`;
+      const losing: string[] = [];
+      if (shown.siteAdmin) losing.push("site admin");
+      if (shown.mcpAdmin) losing.push("MCP access");
+      if (shown.memberships.length > 0) {
+        losing.push(
+          `${shown.memberships.length} event ${shown.memberships.length === 1 ? "role" : "roles"} (${shown.memberships
+            .map((membership) => membership.eventName)
+            .join(", ")})`
+        );
+      }
+      return (
+        <ConfirmPanel
+          title={`Delete ${who} from Users & roles?`}
+          confirmLabel="Delete access"
+          tone="danger"
+          busy={busyKey === key}
+          onCancel={cancel}
+          onConfirm={() =>
+            void runWrite(
+              key,
+              () =>
+                deletePersonAccessAction({
+                  userId: row.userId,
+                  // Only an invitation-only row is identified by its emails (its
+                  // grouping keys, so case variants are sent once).
+                  emails: deleteEmails(row),
+                  confirmed: true,
+                  previewVersion: pending?.kind === "delete-person" ? pending.previewVersion : undefined,
+                }),
+              { refreshOnFailure: true }
+            )
+          }
+        >
+          They lose {losing.length > 0 ? losing.join(", ") : confirm.access?.kept?.length ? "no access listed for removal" : "all management access"}.
+          {confirm.access?.kept && confirm.access.kept.length > 0 && (
+            <> Left in place (an unlinked invitation listed here can still be removed if this person links it to their account before Delete finishes): {confirm.access.kept.join(", ")}.</>
+          )}
+          Their sign-in account, registrations, and history stay, and you can add
+          access back later.
+        </ConfirmPanel>
+      );
+    }
     const { membership } = confirm;
     return (
       <ConfirmPanel
@@ -187,8 +320,11 @@ export function UsersAndRolesClient({
             removeEventMembershipAction({
               eventId: membership.eventId,
               email: membership.email,
+              memberId: membership.memberId,
               confirmed: true,
-            })
+            }),
+          // A removal can commit and still fail (its activity record), so refresh.
+          { refreshOnFailure: true }
           )
         }
       >
@@ -217,19 +353,22 @@ export function UsersAndRolesClient({
                 changeEventRoleAction({
                   eventId: membership.eventId,
                   email: membership.email,
+                  memberId: membership.memberId,
                   role,
                 })
               )
             }
-            onRemove={() =>
-              setPending({ scope, kind: "remove-membership", row, membership })
-            }
+            onRemove={() => {
+              confirmGeneration.current += 1;
+              setPending({ scope, kind: "remove-membership", row, membership });
+            }}
           />
         ) : (
           <button
             type="button"
             disabled={busy}
             onClick={() => {
+              confirmGeneration.current += 1;
               setPending(null);
               setEditingKey(editKey);
             }}
@@ -249,7 +388,9 @@ export function UsersAndRolesClient({
     const confirm =
       pending && pending.scope === scope && pending.row.key === row.key ? pending : null;
     const canEditAccount = row.hasAccount && Boolean(row.userId);
+    const canDelete = !isSelf && hasAnyAccess(row);
     const openSiteConfirm = (kind: "grant-site-admin" | "revoke-site-admin") => {
+      confirmGeneration.current += 1;
       setEditingKey(null);
       setPending({ scope, kind, row });
     };
@@ -272,6 +413,20 @@ export function UsersAndRolesClient({
             ) : null}
             {row.accountMissing ? (
               <div className="mt-1 text-xs text-amber-300">Account not found</div>
+            ) : null}
+            {canDelete ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEditingKey(null);
+                  void openDeleteConfirm(scope, row);
+                }}
+                aria-label={`Delete ${who} from Users & roles`}
+                className={`mt-2 ${DANGER_BUTTON}`}
+              >
+                Delete
+              </button>
             ) : null}
           </th>
           <td className="px-4 py-3">
