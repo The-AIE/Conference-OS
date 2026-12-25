@@ -200,8 +200,12 @@ them yet, so sponsor behavior is unchanged.
   explicit allowance allows, then there is no decision. Only an allowance
   permits, and #880 still applies its own grant, consent and audit checks.
 - **Bad rows.** Rows from another event are never applied and are counted
-  in `ignored`. Rows in this event that break a storage rule above throw
-  `SponsorEntitlementDataError`, so a caller can only fail closed.
+  in `ignored`. Every supplied row in this event that breaks a storage rule
+  above throws `SponsorEntitlementDataError`, so a caller can only fail
+  closed. That includes allowances on a source that does not apply to the
+  sponsorship, and rules and allowances for an event whose tickets are not
+  configured. A rule that requires a training question without the
+  training class throws.
 
 Whether an unpaid add-on purchase qualifies is undecided. The resolver
 follows the existing benefit code and counts the purchase row. Organizer

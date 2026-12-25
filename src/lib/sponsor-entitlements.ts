@@ -26,8 +26,10 @@
  *    any explicit allowance allows, otherwise there is no decision. Only
  *    `allowed` permits anything, and #880 still requires its own checks.
  *
- * Rows from another event are never applied. Rows in this event that break
- * a #874 storage invariant throw, so a caller can only fail closed.
+ * Rows from another event are never applied. Every supplied row in this event
+ * is checked against the #874 storage invariants and a broken one throws, so a
+ * caller can only fail closed. That check does not depend on whether a source
+ * applies to this sponsorship or whether the category is configured.
  */
 
 export type SponsorTicketClass = "CONFERENCE" | "TRAINING";
@@ -100,7 +102,11 @@ export type ResolvedSponsorEntitlements = {
         basis: "package" | "exception" | null;
         deciders: { sourceId: string; kind: SponsorEntitlementSourceKind; allowed: boolean }[];
       };
-  /** Supplied rows that were never applied because they belong elsewhere. */
+  /**
+   * Supplied rows that were never applied because they belong elsewhere.
+   * `foreignEventRows` counts each foreign policy, rule and source once, plus
+   * each foreign allowance under a source in this event.
+   */
   ignored: { foreignEventRows: number; foreignPurchases: number };
 };
 
@@ -154,17 +160,37 @@ export function resolveSponsorEntitlements(input: SponsorEntitlementInput): Reso
   // Deduplicate supplied rows by ID, then reject two sources for one target.
   const byId = new Map<string, Source>();
   for (const source of own(input.sources)) byId.set(source.id, source);
-  const applicable: { source: Source; kind: SponsorEntitlementSourceKind }[] = [];
+  const applicable: { source: Source; kind: SponsorEntitlementSourceKind; allowances: Source["allowances"] }[] = [];
   const targets = new Set<string>();
   for (const source of [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))) {
     const kind = kindOf(source);
     const target = `${kind}:${source.tierId ?? source.addOnId ?? source.eventSponsorId}`;
     if (targets.has(target)) throw new SponsorEntitlementDataError("duplicate-source");
     targets.add(target);
+    // Check every allowance in this event, whether or not the source applies.
+    const allowances = own(source.allowances);
+    const seen = new Set<string>();
+    for (const allowance of allowances) {
+      if (!Number.isInteger(allowance.quantity) || allowance.quantity < 0) {
+        throw new SponsorEntitlementDataError("allowance-quantity");
+      }
+      if (seen.has(allowance.ticketTypeId)) throw new SponsorEntitlementDataError("duplicate-allowance");
+      seen.add(allowance.ticketTypeId);
+    }
     const applies = kind === "tier" ? source.tierId === sponsorship.tierId
       : kind === "addOn" ? purchased.has(source.addOnId as string)
       : source.eventSponsorId === sponsorship.id;
-    if (applies) applicable.push({ source, kind });
+    if (applies) applicable.push({ source, kind, allowances });
+  }
+
+  // Check every ticket rule in this event, whether or not tickets are configured.
+  const rules = new Map<string, SponsorEntitlementInput["ticketRules"][number]>();
+  for (const rule of own(input.ticketRules)) {
+    if (rule.requiredTrainingQuestionId !== null && rule.classification !== "TRAINING") {
+      throw new SponsorEntitlementDataError("ticket-rule-training");
+    }
+    if (rules.has(rule.ticketTypeId)) throw new SponsorEntitlementDataError("duplicate-ticket-rule");
+    rules.set(rule.ticketTypeId, rule);
   }
 
   const ownPolicy = policy && policy.eventId === eventId ? policy : null;
@@ -172,16 +198,9 @@ export function resolveSponsorEntitlements(input: SponsorEntitlementInput): Reso
 
   let tickets: ResolvedSponsorEntitlements["tickets"] = { configured: false };
   if (ownPolicy?.ticketsConfigured) {
-    const rules = new Map(own(input.ticketRules).map(rule => [rule.ticketTypeId, rule]));
     const rows = new Map<string, SponsorTicketContribution[]>();
-    for (const { source, kind } of applicable) {
-      const seen = new Set<string>();
-      for (const allowance of own(source.allowances)) {
-        if (!Number.isInteger(allowance.quantity) || allowance.quantity < 0) {
-          throw new SponsorEntitlementDataError("allowance-quantity");
-        }
-        if (seen.has(allowance.ticketTypeId)) throw new SponsorEntitlementDataError("duplicate-allowance");
-        seen.add(allowance.ticketTypeId);
+    for (const { source, kind, allowances } of applicable) {
+      for (const allowance of allowances) {
         const list = rows.get(allowance.ticketTypeId) ?? [];
         list.push({ sourceId: source.id, kind, quantity: allowance.quantity, applied: true });
         rows.set(allowance.ticketTypeId, list);

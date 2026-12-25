@@ -279,6 +279,85 @@ describe("foreign and inconsistent rows", () => {
     }
   });
 
+  it("checks allowances on sources that do not apply and when tickets are not configured", () => {
+    const repeated = (target: Partial<Source>) => {
+      const built = source("src-other", target, { conf: 1 });
+      built.allowances.push({ ticketTypeId: "conf", eventId: E, quantity: 2 });
+      return built;
+    };
+    const inapplicable: [string, Source][] = [
+      ["allowance-quantity", source("src-other", { tierId: "tier-2" }, { conf: -1 })],
+      ["allowance-quantity", source("src-other", { addOnId: "addon-9" }, { conf: 0.5 })],
+      ["allowance-quantity", source("src-other", { eventSponsorId: "es-2", ...approval }, { conf: -3 })],
+      ["duplicate-allowance", repeated({ tierId: "tier-2" })],
+      ["duplicate-allowance", repeated({ addOnId: "addon-9" })],
+    ];
+    const policies = [
+      { eventId: E, ticketsConfigured: true, reportsConfigured: true },
+      { eventId: E, ticketsConfigured: false, reportsConfigured: false },
+      null,
+    ];
+    for (const policy of policies) {
+      for (const [reason, bad] of inapplicable) {
+        let thrown: unknown;
+        try { resolve({ policy, sources: [tier({ conf: 4 }), bad] }); } catch (error) { thrown = error; }
+        expect((thrown as SponsorEntitlementDataError | undefined)?.reason, `${reason} ${JSON.stringify(policy)}`).toBe(reason);
+      }
+      expect(() => resolve({ policy, sources: [tier({ conf: -1 })] })).toThrow(SponsorEntitlementDataError);
+    }
+  });
+
+  it("rejects a ticket rule that requires a training question without the training class", () => {
+    const sources = [tier({ conf: 4 })];
+    const policies = [input().policy, { eventId: E, ticketsConfigured: false, reportsConfigured: true }, null];
+    for (const policy of policies) {
+      for (const classification of ["CONFERENCE", null] as const) {
+        let thrown: unknown;
+        try {
+          resolve({ policy, sources, ticketRules: [rule("conf", classification, { requiredTrainingQuestionId: "q-1" })] });
+        } catch (error) { thrown = error; }
+        expect((thrown as SponsorEntitlementDataError | undefined)?.reason).toBe("ticket-rule-training");
+      }
+    }
+    // A rule nobody holds an allowance for is still checked.
+    expect(() => resolve({ sources, ticketRules: [rule("unused", "CONFERENCE", { requiredTrainingQuestionId: "q-1" })] }))
+      .toThrow(SponsorEntitlementDataError);
+    expect(limits({ sources, ticketRules: [rule("conf", "TRAINING", { requiredTrainingQuestionId: "q-1" })] }))
+      .toEqual({ conf: 4 });
+  });
+
+  it("rejects two rules for one ticket type", () => {
+    let thrown: unknown;
+    try { resolve({ ticketRules: [rule("conf", "CONFERENCE"), rule("conf", "TRAINING")] }); } catch (error) { thrown = error; }
+    expect((thrown as SponsorEntitlementDataError | undefined)?.reason).toBe("duplicate-ticket-rule");
+  });
+
+  it("ignores and counts foreign rows whatever the configuration or applicability", () => {
+    const foreignRule = { ...rule("conf", "CONFERENCE", { requiredTrainingQuestionId: "q-1" }), eventId: "event-b" };
+    const otherTier = source("src-other", { tierId: "tier-2" }, { conf: 1 });
+    otherTier.allowances.push(
+      { ticketTypeId: "conf", eventId: "event-b", quantity: -5 },
+      { ticketTypeId: "conf", eventId: "event-b", quantity: 2.5 },
+    );
+    const foreignSource = source("src-foreign", { tierId: "tier-1", addOnId: "addon-1" }, { conf: -1 }, "event-b");
+    const over = { sources: [tier({ conf: 4 }), otherTier, foreignSource], ticketRules: [foreignRule] };
+    const policies = [
+      input().policy,
+      { eventId: E, ticketsConfigured: false, reportsConfigured: false },
+      null,
+    ];
+    for (const policy of policies) {
+      const resolved = resolve({ ...over, policy });
+      // One foreign rule, two foreign allowances under an in-event source, one foreign source.
+      expect(resolved.ignored.foreignEventRows, JSON.stringify(policy)).toBe(4);
+      if (resolved.tickets.configured) {
+        expect(resolved.tickets.byTicketType).toMatchObject([{ ticketTypeId: "conf", limit: 4, classification: null }]);
+      }
+    }
+    expect(resolve({ ...over, policy: { eventId: "event-b", ticketsConfigured: true, reportsConfigured: true } })
+      .ignored.foreignEventRows).toBe(5);
+  });
+
   it("rejects an unapproved exception even for another sponsorship in the event", () => {
     expect(() => resolve({ sources: [tier({ conf: 4 }), exception({}, { ...noApproval, eventSponsorId: "es-2" })] }))
       .toThrow(SponsorEntitlementDataError);
