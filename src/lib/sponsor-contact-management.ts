@@ -17,6 +17,7 @@ import {
 import { companyEditor } from '@/lib/sponsor-company-access';
 import {
   type LegacyEvidence,
+  SponsorContactScopeError,
   VerificationRequired,
   withSponsorContactTransaction,
 } from '@/lib/sponsor-contact-revocation';
@@ -43,11 +44,25 @@ async function editableCompany(tx: Tx, eventSponsorId: string, actorId: string) 
     : null;
 }
 
+// An expired pending link cannot be redeemed. A redeemed grant outlives its link.
+function liveInvites(now: Date): Prisma.PartnerOnboardingInviteWhereInput {
+  return { revokedAt: null, OR: [{ status: 'PENDING', expiresAt: { gt: now } }, { status: 'REDEEMED' }] };
+}
+
+/** The bound account's verified mailboxes, or null once that account is gone. */
+function boundMailboxes(accountId: string, evidence?: LegacyEvidence) {
+  if (!evidence) throw new VerificationRequired(accountId);
+  if (evidence.userId !== accountId) throw new Error('Sponsor account changed. Please retry.');
+  return evidence.emails?.map(normalizeContactEmail) ?? null;
+}
+
 /**
  * A contact row is not access, but two older paths read contact addresses:
- * a live invitation for the address, and a company account binding whose
- * verified mailbox is on the record. Refuse an address that would satisfy
- * either one for the first time. An organizer can still add it.
+ * a live invitation for the address, and a company account binding, which
+ * opens the portal when the account's primary mailbox is on the record. The
+ * evidence does not say which mailbox is primary, so refuse any verified
+ * mailbox of the bound account that is not already on the record. An
+ * organizer can still add it.
  */
 async function assertNoImplicitGrant(tx: Tx, sponsorId: string, email: string, evidence?: LegacyEvidence) {
   const sponsor = await tx.sponsor.findUnique({
@@ -61,26 +76,57 @@ async function assertNoImplicitGrant(tx: Tx, sponsorId: string, email: string, e
   if (record.has(email)) return;
 
   const invites = await tx.partnerOnboardingInvite.findMany({
-    where: { sponsorId, status: { in: ['PENDING', 'REDEEMED'] }, revokedAt: null },
+    where: { sponsorId, ...liveInvites(new Date()) },
     select: { email: true },
   });
   if (invites.some(invite => normalizeContactEmail(invite.email) === email)) throw new ImplicitGrant();
 
-  if (!sponsor.clerkUserId) return;
-  if (!evidence) throw new VerificationRequired(sponsor.clerkUserId);
-  if (evidence.userId !== sponsor.clerkUserId) throw new Error('Sponsor account changed. Please retry.');
-  const verified = evidence.emails?.map(normalizeContactEmail) ?? [];
-  if (verified.includes(email) && !verified.some(address => address && record.has(address))) {
+  if (sponsor.clerkUserId && boundMailboxes(sponsor.clerkUserId, evidence)?.includes(email)) {
     throw new ImplicitGrant();
   }
 }
 
+/**
+ * The shared writer refuses to release a sibling event's redeemed grant. Two
+ * effects at sibling events have no grant to release and would pass it: a
+ * live invitation that has not produced a membership, and company-wide
+ * access through an account binding whose mailbox is leaving the record.
+ * An administrator of one sponsorship leaves both to an organizer.
+ */
+async function assertNoSiblingLoss(
+  tx: Tx, parent: Company, contactId: string, leaving: string | null, evidence?: LegacyEvidence,
+) {
+  if (!leaving) return;
+  const [others, sibling, sponsor] = await Promise.all([
+    tx.orgPartnerContact.findMany({ where: { sponsorId: parent.id, NOT: { id: contactId } }, select: { email: true } }),
+    tx.eventSponsor.findFirst({
+      where: { sponsorId: parent.id, id: { not: parent.wizardEventSponsorId } }, select: { id: true },
+    }),
+    tx.sponsor.findUnique({ where: { id: parent.id }, select: { clerkUserId: true } }),
+  ]);
+  // Another row keeps the address on the record, so nothing is revoked.
+  if (!sibling || others.some(contact => normalizeContactEmail(contact.email) === leaving)) return;
+
+  const invites = await tx.partnerOnboardingInvite.findMany({
+    where: {
+      sponsorId: parent.id, ...liveInvites(new Date()),
+      AND: [{ OR: [{ eventSponsorId: null }, { eventSponsorId: { not: parent.wizardEventSponsorId } }] }],
+    },
+    select: { email: true },
+  });
+  if (invites.some(invite => normalizeContactEmail(invite.email) === leaving)) throw new SponsorContactScopeError();
+
+  if (sponsor?.clerkUserId && boundMailboxes(sponsor.clerkUserId, evidence)?.includes(leaving)) {
+    throw new SponsorContactScopeError();
+  }
+}
+
+type Company = NonNullable<Awaited<ReturnType<typeof editableCompany>>>;
+
 async function manage(
   eventSponsorId: string,
   actorId: string,
-  run: (
-    tx: Tx, parent: NonNullable<Awaited<ReturnType<typeof editableCompany>>>, evidence?: LegacyEvidence,
-  ) => Promise<SponsorContactResult>,
+  run: (tx: Tx, parent: Company, evidence?: LegacyEvidence) => Promise<SponsorContactResult>,
 ): Promise<SponsorContactResult> {
   try {
     return await withSponsorContactTransaction(async (tx, evidence) => {
@@ -115,8 +161,10 @@ export async function updateSponsorContact(
       where: { id: contactId, sponsorId: parent.id }, select: { email: true },
     });
     if (!current) return { ok: false, reason: 'missing' };
-    if (normalizeContactEmail(current.email) !== parsed.value.email) {
+    const leaving = normalizeContactEmail(current.email);
+    if (leaving !== parsed.value.email) {
       await assertNoImplicitGrant(tx, parent.id, parsed.value.email, evidence);
+      await assertNoSiblingLoss(tx, parent, contactId, leaving, evidence);
     }
     const { warning } = await updateOrgPartnerContact(parent, contactId, input, tx, evidence);
     return { ok: true, warning };
@@ -128,11 +176,12 @@ export async function removeSponsorContact(
 ): Promise<SponsorContactResult> {
   return manage(eventSponsorId, actorId, async (tx, parent, evidence) => {
     const [current, others] = await Promise.all([
-      tx.orgPartnerContact.findFirst({ where: { id: contactId, sponsorId: parent.id }, select: { id: true } }),
+      tx.orgPartnerContact.findFirst({ where: { id: contactId, sponsorId: parent.id }, select: { email: true } }),
       tx.orgPartnerContact.count({ where: { sponsorId: parent.id, NOT: { id: contactId } } }),
     ]);
     if (!current) return { ok: false, reason: 'missing' };
     if (others === 0) return { ok: false, reason: 'last', error: ONLY_CONTACT_DELETE_ERROR };
+    await assertNoSiblingLoss(tx, parent, contactId, normalizeContactEmail(current.email), evidence);
     await deleteOrgPartnerContact(parent, contactId, tx, evidence);
     return { ok: true, warning: null };
   });

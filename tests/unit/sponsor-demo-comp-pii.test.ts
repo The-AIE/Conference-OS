@@ -17,8 +17,7 @@ const mocks = vi.hoisted(() => ({
   effectiveBenefits: vi.fn(),
   listBooths: vi.fn(),
   getCompTicketUsage: vi.fn(),
-  contactFindMany: vi.fn(),
-  sponsorFindUnique: vi.fn(),
+  sponsorFindFirst: vi.fn(),
 }));
 
 vi.mock("@/lib/sponsor-access", async original => ({
@@ -35,8 +34,7 @@ vi.mock("@/lib/db", () => ({
     sponsorCompTicket: { findMany: mocks.compTicketFindMany },
     registration: { findMany: mocks.registrationFindMany },
     ticketType: { findMany: mocks.ticketTypeFindMany },
-    orgPartnerContact: { findMany: mocks.contactFindMany },
-    sponsor: { findUnique: mocks.sponsorFindUnique },
+    sponsor: { findFirst: mocks.sponsorFindFirst },
   },
 }));
 
@@ -411,8 +409,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     const legacy = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
     expect(dashboardPropsFrom(legacy).companyProfile).toBeNull();
     // Contact names and addresses are not even read without current membership.
-    expect(mocks.contactFindMany).not.toHaveBeenCalled();
-    expect(mocks.sponsorFindUnique).not.toHaveBeenCalled();
+    expect(mocks.sponsorFindFirst).not.toHaveBeenCalled();
     const query = mocks.eventSponsorFindUnique.mock.calls.at(-1)?.[0];
     expect(query.select.reps.where).toEqual({
       clerkUserId: "owner-user", isSponsorAdmin: true, removedAt: null,
@@ -424,25 +421,27 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     });
     const contact = {
       id: "contact-1", name: SPONSOR_CONTACT_NAME, email: SPONSOR_CONTACT_EMAIL, role: "OTHER",
-      isPrimary: true, createdAt: new Date(0), sponsorId: row.sponsorId, sponsorPrimaryFor: row.sponsorId,
+      isPrimary: true, createdAt: new Date(0),
     };
-    mocks.contactFindMany.mockResolvedValue([contact]);
-    mocks.sponsorFindUnique.mockResolvedValue({ contactName: "Legacy", contactEmail: "legacy@example.com" });
+    mocks.sponsorFindFirst.mockResolvedValue({
+      contactName: "Legacy", contactEmail: "legacy@example.com", contacts: [contact],
+    });
     const admin = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
     const [profile, contacts] = dashboardPropsFrom(admin).companyProfile?.props.children ?? [];
     expect(profile?.props.company).toEqual(company);
     expect(contacts?.props).toEqual({
-      eventSponsorId: EVENT_SPONSOR_ID,
-      contacts: [{
-        id: "contact-1", name: SPONSOR_CONTACT_NAME, email: SPONSOR_CONTACT_EMAIL, role: "OTHER",
-        isPrimary: true, createdAt: new Date(0),
-      }],
+      eventSponsorId: EVENT_SPONSOR_ID, contacts: [contact],
       embeddedName: "Legacy", embeddedEmail: "legacy@example.com",
     });
-    expect(mocks.contactFindMany.mock.calls[0][0].where).toEqual({ sponsorId: row.sponsorId });
-    expect(mocks.sponsorFindUnique).toHaveBeenCalledWith({
-      where: { id: row.sponsorId }, select: { contactName: true, contactEmail: true },
+    // The contact read repeats the membership filter instead of trusting the earlier query.
+    expect(mocks.sponsorFindFirst.mock.calls[0][0].where).toEqual({
+      id: row.sponsorId,
+      events: { some: { id: EVENT_SPONSOR_ID, reps: { some: query.select.reps.where } } },
     });
+    // A membership removed between the two reads returns no row and renders no contacts.
+    mocks.sponsorFindFirst.mockResolvedValue(null);
+    const raced = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
+    expect(dashboardPropsFrom(raced).companyProfile?.props.children[1]).toBeNull();
   });
 
   it("shows only the claimed attendee name to the owning sponsor", async () => {

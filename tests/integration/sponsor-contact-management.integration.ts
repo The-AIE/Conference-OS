@@ -309,6 +309,88 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     expect((await f.db.sponsor.findUniqueOrThrow({ where: { id: f.garden.sponsor.id } })).clerkUserId).toBe(legacy.id);
   });
 
+  it('refuses the bound account’s primary mailbox when only its secondary is on the record', async () => {
+    const f = await fixture();
+    const legacy = person();
+    const secondary = person().email;
+    await f.db.sponsor.update({ where: { id: f.garden.sponsor.id }, data: { clerkUserId: legacy.id } });
+    await f.garden.contact(secondary);
+    state.verified.mockImplementation(async (id: string) => id === legacy.id ? [legacy.email, secondary] : [f.alex.email]);
+    // The portal reads the primary mailbox, which is not a contact, so the binding opens nothing.
+    expect(await f.access(legacy)).toEqual([]);
+    const before = await f.snapshot();
+    expect(await addSponsorContactAction(f.first.id, fields(legacy.email))).toEqual(refused);
+    expect(await updateSponsorContactAction(f.first.id, f.garden.primary.id, fields(legacy.email, true))).toEqual(refused);
+    expect(await f.snapshot()).toEqual(before);
+    expect(await f.access(legacy)).toEqual([]);
+  });
+
+  it('ignores an expired pending invitation but not an expired redeemed one', async () => {
+    const f = await fixture();
+    const lapsed = person();
+    const held = person();
+    const past = new Date(Date.now() - 60000);
+    const pending = await f.invite(lapsed);
+    await f.db.partnerOnboardingInvite.update({ where: { id: pending.id }, data: { expiresAt: past } });
+    const redeemed = await f.invite(held);
+    await f.db.partnerOnboardingInvite.update({
+      where: { id: redeemed.id }, data: { status: 'REDEEMED', redeemedAt: past, clerkUserId: held.id, expiresAt: past },
+    });
+    expect(await addSponsorContactAction(f.first.id, fields(lapsed.email))).toMatchObject({ success: true });
+    expect(await f.access(lapsed)).toEqual([]);
+    expect(await addSponsorContactAction(f.first.id, fields(held.email))).toEqual(refused);
+    expect((await f.contacts()).map(c => c.email)).toEqual([f.alex.email, lapsed.email]);
+  });
+
+  it('leaves a sibling event’s outstanding invitation to an organizer', async () => {
+    const f = await fixture();
+    const samContact = await f.garden.contact(f.sam.email);
+    const sibling = await f.invite(f.sam, f.second.id);
+    const before = await f.snapshot();
+    const blocked = { success: false, error: 'This contact has access at another event. Ask an organizer to make this change.' };
+    expect(await removeSponsorContactAction(f.first.id, samContact.id)).toEqual(blocked);
+    expect(await updateSponsorContactAction(f.first.id, samContact.id, fields(person().email))).toEqual(blocked);
+    expect(await f.snapshot()).toEqual(before);
+    // A name or role edit leaves the address, and so the invitation, alone.
+    expect(await updateSponsorContactAction(f.first.id, samContact.id, { ...fields(f.sam.email), name: 'Sam' }))
+      .toMatchObject({ success: true });
+    expect((await f.db.partnerOnboardingInvite.findUniqueOrThrow({ where: { id: sibling.id } })).status).toBe('PENDING');
+    // Once that link has lapsed there is nothing at the sibling event to protect.
+    await f.db.partnerOnboardingInvite.update({ where: { id: sibling.id }, data: { expiresAt: new Date(Date.now() - 60000) } });
+    expect(await removeSponsorContactAction(f.first.id, samContact.id)).toMatchObject({ success: true });
+  });
+
+  it('leaves a bound account’s mailbox alone while the company has a sibling event', async () => {
+    const f = await fixture();
+    const legacy = person();
+    const secondary = person().email;
+    const verified = async (id: string) => id === legacy.id ? [legacy.email, secondary] : [f.alex.email];
+    state.verified.mockImplementation(verified);
+    const row = await f.garden.contact(legacy.email);
+    await f.garden.contact(secondary);
+    await f.db.sponsor.update({ where: { id: f.garden.sponsor.id }, data: { clerkUserId: legacy.id } });
+    // Company-wide access through the binding covers both events.
+    expect(await f.access(legacy)).toHaveLength(2);
+    const before = await f.snapshot();
+    const blocked = { success: false, error: 'This contact has access at another event. Ask an organizer to make this change.' };
+    expect(await removeSponsorContactAction(f.first.id, row.id)).toEqual(blocked);
+    expect(await updateSponsorContactAction(f.first.id, row.id, fields(person().email))).toEqual(blocked);
+    expect(await f.snapshot()).toEqual(before);
+    expect(await f.access(legacy)).toHaveLength(2);
+
+    // With a single sponsorship there is no sibling, and removal ends that access.
+    const solo = await f.company(f.alex);
+    const deal = await solo.deal();
+    await f.onboard(f.alex, deal.id, solo.sponsor.id);
+    const bound = await solo.contact(legacy.email);
+    await f.db.sponsor.update({ where: { id: solo.sponsor.id }, data: { clerkUserId: legacy.id } });
+    state.verified.mockImplementation(async (id: string) => id === legacy.id ? [legacy.email] : [f.alex.email]);
+    expect(await sponsorAccessForUser(legacy.id, legacy.email, { id: deal.id })).toHaveLength(1);
+    expect(await removeSponsorContactAction(deal.id, bound.id)).toMatchObject({ success: true });
+    expect(await sponsorAccessForUser(legacy.id, legacy.email, { id: deal.id })).toEqual([]);
+    expect((await f.db.sponsor.findUniqueOrThrow({ where: { id: solo.sponsor.id } })).clerkUserId).toBeNull();
+  });
+
   it('rejects malformed input before any write', async () => {
     const f = await fixture();
     const before = await f.snapshot();

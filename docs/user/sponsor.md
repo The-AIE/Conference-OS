@@ -100,9 +100,9 @@ contact; add another first. Removing the primary contact makes the earliest
 remaining contact primary. Removing or replacing your own contact ends your
 own access as well.
 
-Some changes need the organizer. If a contact also has access at another of
-your company's events, the portal asks you to contact an organizer rather than
-ending that access from here. The portal also declines an email address that
+Some changes need the organizer. If a contact also has access, or an
+outstanding invitation, at another of your company's events, the portal asks
+you to contact an organizer rather than ending it from here. The portal also declines an email address that
 an earlier invitation or company account link would turn into access without
 a new invitation.
 

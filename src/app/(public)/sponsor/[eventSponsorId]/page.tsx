@@ -41,7 +41,6 @@ import {
 import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { notFound, redirect } from "next/navigation";
 import { companyEditor } from "@/lib/sponsor-company-access";
-import { listOrgPartnerContacts } from "@/lib/org-partner-contacts";
 import { isUploadThingConfigured } from "@/lib/uploadthing-cleanup";
 import CompanyContactsPanel from "./company-contacts-panel";
 import CompanyProfilePanel from "./company-profile-panel";
@@ -181,15 +180,23 @@ export default async function SponsorshipDetailPage({
   if (!es) notFound();
 
   // Contact names and addresses go only to a current administrator of this
-  // exact sponsorship: the same check the contact actions repeat on write.
+  // exact sponsorship. The read carries that membership check itself, so a
+  // removal between the query above and this one returns nothing.
   const companyContacts = user && es.reps?.length
-    ? await Promise.all([
-        listOrgPartnerContacts({ kind: "sponsor", id: es.sponsorId }),
-        prisma.sponsor.findUnique({
-          where: { id: es.sponsorId },
-          select: { contactName: true, contactEmail: true },
-        }),
-      ])
+    ? await prisma.sponsor.findFirst({
+        where: {
+          id: es.sponsorId,
+          events: { some: { id: es.id, reps: { some: companyEditor(user.id) } } },
+        },
+        select: {
+          contactName: true,
+          contactEmail: true,
+          contacts: {
+            orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+            select: { id: true, name: true, email: true, role: true, isPrimary: true, createdAt: true },
+          },
+        },
+      })
     : null;
 
   const pickableBooths = await listBoothsForSponsor(es.id);
@@ -503,9 +510,9 @@ export default async function SponsorshipDetailPage({
           {companyContacts ? (
             <CompanyContactsPanel
               eventSponsorId={es.id}
-              contacts={companyContacts[0]}
-              embeddedName={companyContacts[1]?.contactName ?? null}
-              embeddedEmail={companyContacts[1]?.contactEmail ?? null}
+              contacts={companyContacts.contacts}
+              embeddedName={companyContacts.contactName}
+              embeddedEmail={companyContacts.contactEmail}
             />
           ) : null}
         </>) : null}
