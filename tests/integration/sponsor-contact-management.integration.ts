@@ -467,17 +467,35 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
   ])('refuses a first add when the embedded contact cannot be kept: %o', async embedded => {
     const f = await fixture();
     const owner = person();
-    const c = await embeddedOnly(f, { name: embedded.name, email: embedded.email === 'valid' ? owner.email : embedded.email });
+    const stored = embedded.email === 'valid' ? owner.email : embedded.email;
+    const c = await embeddedOnly(f, { name: embedded.name, email: stored });
     if (embedded.email !== 'valid') {
       await f.db.partnerOnboardingInvite.update({ where: { id: c.pending.id }, data: { email: embedded.email } });
     }
     const before = await c.state();
     expect(before.contacts).toEqual([]);
+    // The helper seeds a valid address to onboard, then stores the case's own values.
+    expect(before.sponsor).toMatchObject({ contactName: embedded.name, contactEmail: stored });
     for (const primary of [false, true]) {
       expect(await addSponsorContactAction(c.here.id, fields(person().email, primary))).toEqual(refused);
     }
     expect(await c.state()).toEqual(before);
     expect(before.invites.find(row => row.id === c.pending.id)!.status).toBe('PENDING');
+  });
+
+  it('lets the same address become the first row even when the embedded name is unusable', async () => {
+    const f = await fixture();
+    const owner = person();
+    // Nothing is displaced: the address stays on the record, now with a valid name.
+    const c = await embeddedOnly(f, { name: '   ', email: owner.email });
+    const before = await c.state();
+    expect(before.sponsor.contactEmail).toBe(owner.email);
+    expect(await addSponsorContactAction(c.here.id, fields(`  ${owner.email.toUpperCase()} `))).toMatchObject({ success: true });
+    const after = await c.state();
+    expect(after.invites).toEqual(before.invites);
+    expect(after.reps).toEqual(before.reps);
+    expect(after.contacts).toEqual([expect.objectContaining({ email: owner.email, name: 'Riley', isPrimary: true })]);
+    expect(after.sponsor).toMatchObject({ contactName: 'Riley', contactEmail: owner.email, clerkUserId: null });
   });
 
   it('leaves a stale embedded address and its invitation alone once the company has rows', async () => {
