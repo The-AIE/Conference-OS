@@ -30,7 +30,8 @@ export default function CompanyContactsPanel({ eventSponsorId, contacts, embedde
       <p className="mt-2 text-sm text-gray-600">
         Contacts apply to your company across events. Adding a contact does not give them portal
         access; the event organizer sends invitations. Removing a contact, or changing their email,
-        ends the portal access that came from their invitation. That includes your own.
+        ends the portal access that came from their invitation, once no other contact has that
+        email. That includes your own.
       </p>
       <div className="mt-4 rounded-xl bg-gray-900 p-4">
         <OrgPartnerContactsPanel

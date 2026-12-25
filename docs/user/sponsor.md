@@ -95,13 +95,18 @@ or a contact record alone does not show this panel.
   their invitation. An administrator the organizer assigned directly keeps
   that assignment until the organizer removes it.
 
+Access follows the email address, not the row. If the same address is on the
+list twice, editing or deleting one entry leaves that access in place; it
+ends when the last entry with that address is changed or removed.
+
 Your company always keeps one primary contact. You cannot remove the only
 contact; add another first. Removing the primary contact makes the earliest
 remaining contact primary. Removing or replacing your own contact ends your
 own access as well. If your company has a single original contact from
 before this list existed, adding someone new keeps that contact on the list;
-it is never replaced. If that original contact has no usable name or email,
-ask the organizer to correct it before you add anyone.
+it is never replaced. If that original contact has no usable name, you can
+still add its own email address with a correct name. To add anyone else, or
+if its email is unusable, ask the organizer to correct it first.
 
 Some changes need the organizer. If a contact also has access, or an
 outstanding invitation, at another of your company's events, the portal asks
