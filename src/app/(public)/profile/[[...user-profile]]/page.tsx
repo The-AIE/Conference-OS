@@ -29,6 +29,7 @@ import {
 } from "@/lib/profile-role-sections";
 import { ClerkAccountSection } from "../clerk-account-section";
 import { ProfileForm } from "../profile-form";
+import { portalMemberships } from "@/lib/portal-memberships";
 import { RolePortalCards } from "../role-portal-cards";
 import { PersonAvatar } from "@/components/person-avatar";
 import { ReferralStatsCard } from "@/components/referral-stats-card";
@@ -80,7 +81,8 @@ export default async function ProfilePage() {
   // Pass /profile explicitly as the sign-in return path so stale request headers from another view
   // cannot redirect the user elsewhere.
   const userId = await requireAuth("/profile");
-  const user = await getCurrentUser();
+  const current = await getCurrentUser();
+  const user = current?.id === userId ? current : null;
   const role = user?.role ?? "attendee";
   const siteOrganization = await prisma.organization.findFirst({
     select: { id: true },
@@ -110,7 +112,7 @@ export default async function ProfilePage() {
     profile,
     registrations,
     cfpSubmissions,
-    reviewScoreCount,
+    destinations,
     score,
     referralStats,
     meetupLinkState,
@@ -145,9 +147,7 @@ export default async function ProfilePage() {
         verifiedEmails,
         linkSucceeded: cfpClaim.status === "fulfilled",
       }),
-      prisma.cfpScore.count({
-        where: { reviewerClerkId: userId },
-      }),
+      user ? portalMemberships(user) : [],
       karmaScore(userId),
       getReferralStats(userId),
       readMeetupLinkForUser(userId),
@@ -197,7 +197,8 @@ export default async function ProfilePage() {
   const name =
     [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
     "Your profile";
-  const portalSections = getProfilePortalSections(role);
+  const portalSections = getProfilePortalSections(role, destinations);
+  const speakerPortal = destinations.find(link => link.kind === "speaker");
 
   const statusById: Partial<
     Record<ProfileRoleSection["id"], string>
@@ -211,13 +212,6 @@ export default async function ProfilePage() {
         ? `${cfpSubmissions.length} CFP submission${cfpSubmissions.length === 1 ? "" : "s"} · ${accepted} accepted`
         : `${cfpSubmissions.length} CFP submission${cfpSubmissions.length === 1 ? "" : "s"}`;
   }
-  if (reviewScoreCount > 0) {
-    statusById.reviewer = `${reviewScoreCount} review${reviewScoreCount === 1 ? "" : "s"} scored`;
-  }
-  if (registrations.length > 0) {
-    // Not a portal card — used only if we later surface a count elsewhere.
-  }
-
   return (
     <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6 sm:py-16">
       <p className="text-xs font-semibold uppercase tracking-widest text-[#0055FF]">
@@ -485,7 +479,7 @@ export default async function ProfilePage() {
         )}
       </section>
 
-      {role === "speaker" || cfpSubmissions.length > 0 ? (
+      {speakerPortal || cfpSubmissions.length > 0 ? (
         <section
           aria-labelledby="profile-cfp-heading"
           className="mt-12"
@@ -496,16 +490,16 @@ export default async function ProfilePage() {
           >
             CFP &amp; sessions
           </h2>
-          <p className="mt-1 text-sm text-gray-600">
+          {speakerPortal && <p className="mt-1 text-sm text-gray-600">
             Status overview only — full speaker tools live in the{" "}
             <Link
-              href="/speaker"
+              href={speakerPortal.href}
               className="font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
             >
               speaker portal
             </Link>
             .
-          </p>
+          </p>}
           {cfpSubmissions.length === 0 ? (
             <p className="mt-3 text-sm text-gray-600">
               No CFP submissions linked to this account yet.

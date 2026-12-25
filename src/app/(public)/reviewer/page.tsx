@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { reviewerMembershipFilter } from '@/lib/reviewer-membership';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { serializeReviewScore, withSpeakerEdits } from '@/lib/cfp-edit-signal';
@@ -37,19 +38,10 @@ export default async function ReviewerPage() {
 
   // Resolve assignment rows for this user (non-REMOVED). Auto-link INVITED
   // rows matched by verified email on first portal visit.
-  const orFilters: Array<
-    { clerkUserId: string } | { email: { equals: string; mode: 'insensitive' } }
-  > = [{ clerkUserId: user.id }];
-  if (verifiedEmail) {
-    orFilters.push({
-      email: { equals: verifiedEmail, mode: 'insensitive' },
-    });
-  }
-
   const assignmentRows = await prisma.cfpReviewer.findMany({
     where: {
       status: { not: 'REMOVED' },
-      OR: orFilters,
+      OR: reviewerMembershipFilter({ clerkUserId: user.id }, verifiedEmail),
     },
     select: {
       id: true,
