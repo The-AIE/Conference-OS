@@ -176,6 +176,43 @@ answer matching an available option. Reject missing or stale choices. Record
 configuration changes and exception approvals in the audit trail. Report
 access (#880) still needs the separate event grant, consent and export audit.
 
+### Entitlement resolver (#877)
+
+`src/lib/sponsor-entitlements.ts` is the one place that combines these rows.
+`resolveSponsorEntitlements` is pure. `loadSponsorEntitlements` reads one
+sponsorship inside one event and returns null for a sponsorship outside it.
+Neither writes, assigns a package or checks authorization. Nothing calls
+them yet, so sponsor behavior is unchanged.
+
+- **Not configured.** A missing policy or a false switch resolves that
+  category to `configured: false`. Callers keep their prior behavior.
+- **Applicable sources.** The source for the sponsorship's own tier, the
+  source for each add-on this exact sponsorship holds a purchase of in this
+  event, and the approved exception for this exact sponsorship. A source or
+  purchase supplied twice counts once.
+- **Tickets.** An exception row replaces the package total for the ticket
+  type it names and leaves other ticket types alone. Otherwise the limit is
+  the tier quantity plus each purchased add-on quantity. A ticket type no
+  applicable source names has no allowance. A stored zero is an explicit
+  limit of zero. Conference, training and unclassified totals never pool.
+- **Attendee report.** A decision on the exception wins. Otherwise an
+  explicit denial from the tier or a purchased add-on denies, then an
+  explicit allowance allows, then there is no decision. Only an allowance
+  permits, and #880 still applies its own grant, consent and audit checks.
+- **Bad rows.** Rows from another event are never applied and are counted
+  in `ignored`. Every supplied row in this event that breaks a storage rule
+  above throws `SponsorEntitlementDataError`, so a caller can only fail
+  closed. That includes allowances on a source that does not apply to the
+  sponsorship, and rules and allowances for an event whose tickets are not
+  configured. A rule that requires a training question without the
+  training class throws. So do two copies of one source ID that disagree,
+  so the answer never depends on the order rows arrive in. Identical
+  copies count once.
+
+Whether an unpaid add-on purchase qualifies is undecided. The resolver
+follows the existing benefit code and counts the purchase row. Organizer
+controls, reduction warnings and exception retirement remain open in #877.
+
 ### 874 release checks
 
 1. Preserve the previous production deployment ID and verify the built
