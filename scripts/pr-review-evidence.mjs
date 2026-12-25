@@ -927,7 +927,7 @@ async function main(argv) {
   const [pullRequest, riskContext, comments, reviews, reviewComments, trustConfig] =
     await Promise.all([
       ghJson([`repos/${args.repo}/pulls/${args.pullNumber}`]),
-      fetchPullRequestRiskContext(args.repo, args.pullNumber),
+      fetchPullRequestRiskContext(args.repo, args.pullNumber, args.expectedHead),
       ghPages(
         `repos/${args.repo}/issues/${args.pullNumber}/comments?per_page=100`
       ),
