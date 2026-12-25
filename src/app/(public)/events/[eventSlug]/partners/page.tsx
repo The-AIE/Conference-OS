@@ -48,7 +48,7 @@ export default async function PartnersPage({
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { id: true, name: true },
+    select: { id: true, name: true, status: true, visibility: true, demoMode: true },
   });
   if (!event) notFound();
 
@@ -76,6 +76,14 @@ export default async function PartnersPage({
             placement; free tier).
           </p>
         </div>
+
+        {event.status === 'PUBLISHED' && event.visibility !== 'PRIVATE' && !event.demoMode && (
+          <p className="mb-8 text-center">
+            <Link href={`/events/${eventSlug}/community-partners/apply`} className="font-medium text-primary underline underline-offset-4">
+              Apply to be a community partner
+            </Link>
+          </p>
+        )}
 
         {totalPartners === 0 ? (
           <div className="rounded-xl border border-dashed border-neutral-200 px-6 py-12 text-center">

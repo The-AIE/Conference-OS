@@ -206,3 +206,9 @@ Adding a contact alone never grants portal or attendee export access.
 If a sponsorship change reports “Request conflicts with current resource state”, refresh the page and try again.
 
 “Booth is retired and read-only” means the booth cannot be changed; choose another booth or contact the organizer. “This add-on is sold out.” means its inventory is exhausted; choose another add-on or contact the organizer. Unexpected failures show “Something went wrong”.
+
+## Apply as a community partner
+
+On a published public event’s **Partners** page, choose **Apply to be a community partner**. Enter your group name and add the organizers who represent it. Use a different email address for each person. The first organizer receives the receipt.
+
+The on-screen confirmation means the application was saved even if email delivery fails. If the connection drops, retry on the same page. Submitting an application does not issue invites, reserve tickets or grant portal access.
