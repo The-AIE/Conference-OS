@@ -179,13 +179,14 @@ describe("organizer nav reachability for EventMember (#446)", () => {
     for (const role of ["OWNER", "ADMIN"] as const) {
       expect(isOrganizerNavReachableForEventMember(role, "projects")).toBe(true);
       expect(isOrganizerNavReachableForEventMember(role, "speaker-cards")).toBe(true);
+      expect(isOrganizerNavReachableForEventMember(role, "community-applications")).toBe(true);
       for (const segment of ["", "overview", "cfp", "tickets", "settings"]) {
         expect(
           isOrganizerNavReachableForEventMember(role, segment)
         ).toBe(false);
       }
     }
-    for (const segment of ["projects", "speaker-cards", "cfp"]) {
+    for (const segment of ["projects", "speaker-cards", "community-applications", "cfp"]) {
       expect(isOrganizerNavReachableForEventMember("REVIEWER", segment)).toBe(false);
     }
     expect(isOrganizerNavReachableForEventMember(null, "projects")).toBe(false);

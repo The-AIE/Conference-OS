@@ -400,6 +400,7 @@ describe('event navigation', () => {
     ).map((link) => link.getAttribute('href'));
     expect(desktopHrefs).toEqual([
       '/organizer/events/member-event/speaker-cards',
+      '/organizer/events/member-event/community-applications',
       '/organizer/events/member-event/projects',
     ]);
     expect(container.querySelector('a[href="/organizer/events"]')).toBeNull();

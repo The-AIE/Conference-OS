@@ -14,6 +14,7 @@ import budget from './budget.nav';
 import ce_readiness from './ce-readiness.nav';
 import cfp from './cfp.nav';
 import checkin from './checkin.nav';
+import community_applications from './community-applications.nav';
 import community_partners from './community-partners.nav';
 import crm from './crm.nav';
 import invites from './invites.nav';
@@ -53,6 +54,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   ce_readiness,
   cfp,
   checkin,
+  community_applications,
   community_partners,
   crm,
   invites,
