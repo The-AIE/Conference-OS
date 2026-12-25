@@ -391,6 +391,114 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     expect((await f.db.sponsor.findUniqueOrThrow({ where: { id: solo.sponsor.id } })).clerkUserId).toBeNull();
   });
 
+  // A company from before contact rows: an embedded contact only, an
+  // administrator at one event and an outstanding invitation at another.
+  async function embeddedOnly(f: Awaited<ReturnType<typeof fixture>>, embedded: { name: string; email: string }) {
+    const owner = person();
+    const sponsor = await f.db.sponsor.create({ data: {
+      companyName: 'Orchard Works', contactName: embedded.name, contactEmail: embedded.email || owner.email,
+    } });
+    const deal = async () => {
+      const event = await f.db.event.create({ data: {
+        slug: randomUUID(), name: 'Event', timezone: 'UTC', startDate: new Date(), endDate: new Date(),
+      } });
+      return f.db.eventSponsor.create({ data: { eventId: event.id, sponsorId: sponsor.id, tierId: f.first.tierId } });
+    };
+    const here = await deal();
+    const there = await deal();
+    // Redemption needs the administrator's address on the record; put the
+    // company back to embedded-only once the membership exists.
+    await addOrgPartnerContact({ kind: 'sponsor', id: sponsor.id }, { name: 'Alex', email: f.alex.email });
+    await f.onboard(f.alex, here.id, sponsor.id);
+    await f.db.orgPartnerContact.deleteMany({ where: { sponsorId: sponsor.id } });
+    await f.db.sponsor.update({ where: { id: sponsor.id }, data: { contactName: embedded.name, contactEmail: embedded.email } });
+    const pending = await f.invite({ id: owner.id, email: embedded.email || owner.email }, there.id, sponsor.id);
+    const state = async () => ({
+      contacts: await f.contacts(sponsor.id),
+      sponsor: await f.db.sponsor.findUniqueOrThrow({ where: { id: sponsor.id } }),
+      invites: await f.db.partnerOnboardingInvite.findMany({ where: { sponsorId: sponsor.id }, orderBy: { id: 'asc' } }),
+      reps: await f.db.eventSponsorRep.findMany({ where: { eventSponsor: { sponsorId: sponsor.id } }, orderBy: { id: 'asc' } }),
+    });
+    return { sponsor, here, there, pending, owner, state };
+  }
+
+  it.each([
+    { primary: false, same: false }, { primary: true, same: false },
+    { primary: false, same: true }, { primary: true, same: true },
+  ])('keeps the embedded contact and its sibling invitation on a first add: %o', async ({ primary, same }) => {
+    const f = await fixture();
+    const owner = person();
+    const c = await embeddedOnly(f, { name: 'Owner', email: owner.email });
+    const before = await c.state();
+    expect(before.contacts).toEqual([]);
+    const added = same ? owner.email.toUpperCase() : person().email;
+    expect(await addSponsorContactAction(c.here.id, fields(added, primary))).toMatchObject({ success: true });
+
+    const after = await c.state();
+    // No permission changed: the same invitations, in the same state, and the same memberships.
+    expect(after.invites).toEqual(before.invites);
+    expect(after.reps).toEqual(before.reps);
+    expect(after.sponsor.clerkUserId).toBeNull();
+    expect(after.contacts.map(row => row.email).sort()).toEqual([...new Set([owner.email, added.toLowerCase()])].sort());
+    expect(after.contacts.filter(row => row.isPrimary)).toHaveLength(1);
+    const lead = after.contacts.find(row => row.isPrimary)!;
+    expect(lead.email).toBe(same || !primary ? owner.email : added);
+    expect(after.sponsor.contactEmail).toBe(lead.email);
+    if (!same) expect(await f.access({ id: randomUUID(), email: added })).toEqual([]);
+
+    // The sibling event's invitation still works for the person it was sent to.
+    const invited = { id: c.owner.id, email: owner.email };
+    const ports = createPrismaPartnerOnboardingPorts({
+      clerk: {
+        ensureSponsorRole: vi.fn(), findUserByEmail: vi.fn(), createSignInToken: vi.fn(),
+        revokeSignInToken: vi.fn(), revokeInvitation: vi.fn(), createInvitation: vi.fn(),
+      },
+      sendExistingUserEmail: vi.fn(), isEnabled: () => true, origin: () => 'https://example.org',
+    });
+    expect((await redeemPartnerOnboardingInviteWith(ports, {
+      inviteId: c.pending.id, sessionUserId: invited.id, sessionEmail: invited.email, ticketPresented: false, role: 'speaker',
+    })).ok).toBe(true);
+    expect(await f.access(invited)).toEqual([expect.objectContaining({ id: c.there.id })]);
+  });
+
+  it.each([
+    { name: '', email: 'valid' }, { name: '   ', email: 'valid' }, { name: 'x'.repeat(201), email: 'valid' },
+    { name: 'Owner', email: 'not-an-address' }, { name: 'Owner', email: '' },
+  ])('refuses a first add when the embedded contact cannot be kept: %o', async embedded => {
+    const f = await fixture();
+    const owner = person();
+    const c = await embeddedOnly(f, { name: embedded.name, email: embedded.email === 'valid' ? owner.email : embedded.email });
+    if (embedded.email !== 'valid') {
+      await f.db.partnerOnboardingInvite.update({ where: { id: c.pending.id }, data: { email: embedded.email } });
+    }
+    const before = await c.state();
+    expect(before.contacts).toEqual([]);
+    for (const primary of [false, true]) {
+      expect(await addSponsorContactAction(c.here.id, fields(person().email, primary))).toEqual(refused);
+    }
+    expect(await c.state()).toEqual(before);
+    expect(before.invites.find(row => row.id === c.pending.id)!.status).toBe('PENDING');
+  });
+
+  it('leaves a stale embedded address and its invitation alone once the company has rows', async () => {
+    const f = await fixture();
+    const owner = person();
+    const c = await embeddedOnly(f, { name: 'Owner', email: owner.email });
+    // A row exists, but the embedded fields still name an address that has no row.
+    await f.db.orgPartnerContact.create({ data: {
+      sponsorId: c.sponsor.id, name: 'Kit', email: person().email, role: 'OTHER', isPrimary: true, sponsorPrimaryFor: c.sponsor.id,
+    } });
+    const before = await c.state();
+    expect(await addSponsorContactAction(c.here.id, fields(person().email))).toMatchObject({ success: true });
+    const after = await c.state();
+    expect(after.invites).toEqual(before.invites);
+    expect(after.reps).toEqual(before.reps);
+    expect(after.contacts).toHaveLength(2);
+    expect(after.contacts.filter(row => row.isPrimary)).toHaveLength(1);
+    expect(after.contacts.some(row => row.email === owner.email)).toBe(false);
+    expect(after.sponsor.contactEmail).toBe(owner.email);
+  });
+
   it('rejects malformed input before any write', async () => {
     const f = await fixture();
     const before = await f.snapshot();

@@ -7,6 +7,7 @@ import type { Prisma } from '@prisma/client';
 import {
   addOrgPartnerContact,
   deleteOrgPartnerContact,
+  ensurePrimaryFromEmbedded,
   updateOrgPartnerContact,
 } from '@/lib/org-partner-contacts';
 import {
@@ -123,6 +124,22 @@ async function assertNoSiblingLoss(
 
 type Company = NonNullable<Awaited<ReturnType<typeof editableCompany>>>;
 
+/**
+ * A company from before contact rows has only its embedded contact. The
+ * shared writer treats a first row with a different address as replacing
+ * it and revokes that address's invitations, at every event. Keep the
+ * embedded contact as a row first, so the add displaces nothing. False
+ * means it cannot be kept (no usable name or address): refuse the add.
+ */
+async function keepEmbeddedContact(tx: Tx, parent: Company, adding: string) {
+  const legacy = await tx.sponsor.findFirst({
+    where: { id: parent.id, contacts: { none: {} } },
+    select: { contactName: true, contactEmail: true },
+  });
+  if (!legacy || normalizeContactEmail(legacy.contactEmail) === adding) return true;
+  return Boolean(await ensurePrimaryFromEmbedded(parent, { name: legacy.contactName, email: legacy.contactEmail }, tx));
+}
+
 async function manage(
   eventSponsorId: string,
   actorId: string,
@@ -146,6 +163,7 @@ export async function addSponsorContact(
   if (!parsed.ok) return { ok: false, reason: 'invalid', error: parsed.error };
   return manage(eventSponsorId, actorId, async (tx, parent, evidence) => {
     await assertNoImplicitGrant(tx, parent.id, parsed.value.email, evidence);
+    if (!await keepEmbeddedContact(tx, parent, parsed.value.email)) return { ok: false, reason: 'grant' };
     const { warning } = await addOrgPartnerContact(parent, input, tx, evidence);
     return { ok: true, warning };
   });

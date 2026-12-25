@@ -98,7 +98,10 @@ or a contact record alone does not show this panel.
 Your company always keeps one primary contact. You cannot remove the only
 contact; add another first. Removing the primary contact makes the earliest
 remaining contact primary. Removing or replacing your own contact ends your
-own access as well.
+own access as well. If your company has a single original contact from
+before this list existed, adding someone new keeps that contact on the list;
+it is never replaced. If that original contact has no usable name or email,
+ask the organizer to correct it before you add anyone.
 
 Some changes need the organizer. If a contact also has access, or an
 outstanding invitation, at another of your company's events, the portal asks
