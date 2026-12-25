@@ -358,6 +358,47 @@ describe("foreign and inconsistent rows", () => {
       .ignored.foreignEventRows).toBe(5);
   });
 
+  it("rejects copies of one source ID that disagree, in either order and any configuration", () => {
+    const reasonFor = (over: Partial<SponsorEntitlementInput>) => {
+      try { resolve(over); } catch (error) { return (error as SponsorEntitlementDataError).reason; }
+      return "resolved";
+    };
+    const pairs: [string, Source, Source][] = [
+      ["quantity", tier({ conf: 2 }), tier({ conf: 9 })],
+      ["report decision", tier({ conf: 2 }, { attendeeReportAllowed: true }), tier({ conf: 2 }, { attendeeReportAllowed: false })],
+      ["masked negative", tier({ conf: -1 }), tier({ conf: 4 })],
+      ["extra allowance", tier({ conf: 2 }), tier({ conf: 2, train: 1 })],
+      ["target", tier({ conf: 2 }), { ...tier({ conf: 2 }), tierId: "tier-2" }],
+      ["approval", exception({ conf: 1 }), exception({ conf: 1 }, { approvalReason: "Another reason" })],
+      ["inapplicable source", source("src-other", { tierId: "tier-2" }, { conf: 1 }), source("src-other", { tierId: "tier-2" }, { conf: 3 })],
+    ];
+    const policies = [input().policy, { eventId: E, ticketsConfigured: false, reportsConfigured: false }, null];
+    for (const policy of policies) {
+      for (const [label, first, second] of pairs) {
+        for (const sources of [[first, second], [second, first]]) {
+          expect(reasonFor({ policy, sources }), `${label} ${JSON.stringify(policy)}`).toBe("conflicting-source-id");
+        }
+      }
+    }
+  });
+
+  it("still counts identical copies once and ignores a conflicting copy from another event", () => {
+    const reordered = tier({ conf: 4, train: 1 });
+    reordered.allowances.reverse();
+    expect(limits({ sources: [tier({ conf: 4, train: 1 }), reordered, tier({ conf: 4, train: 1 })] }))
+      .toEqual({ conf: 4, train: 1 });
+    expect(limits({ sources: [exception({ conf: 3 }), exception({ conf: 3 })] })).toEqual({ conf: 3 });
+    // Identical copies that are both invalid are still rejected for what is wrong with them.
+    expect(() => resolve({ sources: [tier({ conf: -1 }), tier({ conf: -1 })] })).toThrow(/allowance-quantity/);
+    const foreignCopy = source("src-tier", { tierId: "tier-1", attendeeReportAllowed: true }, { conf: 99 }, "event-b");
+    for (const sources of [[tier({ conf: 4 }), foreignCopy], [foreignCopy, tier({ conf: 4 })]]) {
+      const resolved = resolve({ sources });
+      expect(sponsorTicketLimit(resolved, "conf")).toBe(4);
+      expect(sponsorAttendeeReportAllowed(resolved)).toBe(false);
+      expect(resolved.ignored.foreignEventRows).toBe(1);
+    }
+  });
+
   it("rejects an unapproved exception even for another sponsorship in the event", () => {
     expect(() => resolve({ sources: [tier({ conf: 4 }), exception({}, { ...noApproval, eventSponsorId: "es-2" })] }))
       .toThrow(SponsorEntitlementDataError);

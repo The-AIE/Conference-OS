@@ -16,7 +16,8 @@
  * 2. Applicable sources are the source for the sponsorship's own tier, the
  *    source for each add-on this exact sponsorship holds a purchase of, and
  *    the approved exception for this exact sponsorship. Each source counts
- *    once however many times it or its purchase is supplied.
+ *    once however many times it or its purchase is supplied. Copies of one
+ *    source ID that disagree throw.
  * 3. Tickets, per ticket type: an exception row replaces the package total
  *    for that ticket type only. Without one, the limit is the tier quantity
  *    plus each purchased add-on quantity. A ticket type no applicable source
@@ -131,6 +132,17 @@ function kindOf(source: Source): SponsorEntitlementSourceKind {
   return "exception";
 }
 
+/** Everything a source asserts, in an order-independent form, for comparing copies of one ID. */
+function sourceFingerprint(source: Source): string {
+  const approvedAt = source.approvedAt instanceof Date ? source.approvedAt.getTime() : source.approvedAt;
+  return JSON.stringify([
+    source.tierId, source.addOnId, source.eventSponsorId, source.attendeeReportAllowed,
+    source.approvedByUserId, Number.isNaN(approvedAt) ? "invalid" : approvedAt, source.approvalReason,
+    source.allowances.map(a => [a.ticketTypeId, a.eventId, a.quantity])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  ]);
+}
+
 /**
  * The one place that decides whether a purchase row counts. It mirrors the
  * existing benefit code: a row for this exact sponsorship whose add-on is in
@@ -157,9 +169,17 @@ export function resolveSponsorEntitlements(input: SponsorEntitlementInput): Reso
   const foreignPurchases = input.purchases
     .filter(p => p.eventSponsorId !== sponsorship.id || p.addOn.eventId !== eventId).length;
 
-  // Deduplicate supplied rows by ID, then reject two sources for one target.
+  // A source supplied twice counts once, but only when every copy says the same thing.
+  // Otherwise the answer would depend on the order the copies arrived in.
   const byId = new Map<string, Source>();
-  for (const source of own(input.sources)) byId.set(source.id, source);
+  const fingerprints = new Map<string, string>();
+  for (const source of own(input.sources)) {
+    const fingerprint = sourceFingerprint(source);
+    const known = fingerprints.get(source.id);
+    if (known !== undefined && known !== fingerprint) throw new SponsorEntitlementDataError("conflicting-source-id");
+    fingerprints.set(source.id, fingerprint);
+    byId.set(source.id, source);
+  }
   const applicable: { source: Source; kind: SponsorEntitlementSourceKind; allowances: Source["allowances"] }[] = [];
   const targets = new Set<string>();
   for (const source of [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))) {

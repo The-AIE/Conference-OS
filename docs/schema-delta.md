@@ -205,7 +205,9 @@ them yet, so sponsor behavior is unchanged.
   closed. That includes allowances on a source that does not apply to the
   sponsorship, and rules and allowances for an event whose tickets are not
   configured. A rule that requires a training question without the
-  training class throws.
+  training class throws. So do two copies of one source ID that disagree,
+  so the answer never depends on the order rows arrive in. Identical
+  copies count once.
 
 Whether an unpaid add-on purchase qualifies is undecided. The resolver
 follows the existing benefit code and counts the purchase row. Organizer
