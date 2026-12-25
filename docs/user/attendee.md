@@ -19,6 +19,12 @@ the same event, open its link and choose a sponsorship by number, tier or
 booth. Booth representatives need sponsor administrator access to open a
 full sponsorship.
 
+If you see **Choose where to go** after signing in, select a portal or open
+your profile. This screen leaves your records unchanged. Opening an event
+review queue can link your invitation to your account. Opening your profile
+can link registrations, proposals and speaker records that match a verified
+email address.
+
 Your profile shows current review queues. It no longer displays the total
 number of proposals you have scored. Past reviews do not grant access to
 a queue after an assignment ends.

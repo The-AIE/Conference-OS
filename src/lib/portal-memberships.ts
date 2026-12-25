@@ -4,7 +4,7 @@
  */
 import 'server-only';
 import type { PortalDestination } from '@/lib/account-menu';
-import { authorizeEventMember, resolvePostSignInPath } from '@/lib/authz';
+import { authorizeEventMember } from '@/lib/authz';
 import { prisma } from '@/lib/db';
 import type { IdentityActor } from '@/lib/identity/types';
 import { reviewerMembershipFilter } from '@/lib/reviewer-membership';
@@ -89,16 +89,4 @@ export async function portalMemberships(actor: IdentityActor): Promise<PortalDes
   if (!actor.id) return [];
   const results = await Promise.allSettled([speaker(actor), sponsorships(actor), reviews(actor)]);
   return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
-}
-
-export async function portalHome(actor: IdentityActor): Promise<string> {
-  const home = resolvePostSignInPath(actor.role);
-  if (actor.role !== 'sponsor' && actor.role !== 'speaker' && actor.role !== 'reviewer') return home;
-  const resolve = { sponsor: sponsorships, speaker, reviewer: reviews }[actor.role];
-  const links = actor.id ? await resolve(actor).catch(() => []) : [];
-  if (!links.length) return '/profile';
-  if (actor.role === 'reviewer' && !links.some(link => link.href === home)) {
-    return links.length === 1 ? links[0].href : '/profile';
-  }
-  return home;
 }

@@ -34,7 +34,8 @@ vi.mock('@/lib/activity-write-server', () => ({ recordActivity: vi.fn() }));
 vi.mock('@/lib/resend', () => ({ sendEmail: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-import { portalHome, portalMemberships } from '@/lib/portal-memberships';
+import DashboardPage from '@/app/(public)/dashboard/page';
+import { portalMemberships } from '@/lib/portal-memberships';
 import { readAccountPortalsAction } from '@/app/(public)/profile/portal-actions';
 import { addOrgPartnerContact } from '@/lib/org-partner-contacts';
 import { createPrismaPartnerOnboardingPorts, redeemPartnerOnboardingInviteWith } from '@/lib/partner-onboarding-server';
@@ -100,7 +101,7 @@ describeWithPostgres('account destinations (#875)', getDb => {
   it.each(['speaker', 'sponsor'])('supports %s first and independently enforces bookmarks and recusals after removal', async role => {
     const { db, actor, email, eventId, first, propose, assign, redeem, paths } = await fixture(role);
     expect(await paths()).toEqual([]);
-    expect(await portalHome(actor)).toBe('/profile');
+    expect(renderToStaticMarkup(await DashboardPage())).toContain('href="/profile"');
     const href = '/sponsor/' + first.id;
     if (role === 'sponsor') {
       await redeem();
@@ -113,7 +114,7 @@ describeWithPostgres('account destinations (#875)', getDb => {
       await redeem();
     }
     expect(await paths()).toEqual(['/reviewer', '/speaker', href]);
-    expect(await portalHome(actor)).toBe('/' + role);
+    await expect(DashboardPage()).rejects.toMatchObject({ digest: expect.stringContaining(';/' + role + ';') });
     expect(await db.cfpReviewer.findUnique({ where: { id: assignment.id } }))
       .toMatchObject({ status: 'INVITED', clerkUserId: null });
     expect(await readAccountPortalsAction(randomUUID())).toEqual([]);
@@ -213,6 +214,48 @@ describeWithPostgres('account destinations (#875)', getDb => {
     expect(state.benefit).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps default sign-in read-only on missing and failed sponsorship lookups', async () => {
+    const { db, actor, email, propose, redeem } = await fixture('sponsor');
+    const unclaimed = await propose(null, email);
+    const choices = async () => {
+      const html = renderToStaticMarkup(await DashboardPage());
+      expect(html).toContain('href="/profile"');
+      expect(html).toContain('href="/speaker"');
+      expect(html).not.toContain('href="/sponsor');
+      expect(await db.userProfile.count({ where: { clerkUserId: actor.id } })).toBe(0);
+      expect(await db.cfpSubmission.findUnique({ where: { id: unclaimed.id } })).toMatchObject({ clerkUserId: null });
+    };
+    await choices();
+    await redeem();
+    const offline = vi.fn(async () => { throw Error('sponsorships unavailable'); });
+    state.db = db.$extends({ query: { eventSponsor: { findMany: offline } } });
+    await choices();
+    expect(offline).toHaveBeenCalled();
+    state.db = db;
+    await expect(DashboardPage()).rejects.toMatchObject({ digest: expect.stringContaining(';/sponsor;') });
+  });
+
+  it('offers one or multiple event queues without linking the reviewer until the queue is opened', async () => {
+    const { db, email, actor, event, newEvent, assign } = await fixture('reviewer');
+    const another = await newEvent('Data Forum');
+    const events = [event, another];
+    for (const target of events) {
+      await db.eventMember.create({ data: { eventId: target.id, email, role: 'REVIEWER' } });
+      const html = renderToStaticMarkup(await DashboardPage());
+      expect(html).toContain('href="/events/' + event.slug + '/reviewer"');
+      if (target === another) expect(html).toContain('href="/events/' + another.slug + '/reviewer"');
+      expect(html).toContain('href="/profile"');
+      expect(html).not.toContain('href="/reviewer"');
+      expect(await db.eventMember.count({ where: { email, userId: { not: null } } })).toBe(0);
+      expect(await db.userProfile.count({ where: { clerkUserId: actor.id } })).toBe(0);
+    }
+    expect(await getEventCfpReviewerAccess(event.id)).toMatchObject({ clerkUserId: actor.id });
+    expect(await db.eventMember.findFirst({ where: { eventId: event.id, email } })).toMatchObject({ userId: actor.id });
+    const direct = await assign();
+    await expect(DashboardPage()).rejects.toMatchObject({ digest: expect.stringContaining(';/reviewer;') });
+    expect(await db.cfpReviewer.findUnique({ where: { id: direct.id } })).toMatchObject({ clerkUserId: null });
+  });
+
   it('resolves active event-only reviewers, verified unclaimed submissions and literal addresses without writing', async () => {
     const { db, eventId, event, actor, assign, propose, paths } = await fixture('reviewer');
     actor.email = 'my_%' + actor.email;
@@ -223,14 +266,14 @@ describeWithPostgres('account destinations (#875)', getDb => {
     await db.eventMember.create({ data: { eventId, role: 'REVIEWER', email: unrelated } });
     await propose(randomUUID(), alternate);
     expect(await paths()).toEqual([]);
-    expect(await portalHome(actor)).toBe('/profile');
+    expect(renderToStaticMarkup(await DashboardPage())).toContain('href="/profile"');
     expect(await getEventCfpReviewerAccess(eventId)).toBeNull();
     expect(renderToStaticMarkup(await ReviewerPage())).toContain('not been invited');
     expect(await db.cfpReviewer.findFirst({ where: { eventId } })).toMatchObject({ clerkUserId: null });
     expect(await db.eventMember.findFirst({ where: { eventId } })).toMatchObject({ userId: null });
     const member = await db.eventMember.create({ data: { eventId, role: 'REVIEWER', email: actor.email.toUpperCase() } });
     const href = '/events/' + event.slug + '/reviewer';
-    expect(await portalHome(actor)).toBe(href);
+    expect(renderToStaticMarkup(await DashboardPage())).toContain('href="' + href + '"');
     const own = await propose(null, alternate);
     expect(await paths()).toEqual([href, '/speaker']);
     expect(await db.eventMember.findUnique({ where: { id: member.id } })).toMatchObject({ userId: null });
