@@ -22,6 +22,7 @@ type ActionResult = { success: boolean; error?: string; warning?: string | null 
 
 const log = createLogger('sponsor-contacts');
 const id = z.string().trim().min(1).max(128);
+const shown = z.string().min(1).max(400);
 const contact = z.object({
   name: z.string().max(400), email: z.string().max(400), role: z.string().max(40), isPrimary: z.boolean(),
 }).strict();
@@ -60,19 +61,21 @@ export async function addSponsorContactAction(eventSponsorId: string, input: Spo
 }
 
 export async function updateSponsorContactAction(
-  eventSponsorId: string, contactId: string, input: SponsorContactInput,
+  eventSponsorId: string, contactId: string, input: SponsorContactInput, seenEmail: string,
 ): Promise<ActionResult> {
   const actor = await requirePageActor('/sponsor').catch(() => null);
   const parsed = contact.safeParse(input);
   if (!actor || !id.safeParse(eventSponsorId).success) return { success: false, error: unavailable };
-  if (!id.safeParse(contactId).success) return { success: false, error: messages.missing };
+  if (!id.safeParse(contactId).success || !shown.safeParse(seenEmail).success) return { success: false, error: messages.missing };
   if (!parsed.success) return { success: false, error: messages.invalid };
-  return respond(eventSponsorId, () => updateSponsorContact(eventSponsorId, actor.id, contactId, parsed.data));
+  return respond(eventSponsorId, () => updateSponsorContact(eventSponsorId, actor.id, contactId, parsed.data, seenEmail));
 }
 
-export async function removeSponsorContactAction(eventSponsorId: string, contactId: string): Promise<ActionResult> {
+export async function removeSponsorContactAction(
+  eventSponsorId: string, contactId: string, seenEmail: string,
+): Promise<ActionResult> {
   const actor = await requirePageActor('/sponsor').catch(() => null);
   if (!actor || !id.safeParse(eventSponsorId).success) return { success: false, error: unavailable };
-  if (!id.safeParse(contactId).success) return { success: false, error: messages.missing };
-  return respond(eventSponsorId, () => removeSponsorContact(eventSponsorId, actor.id, contactId));
+  if (!id.safeParse(contactId).success || !shown.safeParse(seenEmail).success) return { success: false, error: messages.missing };
+  return respond(eventSponsorId, () => removeSponsorContact(eventSponsorId, actor.id, contactId, seenEmail));
 }

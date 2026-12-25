@@ -27,7 +27,7 @@ vi.mock('@/lib/resend', () => ({ sendEmail: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: state.refresh }));
 
 import {
-  addSponsorContactAction, removeSponsorContactAction, updateSponsorContactAction,
+  addSponsorContactAction, removeSponsorContactAction as removeAsSeen, updateSponsorContactAction as updateAsSeen,
 } from '@/app/(public)/sponsor/[eventSponsorId]/contacts-actions';
 import { addOrgPartnerContact } from '@/lib/org-partner-contacts';
 import { ONLY_CONTACT_DELETE_ERROR } from '@/lib/org-partner-contacts-core';
@@ -39,6 +39,15 @@ const refused = { success: false, error: 'This contact can’t be added here. As
 const missing = { success: false, error: 'That contact is no longer on file. Refresh and try again.' };
 const person = (): User => ({ id: randomUUID(), email: randomUUID() + '@example.org' });
 const fields = (email: string, isPrimary = false) => ({ name: 'Riley', email, role: 'MARKETING', isPrimary });
+// The panel sends the address it displayed. These act as an administrator
+// whose page is current; the stale-page cases call the actions directly.
+type Rows = { orgPartnerContact: { findUnique(q: { where: { id: string } }): Promise<{ email: string } | null> } };
+const shownNow = async (id: string) =>
+  (await (state.db as Rows).orgPartnerContact.findUnique({ where: { id } }))?.email ?? 'nobody@example.org';
+const removeSponsorContactAction = async (eventSponsorId: string, id: string) =>
+  removeAsSeen(eventSponsorId, id, await shownNow(id));
+const updateSponsorContactAction = async (eventSponsorId: string, id: string, input: ReturnType<typeof fields>) =>
+  updateAsSeen(eventSponsorId, id, input, await shownNow(id));
 
 describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
   async function fixture() {
@@ -515,6 +524,28 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     expect(after.contacts.filter(row => row.isPrimary)).toHaveLength(1);
     expect(after.contacts.some(row => row.email === owner.email)).toBe(false);
     expect(after.sponsor.contactEmail).toBe(owner.email);
+  });
+
+  it('refuses an edit or delete when the row no longer holds the address the administrator was shown', async () => {
+    const f = await fixture();
+    const row = await f.garden.contact(f.sam.email);
+    await f.onboard(f.sam);
+    // Another editor reuses the row for a different, invited person before this page refreshes.
+    const pat = person();
+    expect(await updateAsSeen(f.first.id, row.id, { ...fields(pat.email), name: 'Pat' }, f.sam.email)).toMatchObject({ success: true });
+    await f.onboard(pat);
+    const before = await f.snapshot();
+    expect(await removeAsSeen(f.first.id, row.id, f.sam.email)).toEqual(missing);
+    expect(await updateAsSeen(f.first.id, row.id, fields(person().email), f.sam.email)).toEqual(missing);
+    for (const bad of ['', 'x'.repeat(401), 'not-an-address']) {
+      expect(await removeAsSeen(f.first.id, row.id, bad)).toEqual(missing);
+      expect(await updateAsSeen(f.first.id, row.id, fields(person().email), bad)).toEqual(missing);
+    }
+    expect(await f.snapshot()).toEqual(before);
+    expect(await f.access(pat)).toEqual([expect.objectContaining({ id: f.first.id })]);
+    // The address is compared as stored, not as typed.
+    expect(await removeAsSeen(f.first.id, row.id, `  ${pat.email.toUpperCase()} `)).toEqual({ success: true, warning: null });
+    expect(await f.access(pat)).toEqual([]);
   });
 
   it('rejects malformed input before any write', async () => {

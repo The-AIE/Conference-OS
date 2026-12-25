@@ -97,7 +97,9 @@ or a contact record alone does not show this panel.
 
 Access follows the email address, not the row. If the same address is on the
 list twice, editing or deleting one entry leaves that access in place; it
-ends when the last entry with that address is changed or removed.
+ends when the last entry with that address is changed or removed. If someone
+else changed a contact's email while your page was open, the portal asks you
+to refresh before you edit or delete that contact.
 
 Your company always keeps one primary contact. You cannot remove the only
 contact; add another first. Removing the primary contact makes the earliest

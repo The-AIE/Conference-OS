@@ -169,8 +169,17 @@ export async function addSponsorContact(
   });
 }
 
+/**
+ * The panel names a person but submits a row id. If someone else has since
+ * put another address on that row, acting on it would end the access of a
+ * person the administrator never saw. `seen` is the address they were shown.
+ */
+function stillAsSeen(current: { email: string }, seen: string) {
+  return normalizeContactEmail(current.email) === normalizeContactEmail(seen);
+}
+
 export async function updateSponsorContact(
-  eventSponsorId: string, actorId: string, contactId: string, input: SponsorContactInput,
+  eventSponsorId: string, actorId: string, contactId: string, input: SponsorContactInput, seen: string,
 ): Promise<SponsorContactResult> {
   const parsed = parseOrgPartnerContactInput(input);
   if (!parsed.ok) return { ok: false, reason: 'invalid', error: parsed.error };
@@ -178,7 +187,7 @@ export async function updateSponsorContact(
     const current = await tx.orgPartnerContact.findFirst({
       where: { id: contactId, sponsorId: parent.id }, select: { email: true },
     });
-    if (!current) return { ok: false, reason: 'missing' };
+    if (!current || !stillAsSeen(current, seen)) return { ok: false, reason: 'missing' };
     const leaving = normalizeContactEmail(current.email);
     if (leaving !== parsed.value.email) {
       await assertNoImplicitGrant(tx, parent.id, parsed.value.email, evidence);
@@ -190,14 +199,14 @@ export async function updateSponsorContact(
 }
 
 export async function removeSponsorContact(
-  eventSponsorId: string, actorId: string, contactId: string,
+  eventSponsorId: string, actorId: string, contactId: string, seen: string,
 ): Promise<SponsorContactResult> {
   return manage(eventSponsorId, actorId, async (tx, parent, evidence) => {
     const [current, others] = await Promise.all([
       tx.orgPartnerContact.findFirst({ where: { id: contactId, sponsorId: parent.id }, select: { email: true } }),
       tx.orgPartnerContact.count({ where: { sponsorId: parent.id, NOT: { id: contactId } } }),
     ]);
-    if (!current) return { ok: false, reason: 'missing' };
+    if (!current || !stillAsSeen(current, seen)) return { ok: false, reason: 'missing' };
     if (others === 0) return { ok: false, reason: 'last', error: ONLY_CONTACT_DELETE_ERROR };
     await assertNoSiblingLoss(tx, parent, contactId, normalizeContactEmail(current.email), evidence);
     await deleteOrgPartnerContact(parent, contactId, tx, evidence);
