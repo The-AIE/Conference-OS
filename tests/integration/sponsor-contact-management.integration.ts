@@ -1,0 +1,325 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { randomUUID } from 'node:crypto';
+import { expect, it, vi } from 'vitest';
+import { describeWithPostgres } from '../helpers/postgres-harness';
+
+type User = { id: string; email: string; role?: string };
+const state = vi.hoisted(() => ({
+  db: undefined as unknown, actor: null as { id: string; email: string; role?: string } | null,
+  verified: vi.fn(), refresh: vi.fn(),
+}));
+vi.mock('@/lib/db', () => ({ get prisma() { return state.db; } }));
+vi.mock('@/lib/auth', () => ({
+  getCurrentUser: async () => state.actor,
+  requirePageActor: async () => {
+    if (!state.actor) throw new Error('Sign in');
+    return state.actor;
+  },
+}));
+vi.mock('@/lib/identity/provider', () => ({
+  findVerifiedEmailsForUser: state.verified, findUserIdsWithVerifiedEmail: async () => [],
+}));
+vi.mock('@/lib/activity-write-server', () => ({ recordActivity: vi.fn() }));
+vi.mock('@/lib/resend', () => ({ sendEmail: vi.fn() }));
+vi.mock('next/cache', () => ({ revalidatePath: state.refresh }));
+
+import {
+  addSponsorContactAction, removeSponsorContactAction, updateSponsorContactAction,
+} from '@/app/(public)/sponsor/[eventSponsorId]/contacts-actions';
+import { addOrgPartnerContact } from '@/lib/org-partner-contacts';
+import { ONLY_CONTACT_DELETE_ERROR } from '@/lib/org-partner-contacts-core';
+import { createPrismaPartnerOnboardingPorts, redeemPartnerOnboardingInviteWith } from '@/lib/partner-onboarding-server';
+import { sponsorAccessForUser } from '@/lib/sponsor-access';
+
+const unavailable = { success: false, error: 'Contact management is unavailable. Refresh your sponsorship and try again.' };
+const refused = { success: false, error: 'This contact can’t be added here. Ask the event organizer to add them.' };
+const missing = { success: false, error: 'That contact is no longer on file. Refresh and try again.' };
+const person = (): User => ({ id: randomUUID(), email: randomUUID() + '@example.org' });
+const fields = (email: string, isPrimary = false) => ({ name: 'Riley', email, role: 'MARKETING', isPrimary });
+
+describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
+  async function fixture() {
+    const db = getDb().client;
+    state.db = db;
+    state.refresh.mockClear();
+    const alex = person();
+    const sam = person();
+    state.actor = alex;
+    state.verified.mockReset().mockImplementation(async (id: string) => [id === sam.id ? sam.email : alex.email]);
+    const tier = await db.sponsorTier.create({ data: { name: 'Partner', price: 0, benefits: [], logoSize: 'small' } });
+    async function company(owner: User) {
+      const sponsor = await db.sponsor.create({ data: {
+        companyName: 'Garden Labs', contactName: 'Owner', contactEmail: owner.email,
+      } });
+      const parent = { kind: 'sponsor' as const, id: sponsor.id };
+      const contact = async (email: string) => (await addOrgPartnerContact(parent, { name: 'Contact', email })).contact;
+      const deal = async () => {
+        const event = await db.event.create({ data: {
+          slug: randomUUID(), name: 'Event', timezone: 'UTC', startDate: new Date(), endDate: new Date(),
+        } });
+        return db.eventSponsor.create({ data: { eventId: event.id, sponsorId: sponsor.id, tierId: tier.id } });
+      };
+      return { sponsor, contact, deal, primary: await contact(owner.email) };
+    }
+    const garden = await company(alex);
+    const first = await garden.deal();
+    const second = await garden.deal();
+    const ports = createPrismaPartnerOnboardingPorts({
+      clerk: {
+        ensureSponsorRole: vi.fn(), findUserByEmail: vi.fn(), createSignInToken: vi.fn(),
+        revokeSignInToken: vi.fn(), revokeInvitation: vi.fn(), createInvitation: vi.fn(),
+      },
+      sendExistingUserEmail: vi.fn(), isEnabled: () => true, origin: () => 'https://example.org',
+    });
+    const invite = (user: User, eventSponsorId = first.id, sponsorId = garden.sponsor.id) =>
+      db.partnerOnboardingInvite.create({ data: {
+        sponsorId, eventSponsorId, issuedByUserId: randomUUID(), email: user.email,
+        clerkKind: 'INVITATION', expiresAt: new Date(Date.now() + 600000),
+      } });
+    // Onboard through the real redemption path so removal has a grant to release.
+    const onboard = async (user: User, eventSponsorId = first.id, sponsorId = garden.sponsor.id) => {
+      const row = await invite(user, eventSponsorId, sponsorId);
+      expect((await redeemPartnerOnboardingInviteWith(ports, {
+        inviteId: row.id, sessionUserId: user.id, sessionEmail: user.email, ticketPresented: false, role: 'speaker',
+      })).ok).toBe(true);
+      return row;
+    };
+    const alexInvite = await onboard(alex);
+    const access = (user: User) => sponsorAccessForUser(user.id, user.email);
+    const contacts = (sponsorId = garden.sponsor.id) => db.orgPartnerContact.findMany({
+      where: { sponsorId }, orderBy: { createdAt: 'asc' },
+    });
+    const snapshot = async () => ({
+      contacts: await contacts(),
+      sponsor: await db.sponsor.findUniqueOrThrow({ where: { id: garden.sponsor.id } }),
+      invites: await db.partnerOnboardingInvite.findMany({ orderBy: { id: 'asc' } }),
+      reps: await db.eventSponsorRep.findMany({ orderBy: { id: 'asc' } }),
+      audit: await db.auditLog.count(),
+    });
+    return { db, alex, sam, garden, first, second, company, invite, onboard, alexInvite, access, contacts, snapshot };
+  }
+
+  it('adds, edits and removes contacts without minting an invitation, membership or binding', async () => {
+    const f = await fixture();
+    const before = await f.snapshot();
+    const added = await addSponsorContactAction(f.first.id, fields(' ' + f.sam.email.toUpperCase() + ' '));
+    expect(added).toEqual({ success: true, warning: null });
+    const [, row] = await f.contacts();
+    expect(row).toMatchObject({ name: 'Riley', email: f.sam.email, role: 'MARKETING', isPrimary: false });
+    // The new contact's own account, signing in fresh, opens nothing.
+    expect(await f.access(f.sam)).toEqual([]);
+    state.actor = f.sam;
+    expect(await addSponsorContactAction(f.first.id, fields(person().email))).toEqual(unavailable);
+    state.actor = f.alex;
+    let after = await f.snapshot();
+    expect({ ...after, contacts: before.contacts }).toEqual(before);
+
+    expect(await updateSponsorContactAction(f.first.id, row.id, { ...fields(f.sam.email), name: 'Sam', role: 'BILLING' }))
+      .toEqual({ success: true, warning: null });
+    expect((await f.contacts())[1]).toMatchObject({ id: row.id, name: 'Sam', role: 'BILLING', email: f.sam.email });
+    expect(await removeSponsorContactAction(f.first.id, row.id)).toEqual({ success: true, warning: null });
+    after = await f.snapshot();
+    expect(after).toEqual(before);
+    expect(await f.access(f.alex)).toHaveLength(1);
+    expect(state.refresh).toHaveBeenCalledWith('/sponsor/' + f.first.id);
+  });
+
+  it('ends an invited contact’s access on removal and keeps unrelated companies and accounts', async () => {
+    const f = await fixture();
+    const samContact = await f.garden.contact(f.sam.email);
+    const samInvite = await f.onboard(f.sam);
+    const other = await f.company(f.sam);
+    const otherDeal = await other.deal();
+    await f.onboard(f.sam, otherDeal.id, other.sponsor.id);
+    expect(await f.access(f.sam)).toHaveLength(2);
+
+    expect(await removeSponsorContactAction(f.first.id, samContact.id)).toEqual({ success: true, warning: null });
+    // A fresh sign-in resolves grants again: only the other company remains.
+    expect(await f.access(f.sam)).toEqual([expect.objectContaining({ id: otherDeal.id })]);
+    expect(await f.db.partnerOnboardingInvite.findUniqueOrThrow({ where: { id: samInvite.id } }))
+      .toMatchObject({ status: 'REVOKED', revokedAt: expect.any(Date) });
+    expect(await f.db.eventSponsorRep.findUniqueOrThrow({
+      where: { eventSponsorId_clerkUserId: { eventSponsorId: f.first.id, clerkUserId: f.sam.id } },
+    })).toMatchObject({ removedAt: expect.any(Date) });
+    state.actor = f.sam;
+    expect(await addSponsorContactAction(f.first.id, fields(person().email))).toEqual(unavailable);
+    expect(await addSponsorContactAction(otherDeal.id, fields(person().email))).toMatchObject({ success: true });
+    expect(await f.access(f.alex)).toHaveLength(1);
+    expect((await f.db.partnerOnboardingInvite.findUniqueOrThrow({ where: { id: f.alexInvite.id } })).status).toBe('REDEEMED');
+  });
+
+  it('ends the old account’s access when its email is replaced, and grants the new address nothing', async () => {
+    const f = await fixture();
+    const samContact = await f.garden.contact(f.sam.email);
+    await f.onboard(f.sam);
+    const next = person();
+    expect(await updateSponsorContactAction(f.first.id, samContact.id, fields(next.email))).toMatchObject({ success: true });
+    expect(await f.access(f.sam)).toEqual([]);
+    expect(await f.access(next)).toEqual([]);
+    state.actor = f.sam;
+    expect(await removeSponsorContactAction(f.first.id, samContact.id)).toEqual(unavailable);
+    expect((await f.contacts()).map(c => c.email)).toEqual([f.alex.email, next.email]);
+  });
+
+  it('keeps the last contact, promotes a replacement primary and syncs the legacy fields', async () => {
+    const f = await fixture();
+    const only = { success: false, error: ONLY_CONTACT_DELETE_ERROR };
+    expect(await removeSponsorContactAction(f.first.id, f.garden.primary.id)).toEqual(only);
+    expect(await f.contacts()).toHaveLength(1);
+    const next = person();
+    expect(await addSponsorContactAction(f.first.id, fields(next.email, true))).toMatchObject({ success: true });
+    let rows = await f.contacts();
+    expect(rows.map(c => c.isPrimary)).toEqual([false, true]);
+    expect(await f.db.sponsor.findUniqueOrThrow({ where: { id: f.garden.sponsor.id } }))
+      .toMatchObject({ contactName: 'Riley', contactEmail: next.email });
+    // Removing the new primary hands the slot back and rewrites the legacy pair.
+    expect(await removeSponsorContactAction(f.first.id, rows[1].id)).toMatchObject({ success: true });
+    rows = await f.contacts();
+    expect(rows).toEqual([expect.objectContaining({ id: f.garden.primary.id, isPrimary: true })]);
+    expect(await f.db.sponsor.findUniqueOrThrow({ where: { id: f.garden.sponsor.id } }))
+      .toMatchObject({ contactName: 'Contact', contactEmail: f.alex.email });
+    expect(await removeSponsorContactAction(f.first.id, rows[0].id)).toEqual(only);
+  });
+
+  it('denies another company’s sponsorship and a forged contact id', async () => {
+    const f = await fixture();
+    const other = await f.company(f.sam);
+    const otherDeal = await other.deal();
+    const before = await f.contacts(other.sponsor.id);
+    expect(await addSponsorContactAction(otherDeal.id, fields(person().email))).toEqual(unavailable);
+    expect(await updateSponsorContactAction(otherDeal.id, other.primary.id, fields(person().email))).toEqual(unavailable);
+    expect(await removeSponsorContactAction(otherDeal.id, other.primary.id)).toEqual(unavailable);
+    // Own sponsorship, another company's contact id.
+    expect(await updateSponsorContactAction(f.first.id, other.primary.id, fields(person().email))).toEqual(missing);
+    expect(await removeSponsorContactAction(f.first.id, other.primary.id)).toEqual(missing);
+    expect(await removeSponsorContactAction(f.first.id, 'x'.repeat(129))).toEqual(missing);
+    expect(await f.contacts(other.sponsor.id)).toEqual(before);
+    expect(await f.contacts()).toHaveLength(1);
+    // Administrator of one sponsorship only: the sibling event is not theirs to use.
+    expect(await addSponsorContactAction(f.second.id, fields(person().email))).toEqual(unavailable);
+    expect(state.refresh).not.toHaveBeenCalled();
+  });
+
+  it('rechecks membership on every action', async () => {
+    const f = await fixture();
+    const before = await f.snapshot();
+    const denied = async () => {
+      expect(await addSponsorContactAction(f.first.id, fields(person().email))).toEqual(unavailable);
+      expect(await updateSponsorContactAction(f.first.id, f.garden.primary.id, fields(person().email))).toEqual(unavailable);
+      expect(await removeSponsorContactAction(f.first.id, f.garden.primary.id)).toEqual(unavailable);
+      expect(await f.snapshot()).toEqual(before);
+    };
+    state.actor = null;
+    await denied();
+    // A site role, a booth assignment and a company binding are not membership.
+    const sam = { ...f.sam, role: 'admin' };
+    state.actor = sam;
+    await denied();
+    const rep = await f.db.eventSponsorRep.create({ data: { eventSponsorId: f.first.id, clerkUserId: sam.id } });
+    const base = await f.snapshot();
+    const still = async () => {
+      expect(await addSponsorContactAction(f.first.id, fields(person().email))).toEqual(unavailable);
+      expect(await f.contacts()).toEqual(base.contacts);
+    };
+    await still();
+    await f.db.eventSponsorRep.update({ where: { id: rep.id }, data: { isSponsorAdmin: true } });
+    await f.db.event.update({ where: { id: f.first.eventId }, data: { demoMode: true } });
+    await still();
+    await f.db.event.update({ where: { id: f.first.eventId }, data: { demoMode: false } });
+    const added = person();
+    expect(await addSponsorContactAction(f.first.id, fields(added.email))).toMatchObject({ success: true });
+    await f.db.eventSponsorRep.update({ where: { id: rep.id }, data: { removedAt: new Date() } });
+    const row = (await f.contacts())[1];
+    expect(await removeSponsorContactAction(f.first.id, row.id)).toEqual(unavailable);
+    expect(await f.contacts()).toHaveLength(2);
+  });
+
+  it('lets an administrator end their own access, then refuses their next action', async () => {
+    const f = await fixture();
+    const keep = await f.garden.contact(person().email);
+    expect(await removeSponsorContactAction(f.first.id, f.garden.primary.id)).toMatchObject({ success: true });
+    expect(await f.access(f.alex)).toEqual([]);
+    expect(await addSponsorContactAction(f.first.id, fields(f.alex.email))).toEqual(unavailable);
+    expect(await f.contacts()).toEqual([expect.objectContaining({ id: keep.id, isPrimary: true })]);
+  });
+
+  it('leaves exactly one primary when both contacts are removed at once', async () => {
+    const f = await fixture();
+    const second = await f.garden.contact(person().email);
+    const results = await Promise.all([
+      removeSponsorContactAction(f.first.id, f.garden.primary.id),
+      removeSponsorContactAction(f.first.id, second.id),
+    ]);
+    expect(results.filter(r => r.success)).toHaveLength(1);
+    const rows = await f.contacts();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].isPrimary).toBe(true);
+    expect((await f.db.sponsor.findUniqueOrThrow({ where: { id: f.garden.sponsor.id } })).contactEmail).toBe(rows[0].email);
+  });
+
+  it('refuses a contact who holds access at a sibling event and changes nothing', async () => {
+    const f = await fixture();
+    const samContact = await f.garden.contact(f.sam.email);
+    const sibling = await f.onboard(f.sam, f.second.id);
+    await f.db.partnerOnboardingInvite.update({ where: { id: sibling.id }, data: { wizardStep: 'complete', completedAt: new Date() } });
+    const before = await f.snapshot();
+    const blocked = { success: false, error: 'This contact has access at another event. Ask an organizer to make this change.' };
+    expect(await removeSponsorContactAction(f.first.id, samContact.id)).toEqual(blocked);
+    expect(await updateSponsorContactAction(f.first.id, samContact.id, fields(person().email))).toEqual(blocked);
+    expect(await f.snapshot()).toEqual(before);
+    expect(await f.access(f.sam)).toEqual([expect.objectContaining({ id: f.second.id })]);
+  });
+
+  it('refuses an address that a live invitation would turn into access', async () => {
+    const f = await fixture();
+    const stray = person();
+    // An older writer could leave a pending link behind for an address off the record.
+    const pending = await f.invite(stray);
+    const other = await f.garden.contact(person().email);
+    const before = await f.snapshot();
+    expect(await addSponsorContactAction(f.first.id, fields(stray.email))).toEqual(refused);
+    expect(await updateSponsorContactAction(f.first.id, other.id, fields(stray.email.toUpperCase()))).toEqual(refused);
+    expect(await f.snapshot()).toEqual(before);
+    await f.db.partnerOnboardingInvite.update({ where: { id: pending.id }, data: { status: 'REVOKED', revokedAt: new Date() } });
+    expect(await addSponsorContactAction(f.first.id, fields(stray.email))).toMatchObject({ success: true });
+    expect(await f.access(stray)).toEqual([]);
+  });
+
+  it('refuses an address that would revive a company account binding', async () => {
+    const f = await fixture();
+    const legacy = person();
+    await f.db.sponsor.update({ where: { id: f.garden.sponsor.id }, data: { clerkUserId: legacy.id } });
+    state.verified.mockImplementation(async (id: string) => [id === legacy.id ? legacy.email : f.alex.email]);
+    expect(await f.access(legacy)).toEqual([]);
+    const before = await f.snapshot();
+    expect(await addSponsorContactAction(f.first.id, fields(legacy.email))).toEqual(refused);
+    expect(await updateSponsorContactAction(f.first.id, f.garden.primary.id, fields(legacy.email, true))).toEqual(refused);
+    expect(await f.snapshot()).toEqual(before);
+    expect(await f.access(legacy)).toEqual([]);
+    // Fail closed when the identity provider cannot confirm the account's mailboxes.
+    state.verified.mockRejectedValue(new Error('provider down'));
+    expect(await addSponsorContactAction(f.first.id, fields(person().email))).toEqual(unavailable);
+    expect(await f.snapshot()).toEqual(before);
+    // An unrelated address is fine once the provider answers again.
+    state.verified.mockImplementation(async () => [legacy.email]);
+    expect(await addSponsorContactAction(f.first.id, fields(person().email))).toMatchObject({ success: true });
+    expect((await f.db.sponsor.findUniqueOrThrow({ where: { id: f.garden.sponsor.id } })).clerkUserId).toBe(legacy.id);
+  });
+
+  it('rejects malformed input before any write', async () => {
+    const f = await fixture();
+    const before = await f.snapshot();
+    const bad = { success: false, error: 'Check the contact name, email and role.' };
+    for (const input of [
+      { ...fields(person().email), sponsorId: randomUUID() }, { ...fields(person().email), isPrimary: 'yes' },
+      { ...fields(person().email), name: 'x'.repeat(401) },
+    ]) expect(await addSponsorContactAction(f.first.id, input as never)).toEqual(bad);
+    expect(await addSponsorContactAction(f.first.id, fields('not-an-email'))).toMatchObject({ success: false });
+    expect(await addSponsorContactAction(f.first.id, { ...fields(person().email), name: ' ' })).toMatchObject({ success: false });
+    expect(await addSponsorContactAction(f.first.id, { ...fields(person().email), role: 'OWNER' })).toMatchObject({ success: false });
+    expect(await f.snapshot()).toEqual(before);
+  });
+});

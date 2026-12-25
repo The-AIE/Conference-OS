@@ -41,7 +41,9 @@ import {
 import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { notFound, redirect } from "next/navigation";
 import { companyEditor } from "@/lib/sponsor-company-access";
+import { listOrgPartnerContacts } from "@/lib/org-partner-contacts";
 import { isUploadThingConfigured } from "@/lib/uploadthing-cleanup";
+import CompanyContactsPanel from "./company-contacts-panel";
 import CompanyProfilePanel from "./company-profile-panel";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
@@ -177,6 +179,18 @@ export default async function SponsorshipDetailPage({
   });
 
   if (!es) notFound();
+
+  // Contact names and addresses go only to a current administrator of this
+  // exact sponsorship: the same check the contact actions repeat on write.
+  const companyContacts = user && es.reps?.length
+    ? await Promise.all([
+        listOrgPartnerContacts({ kind: "sponsor", id: es.sponsorId }),
+        prisma.sponsor.findUnique({
+          where: { id: es.sponsorId },
+          select: { contactName: true, contactEmail: true },
+        }),
+      ])
+    : null;
 
   const pickableBooths = await listBoothsForSponsor(es.id);
   const myBooth = activeBoothFor(es.booths) ?? null;
@@ -473,7 +487,7 @@ export default async function SponsorshipDetailPage({
     <>
       <SponsorDashboard
         eventSponsor={dashboardEventSponsor}
-        companyProfile={user && es.reps?.length ? (
+        companyProfile={user && es.reps?.length ? (<>
           <CompanyProfilePanel
             eventSponsorId={es.id}
             eventName={es.event.name}
@@ -486,7 +500,15 @@ export default async function SponsorshipDetailPage({
             }}
             uploadsEnabled={isUploadThingConfigured()}
           />
-        ) : null}
+          {companyContacts ? (
+            <CompanyContactsPanel
+              eventSponsorId={es.id}
+              contacts={companyContacts[0]}
+              embeddedName={companyContacts[1]?.contactName ?? null}
+              embeddedEmail={companyContacts[1]?.contactEmail ?? null}
+            />
+          ) : null}
+        </>) : null}
         myBooth={dashboardBooth}
         pickableBooths={dashboardPickableBooths}
         addOns={dashboardAddOns}
