@@ -14,8 +14,14 @@ location, participation links, sessions, speakers, sponsors, and policies._
 Open your account menu or visit `/profile` to see your speaker portal,
 review queues and sponsorships. When you have several destinations, use
 **Switch portal** beside your account photo. Choose the company and event
-you want to manage. Booth representatives need sponsor administrator access
-to open a full sponsorship.
+you want to manage. If you manage multiple sponsorships for that company at
+the same event, open its link and choose a sponsorship by number, tier or
+booth. Booth representatives need sponsor administrator access to open a
+full sponsorship.
+
+Your profile shows current review queues. It no longer displays the total
+number of proposals you have scored. Past reviews do not grant access to
+a queue after an assignment ends.
 
 Each portal checks your access when you visit. If an organizer removes one
 sponsorship, its bookmark stops working unless you still have another grant

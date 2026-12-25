@@ -42,6 +42,7 @@ import { loadSpeakerSubmissions } from '@/lib/speaker-submissions';
 import { getEventCfpReviewerAccess } from '@/lib/cfp-reviewer-access';
 import { scoreCfpSubmission } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import ReviewerPage from '@/app/(public)/reviewer/page';
+import SponsorPage from '@/app/(public)/sponsor/page';
 import SponsorshipDetailPage from '@/app/(public)/sponsor/[eventSponsorId]/page';
 import { toggleBenefitAction } from '@/app/(public)/sponsor/[eventSponsorId]/actions';
 
@@ -163,6 +164,53 @@ describeWithPostgres('account destinations (#875)', getDb => {
     expect(await paths()).toEqual(expected);
     await db.sponsor.update({ where: { id: legacy.id }, data: { contactEmail: 'changed@example.org' } });
     expect(await paths()).toEqual(['/reviewer', '/sponsor/' + first.id]);
+  });
+
+  it('groups only authorized deals for an exact company and event and rechecks scoped bookmarks', async () => {
+    const { db, actor, eventId, first, newEvent, company, deal, sponsor, read, paths } = await fixture('sponsor');
+    const second = await deal(sponsor.id);
+    const denied = await deal(sponsor.id);
+    const other = await deal((await company(sponsor.companyName)).id);
+    const away = await deal(sponsor.id, (await newEvent('Data Summit')).id);
+    await db.eventSponsorRep.createMany({ data: [first, second, other, away].map(row => ({
+      eventSponsorId: row.id, clerkUserId: actor.id, isSponsorAdmin: true,
+    })) });
+    const group = { sponsorId: sponsor.id, eventId };
+    const grouped = '/sponsor?' + new URLSearchParams(group);
+    const ungrouped = [other, away].map(row => '/sponsor/' + row.id);
+    expect(await paths()).toEqual([grouped, ...ungrouped].sort());
+    expect(new Set((await read()).map(row => row.label)).size).toBe(3);
+    const render = async (params: Record<string, string | string[] | undefined>) =>
+      renderToStaticMarkup(await SponsorPage({ searchParams: Promise.resolve(params) }));
+    const detailIds = (html: string) => Array.from(html.matchAll(/href="\/sponsor\/([^"]+)"/g), m => m[1]).sort();
+    const chooser = await render(group);
+    expect(detailIds(chooser)).toEqual([first.id, second.id].sort());
+    expect(chooser).toContain('Sponsorship 1 of 2');
+    expect(chooser).toContain('Sponsorship 2 of 2');
+    expect(detailIds(await render({}))).toEqual([first, second, other, away].map(row => row.id).sort());
+    await expect(SponsorshipDetailPage({
+      params: Promise.resolve({ eventSponsorId: denied.id }), searchParams: Promise.resolve({}),
+    })).rejects.toMatchObject({ digest: expect.stringContaining(';/sponsor;') });
+    for (const invalid of [
+      { eventId }, { sponsorId: sponsor.id }, { ...group, eventId: '' },
+      { ...group, sponsorId: [sponsor.id, other.sponsorId] }, { ...group, eventId: [eventId, eventId] },
+      { ...group, sponsorId: randomUUID() }, { sponsorId: other.sponsorId, eventId: away.eventId },
+    ]) {
+      expect(detailIds(await render(invalid))).toEqual([]);
+    }
+    const revoke = (eventSponsorId: string) => db.eventSponsorRep.updateMany({
+      where: { eventSponsorId, clerkUserId: actor.id }, data: { removedAt: new Date() },
+    });
+    await revoke(first.id);
+    expect(await paths()).toEqual(['/sponsor/' + second.id, ...ungrouped].sort());
+    expect(detailIds(await render(group))).toEqual([second.id]);
+    expect((await toggleBenefitAction(first.id, 'benefit', true)).success).toBe(false);
+    expect((await toggleBenefitAction(second.id, 'benefit', true)).success).toBe(true);
+    await revoke(second.id);
+    expect(await paths()).toEqual(ungrouped.sort());
+    expect(detailIds(await render(group))).toEqual([]);
+    expect((await toggleBenefitAction(second.id, 'benefit', true)).success).toBe(false);
+    expect(state.benefit).toHaveBeenCalledTimes(1);
   });
 
   it('resolves active event-only reviewers, verified unclaimed submissions and literal addresses without writing', async () => {

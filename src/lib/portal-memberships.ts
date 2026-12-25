@@ -17,17 +17,33 @@ async function sponsorships(actor: IdentityActor): Promise<PortalDestination[]> 
   const rows = await prisma.eventSponsor.findMany({
     where: { OR: grants },
     select: {
-      id: true,
+      id: true, sponsorId: true, eventId: true,
       sponsor: { select: { companyName: true } },
       event: { select: { name: true } },
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
   });
-  return rows.map(row => ({
-    kind: 'sponsor',
-    label: 'Sponsor · ' + row.sponsor.companyName + ' · ' + row.event.name,
-    href: '/sponsor/' + encodeURIComponent(row.id),
-  }));
+  // Distinct deals can share a company and event. Group only after checking
+  // each grant, and never group by display names (which can also repeat).
+  const pairs = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const key = new URLSearchParams({ sponsorId: row.sponsorId, eventId: row.eventId }).toString();
+    const pair = pairs.get(key);
+    if (pair) pair.push(row);
+    else pairs.set(key, [row]);
+  }
+  const labels = new Map<string, number>();
+  return Array.from(pairs, ([key, deals]) => {
+    const row = deals[0];
+    const title = 'Sponsor · ' + row.sponsor.companyName + ' · ' + row.event.name;
+    const occurrence = (labels.get(title) ?? 0) + 1;
+    labels.set(title, occurrence);
+    return {
+      kind: 'sponsor',
+      label: occurrence > 1 ? title + ' (' + occurrence + ')' : title,
+      href: deals.length > 1 ? '/sponsor?' + key : '/sponsor/' + encodeURIComponent(row.id),
+    };
+  });
 }
 
 async function speaker(actor: IdentityActor): Promise<PortalDestination[]> {
