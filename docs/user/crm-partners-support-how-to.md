@@ -201,6 +201,26 @@ event partners. Use **Partners → Vendors** for operational suppliers.
 Partner, vendor, and sponsor roles are distinct. Do not promote one into
 another merely to obtain a portal or public placement.
 
+### Review community partner applications
+
+Use **Partners → Partner applications** to review groups that applied to
+partner with the event. You need to manage that event to see the queue.
+
+1. Filter by **Pending**, **Approved**, **Declined**, or **All**. Each filter
+   shows its count.
+2. Select a group name to open its application. Check the website, the
+   description, and every proposed organizer.
+3. Choose **Decline**, then **Confirm decline**. The application records who
+   declined it and when.
+
+Declining creates no partner and no portal access, and it sends nothing to
+the applicants. Contact them yourself if they should hear back. A decline
+cannot be undone from this page.
+
+**Approve** is shown but not yet available. If another organizer decides
+the same application first, your decline is refused and nothing changes.
+Decisions are not saved while an event is in Demo Mode.
+
 ### Community partner codes, passes, and portal
 
 Each community partner can have its own discount code for their members
