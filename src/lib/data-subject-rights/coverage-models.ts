@@ -246,6 +246,11 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     { firstName: 'name', lastName: 'name', email: 'alias', companyName: 'null', jobTitle: 'null' },
     ['email'],
   ),
+  model(
+    'communityPartnerOrganizer', 'CommunityPartnerOrganizer',
+    { name: 'name', email: 'aliasRow', inviteId: 'null', deliveryState: 'null', deliveryClaimedAt: 'null' },
+    ['email'],
+  ),
   model('orgPartnerContact', 'OrgPartnerContact', { name: 'name', email: 'alias' }, ['email']),
   model(
     'partnerOnboardingInvite',
@@ -396,6 +401,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
 export const REMOVED_LINKED_MODELS = [
   'PageView', 'Post', 'SessionPullQuote', 'DirectoryConnection', 'MessageBlock',
   'EventSponsor', 'AffiliateOrganization', 'Vendor', 'MediaPartnerApplication', 'Session', 'VolunteerWaiverAcceptance', 'MessageReport', 'SessionAttendanceEvidence', 'AttendanceException', 'SupportCaseViewer', 'CrmDeliverable', 'Project', 'ProjectMilestone', 'ProjectTask', 'ProjectTaskNote', 'ProjectTaskAttachment', 'EventPlan', 'EventPlanFigure', 'EventPlanDocument', 'BoothStaffToken',
+  'CommunityPartnerApplication',
   'AttendeeMessage',
   'Broadcast',
   'CfpReviewRecusal',
@@ -417,5 +423,5 @@ export const REMOVED_LINKED_MODELS = [
 /** Company rows may contain multiple contacts; never infer personal ownership. */
 export const ORGANIZATION_RECORD_MODELS: ReadonlySet<string> = new Set([
   'Organization', 'Sponsor', 'EventSponsor', 'AffiliateOrganization', 'Vendor',
-  'MediaPartnerApplication', 'EventAttendeeOrganization',
+  'MediaPartnerApplication', 'CommunityPartnerApplication', 'EventAttendeeOrganization',
 ]);

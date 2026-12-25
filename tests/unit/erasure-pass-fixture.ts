@@ -47,6 +47,7 @@ export const fields: Record<string, Record<string, string>> = {
  SupportCaseParticipant: { row: "email", name: "name" },
  MediaRegistration: { name: "firstName lastName", alias: "email", text: "outlet roleTitle coverageIntent datesAttending reviewNotes", null: "portfolioUrl", token: "accessToken" },
  Lead: { name: "firstName lastName", alias: "email", null: "companyName jobTitle" },
+ CommunityPartnerOrganizer: { name: "name", row: "email", null: "inviteId deliveryState deliveryClaimedAt" },
  OrgPartnerContact: { name: "name", alias: "email" },
  PartnerOnboardingInvite: { row: "email", null: "clerkUserId" },
  DirectoryProfile: { text: "bio", empty: "interests", null: "photoUrl xHandle linkedinUrl websiteUrl githubUrl" },

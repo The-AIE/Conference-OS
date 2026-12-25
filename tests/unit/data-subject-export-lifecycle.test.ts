@@ -142,7 +142,7 @@ it('missing key writes nothing and an empty collection completes with all model 
   vi.unstubAllEnvs();
   const result = await run(state);
   expect(result.alreadyEmpty).toBe(true);
-  expect(Object.keys(result.bundle.models)).toHaveLength(52);
+  expect(Object.keys(result.bundle.models)).toHaveLength(53);
 });
 
 it('pins every export-specific known-limit message in the returned artifact', async () => {

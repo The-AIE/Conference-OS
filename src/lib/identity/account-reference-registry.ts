@@ -198,6 +198,7 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("EventPlanFigure", "acknowledgedByClerkId", "move", "Clerk user who acknowledged the figure."),
   row("EventPlanDocument", "generatedByClerkId", "move", "Clerk user who generated the plan document."),
   row("MediaRegistration", "reviewedBy", "move", "Acting organizer Clerk id (media-comped-approval.ts sets reviewedBy to actorId). Seed data has also stored an email; planner rewrites only Clerk ids."),
+  row("CommunityPartnerApplication", "reviewedBy", "move", "Acting event manager Clerk user id. This records attribution only and grants no application or sponsor access."),
   row("MediaPartnerApplication", "reviewedBy", "move", "Acting organizer Clerk id (media-partners/actions.ts sets reviewedBy to actorId). Seed data has also stored an email; planner rewrites only Clerk ids."),
   row("BoothStaffToken", "issuedByUserId", "move", "Schema comment: Clerk user id of the organizer who issued the token. The token secret itself is not a Clerk id."),
   row("Lead", "capturedByUserId", "move", "#119: Clerk user of the sponsor rep who captured the lead. Audit context only; eventSponsorId owns the lead. Attribution follows the person."),

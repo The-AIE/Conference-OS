@@ -1,5 +1,74 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Community partner applications (#881, 2026-12-24)
+
+This change adds empty application and organizer tables and two status
+enums. It performs no backfill, grants no access and sends no mail.
+
+### Submission and review
+
+- #884 writes a CommunityPartnerApplication and its organizers atomically.
+  Use an opaque, nonpersonal `retryKey`. Uniqueness applies to the event
+  and key together. Only that conflict means replay. Return the original
+  confirmation without changing the contacts or repeating a receipt.
+  Names are not unique. Keep contacts out of the shared group name,
+  website and description. Validate those fields and normalize each
+  organizer using `normalizeContactEmail` before insertion. The database
+  checks canonical email storage and uniqueness within the application.
+- #885 and #888 must authorize the event and condition the decision on
+  event ID, application ID and PENDING status. Exactly one update must win.
+  Store the acting Clerk user ID in `reviewedBy` and set `reviewedAt` in
+  that write. Only APPROVED may have a sponsorship link. Use the existing
+  EventSponsor (id, eventId) key for an explicit same-event match or a new
+  sponsorship. A group can submit another application for the same partner.
+  The SQL foreign key clears only eventSponsorId on sponsorship deletion.
+  The event and decision survive. Never provision again from a missing link.
+
+### Invitations and privacy
+
+- #888 queues eligible organizers in the approval transaction. #891
+  dispatches after commit. Null delivery state means no work. Claim
+  QUEUED work by setting SENDING and `deliveryClaimedAt` together. Check
+  the same claim on completion and clear its timestamp when marking SENT
+  or FAILED. Store the current unique `inviteId` before contacting the
+  provider. Reconcile interrupted work before retrying. Recheck the
+  approved application, exact sponsorship, recipient email, eligibility,
+  limits and invitation lifecycle. The foreign key alone checks only that
+  the invitation exists. A missing reference does not authorize a resend.
+- Each verified mailbox exports only its own organizer contact, delivery
+  status, timestamps and a synthetic handle. The shared group record,
+  reviewer, retry key, delivery claim and invite ID stay private. Erasure
+  redacts the name, replaces the address with a row-specific alias and
+  clears the invitation reference, state and claim together. Never enqueue
+  erased addresses. The existing invite policy handles its own records.
+  Do not log contact details or store credentials on the application.
+
+### #881 release checks
+
+Follow the [migration checklist](release-architecture/migration-safety-checklist.md)
+and obtain owner approval of the reviewed revision before release. Confirm
+PostgreSQL 15+ for column-specific SET NULL, the existing sponsorship key
+and the Unicode collation with `SELECT to_regcollation('"und-x-icu"')`.
+Stop if unavailable. Prisma warns about the required event field on the
+composite SetNull relation. The migration limits deletion to the optional
+column. Rehearse unlinking and verify the event ID remains intact.
+
+1. Apply `20261224231700_community_partner_applications_881` before the new
+   client. Allow for foreign key locks on the referenced tables. Then run
+   `20261224231701_dsar_lower_email_indexes_community_organizer_881` and
+   `20261224231702_dsar_identifier_indexes_community_organizer_881` as
+   separate concurrent statements outside transactions.
+2. Verify all three ledger checksums, no unresolved entries, and no drift
+   against both the authored schema and normalized post-apply capture.
+   Run `node scripts/dsar-index-validity.mjs` to check expression index
+   definitions and readiness. Test the previous client against existing
+   sponsorships and invitations before any application writes.
+3. Keep the prior build available. Roll back code with additive storage
+   intact. If organizer data exists, pause intake, delivery and data
+   subject processing until privacy-aware code is restored. Rehearse
+   physical rollback only on disposable databases with both new tables
+   empty. Verify the original catalog, ledger and legacy rows afterward.
+
 ## Sponsor pass recipients (#878, 2026-12-24)
 
 `SponsorCompTicket.assigneeName`, `assigneeEmail` and `lastSentAt` are nullable
