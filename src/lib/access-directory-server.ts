@@ -5,7 +5,10 @@
 
 import "server-only";
 
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { verifiedEmailMatchIdsSql } from "@/lib/identity/verified-email-match";
+import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
 import { logError } from "@/lib/logger";
 import {
   buildPeopleWithAccess,
@@ -119,20 +122,25 @@ async function readSiteAccessScan(): Promise<{
   };
 }
 
-/** Every ACTIVE EventMember across all events, with event display fields. */
-export async function listActiveAccessMemberships(): Promise<AccessMembership[]> {
-  const rows = await prisma.eventMember.findMany({
-    where: { status: "ACTIVE" },
-    orderBy: { createdAt: "asc" },
-    select: {
-      id: true,
-      eventId: true,
-      email: true,
-      userId: true,
-      role: true,
-      event: { select: { name: true, slug: true } },
-    },
-  });
+const ACCESS_MEMBERSHIP_SELECT = {
+  id: true,
+  eventId: true,
+  email: true,
+  userId: true,
+  role: true,
+  event: { select: { name: true, slug: true } },
+} as const;
+
+function toAccessMemberships(
+  rows: ReadonlyArray<{
+    id: string;
+    eventId: string;
+    email: string;
+    userId: string | null;
+    role: string;
+    event: { name: string; slug: string };
+  }>
+): AccessMembership[] {
   const memberships: AccessMembership[] = [];
   for (const row of rows) {
     if (!isAccessEventRole(row.role)) continue;
@@ -147,6 +155,54 @@ export async function listActiveAccessMemberships(): Promise<AccessMembership[]>
     });
   }
   return memberships;
+}
+
+/** Every ACTIVE EventMember across all events, with event display fields. */
+export async function listActiveAccessMemberships(): Promise<AccessMembership[]> {
+  const rows = await prisma.eventMember.findMany({
+    where: { status: "ACTIVE" },
+    orderBy: { createdAt: "asc" },
+    select: ACCESS_MEMBERSHIP_SELECT,
+  });
+  return toAccessMemberships(rows);
+}
+
+/**
+ * ACTIVE memberships for one person: rows carrying `userId`, plus rows whose
+ * stored email equals one of `emails` after trimming and lowercasing both
+ * sides. The email comparison is literal (verified-email-match.ts), never
+ * Prisma's ILIKE-backed case-insensitive filter, so `_` and `%` are not
+ * wildcards. Callers still decide which of these rows are theirs.
+ */
+export async function listActiveAccessMembershipsFor(input: {
+  userId: string | null;
+  emails: readonly string[];
+}): Promise<AccessMembership[]> {
+  const keys = [
+    ...new Set(
+      input.emails
+        .map((email) => normalizeEmailAddress(email) ?? email.trim().toLowerCase())
+        .filter((email) => email.length > 0)
+    ),
+  ];
+  const emailIds =
+    keys.length > 0
+      ? (
+          await prisma.$queryRaw<Array<{ id: string }>>(
+            verifiedEmailMatchIdsSql("eventMember", keys)
+          )
+        ).map((row) => row.id)
+      : [];
+  const or: Prisma.EventMemberWhereInput[] = [];
+  if (input.userId) or.push({ userId: input.userId });
+  if (emailIds.length > 0) or.push({ id: { in: emailIds } });
+  if (or.length === 0) return [];
+  const rows = await prisma.eventMember.findMany({
+    where: { status: "ACTIVE", OR: or },
+    orderBy: { createdAt: "asc" },
+    select: ACCESS_MEMBERSHIP_SELECT,
+  });
+  return toAccessMemberships(rows);
 }
 
 /** "People with access": age-bounded admin/MCP snapshot ∪ fresh event memberships. */
