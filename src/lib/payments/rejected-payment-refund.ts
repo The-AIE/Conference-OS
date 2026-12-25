@@ -15,10 +15,9 @@ import { createPrismaPaymentStateStore } from '@/lib/registration-payment-state'
 const log = createLogger('stripe-webhook');
 
 // route.ts keeps its own paymentIntentId for the confirm functions.
-// Duplicated here so refundCapturedPayment's body takes no new parameter.
+// This caller uses the shared parser so an unvalidated id is not refunded.
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
-  if (typeof session.payment_intent === 'string') return session.payment_intent;
-  return session.payment_intent?.id ?? null;
+  return stripeObjectId(session.payment_intent, 'pi');
 }
 
 /**
@@ -219,6 +218,7 @@ export async function refundCapturedPayment(
         subjectKind: subject.kind === 'GROUP_ORDER' ? 'group_order' : 'registration', subjectId: subject.id,
         stripePaymentId: paymentIntent, sessionId: session.id,
         ...(currentPayload && typeof currentPayload === 'object' && !Array.isArray(currentPayload) ? currentPayload : {}),
+        ...(refund && stripeObjectId(refund.id, 're') ? { stripeRefundId: stripeObjectId(refund.id, 're') } : {}),
         code: outcome === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
         refundStatus: outcome, summary: capturedPaymentRejectedSummary(subject.kind === 'GROUP_ORDER' ? 'group order' : 'registration', outcome),
       },

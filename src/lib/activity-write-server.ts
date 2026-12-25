@@ -8,6 +8,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
 import {
+  ACTIVITY_EVENT_NAMES,
   buildVirtualRegistrationActivityInput,
   normalizeActivityWrite,
   type ActivityActorType,
@@ -59,6 +60,43 @@ function jsonObject(value: Prisma.JsonValue | null | undefined) {
   return value as Prisma.JsonObject;
 }
 
+function boundRefundId(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function terminalDeliveryStatus(value: unknown): 'succeeded' | 'failed' | 'canceled' | null {
+  return value === 'succeeded' || value === 'failed' || value === 'canceled' ? value : null;
+}
+
+/**
+ * An in-flight retry keeps its attempt, status, retry time, and bound refund id.
+ * A genuine terminal delivery for that bound id may move pending to terminal once.
+ */
+function refundPayload(
+  name: string,
+  current: Prisma.JsonValue | null | undefined,
+  incoming: Record<string, unknown>,
+): Prisma.InputJsonValue {
+  const existing = jsonObject(current);
+  const inFlight = name === ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected
+    && typeof existing.refundAttempt === 'number';
+  if (!inFlight) return { ...existing, ...incoming } as Prisma.InputJsonValue;
+  const bound = boundRefundId(existing.stripeRefundId);
+  const incomingId = boundRefundId(incoming.stripeRefundId);
+  const terminal = terminalDeliveryStatus(incoming.refundStatus);
+  if (bound && incomingId === bound && existing.refundStatus === 'pending' && terminal) {
+    return {
+      ...existing,
+      ...incoming,
+      stripeRefundId: bound,
+      refundAttempt: existing.refundAttempt,
+      ...(typeof existing.sweepAttempt === 'number' ? { sweepAttempt: existing.sweepAttempt } : {}),
+      retryAt: terminal === 'succeeded' ? null : existing.retryAt,
+    } as Prisma.InputJsonValue;
+  }
+  return existing as Prisma.InputJsonValue;
+}
+
 /**
  * Update one deterministic activity row, or create its truthful current state
  * when the originating fail-soft write was absent. Unlike `recordActivity`,
@@ -72,10 +110,7 @@ export async function reconcileActivityRow(
     where: { id: input.id },
     select: { payload: true },
   });
-  const payload = {
-    ...jsonObject(current?.payload),
-    ...input.payload,
-  } as Prisma.InputJsonValue;
+  const payload = refundPayload(input.name, current?.payload, input.payload);
 
   if (current) {
     await db.domainEvent.update({
@@ -118,10 +153,7 @@ export async function reconcileActivityRow(
   await db.domainEvent.update({
     where: { id: input.id },
     data: {
-      payload: {
-        ...jsonObject(raced.payload),
-        ...input.payload,
-      } as Prisma.InputJsonValue,
+      payload: refundPayload(input.name, raced.payload, input.payload),
     },
   });
   return { id: input.id, created: false };
