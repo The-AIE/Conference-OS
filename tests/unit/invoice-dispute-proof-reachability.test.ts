@@ -77,6 +77,7 @@ function postgresContract(doc: Workflow) {
   expect(steps[integration].run).toBe("COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose --maxWorkers=2");
   expect(proof).toBeGreaterThan(integration);
   expect(mutation).toBeGreaterThan(proof);
+  expect(steps[integration]["timeout-minutes"]).toBe(12);
   expect(steps[proof]["timeout-minutes"]! * 60).toBeGreaterThan(2 * (75 + 10));
   expect(steps[mutation]["timeout-minutes"]! * 60).toBeGreaterThan(900 + 10);
   const budgets = steps.map(step => step["timeout-minutes"]!);
@@ -127,6 +128,8 @@ it("rejects omitted, reordered, optional, unbounded or advisory dispute proofs",
     doc => { doc.jobs.integration["continue-on-error"] = true; },
     doc => { doc.jobs.integration["timeout-minutes"] = 30; },
     doc => { doc.jobs.integration["timeout-minutes"] = 100; },
+    doc => { doc.jobs.integration.steps.find(step => step.name === "Integration tests")!["timeout-minutes"] = 8; },
+    doc => { doc.jobs.integration.steps.find(step => step.name === "Integration tests")!["timeout-minutes"] = 13; },
     doc => { doc.jobs["build-e2e-required"].needs = ["lint"]; },
     doc => { doc.jobs["build-e2e-required"].steps.find(step => step.name === "Enforce integration result")!.run = "exit 0"; },
   ];
