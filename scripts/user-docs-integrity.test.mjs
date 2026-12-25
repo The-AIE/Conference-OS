@@ -71,6 +71,7 @@ const organizerFeatureGuideCoverage = {
   "ce-readiness.nav.ts": "operations-admin-how-to.md",
   "cfp.nav.ts": "program-how-to.md",
   "checkin.nav.ts": "audience-operations-how-to.md",
+  "community-applications.nav.ts": "crm-partners-support-how-to.md",
   "community-partners.nav.ts": "crm-partners-support-how-to.md",
   "crm.nav.ts": "crm-partners-support-how-to.md",
   "invites.nav.ts": "audience-operations-how-to.md",
