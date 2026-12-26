@@ -19,6 +19,7 @@ vi.mock('@/lib/auth', () => ({
   requireAuth: async () => state.actor.id,
   getCurrentUser: async () => state.actor,
   requireAuthOrDemoEventSponsor: async () => ({ mode: 'user', readOnly: false, userId: state.actor.id }),
+  requireAdminOrDemoEvent: async () => { throw Error('organizer auth is not reachable from the sponsor portal'); },
 }));
 vi.mock('@/lib/test-mode-server', () => ({ getCurrentUserOrTestIdentity: async () => state.actor }));
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: state.verified }));

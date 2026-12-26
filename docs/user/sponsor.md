@@ -61,6 +61,17 @@ The portal can include:
 
 Availability varies by sponsorship level and event configuration.
 
+## Check package deadlines
+
+Open the sponsorship for the company and event you want to check. Under
+**Package deadlines**, each item shows the organizer’s current status and
+the due date in the event’s time zone. **No deadline set** means the
+organizer has not assigned a date. A waived item requires no further action.
+
+Refresh the dashboard to see changes. Contact the organizer to correct a
+status or ask how to send materials. Checking off a benefit does not change
+the organizer’s record.
+
 ## Edit your company profile
 
 After onboarding, sign in at `/sponsor` and open an event where you are an
