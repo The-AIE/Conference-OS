@@ -236,9 +236,19 @@ describeWithPostgres("community application review (#885)", getDb => {
     const f = await fixture();
     const locker = getDb().newClient();
     try {
-      for (const change of [{ status: "REMOVED" }, { role: "REVIEWER" as const }]) {
+      const original = await f.db.eventMember.findFirstOrThrow({ where: { eventId: f.a.id, userId: f.admin.id } });
+      const successor = person("successor");
+      const changes = [
+        { status: "REMOVED" },
+        { role: "REVIEWER" as const },
+        // The same active admin row is handed to another person: role and status never change.
+        { userId: successor.id, email: successor.email! },
+        // Unlinked and re-addressed, as an address-matched membership would be.
+        { userId: null, email: successor.email! },
+      ];
+      for (const change of changes) {
         const application = await f.apply(f.a.id, "Contested Group");
-        const membership = await f.db.eventMember.findFirstOrThrow({ where: { eventId: f.a.id, userId: f.admin.id } });
+        const membership = original;
         let release!: () => void;
         const held = new Promise<void>(resolve => { release = resolve; });
         let started!: () => void;
@@ -264,7 +274,16 @@ describeWithPostgres("community application review (#885)", getDb => {
         // Another manager still can, and the removed one stays refused.
         expect(await as(f.admin, () => declineApplication({ eventId: f.a.id, applicationId: application.id })))
           .toEqual({ ok: false, reason: "forbidden" });
-        await f.db.eventMember.update({ where: { id: membership.id }, data: { status: "ACTIVE", role: "ADMIN" } });
+        if ("email" in change) {
+          // The row's new holder is a manager and can decide; the old account cannot.
+          expect(await as(successor, () => getApplicationForReview({ eventId: f.a.id, applicationId: application.id })))
+            .toMatchObject({ ok: true });
+        }
+        await f.db.eventMember.update({ where: { id: membership.id }, data: {
+          status: "ACTIVE", role: "ADMIN", userId: original.userId, email: original.email,
+        } });
+        expect(await as(f.admin, () => declineApplication({ eventId: f.a.id, applicationId: application.id })))
+          .toMatchObject({ ok: true });
       }
     } finally {
       await locker.$disconnect();

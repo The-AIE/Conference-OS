@@ -9,8 +9,9 @@
  * event, then scopes the application ID to that event. A decline is one
  * conditional statement, so of two racing reviewers exactly one changes the
  * row and the other changes nothing. An event member's grant is locked and
- * rechecked in the same transaction as the write, so removing a manager and
- * that manager's decline cannot both take effect out of order. A site
+ * the member is authorized again before the write in the same transaction, so
+ * removing, demoting or reassigning a manager and that manager's decline
+ * cannot both take effect out of order. A site
  * administrator's role lives with the identity provider and is checked once,
  * before the write. Declining creates no partner, no invitation and no
  * message. Approval is not implemented here. See #888.
@@ -20,7 +21,6 @@
 
 import type { CommunityPartnerApplicationStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { authorizeEventMember } from "@/lib/authz";
 import { requireEventMemberAction, type EventMemberAccess } from "@/lib/event-member";
 
 export const APPLICATION_STATUSES = ["PENDING", "APPROVED", "DECLINED"] as const satisfies
@@ -151,15 +151,16 @@ export async function declineApplication(input: {
 
   const changed = await prisma.$transaction(async tx => {
     if (access.kind === "member") {
-      // Hold the grant until this decision commits. A removal already in flight finishes first
-      // and is seen here; a later one waits behind the decision.
-      const held = await tx.$queryRaw<{ role: string; status: string }[]>`
-        SELECT "role"::text AS "role", "status" FROM "EventMember"
-        WHERE "id" = ${access.memberId} AND "eventId" = ${eventId} FOR SHARE`;
-      const grant = held[0];
-      const stillManages = grant?.status === "ACTIVE" &&
-        (grant.role === "OWNER" || grant.role === "ADMIN" || grant.role === "REVIEWER") &&
-        authorizeEventMember(grant.role, "event:manage");
+      // Hold the grant until this decision commits. A change already in flight finishes first
+      // and a later one waits behind the decision.
+      await tx.$queryRaw`
+        SELECT "id" FROM "EventMember" WHERE "id" = ${access.memberId} AND "eventId" = ${eventId} FOR SHARE`;
+      // Authorize again through the same path now that the row cannot change. Rechecking only
+      // role and status would miss a membership handed to someone else, so the signed-in
+      // account must still match this exact row and still hold event:manage.
+      const current = await reviewerFor(eventId);
+      const stillManages = current?.kind === "member" && current.memberId === access.memberId &&
+        current.clerkUserId === access.clerkUserId;
       if (!stillManages) return null;
     }
     return tx.communityPartnerApplication.updateMany({
