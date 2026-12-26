@@ -59,6 +59,14 @@ function retryDue(payload: Payload, createdAt: Date, now: number): boolean {
   return createdAt.getTime() <= now - MISSING_RETRY_DELAY_MS;
 }
 
+/** Another activity row already owns the retry of this subject and payment. */
+function siblingOwnsRetry(sibling: Payload, now: number): boolean {
+  if (sibling.disposition === 'manual_review' || sibling.refundStatus === 'succeeded') return true;
+  if (sibling.refundOutcomePending === true) return true;
+  if (sibling.refundStatus === 'pending' && stripeObjectId(sibling.stripeRefundId, 're')) return true;
+  return sibling.refundStatus === 'failed' && typeof sibling.retryAt === 'number' && sibling.retryAt > now;
+}
+
 function reservedUnconfirmed(payload: Payload): boolean {
   return stripeObjectId(payload.stripeRefundId, 're') == null
     && typeof payload.refundIdempotencyScope === 'string'
@@ -374,7 +382,7 @@ export async function retryDueInvoiceRefunds(
       return knownPending.find(row => row.paymentIntentId === payment && row.subjectId === subjectId) ?? null;
     };
     const eligible = (row: PageRow, payload: Payload) => {
-      if (payload.disposition === 'manual_review') return null;
+      if (payload.disposition === 'manual_review' || payload.refundRetrySuppressed === true) return null;
       // The activity can still read failed when a later succeeded delivery did not update it.
       if (alreadyRefunded(payload.subjectId, stripeObjectId(payload.stripePaymentId, 'pi') ?? stripeObjectId(pendingFor(payload)?.paymentIntentId, 'pi'))) return null;
       if (typeof payload.sessionId === 'string' && payload.sessionId.startsWith('cs_') && !invoiceOwned(payload)) return null;
@@ -392,14 +400,64 @@ export async function retryDueInvoiceRefunds(
     };
     const claims: Claim[] = [];
     const claimed = new Set<string>();
+    // Rows on this page that are not due yet still own a scheduled retry of their payment.
+    const pageOwner = (row: PageRow, subjectId: string, paymentIntent: string) => parsed.some(other => {
+      if (other.row.id === row.id || other.payload.refundRetrySuppressed === true) return false;
+      if (other.payload.subjectId !== subjectId) return false;
+      const payment = stripeObjectId(other.payload.stripePaymentId, 'pi')
+        ?? stripeObjectId(pendingFor(other.payload)?.paymentIntentId, 'pi');
+      return payment === paymentIntent && siblingOwnsRetry(other.payload, now);
+    });
+    const siblingsOf = async (row: PageRow, subjectId: string, paymentIntent: string) => {
+      const found = await tx.domainEvent.findMany({
+        where: {
+          name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+          ...(row.eventId ? { eventId: row.eventId } : {}),
+          payload: { path: ['subjectId'], equals: subjectId },
+        },
+        orderBy: { id: 'asc' },
+        select: { id: true, eventId: true, createdAt: true, payload: true },
+      });
+      return found.flatMap(other => {
+        const payload = other.id === row.id ? null : payloadOf(other.payload);
+        if (!payload || payload.refundRetrySuppressed === true || payload.subjectId !== subjectId) return [];
+        const payment = stripeObjectId(payload.stripePaymentId, 'pi')
+          ?? stripeObjectId(pendingFor(payload)?.paymentIntentId, 'pi');
+        return payment === paymentIntent ? [{ row: other, payload }] : [];
+      });
+    };
+    // Duplicate rows for one subject and payment must not each send their own refund.
+    const ownedElsewhere = async (row: PageRow, subjectId: string, paymentIntent: string) => {
+      if (pageOwner(row, subjectId, paymentIntent)) return true;
+      const siblings = await siblingsOf(row, subjectId, paymentIntent);
+      return siblings.some(other => siblingOwnsRetry(other.payload, now));
+    };
+    const suppressSiblings = async (row: PageRow, subjectId: string, paymentIntent: string) => {
+      for (const other of await siblingsOf(row, subjectId, paymentIntent)) {
+        if (siblingOwnsRetry(other.payload, now)) continue;
+        await tx.domainEvent.update({
+          where: { id: other.row.id },
+          data: { payload: { ...other.payload, refundRetrySuppressed: true } },
+        });
+      }
+    };
     const remember = (subjectId: string, paymentIntent: string) => claimed.add(`${subjectId}:${paymentIntent}`);
     const reserve = async (row: PageRow, payload: Payload) => {
       if (exhausted(payload, row.createdAt, now)) {
         await markReview(tx, row, payload);
+        // A duplicate row must not retry a payment that was just sent to manual review.
+        const reviewedSubject = typeof payload.subjectId === 'string' ? payload.subjectId : null;
+        const reviewedPayment = stripeObjectId(payload.stripePaymentId, 'pi');
+        if (reviewedSubject && reviewedPayment) {
+          remember(reviewedSubject, reviewedPayment);
+          await suppressSiblings(row, reviewedSubject, reviewedPayment);
+        }
         return;
       }
       const claim = claimFor(row, payload, now);
       if (!claim) return;
+      if (claimed.has(claim.subjectId + ':' + claim.paymentIntent)) return;
+      if (await ownedElsewhere(row, claim.subjectId, claim.paymentIntent)) return;
       await tx.domainEvent.update({
         where: { id: row.id },
         data: {
@@ -417,6 +475,7 @@ export async function retryDueInvoiceRefunds(
       });
       remember(claim.subjectId, claim.paymentIntent);
       claims.push(claim);
+      await suppressSiblings(row, claim.subjectId, claim.paymentIntent);
     };
     for (const { row, payload } of parsed) {
       const enriched = eligible(row, payload);
@@ -502,6 +561,7 @@ export async function retryDueInvoiceRefunds(
       if (inserted.count !== 1) continue;
       remember(claim.subjectId, claim.paymentIntent);
       claims.push(claim);
+      await suppressSiblings(row, claim.subjectId, claim.paymentIntent);
     }
     const next = rows.length < PAGE_SIZE ? '' : rows[rows.length - 1]?.id ?? '';
     const orphanNext = failedOnly.length < PAGE_SIZE ? '' : failedOnly.at(-1)?.id ?? '';

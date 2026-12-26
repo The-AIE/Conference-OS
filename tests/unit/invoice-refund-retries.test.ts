@@ -156,6 +156,30 @@ describe('unconfirmed refund key', () => {
     expect(sentKey()).toContain(':attempt-2');
     expect((mem.events[0]?.payload as Row).stripeRefundId).toBe('re_retry_1');
   });
+  it('sends one refund when two due activity rows share a subject and payment', async () => {
+    due('dup_a', { refundStatus: 'failed', stripePaymentId: 'pi_dup_1', stripeRefundId: 're_dup_a', invoiceId: 'in_dup_1', subjectId: 'reg_dup', refundAttempt: 1 });
+    due('dup_b', { refundStatus: 'failed', stripePaymentId: 'pi_dup_1', invoiceId: 'in_dup_1', subjectId: 'reg_dup', idempotencyKey: NAME + ':reg_dup' });
+    await retryDueInvoiceRefunds({ now: NOW });
+    expect(mem.create).toBe(1);
+    expect(mem.creates[0]?.[1]).toEqual({ idempotencyKey: 'conference-os-refund-registration-reg_dup-pi_dup_1:attempt-2' });
+    expect(mem.events.find(row => row.id === 'dup_b')?.payload).toMatchObject({ refundRetrySuppressed: true });
+  });
+  it('does not retry the duplicate row on a later run while the first retry is backing off', async () => {
+    due('dup_a', { refundStatus: 'failed', stripePaymentId: 'pi_dup_1', stripeRefundId: 're_dup_a', invoiceId: 'in_dup_1', subjectId: 'reg_dup', refundAttempt: 1 });
+    due('dup_b', { refundStatus: 'failed', stripePaymentId: 'pi_dup_1', invoiceId: 'in_dup_1', subjectId: 'reg_dup', idempotencyKey: NAME + ':reg_dup' });
+    await retryDueInvoiceRefunds({ now: NOW });
+    // Simulate the duplicate losing its marker, as a row written before this fix would.
+    const dupB = mem.events.find(row => row.id === 'dup_b');
+    if (dupB) dupB.payload = { ...(dupB.payload as Row), refundRetrySuppressed: false, retryAt: NOW.getTime() - 1 };
+    await retryDueInvoiceRefunds({ now: new Date(NOW.getTime() + 60_000) });
+    expect(mem.create).toBe(1);
+  });
+  it('still retries distinct payments for the same subject', async () => {
+    due('pay_a', { refundStatus: 'failed', stripePaymentId: 'pi_sep_a', invoiceId: 'in_sep', subjectId: 'reg_sep' });
+    due('pay_b', { refundStatus: 'failed', stripePaymentId: 'pi_sep_b', invoiceId: 'in_sep', subjectId: 'reg_sep' });
+    await retryDueInvoiceRefunds({ now: NOW });
+    expect(mem.create).toBe(2);
+  });
   it('creates once when two claims overlap', async () => {
     due('overlap', { refundStatus: 'failed', stripePaymentId: 'pi_overlap_1', invoiceId: 'in_overlap_1', subjectId: 'reg_overlap' });
     const [left, right] = await Promise.all([retryDueInvoiceRefunds({ now: NOW }), retryDueInvoiceRefunds({ now: NOW })]);

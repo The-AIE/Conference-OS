@@ -372,6 +372,72 @@ describe('activity write path (#789 / C1)', () => {
     });
   });
 
+  it('settles a failed retry-bound activity when a later succeeded delivery names the same refund', async () => {
+    const current = {
+      refundStatus: 'failed',
+      refundAttempt: 2,
+      sweepAttempt: 2,
+      stripeRefundId: 're_bound_1',
+      retryAt: 1_700_000_000_000,
+      summary: 'Captured payment not confirmed: registration is CANCELLED (REFUND FAILED — manual reconciliation required)',
+    };
+    const update = vi.fn().mockResolvedValue({ id: 'act_late_success' });
+    await reconcileActivityRow(
+      {
+        id: 'act_late_success',
+        eventId: 'evt_1',
+        name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+        payload: {
+          refundStatus: 'succeeded',
+          stripeRefundId: 're_bound_1',
+          refundAttempt: 9,
+          retryAt: 5,
+          summary: 'Captured payment not confirmed: registration is CANCELLED (refunded)',
+        },
+        actorType: 'SYSTEM',
+        dispatchedAt: new Date('2026-08-29T12:00:00.000Z'),
+      },
+      { domainEvent: { findUnique: vi.fn().mockResolvedValue({ payload: current }), update, createMany: vi.fn() } },
+    );
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 'act_late_success' },
+      data: {
+        payload: expect.objectContaining({
+          refundStatus: 'succeeded',
+          stripeRefundId: 're_bound_1',
+          refundAttempt: 2,
+          sweepAttempt: 2,
+          retryAt: null,
+        }),
+      },
+    });
+  });
+
+  it('keeps a failed retry-bound activity failed when a later failed delivery names the same refund', async () => {
+    const current = {
+      refundStatus: 'failed',
+      refundAttempt: 2,
+      stripeRefundId: 're_bound_1',
+      retryAt: 1_700_000_000_000,
+    };
+    const update = vi.fn().mockResolvedValue({ id: 'act_late_failed' });
+    await reconcileActivityRow(
+      {
+        id: 'act_late_failed',
+        eventId: 'evt_1',
+        name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+        payload: { refundStatus: 'failed', stripeRefundId: 're_bound_1', retryAt: 9 },
+        actorType: 'SYSTEM',
+        dispatchedAt: new Date('2026-08-29T12:00:00.000Z'),
+      },
+      { domainEvent: { findUnique: vi.fn().mockResolvedValue({ payload: current }), update, createMany: vi.fn() } },
+    );
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 'act_late_failed' },
+      data: { payload: current },
+    });
+  });
+
   it('writes through the supplied store, not global prisma', async () => {
     const txCreate = vi.fn().mockResolvedValue({ id: 'act_tx' });
     mocks.create.mockResolvedValue({ id: 'act_global' });

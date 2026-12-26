@@ -70,7 +70,8 @@ function terminalDeliveryStatus(value: unknown): 'succeeded' | 'failed' | 'cance
 
 /**
  * An in-flight retry keeps its attempt, status, retry time, and bound refund id.
- * A genuine terminal delivery for that bound id may move pending to terminal once.
+ * A genuine terminal delivery for that bound id may move pending to terminal once,
+ * and a succeeded delivery for that bound id may settle a failed attempt.
  */
 function refundPayload(
   name: string,
@@ -84,7 +85,10 @@ function refundPayload(
   const bound = boundRefundId(existing.stripeRefundId);
   const incomingId = boundRefundId(incoming.stripeRefundId);
   const terminal = terminalDeliveryStatus(incoming.refundStatus);
-  if (bound && incomingId === bound && existing.refundStatus === 'pending' && terminal) {
+  // A failed attempt can still settle: a later succeeded delivery for the same refund id wins.
+  const settles = existing.refundStatus === 'pending'
+    || (existing.refundStatus === 'failed' && terminal === 'succeeded');
+  if (bound && incomingId === bound && settles && terminal) {
     return {
       ...existing,
       ...incoming,

@@ -588,6 +588,38 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
   });
 
 
+  it('sends one refund when two due activity rows share a subject and payment', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    const base = {
+      refundStatus: 'failed', stripePaymentId: 'pi_dup_rows', sessionId: 'in_dup_rows',
+      subjectKind: 'registration', subjectId: registration.id, retryAt: now.getTime() - 1_000,
+    };
+    await db.domainEvent.create({ data: {
+      id: 'act_dup_rows_a', name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: { ...base, stripeRefundId: 're_dup_rows_a', refundAttempt: 1 },
+    } });
+    await db.domainEvent.create({ data: {
+      id: 'act_dup_rows_b', name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: { ...base, refundAttempt: 0, idempotencyKey: rejectedActivityKey(name + ':' + registration.id, true, 'pi_dup_rows') },
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).toHaveBeenCalledTimes(1);
+    expect(await db.domainEvent.findUnique({ where: { id: 'act_dup_rows_b' } })).toMatchObject({
+      payload: { refundRetrySuppressed: true },
+    });
+    seam.create.mockClear();
+    // The duplicate stays suppressed while the owning row waits out its backoff and retries alone.
+    await retryDueInvoiceRefunds({ now: new Date(now.getTime() + 2 * 3_600_000) });
+    expect(seam.create).not.toHaveBeenCalled();
+    await retryDueInvoiceRefunds({ now: new Date(now.getTime() + 7 * 3_600_000) });
+    expect(seam.create).toHaveBeenCalledTimes(1);
+    expect(seam.create).toHaveBeenCalledWith(
+      { payment_intent: 'pi_dup_rows' },
+      { idempotencyKey: 'conference-os-refund-registration-' + registration.id + '-pi_dup_rows:attempt-3' },
+    );
+  });
+
   it('does not retry a failed activity whose bound refund later succeeded in the ledger', async () => {
     const { db, event, registration } = await seat();
     vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
