@@ -73,13 +73,22 @@ describe("sponsor entitlement actions (#877)", () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/events/acme-2027/sponsorship");
   });
 
-  it("saves policy switches for the slug event", async () => {
+  it("refuses to activate ticket or report entitlements", async () => {
     const result = await saveSponsorEntitlementPolicyAction("acme-2027", {
       ticketsConfigured: true, reportsConfigured: false,
     });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/activation is not available/i);
+    expect(mocks.savePolicy).not.toHaveBeenCalled();
+  });
+
+  it("allows saving both category switches off", async () => {
+    const result = await saveSponsorEntitlementPolicyAction("acme-2027", {
+      ticketsConfigured: false, reportsConfigured: false,
+    });
     expect(result).toEqual({ success: true });
     expect(mocks.savePolicy).toHaveBeenCalledWith(expect.anything(), {
-      eventId: "event-a", actorId: "org-1", ticketsConfigured: true, reportsConfigured: false,
+      eventId: "event-a", actorId: "org-1", ticketsConfigured: false, reportsConfigured: false,
     });
   });
 });

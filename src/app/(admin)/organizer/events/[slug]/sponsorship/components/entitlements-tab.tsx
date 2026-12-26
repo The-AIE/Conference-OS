@@ -6,7 +6,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   loadSponsorEntitlementEditorAction,
-  saveSponsorEntitlementPolicyAction,
   saveSponsorEntitlementSourceAction,
 } from "../entitlement-actions";
 import type { RunFn } from "./_shared";
@@ -72,24 +71,10 @@ export function EntitlementsTab({ slug, run, isPending }: { slug: string; run: R
       <p className="text-sm text-gray-400">
         Set ticket quantities and attendee-report access per tier, add-on, or sponsorship exception.
         Leave a quantity blank to omit that ticket type. Zero is an explicit limit of zero.
-        Saving a source does not turn the rules on. Issued-pass warnings and exception retirement are not on this screen yet.
+        Saving a source does not turn the rules on. Ticket rules are {editor.policy.ticketsConfigured ? "active" : "inactive"}.
+        Attendee-report rules are {editor.policy.reportsConfigured ? "active" : "inactive"}.
+        This screen cannot activate either category. Issued-pass warnings and exception retirement are not on this screen yet.
       </p>
-      <div className="flex flex-wrap gap-4 text-sm text-gray-200">
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={editor.policy.ticketsConfigured} disabled={isPending}
-            onChange={e => run(() => saveSponsorEntitlementPolicyAction(slug, {
-              ticketsConfigured: e.target.checked, reportsConfigured: editor.policy.reportsConfigured,
-            }), { onSuccess: reload })} />
-          Ticket entitlements active
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={editor.policy.reportsConfigured} disabled={isPending}
-            onChange={e => run(() => saveSponsorEntitlementPolicyAction(slug, {
-              ticketsConfigured: editor.policy.ticketsConfigured, reportsConfigured: e.target.checked,
-            }), { onSuccess: reload })} />
-          Attendee-report entitlements active
-        </label>
-      </div>
       <div className="grid gap-3 md:grid-cols-2">
         <label className="text-sm text-gray-300">Source
           <select className={inputClass} value={kind} onChange={e => applyTarget(e.target.value as Kind, "")}>

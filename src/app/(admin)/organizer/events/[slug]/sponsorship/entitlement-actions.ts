@@ -54,6 +54,9 @@ export async function saveSponsorEntitlementPolicyAction(
     const parsed = z.object({ ticketsConfigured: z.boolean(), reportsConfigured: z.boolean() }).parse(input);
     const actorId = await requireEventPermission("event:manage", { eventSlug: slug });
     if (!actorId) throw appError("ERR_AUTH_001");
+    if (parsed.ticketsConfigured || parsed.reportsConfigured) {
+      throw appError("ERR_API_001", { message: "Entitlement activation is not available on this screen yet" });
+    }
     const event = await eventForSlug(slug);
     if (!event) return { success: false, error: "Event not found" };
     await saveSponsorEntitlementPolicy(db, { eventId: event.id, actorId, ...parsed });
