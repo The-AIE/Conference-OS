@@ -200,19 +200,36 @@ describe("sponsor entitlement writes (#877)", () => {
     expect(store.policies.size).toBe(0);
   });
 
-  it("activates ticket and report switches independently and lists only this event", async () => {
+  it("lists only this event after staging an inactive source", async () => {
     const { store, db } = fixture();
     await saveSponsorEntitlementPolicy(db, {
-      eventId: "event-a", actorId: "org-1", ticketsConfigured: true, reportsConfigured: false,
+      eventId: "event-a", actorId: "org-1", ticketsConfigured: false, reportsConfigured: false,
     });
     await saveSponsorEntitlementSource(db, {
       eventId: "event-b", actorId: "org-2", kind: "tier", targetId: "tier-b",
       allowances: [], attendeeReportAllowed: null,
     });
     const editor = await loadSponsorEntitlementEditor(db, "event-a");
-    expect(editor.policy).toEqual({ ticketsConfigured: true, reportsConfigured: false });
+    expect(editor.policy).toEqual({ ticketsConfigured: false, reportsConfigured: false });
     expect(editor.tiers.map(t => t.id)).toEqual(["tier-a"]);
     expect(editor.sources).toEqual([]);
     expect(store.audits).toHaveLength(2);
+  });
+
+  it("refuses source writes when either category is already active", async () => {
+    const { store, db } = fixture();
+    store.policies.set("event-a", { eventId: "event-a", ticketsConfigured: true, reportsConfigured: true });
+    store.sources.push({
+      id: "src-tier", eventId: "event-a", tierId: "tier-a", addOnId: null, eventSponsorId: null,
+      attendeeReportAllowed: true, approvedByUserId: null, approvedAt: null, approvalReason: null,
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 3 }],
+    });
+    await expect(saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: false,
+    })).rejects.toThrow(/staging-only/);
+    expect(store.sources[0]?.allowances).toEqual([{ ticketTypeId: "ticket-a", quantity: 3 }]);
+    expect(store.sources[0]?.attendeeReportAllowed).toBe(true);
+    expect(store.audits).toEqual([]);
   });
 });

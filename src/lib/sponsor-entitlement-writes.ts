@@ -196,6 +196,12 @@ export async function saveSponsorEntitlementPolicy(db: SponsorEntitlementWriteDb
   return db.$transaction(async tx => {
     await requireEvent(tx, input.eventId);
     const before = await tx.sponsorEntitlementPolicy.findUnique({ where: { eventId: input.eventId } });
+    if (before?.ticketsConfigured || before?.reportsConfigured) {
+      fail("Entitlement writes are staging-only until activation is available");
+    }
+    if (input.ticketsConfigured || input.reportsConfigured) {
+      fail("Entitlement activation is not available on this screen yet");
+    }
     const saved = await tx.sponsorEntitlementPolicy.upsert({
       where: { eventId: input.eventId },
       create: {
@@ -233,6 +239,10 @@ export async function saveSponsorEntitlementSource(db: SponsorEntitlementWriteDb
       create: { eventId: input.eventId, ticketsConfigured: false, reportsConfigured: false },
       update: {},
     });
+    const policy = await tx.sponsorEntitlementPolicy.findUnique({ where: { eventId: input.eventId } });
+    if (policy?.ticketsConfigured || policy?.reportsConfigured) {
+      fail("Entitlement writes are staging-only until activation is available");
+    }
     const where = input.kind === "tier" ? { eventId: input.eventId, tierId: input.targetId }
       : input.kind === "addOn" ? { eventId: input.eventId, addOnId: input.targetId }
       : { eventId: input.eventId, eventSponsorId: input.targetId };
