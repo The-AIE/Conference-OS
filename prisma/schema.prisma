@@ -1752,6 +1752,8 @@ model EventSponsor {
   compTickets     SponsorCompTicket[] // #139
   /// #889: CRM deliverables scoped to this event sponsor (e.g. booth graphics).
   deliverables    CrmDeliverable[]
+  /// #890: append-only sponsor submissions scoped to this sponsorship.
+  deliverableRevisions CrmDeliverableRevision[]
   /// #1249 F-39: booth staff scanning credentials (hash-only; never plaintext).
   boothStaffTokens BoothStaffToken[]
   /// #1249 F-39: leads this sponsor captured (booth scan or virtual booth).
@@ -4784,12 +4786,49 @@ model CrmDeliverable {
   template            CrmDeliverableTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
   createdAt           DateTime                @default(now())
   updatedAt           DateTime                @updatedAt
+  /// #890: numbered submissions. Empty means the deliverable has never been submitted.
+  revisions           CrmDeliverableRevision[]
 
+  @@unique([id, eventId])
+  @@unique([id, eventId, eventSponsorId])
   @@index([eventId, status, dueAt])
   @@index([eventId, subjectKind, subjectId])
   @@index([eventId, subjectKindKey, subjectId])
   @@index([caseId])
   @@index([eventSponsorId])
+}
+
+/// #890. Submission kind for a sponsor deliverable revision.
+/// MATERIALS = marketing materials; SESSION = sponsored session; DEMO = demo details.
+enum CrmDeliverableSubmissionKind {
+  MATERIALS
+  SESSION
+  DEMO
+}
+
+/// #890. Append-only numbered submission for one CRM deliverable.
+/// Existing deliverables keep working with no revisions. A later writer (#894)
+/// inserts the next revision; it never updates or deletes a stored row.
+model CrmDeliverableRevision {
+  id             String                         @id @default(cuid())
+  deliverableId  String
+  /// Copied from the deliverable. The composite keys below bind event and sponsorship.
+  eventId        String
+  eventSponsorId String
+  deliverable    CrmDeliverable                 @relation(fields: [deliverableId, eventId, eventSponsorId], references: [id, eventId, eventSponsorId], onDelete: Cascade, onUpdate: Restrict)
+  eventSponsor   EventSponsor                   @relation(fields: [eventSponsorId, eventId], references: [id, eventId], onDelete: Cascade, onUpdate: Restrict)
+  /// Per-deliverable sequence. Starts at 1. Duplicate numbers on the same deliverable are rejected.
+  revision       Int
+  kind           CrmDeliverableSubmissionKind
+  /// Kind-specific fields only. See schema-delta for the allowed keys.
+  payload        Json
+  /// Clerk user id of the submitter. Attribution only; it grants no access.
+  submittedBy    String
+  submittedAt    DateTime                       @default(now())
+
+  @@unique([deliverableId, revision])
+  @@index([eventSponsorId, eventId])
+  @@index([eventId])
 }
 
 /// #969 Production Hub — project management for the organizing team.
