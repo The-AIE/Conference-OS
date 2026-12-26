@@ -186,7 +186,7 @@ export async function savePartnerPageDraft(
       eventId: sponsor.eventId, eventSponsorId, revision: expected + 1,
     });
     return { ok: true, pageId: page.id, revision: expected + 1 };
-  });
+  }, { classifier: 'driver' });
 }
 
 export async function publishPartnerPage(
@@ -231,5 +231,5 @@ export async function publishPartnerPage(
       eventId: sponsor.eventId, eventSponsorId, revision: expected,
     });
     return { ok: true, pageId: page.id, revision: expected };
-  });
+  }, { classifier: 'driver' });
 }

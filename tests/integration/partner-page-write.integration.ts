@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
+import { encodeCommunityPartnerNotes } from '@/lib/community-partners-core';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 
 const state = vi.hoisted(() => ({
@@ -263,5 +265,193 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
       .toMatchObject({ success: true, revision: 1 });
     expect(await read()).toMatchObject({ status: 'PUBLISHED', publishedBy: a });
     expect(state.refresh).toHaveBeenCalled();
+  });
+
+  async function seeded() {
+    const f = await fixture();
+    expect(await savePartnerPageDraft(f.a, {
+      eventSponsorId: f.one.sponsorship.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    return f;
+  }
+
+  async function legacyFixture() {
+    const f = await seeded();
+    const notes = encodeCommunityPartnerNotes({
+      eventSponsorId: f.one.sponsorship.id, affiliateOrgId: f.one.org.id,
+    });
+    await f.db.eventSponsor.update({
+      where: { id: f.one.sponsorship.id },
+      data: { affiliateOrganizationId: null, notes },
+    });
+    await f.db.affiliateOrganization.update({ where: { id: f.one.org.id }, data: { notes } });
+    return f;
+  }
+
+  const save = (f: Awaited<ReturnType<typeof seeded>>) => savePartnerPageDraft(f.a, {
+    eventSponsorId: f.one.sponsorship.id, revision: 1, draft: { ...draft, name: 'Next' },
+  });
+  const publish = (f: Awaited<ReturnType<typeof seeded>>) => publishPartnerPage(f.a, {
+    eventSponsorId: f.one.sponsorship.id, revision: 1,
+  });
+
+  it.each(['save', 'publish'] as const)('rechecks a legacy association removed after the %s snapshot', async (kind) => {
+    const f = await legacyFixture();
+    const before = await f.read();
+    const rival = getDb().newClient();
+    let reads = 0;
+    try {
+      state.db = f.db.$extends({ query: { affiliateOrganization: {
+        async findFirst({ args, query }) {
+          const snapshot = await query(args);
+          if (++reads === 1) {
+            await rival.affiliateOrganization.update({ where: { id: f.one.org.id }, data: { notes: null } });
+          }
+          return snapshot;
+        },
+      } } });
+      expect(await (kind === 'save' ? save(f) : publish(f))).toEqual({ ok: false, reason: 'denied' });
+      expect(await rival.affiliateOrganization.findUniqueOrThrow({ where: { id: f.one.org.id } }))
+        .toMatchObject({ notes: null });
+      expect(await f.read()).toEqual(before);
+      expect(await f.audits()).toHaveLength(1);
+    } finally {
+      state.db = f.db;
+      await rival.$disconnect();
+    }
+  });
+
+  it.each(['save', 'publish'] as const)('rolls back a %s if its audit cannot commit', async (kind) => {
+    const f = await seeded();
+    const before = await f.read();
+    state.db = f.db.$extends({ query: { auditLog: {
+      async create({ args, query }) {
+        await query(args);
+        throw new Error('Synthetic audit failure');
+      },
+    } } });
+    try {
+      await expect(kind === 'save' ? save(f) : publish(f)).rejects.toThrow('Synthetic audit failure');
+      expect(await f.read()).toEqual(before);
+      expect(await f.audits()).toHaveLength(1);
+    } finally {
+      state.db = f.db;
+    }
+  });
+
+  const races = [
+    { change: 'revocation', kind: 'save' },
+    { change: 'revocation', kind: 'publish' },
+    { change: 'withdrawal', kind: 'publish' },
+    { change: 'unlink', kind: 'publish' },
+  ] as const;
+
+  async function changeAccess(
+    tx: Prisma.TransactionClient,
+    f: Awaited<ReturnType<typeof legacyFixture>>,
+    change: typeof races[number]['change'],
+  ) {
+    if (change === 'withdrawal') {
+      await tx.partnerPage.update({
+        where: { eventSponsorId: f.one.sponsorship.id },
+        data: { status: 'WITHDRAWN', withdrawnAt: new Date() },
+      });
+    } else if (change === 'unlink') {
+      await tx.affiliateOrganization.update({ where: { id: f.one.org.id }, data: { notes: null } });
+    } else {
+      const result = await tx.eventSponsorRep.updateMany({
+        where: { clerkUserId: f.a, eventSponsorId: f.one.sponsorship.id },
+        data: { removedAt: new Date() },
+      });
+      expect(result.count).toBe(1);
+    }
+  }
+
+  it.each(races)('observes $change before $kind commits', async ({ change, kind }) => {
+    const f = await legacyFixture();
+    const rival = getDb().newClient();
+    let pending: ReturnType<typeof savePartnerPageDraft> | undefined;
+    try {
+      const expected = await rival.$transaction(async (tx) => {
+        await changeAccess(tx, f, change);
+        const result = await tx.partnerPage.findUniqueOrThrow({
+          where: { eventSponsorId: f.one.sponsorship.id },
+        });
+        pending = kind === 'save' ? save(f) : publish(f);
+        const deadline = Date.now() + 3000;
+        while (Date.now() < deadline) {
+          const [row] = await tx.$queryRaw<{ blocked: boolean }[]>`
+            SELECT EXISTS (
+              SELECT FROM pg_stat_activity
+              WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            ) AS blocked`;
+          if (row.blocked) return result;
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        throw new Error('Missing overlapping page write');
+      }, { timeout: 10000 });
+      expect(await pending).toEqual({ ok: false, reason: 'denied' });
+      expect(await f.read()).toEqual(expected);
+      expect(await f.audits()).toHaveLength(1);
+    } finally {
+      await pending?.catch(() => {});
+      await rival.$disconnect();
+    }
+  });
+
+  it.each(races)('holds the $kind through its audit before $change', async ({ change, kind }) => {
+    const f = await legacyFixture();
+    const rival = getDb().newClient();
+    let pending: Promise<void> | undefined;
+    let observed = false;
+    try {
+      state.db = f.db.$extends({ query: { auditLog: {
+        async create({ args, query }) {
+          const audit = await query(args);
+          let announce!: (pid: number) => void;
+          const connected = new Promise<number>((resolve) => { announce = resolve; });
+          pending = rival.$transaction(async (tx) => {
+            const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+            announce(pid);
+            await changeAccess(tx, f, change);
+          }, { timeout: 10000 });
+          const pid = await Promise.race([
+            connected,
+            pending.then(() => { throw new Error('Unexpected early commit'); }),
+          ]);
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline) {
+            const [row] = await f.db.$queryRaw<{ blocked: boolean }[]>`
+              SELECT cardinality(pg_blocking_pids(${pid}::int)) > 0 AS blocked`;
+            if (row.blocked) {
+              observed = true;
+              return audit;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 15));
+          }
+          throw new Error('Access changed before page commit');
+        },
+      } } });
+      expect(await (kind === 'save' ? save(f) : publish(f))).toMatchObject({ ok: true });
+      expect(observed).toBe(true);
+      await pending;
+      state.db = f.db;
+      const after = await f.read();
+      expect(after).toMatchObject(kind === 'save'
+        ? { revision: 2, draft: { ...draft, name: 'Next' }, published: null, updatedBy: f.a }
+        : {
+            publishedRevision: 1, published: draft, publishedBy: f.a,
+            status: change === 'withdrawal' ? 'WITHDRAWN' : 'PUBLISHED',
+          });
+      expect(await publishPartnerPage(f.a, {
+        eventSponsorId: f.one.sponsorship.id, revision: after!.revision,
+      })).toEqual({ ok: false, reason: 'denied' });
+      expect(await f.read()).toEqual(after);
+      expect(await f.audits()).toHaveLength(2);
+    } finally {
+      state.db = f.db;
+      await pending?.catch(() => {});
+      await rival.$disconnect();
+    }
   });
 });
