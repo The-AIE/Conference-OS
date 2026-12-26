@@ -29,7 +29,7 @@ vi.mock("@/lib/auth", () => ({
 import {
   APPLICATION_PAGE_SIZE, declineApplication, getApplicationForReview, listApplicationsForReview,
 } from "@/lib/community-partner-application-review";
-import { requireEventScopedPageAccess } from "@/lib/event-member";
+import { requireEventScopedPageAccess, requireEventWorkspaceAccess } from "@/lib/event-member";
 
 const as = <T>(actor: Actor | null, work: () => Promise<T>) => session.run(actor, work);
 const person = (name: string, role = "attendee"): Actor =>
@@ -332,6 +332,9 @@ describeWithPostgres("community application review (#885)", getDb => {
     expect(await as(f.emailOnly, () =>
       requireEventScopedPageAccess(f.a.slug, f.a.id, "event:manage", "event:manage", { linkIdentity: false })))
       .toEqual({ mode: "member", readOnly: false });
+    expect(await as(f.emailOnly, () =>
+      requireEventWorkspaceAccess(f.a.slug, `/organizer/events/${f.a.slug}/community-applications`)))
+      .toMatchObject({ mode: "member", readOnly: false });
     expect(await snapshot(f.db)).toEqual(before);
     expect(before.members.find(m => m.email === f.emailOnly.email)?.userId).toBeNull();
   }, 120_000);

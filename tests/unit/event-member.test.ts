@@ -169,6 +169,16 @@ describe("isReviewerAllowedOrganizerPath (#446)", () => {
   });
 });
 
+describe("isCommunityApplicationsPath (#885)", () => {
+  it("matches only the partner-application queue for that event", async () => {
+    const { isCommunityApplicationsPath } = await freshMember();
+    expect(isCommunityApplicationsPath("/organizer/events/example-conf/community-applications", "example-conf")).toBe(true);
+    expect(isCommunityApplicationsPath("/organizer/events/example-conf/community-applications?status=PENDING", "example-conf")).toBe(true);
+    expect(isCommunityApplicationsPath("/organizer/events/example-conf/tickets", "example-conf")).toBe(false);
+    expect(isCommunityApplicationsPath("/organizer/events/other/community-applications", "example-conf")).toBe(false);
+  });
+});
+
 describe("organizer nav reachability for EventMember (#446)", () => {
   it("shows OWNER/ADMIN only pages with event-scoped guards and keeps REVIEWER fail-closed (#233)", async () => {
     const {
@@ -438,6 +448,27 @@ describe("requireEventWorkspaceAccess pure REVIEWER paths (#446)", () => {
         requireEventWorkspaceAccess("example-conf", path)
       ).rejects.toThrow("REDIRECT:/reviewer");
     }
+  });
+
+  it("does not link an address-matched grant when opening the partner-application queue", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_email" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_email", "email-only@example.com")
+    );
+    mocks.findFirst.mockResolvedValue({
+      id: "em_email",
+      role: "ADMIN",
+      userId: null,
+      status: "ACTIVE",
+    });
+    const { requireEventWorkspaceAccess } = await freshMember();
+    await expect(
+      requireEventWorkspaceAccess(
+        "example-conf",
+        "/organizer/events/example-conf/community-applications"
+      )
+    ).resolves.toMatchObject({ mode: "member", eventMemberRole: "ADMIN" });
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 
   it("allows OWNER full event workspace", async () => {

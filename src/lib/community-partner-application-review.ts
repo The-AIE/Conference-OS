@@ -12,8 +12,8 @@
  * the member is authorized again before the write in the same transaction, so
  * removing, demoting or reassigning a manager and that manager's decline
  * cannot both take effect out of order. A site
- * administrator's role lives with the identity provider and is checked once,
- * before the write. Declining creates no partner, no invitation and no
+ * administrator's role lives with the identity provider and is checked again
+ * immediately before the write. Declining creates no partner, no invitation and no
  * message. Approval is not implemented here. See #888.
  *
  * Never log applicant names, addresses or group details from this module.
@@ -171,6 +171,10 @@ export async function declineApplication(input: {
       const current = await reviewerFor(eventId);
       const stillManages = current?.kind === "member" && current.memberId === access.memberId;
       if (!stillManages) return null;
+    } else {
+      // Site-admin is a Clerk role, not an EventMember row. Recheck it immediately before the write.
+      const current = await reviewerFor(eventId);
+      if (current?.kind !== "global_admin" || current.clerkUserId !== access.clerkUserId) return null;
     }
     return tx.communityPartnerApplication.updateMany({
       where: { id: applicationId, eventId, status: "PENDING", NOT: { event: { demoMode: true } } },
