@@ -320,6 +320,7 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
 
   it('selects an unsuffixed failed row written by the terminal webhook path', async () => {
     const { db, event, registration } = await seat();
+    await invoiceOwn(db, event.id, registration.id);
     vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
     const idempotencyKey = `${name}:${registration.id}`;
     const createdAt = new Date(now.getTime() - 2 * 3_600_000);
@@ -360,6 +361,7 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
 
   it('does not retry a still-pending refund until a later page sees it failed', async () => {
     const { db, event, registration } = await seat();
+    await invoiceOwn(db, event.id, registration.id);
     vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
     await db.pendingRefund.create({ data: {
       stripeRefundId: 're_later_1', paymentIntentId: 'pi_later_1', subjectKind: 'REGISTRATION',
