@@ -17,6 +17,13 @@ vi.mock("@/lib/event-member", () => ({
   requireEventMemberAction: (...args: unknown[]) => { m.order.push("authorize"); return m.access(...args); },
 }));
 vi.mock("@/lib/db", () => ({ prisma: {
+  $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+    $queryRaw: async () => [{ id: "m" }],
+    communityPartnerApplication: {
+      groupBy: (...args: unknown[]) => m.groupBy(...args),
+      findMany: (...args: unknown[]) => m.findMany(...args),
+    },
+  }),
   event: { findUnique: (...args: unknown[]) => { m.order.push("event"); return m.findEvent(...args); } },
   communityPartnerApplication: {
     groupBy: (...args: unknown[]) => m.groupBy(...args),

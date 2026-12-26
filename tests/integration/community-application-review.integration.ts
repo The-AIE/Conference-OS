@@ -290,6 +290,56 @@ describeWithPostgres("community application review (#885)", getDb => {
     }
   }, 180_000);
 
+  it("refuses a read whose manager is removed while the request is in flight", async () => {
+    const f = await fixture();
+    const locker = getDb().newClient();
+    try {
+      const membership = await f.db.eventMember.findFirstOrThrow({ where: { eventId: f.a.id, userId: f.admin.id } });
+      const application = await f.apply(f.a.id, "Private Group");
+      const successor = person("successor");
+      const changes = [
+        { status: "REMOVED" },
+        { role: "REVIEWER" as const },
+        { userId: successor.id, email: successor.email! },
+      ];
+      const reads: Array<() => Promise<{ ok: boolean }>> = [
+        () => listApplicationsForReview({ eventId: f.a.id }),
+        () => getApplicationForReview({ eventId: f.a.id, applicationId: application.id }),
+      ];
+      for (const change of changes) {
+        for (const read of reads) {
+          let release!: () => void;
+          const held = new Promise<void>(resolve => { release = resolve; });
+          let started!: () => void;
+          const removalStarted = new Promise<void>(resolve => { started = resolve; });
+          // The removal is written but not yet committed when the read passes its access check.
+          const removal = locker.$transaction(async tx => {
+            await tx.eventMember.update({ where: { id: membership.id }, data: change });
+            started();
+            await held;
+          }, { timeout: 60_000 });
+          await removalStarted;
+          const pending = as(f.admin, read);
+          await expect.poll(async () => Number((await f.db.$queryRaw<{ n: bigint }[]>`
+            SELECT count(*) AS n FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock' AND query ILIKE '%EventMember%FOR SHARE%'`)[0]!.n),
+            { timeout: 30_000, interval: 50 }).toBe(1);
+          release();
+          await removal;
+
+          // Exactly the refusal: no applicant name, address or count leaves with it.
+          expect(await pending).toEqual({ ok: false, reason: "forbidden" });
+          await f.db.eventMember.update({ where: { id: membership.id }, data: {
+            status: "ACTIVE", role: "ADMIN", userId: membership.userId, email: membership.email,
+          } });
+          expect(await as(f.admin, read)).toMatchObject({ ok: true });
+        }
+      }
+    } finally {
+      await locker.$disconnect();
+    }
+  }, 180_000);
+
   it("makes a removal wait behind a decline that already holds the grant", async () => {
     const f = await fixture();
     const application = await f.apply(f.a.id, "Held Group");
