@@ -28,7 +28,7 @@ type Tx = Prisma.TransactionClient;
 export type SponsorContactInput = { name: string; email: string; role: string; isPrimary: boolean };
 export type SponsorContactResult =
   | { ok: true; warning: string | null }
-  | { ok: false; reason: 'denied' | 'missing' | 'invalid' | 'last' | 'grant'; error?: string };
+  | { ok: false; reason: 'denied' | 'missing' | 'invalid' | 'last' | 'grant' | 'primary'; error?: string };
 
 /** The new address would let an account in without a fresh invitation. */
 class ImplicitGrant extends Error {}
@@ -85,6 +85,18 @@ async function assertNoImplicitGrant(tx: Tx, sponsorId: string, email: string, e
   if (sponsor.clerkUserId && boundMailboxes(sponsor.clerkUserId, evidence)?.includes(email)) {
     throw new ImplicitGrant();
   }
+}
+
+// A promotion redirects organizer mail at every sponsorship. Throw to roll
+// back any embedded contact materialized earlier in the same transaction.
+class SharedPrimaryChange extends Error {}
+
+async function assertSingleSponsorship(tx: Tx, parent: Company) {
+  const sibling = await tx.eventSponsor.findFirst({
+    where: { sponsorId: parent.id, id: { not: parent.wizardEventSponsorId } },
+    select: { id: true },
+  });
+  if (sibling) throw new SharedPrimaryChange();
 }
 
 /**
@@ -151,6 +163,7 @@ async function manage(
       return parent ? run(tx, parent, evidence) : { ok: false, reason: 'denied' };
     });
   } catch (error) {
+    if (error instanceof SharedPrimaryChange) return { ok: false, reason: 'primary' };
     if (error instanceof ImplicitGrant) return { ok: false, reason: 'grant' };
     throw error;
   }
@@ -164,6 +177,10 @@ export async function addSponsorContact(
   return manage(eventSponsorId, actorId, async (tx, parent, evidence) => {
     await assertNoImplicitGrant(tx, parent.id, parsed.value.email, evidence);
     if (!await keepEmbeddedContact(tx, parent, parsed.value.email)) return { ok: false, reason: 'grant' };
+    // A first row at the embedded address preserves the same recipient.
+    if (parsed.value.isPrimary && await tx.orgPartnerContact.count({ where: { sponsorId: parent.id } }) > 0) {
+      await assertSingleSponsorship(tx, parent);
+    }
     const { warning } = await addOrgPartnerContact(parent, input, tx, evidence);
     return { ok: true, warning };
   });
@@ -185,13 +202,20 @@ export async function updateSponsorContact(
   if (!parsed.ok) return { ok: false, reason: 'invalid', error: parsed.error };
   return manage(eventSponsorId, actorId, async (tx, parent, evidence) => {
     const current = await tx.orgPartnerContact.findFirst({
-      where: { id: contactId, sponsorId: parent.id }, select: { email: true },
+      where: { id: contactId, sponsorId: parent.id }, select: { email: true, isPrimary: true },
     });
     if (!current || !stillAsSeen(current, seen)) return { ok: false, reason: 'missing' };
     const leaving = normalizeContactEmail(current.email);
     if (leaving !== parsed.value.email) {
       await assertNoImplicitGrant(tx, parent.id, parsed.value.email, evidence);
       await assertNoSiblingLoss(tx, parent, contactId, leaving, evidence);
+    }
+    // Unchecking the only row keeps it primary in the shared writer.
+    const promotes = !current.isPrimary && parsed.value.isPrimary;
+    const demotes = current.isPrimary && !parsed.value.isPrimary &&
+      await tx.orgPartnerContact.count({ where: { sponsorId: parent.id } }) > 1;
+    if (promotes || demotes || (current.isPrimary && leaving !== parsed.value.email)) {
+      await assertSingleSponsorship(tx, parent);
     }
     const { warning } = await updateOrgPartnerContact(parent, contactId, input, tx, evidence);
     return { ok: true, warning };
@@ -203,12 +227,13 @@ export async function removeSponsorContact(
 ): Promise<SponsorContactResult> {
   return manage(eventSponsorId, actorId, async (tx, parent, evidence) => {
     const [current, others] = await Promise.all([
-      tx.orgPartnerContact.findFirst({ where: { id: contactId, sponsorId: parent.id }, select: { email: true } }),
+      tx.orgPartnerContact.findFirst({ where: { id: contactId, sponsorId: parent.id }, select: { email: true, isPrimary: true } }),
       tx.orgPartnerContact.count({ where: { sponsorId: parent.id, NOT: { id: contactId } } }),
     ]);
     if (!current || !stillAsSeen(current, seen)) return { ok: false, reason: 'missing' };
     if (others === 0) return { ok: false, reason: 'last', error: ONLY_CONTACT_DELETE_ERROR };
     await assertNoSiblingLoss(tx, parent, contactId, normalizeContactEmail(current.email), evidence);
+    if (current.isPrimary) await assertSingleSponsorship(tx, parent);
     await deleteOrgPartnerContact(parent, contactId, tx, evidence);
     return { ok: true, warning: null };
   });
