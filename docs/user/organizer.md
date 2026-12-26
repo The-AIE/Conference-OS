@@ -232,6 +232,8 @@ they are not shown on the public link-only page.
 
 Use the event sponsorship workspace to manage sponsor tiers, organizations, public assets, offers, and virtual-booth information. Review every public logo, link, description, and benefit before publishing it. Sponsor access is organizer-provisioned, and private contracts or internal notes must not be exposed on public sponsor pages.
 
+Open **Entitlements** in that workspace to set ticket quantities and attendee-report access for an event-owned tier, an add-on, or a sponsorship exception. A blank quantity omits that ticket type. Zero is an explicit limit of zero. An exception requires a business reason and records the acting organizer as approver. Saving a source does not turn the rules on: ticket and attendee-report switches stay off until you activate them. Leave those switches off until package policy is decided. This screen does not yet warn when a reduction falls below issued passes, and it does not retire an exception before community-partner removal.
+
 To grant physical booth access for a specific purchase, open **Sponsors** in
 the event sponsorship workspace, expand the sponsor, and check **Booth access**
 beside that purchase under **Add-ons**. Removing and re-adding a purchase

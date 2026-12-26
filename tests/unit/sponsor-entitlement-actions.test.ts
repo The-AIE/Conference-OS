@@ -1,0 +1,85 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
+  eventFindUnique: vi.fn(),
+  loadEditor: vi.fn(),
+  savePolicy: vi.fn(),
+  saveSource: vi.fn(),
+  revalidatePath: vi.fn(),
+}));
+
+vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
+vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.eventFindUnique } } }));
+vi.mock("@/lib/sponsor-entitlement-writes", () => ({
+  loadSponsorEntitlementEditor: mocks.loadEditor,
+  saveSponsorEntitlementPolicy: mocks.savePolicy,
+  saveSponsorEntitlementSource: mocks.saveSource,
+}));
+vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
+
+import {
+  loadSponsorEntitlementEditorAction,
+  saveSponsorEntitlementPolicyAction,
+  saveSponsorEntitlementSourceAction,
+} from "../../src/app/(admin)/organizer/events/[slug]/sponsorship/entitlement-actions";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireAdmin.mockResolvedValue("org-1");
+  mocks.eventFindUnique.mockResolvedValue({ id: "event-a", slug: "acme-2027" });
+  mocks.loadEditor.mockResolvedValue({ policy: { ticketsConfigured: false, reportsConfigured: false }, sources: [] });
+  mocks.savePolicy.mockResolvedValue({});
+  mocks.saveSource.mockResolvedValue({});
+});
+
+describe("sponsor entitlement actions (#877)", () => {
+  it("loads the editor only after event permission and a matching slug", async () => {
+    const result = await loadSponsorEntitlementEditorAction("acme-2027");
+    expect(result.success).toBe(true);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", { eventSlug: "acme-2027" });
+    expect(mocks.loadEditor).toHaveBeenCalledWith(expect.anything(), "event-a");
+  });
+
+  it("does not write when the caller is unauthorized", async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error("Unauthorized"));
+    const result = await saveSponsorEntitlementSourceAction("acme-2027", {
+      kind: "tier", targetId: "tier-a", allowances: [], attendeeReportAllowed: null,
+    });
+    expect(result.success).toBe(false);
+    expect(mocks.saveSource).not.toHaveBeenCalled();
+  });
+
+  it("saves a source as the acting organizer", async () => {
+    const result = await saveSponsorEntitlementSourceAction("acme-2027", {
+      kind: "exception", targetId: "es-a", allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }],
+      attendeeReportAllowed: true, approvalReason: "Synthetic adjustment",
+    });
+    expect(result).toEqual({ success: true });
+    expect(mocks.saveSource).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+    }));
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/events/acme-2027/sponsorship");
+  });
+
+  it("saves policy switches for the slug event", async () => {
+    const result = await saveSponsorEntitlementPolicyAction("acme-2027", {
+      ticketsConfigured: true, reportsConfigured: false,
+    });
+    expect(result).toEqual({ success: true });
+    expect(mocks.savePolicy).toHaveBeenCalledWith(expect.anything(), {
+      eventId: "event-a", actorId: "org-1", ticketsConfigured: true, reportsConfigured: false,
+    });
+  });
+});

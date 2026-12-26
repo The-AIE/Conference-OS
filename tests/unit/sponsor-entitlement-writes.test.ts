@@ -1,0 +1,218 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { describe, expect, it } from "vitest";
+import { resolveSponsorEntitlements } from "@/lib/sponsor-entitlements";
+import {
+  loadSponsorEntitlementEditor,
+  saveSponsorEntitlementPolicy,
+  saveSponsorEntitlementSource,
+  type SponsorEntitlementWriteDb,
+} from "@/lib/sponsor-entitlement-writes";
+
+type Store = {
+  events: Set<string>;
+  tickets: { id: string; eventId: string; name: string }[];
+  tiers: { id: string; eventId: string | null; name: string }[];
+  addOns: { id: string; eventId: string; name: string }[];
+  sponsorships: { id: string; eventId: string; companyName: string }[];
+  policies: Map<string, { eventId: string; ticketsConfigured: boolean; reportsConfigured: boolean }>;
+  sources: {
+    id: string; eventId: string; tierId: string | null; addOnId: string | null; eventSponsorId: string | null;
+    attendeeReportAllowed: boolean | null; approvedByUserId: string | null; approvedAt: Date | null;
+    approvalReason: string | null; allowances: { ticketTypeId: string; quantity: number }[];
+  }[];
+  audits: object[];
+  failAudit: boolean;
+};
+
+function memoryDb(store: Store): SponsorEntitlementWriteDb {
+  const db: SponsorEntitlementWriteDb = {
+    $transaction: async fn => {
+      const snap = structuredClone({
+        policies: [...store.policies.entries()], sources: store.sources, audits: store.audits,
+      });
+      try { return await fn(db); }
+      catch (error) {
+        store.policies = new Map(snap.policies);
+        store.sources = snap.sources;
+        store.audits = snap.audits;
+        throw error;
+      }
+    },
+    event: { findUnique: async ({ where }) => store.events.has(where.id) ? { id: where.id } : null },
+    sponsorEntitlementPolicy: {
+      findUnique: async ({ where }) => store.policies.get(where.eventId) ?? null,
+      upsert: async ({ where, create, update }) => {
+        const current = store.policies.get(where.eventId);
+        const next = current ? { ...current, ...update } : { ...create };
+        store.policies.set(where.eventId, next);
+        return next;
+      },
+    },
+    sponsorEntitlementSource: {
+      findMany: async ({ where }) => store.sources.filter(s => s.eventId === where.eventId),
+      findFirst: async ({ where }) => store.sources.find(s =>
+        s.eventId === where.eventId &&
+        (where.tierId === undefined || s.tierId === where.tierId) &&
+        (where.addOnId === undefined || s.addOnId === where.addOnId) &&
+        (where.eventSponsorId === undefined || s.eventSponsorId === where.eventSponsorId)
+      ) ?? null,
+      create: async ({ data }) => {
+        const row = { id: `src-${store.sources.length + 1}`, allowances: [], ...data };
+        store.sources.push(row);
+        return row;
+      },
+      update: async ({ where, data }) => {
+        const row = store.sources.find(s => s.id === where.id);
+        if (!row) throw new Error("missing source");
+        Object.assign(row, data);
+        return row;
+      },
+    },
+    sponsorTicketAllowance: {
+      deleteMany: async ({ where }) => {
+        const row = store.sources.find(s => s.id === where.sourceId && s.eventId === where.eventId);
+        if (row) row.allowances = [];
+      },
+      createMany: async ({ data }) => {
+        for (const item of data) {
+          store.sources.find(s => s.id === item.sourceId)?.allowances.push({
+            ticketTypeId: item.ticketTypeId, quantity: item.quantity,
+          });
+        }
+      },
+    },
+    ticketType: { findMany: async ({ where }) => store.tickets.filter(t => t.eventId === where.eventId) },
+    sponsorTier: { findMany: async ({ where }) => store.tiers.filter(t => t.eventId === where.eventId).map(({ id, name }) => ({ id, name })) },
+    sponsorAddOn: { findMany: async ({ where }) => store.addOns.filter(a => a.eventId === where.eventId) },
+    eventSponsor: {
+      findMany: async ({ where }) => store.sponsorships.filter(s => s.eventId === where.eventId)
+        .map(s => ({ id: s.id, sponsor: { companyName: s.companyName } })),
+      findFirst: async ({ where }) => {
+        const row = store.sponsorships.find(s => s.id === where.id && s.eventId === where.eventId);
+        return row ? { id: row.id } : null;
+      },
+    },
+    auditLog: { create: async ({ data }) => {
+      if (store.failAudit) throw new Error("audit failed");
+      store.audits.push(data);
+      return data;
+    } },
+  };
+  return db;
+}
+
+function fixture() {
+  const store: Store = {
+    events: new Set(["event-a", "event-b"]),
+    tickets: [
+      { id: "ticket-a", eventId: "event-a", name: "Conference" },
+      { id: "ticket-b", eventId: "event-b", name: "Other" },
+    ],
+    tiers: [
+      { id: "tier-a", eventId: "event-a", name: "Gold" },
+      { id: "tier-global", eventId: null, name: "Global" },
+      { id: "tier-b", eventId: "event-b", name: "Away" },
+    ],
+    addOns: [
+      { id: "addon-a", eventId: "event-a", name: "Lunch" },
+      { id: "addon-b", eventId: "event-b", name: "Away lunch" },
+    ],
+    sponsorships: [
+      { id: "es-a", eventId: "event-a", companyName: "River Guild" },
+      { id: "es-b", eventId: "event-b", companyName: "Harbor" },
+    ],
+    policies: new Map(), sources: [], audits: [], failAudit: false,
+  };
+  return { store, db: memoryDb(store) };
+}
+
+describe("sponsor entitlement writes (#877)", () => {
+  it("saves a tier source without activating either category", async () => {
+    const { store, db } = fixture();
+    await saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 0 }], attendeeReportAllowed: false,
+    });
+    expect(store.policies.get("event-a")).toEqual({
+      eventId: "event-a", ticketsConfigured: false, reportsConfigured: false,
+    });
+    expect(store.sources[0]?.allowances).toEqual([{ ticketTypeId: "ticket-a", quantity: 0 }]);
+    expect(store.audits).toHaveLength(1);
+    const resolved = resolveSponsorEntitlements({
+      sponsorship: { id: "es-a", eventId: "event-a", tierId: "tier-a" },
+      policy: store.policies.get("event-a") ?? null,
+      ticketRules: [], purchases: [],
+      sources: store.sources.map(s => ({ ...s, allowances: s.allowances.map(a => ({ ...a, eventId: s.eventId })) })),
+    });
+    expect(resolved.tickets).toEqual({ configured: false });
+  });
+
+  it("records the acting organizer and reason on an exception", async () => {
+    const { store, db } = fixture();
+    await saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }], attendeeReportAllowed: true,
+      approvalReason: "Synthetic adjustment",
+    });
+    expect(store.sources[0]).toMatchObject({
+      eventSponsorId: "es-a", approvedByUserId: "org-1", approvalReason: "Synthetic adjustment",
+    });
+    expect(store.sources[0]?.approvedAt).toBeInstanceOf(Date);
+  });
+
+  it("rejects a foreign tier, add-on, sponsorship, ticket, or global tier and writes nothing", async () => {
+    const { store, db } = fixture();
+    const base = { eventId: "event-a", actorId: "org-1", allowances: [] as { ticketTypeId: string; quantity: number }[], attendeeReportAllowed: null };
+    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "tier", targetId: "tier-b" })).rejects.toThrow(/Tier is not in this event/);
+    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "tier", targetId: "tier-global" })).rejects.toThrow(/Tier is not in this event/);
+    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "addOn", targetId: "addon-b" })).rejects.toThrow(/Add-on is not in this event/);
+    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "exception", targetId: "es-b", approvalReason: "x" })).rejects.toThrow(/Sponsorship is not in this event/);
+    await expect(saveSponsorEntitlementSource(db, {
+      ...base, kind: "tier", targetId: "tier-a", allowances: [{ ticketTypeId: "ticket-b", quantity: 1 }],
+    })).rejects.toThrow(/Ticket type is not in this event/);
+    expect(store.sources).toEqual([]);
+    expect(store.audits).toEqual([]);
+  });
+
+  it("requires an exception reason and refuses a reason on a tier", async () => {
+    const { db } = fixture();
+    await expect(saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      allowances: [], attendeeReportAllowed: null, approvalReason: "  ",
+    })).rejects.toThrow();
+    await expect(saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      allowances: [], attendeeReportAllowed: null, approvalReason: "not allowed",
+    })).rejects.toThrow(/Only an exception/);
+  });
+
+  it("rolls the source back when the audit write fails", async () => {
+    const { store, db } = fixture();
+    store.failAudit = true;
+    await expect(saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "addOn", targetId: "addon-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: null,
+    })).rejects.toThrow(/audit failed/);
+    expect(store.sources).toEqual([]);
+    expect(store.policies.size).toBe(0);
+  });
+
+  it("activates ticket and report switches independently and lists only this event", async () => {
+    const { store, db } = fixture();
+    await saveSponsorEntitlementPolicy(db, {
+      eventId: "event-a", actorId: "org-1", ticketsConfigured: true, reportsConfigured: false,
+    });
+    await saveSponsorEntitlementSource(db, {
+      eventId: "event-b", actorId: "org-2", kind: "tier", targetId: "tier-b",
+      allowances: [], attendeeReportAllowed: null,
+    });
+    const editor = await loadSponsorEntitlementEditor(db, "event-a");
+    expect(editor.policy).toEqual({ ticketsConfigured: true, reportsConfigured: false });
+    expect(editor.tiers.map(t => t.id)).toEqual(["tier-a"]);
+    expect(editor.sources).toEqual([]);
+    expect(store.audits).toHaveLength(2);
+  });
+});
