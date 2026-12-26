@@ -60,6 +60,7 @@ import {
   currentDeleteMemberships,
   deletePreviewVersion,
   lateDeleteTargets,
+  reportRestoredInvitations,
   deleteNotes,
   keptEventNames,
   ownInvitationError,
@@ -590,6 +591,7 @@ export async function deletePersonAccessAction(input: {
   if (userId) await recheckInvitationOwner(userId, found);
 
   let removedRoles = 0;
+  const removedMemberIds = new Set<string>();
   // Events whose removal committed but whose activity entry was not written.
   // Whether the address check is stale: a removal ran, or the final read added
   // rows, since it was last read. Before an unlinked invitation then, every
@@ -600,9 +602,7 @@ export async function deletePersonAccessAction(input: {
   // The rows on the confirmed list (removed or left in place). A late row that
   // was one of them only became removable (for example, they linked it while
   // Delete ran); a late row that wasn't is access added after the confirmation.
-  const previewedIds = new Set(
-    [...found.targets, ...found.linkedElsewhere, ...found.sharedEmail, ...found.unconfirmedEmail].map((m) => m.memberId)
-  );
+  const previewedRoles = new Map([...found.targets, ...found.linkedElsewhere, ...found.sharedEmail, ...found.unconfirmedEmail].map((m) => [m.memberId, m.role] as const));
   const currentTarget = (membership: AccessMembership) =>
     found.targets.find((target) => target.memberId === membership.memberId);
   // Then one more read: roles still this person's join the list (r4696390820).
@@ -610,6 +610,7 @@ export async function deletePersonAccessAction(input: {
   // Set when a late row queued by the final read was removed; one more read then checks for restored roles.
   let removedAfterSweep = false;
   let removingLate = false;
+  let lateAlreadyGone = false;
   for (let index = 0; index < selected.length || !swept; index += 1) {
     if (index === selected.length) {
       swept = true;
@@ -617,7 +618,7 @@ export async function deletePersonAccessAction(input: {
       if (!late) return stopped("every role", "the final check for roles still theirs failed", done, " Check the event Team pages.");
       // A role that became theirs after the confirmation was not in the
       // preview: stop before removing it and ask for a new confirmation.
-      if (late.some((m) => !previewedIds.has(m.memberId))) {
+      if (late.some((m) => previewedRoles.get(m.memberId) !== m.role)) {
         return stopped("every role", "their access changed since you confirmed; review it and confirm again", done);
       }
       selected.push(...late);
@@ -699,24 +700,26 @@ export async function deletePersonAccessAction(input: {
     touchedPaths.push(teamPath(result.event.slug));
     // Removing by id, `removed: false` means the row is no longer ACTIVE:
     // another admin removed it since the read. That role is already gone.
-    if (!result.removed) continue;
+    if (!result.removed) { if (removingLate) lateAlreadyGone = true; continue; }
     removedRoles += 1;
+    removedMemberIds.add(membership.memberId);
     if (result.activityRecorded === false) unlogged.push(result.event.name);
     if (removingLate) removedAfterSweep = true;
     done.push(`${result.event.name} role`);
   }
 
   afterWrite(touchedPaths);
-  // One more read after late removals: restored roles and roles still theirs.
-  const recheck = userId && removedAfterSweep ? await lateDeleteTargets(userId, found, selected) : [];
+  // One more read after late removals, or when a late row was already gone: restored roles and roles still theirs.
+  const recheck = userId && (removedAfterSweep || lateAlreadyGone) ? await lateDeleteTargets(userId, found, selected) : [];
+  const invitationRecheckFailed = !userId && removedMemberIds.size > 0 ? await reportRestoredInvitations(invitationKeys, removedMemberIds, found) : false;
   const leftNote = deleteNotes(found, who, unlogged);
   const parts: string[] = [];
   if (siteAdminRevoked) parts.push("site admin");
   if (mcpRevoked) parts.push("MCP access");
   if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
   // Roles the extra read still finds as theirs were not removed: incomplete.
-  if (!recheck || recheck.length > 0) {
-    const why = !recheck ? "the final check for roles still theirs failed. Check the event Team pages." : `${pluralize(recheck.length, "event role is", "event roles are")} still theirs. Review their access and confirm again if it should go.`;
+  if (!recheck || recheck.length > 0 || invitationRecheckFailed) {
+    const why = !recheck || invitationRecheckFailed ? "the final check for roles still theirs failed. Check the event Team pages." : `${pluralize(recheck.length, "event role is", "event roles are")} still theirs. Review their access and confirm again if it should go.`;
     return failure(`${done.length === 0 ? `${who}:` : `Removed ${parts.join(", ")} for ${who}, but`} ${why}${leftNote}`);
   }
   // A role this deletion removed that is active again is still theirs, so the

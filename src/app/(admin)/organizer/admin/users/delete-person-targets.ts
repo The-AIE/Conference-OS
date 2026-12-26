@@ -277,6 +277,29 @@ export async function lateDeleteTargets(
   return late;
 }
 
+/**
+ * Invitation-only Delete has no account to sweep by. Read its invitations
+ * once more after the removals: one this request removed that is active
+ * again was added back by another admin, and is reported, not removed.
+ * Returns true when that read fails, so Delete reports the check as failed.
+ */
+export async function reportRestoredInvitations(
+  invitationKeys: ReadonlySet<string>,
+  removedMemberIds: ReadonlySet<string>,
+  found: DeleteMemberships
+): Promise<boolean> {
+  try {
+    const after = await currentDeleteMemberships(null, new Set(invitationKeys));
+    const active = [...after.targets, ...after.linkedElsewhere, ...after.sharedEmail, ...after.unconfirmedEmail];
+    const restored = active.filter((m) => removedMemberIds.has(m.memberId));
+    if (restored.length > 0) found.restored = [...(found.restored ?? []), ...restored];
+    return false;
+  } catch (error) {
+    logError("Users & roles delete invitation recheck failed", error, { scope: "users-and-roles" });
+    return true;
+  }
+}
+
 /** " Left in place: …" for the roles Delete reported rather than removed, or "". */
 export function leftInPlaceNote(
   { linkedElsewhere, sharedEmail, unconfirmedEmail, restored = [] }: DeleteMemberships,

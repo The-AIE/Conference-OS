@@ -189,9 +189,9 @@ export function UsersAndRolesClient({
   // Delete is bound to what the operator then confirms (#326).
   async function openDeleteConfirm(scope: TableScope, row: AccessPersonRow) {
     const generation = ++confirmGeneration.current;
+    setPending(null);
     setBusyKey("delete-preview:" + row.key);
-    setError(null);
-    setMessage(null);
+    setError(null); setMessage(null);
     try {
       const preview = await previewDeletePersonAction({ userId: row.userId, emails: deleteEmails(row) });
       if (generation !== confirmGeneration.current) return;

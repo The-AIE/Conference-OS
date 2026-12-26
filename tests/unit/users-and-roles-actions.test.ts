@@ -726,7 +726,7 @@ describe("site admin revocation guards", () => {
       expect(result).toEqual({
         success: false,
         error:
-          "Another site admin change is still running or couldn't be confirmed, so nothing was changed. Try again in a few minutes.",
+          "Another site admin change is still running or couldn't be confirmed, so nothing was changed. If an earlier change couldn't be confirmed, an operator must check the outcome and release its lease; otherwise try again in a few minutes.",
       });
       expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
       expect(claimTable.row?.id).toBe("claim_other");
@@ -754,7 +754,7 @@ describe("site admin revocation guards", () => {
       expect(result).toEqual({
         success: false,
         error:
-          "Another site admin change is still running or couldn't be confirmed, so nothing was changed. Try again in a few minutes.",
+          "Another site admin change is still running or couldn't be confirmed, so nothing was changed. If an earlier change couldn't be confirmed, an operator must check the outcome and release its lease; otherwise try again in a few minutes.",
       });
       expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
       // The other request's lease is untouched: not released by this one.
@@ -2950,6 +2950,68 @@ describe("delete a person from Users & roles", () => {
       emails: ["bob@example.com"],
     });
   });
+
+
+  it("reports an invitation-only role another admin added back, instead of success", async () => {
+    const a = activeMembership("evt_a", "pat@example.com", null);
+    const b = activeMembership("evt_b", "pat@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([a, b]);
+    // The default read hides removed rows. Here another admin re-adds A
+    // (same row id, ACTIVE again) after this Delete removed it.
+    const base = mocks.listActiveAccessMembershipsFor.getMockImplementation()!;
+    mocks.listActiveAccessMembershipsFor.mockImplementation(async (args: { userId: string | null; emails: string[] }) => {
+      const rows = (await base(args)) as Array<{ memberId: string }>;
+      const removedA = mocks.memberUpdateMany.mock.calls.some(([arg]) => arg.where.id === a.memberId);
+      return removedA && !rows.some((row) => row.memberId === a.memberId) ? [...rows, a] : rows;
+    });
+
+    const result = await deletePerson({ userId: null, emails: ["pat@example.com"], confirmed: true });
+
+    expect(removedIds()).toEqual([a.memberId, b.memberId]);
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(/the deletion is incomplete/);
+    expect(result.success === false && result.error).toMatch(
+      /Left in place: the Event evt_a role, which another admin added back during this deletion/
+    );
+  });
+
+  it("stops when a previewed invitation changes role before the final read links it", async () => {
+    // shared@example.com has two verified owners, so the invitation is kept
+    // and shown as left in place, with role ADMIN. Another admin changes it
+    // to OWNER and Bob links it before Delete's final read.
+    mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : {
+      ...BOB,
+      verifiedPrimaryEmail: "shared@example.com",
+      role: null,
+      mcpAdmin: false,
+    }));
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob", "user_twin"]);
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: "Event " + where.id,
+      slug: where.id,
+    }));
+    const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+    const invitation = activeMembership("evt_b", "shared@example.com", null);
+    mocks.listActiveAccessMemberships.mockImplementation(async () =>
+      mocks.memberUpdateMany.mock.calls.length === 0
+        ? [linked, invitation]
+        : [{ ...invitation, userId: "user_bob", role: "OWNER" }]
+    );
+    mocks.memberFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) => {
+      if (where.id === invitation.memberId) {
+        return { id: invitation.memberId, role: "OWNER", email: invitation.email, userId: "user_bob" };
+      }
+      return { id: where.id, role: "ADMIN", email: linked.email, userId: "user_bob" };
+    });
+
+    const result = await deletePerson({ userId: "user_bob", confirmed: true });
+
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(/their access changed since you confirmed/);
+    expect(removedIds()).toEqual([linked.memberId]);
+  });
+
 
 });
 

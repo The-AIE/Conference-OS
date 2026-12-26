@@ -77,7 +77,7 @@ export async function revokeSiteAdminSerialized(input: {
   }
   if (!lease) {
     return refused(
-      "Another site admin change is still running or couldn't be confirmed, so nothing was changed. Try again in a few minutes."
+      "Another site admin change is still running or couldn't be confirmed, so nothing was changed. If an earlier change couldn't be confirmed, an operator must check the outcome and release its lease; otherwise try again in a few minutes."
     );
   }
 
