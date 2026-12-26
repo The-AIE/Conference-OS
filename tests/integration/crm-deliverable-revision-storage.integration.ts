@@ -184,4 +184,16 @@ describeWithPostgres("sponsor deliverable revision storage (#890)", getDb => {
     });
     expect(await db.crmDeliverable.findUniqueOrThrow({ where: { id: unscoped.id } })).toEqual(remaining);
   }, 60_000);
+
+  it("deletes a sponsorship with raw SQL while a revision exists and still clears the deliverable", async () => {
+    const { db, current, one, first } = await fixture();
+    await withSql(async sql => {
+      await sql.query(insertRevision, row(first.id, current.id, one.id, 1, "MATERIALS", { title: "Keep until parent delete" }));
+      await sql.query('DELETE FROM "EventSponsor" WHERE id = $1', [one.id]);
+    });
+    expect(await db.crmDeliverableRevision.count({ where: { eventSponsorId: one.id } })).toBe(0);
+    expect(await db.crmDeliverable.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({
+      eventSponsorId: null, name: "Logo pack",
+    });
+  }, 60_000);
 });

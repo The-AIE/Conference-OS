@@ -1752,7 +1752,7 @@ model EventSponsor {
   compTickets     SponsorCompTicket[] // #139
   /// #889: CRM deliverables scoped to this event sponsor (e.g. booth graphics).
   deliverables    CrmDeliverable[]
-  /// #890: append-only sponsor submissions scoped to this sponsorship.
+  /// #890: numbered sponsor submissions scoped to this sponsorship.
   deliverableRevisions CrmDeliverableRevision[]
   /// #1249 F-39: booth staff scanning credentials (hash-only; never plaintext).
   boothStaffTokens BoothStaffToken[]
@@ -4806,9 +4806,11 @@ enum CrmDeliverableSubmissionKind {
   DEMO
 }
 
-/// #890. Append-only numbered submission for one CRM deliverable.
+/// #890. Numbered submission for one CRM deliverable.
 /// Existing deliverables keep working with no revisions. A later writer (#894)
 /// inserts the next revision; it never updates or deletes a stored row.
+/// Append-only is that writer contract. This schema installs no database
+/// trigger and does not claim database-level immutability.
 model CrmDeliverableRevision {
   id             String                         @id @default(cuid())
   deliverableId  String

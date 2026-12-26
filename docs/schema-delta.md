@@ -22,8 +22,7 @@ working with no revisions. Organizers still mark receipt by hand until
   on two deliverables is allowed. A duplicate number on one deliverable
   is rejected. Writers insert `max(revision)+1` and treat a unique
   conflict as a stale submit.
-- Rows are append-only. There is no `updatedAt`. Later writers insert;
-  they do not update or delete a stored revision. Prior versions stay.
+- There is no `updatedAt`.
 - `kind` is `MATERIALS`, `SESSION` or `DEMO`. `payload` is a JSON object
   whose keys are limited by kind:
   - MATERIALS: required `title`; optional `url`, `notes`, `fileUrl`
@@ -38,6 +37,15 @@ working with no revisions. Organizers still mark receipt by hand until
   sponsorship deletes its revisions and still clears
   `CrmDeliverable.eventSponsorId` as before. Existing deliverables with
   no revisions are unchanged.
+
+### Writer contract
+
+- Later writers insert the next revision and leave prior versions in
+  place. Append-only is that writer contract for #894, matching volunteer
+  waiver text: this schema installs no database trigger and does not
+  claim database-level immutability. A SQL `UPDATE` or `DELETE` of a
+  stored revision currently succeeds. Parent deletion still cascades
+  those rows.
 
 ### Privacy, export, erasure and account deletion
 
@@ -57,7 +65,8 @@ working with no revisions. Organizers still mark receipt by hand until
   at write time. A stale revision conflicts without writing. Waived
   items stay read-only. `SponsorBenefitStatus` is not updated.
 - Read the latest revision by `deliverableId` ordered by `revision`
-  descending. Do not rewrite an earlier payload.
+  descending. Insert the next revision. Do not update or delete a stored
+  row.
 
 ### #890 release checks
 
