@@ -653,6 +653,40 @@ describeWithPostgres('bounded pending-refund sweep (#665)', getDb => {
     expect(seam.create).not.toHaveBeenCalled();
   });
 
+  it('does not retry a failed ordinary-checkout activity that has no sessionId', async () => {
+    const { db, event, registration } = await seat();
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    await db.domainEvent.create({ data: {
+      id: 'act_nosession_' + registration.id, name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        refundStatus: 'failed', stripePaymentId: 'pi_nosession_checkout', stripeRefundId: 're_nosession_checkout',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 0, retryAt: now.getTime() - 1_000,
+      },
+    } });
+    await retryDueInvoiceRefunds({ now });
+    expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it('retries a failed invoice activity that has no sessionId when the subject is invoice-owned', async () => {
+    const { db, event, registration } = await seat();
+    await invoiceOwn(db, event.id, registration.id);
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    await db.domainEvent.create({ data: {
+      id: 'act_nosession_invoice_' + registration.id, name, eventId: event.id, actorType: 'SYSTEM', dispatchedAt: now, createdAt: now,
+      payload: {
+        refundStatus: 'failed', stripePaymentId: 'pi_nosession_invoice', stripeRefundId: 're_nosession_invoice',
+        subjectKind: 'registration', subjectId: registration.id, refundAttempt: 0, retryAt: now.getTime() - 1_000,
+      },
+    } });
+    const result = await retryDueInvoiceRefunds({ now });
+    expect(result.attempted).toBe(1);
+    expect(seam.create).toHaveBeenCalledTimes(1);
+    expect(seam.create).toHaveBeenCalledWith(
+      { payment_intent: 'pi_nosession_invoice' },
+      expect.objectContaining({ idempotencyKey: expect.stringContaining(':attempt-') }),
+    );
+  });
+
   it('does not recover a failed orphan ledger row for an ordinary checkout subject', async () => {
     const { db, event, registration } = await seat();
     vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');

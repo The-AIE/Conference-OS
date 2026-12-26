@@ -381,11 +381,53 @@ export async function retryDueInvoiceRefunds(
       if (!payment || !subjectId) return null;
       return knownPending.find(row => row.paymentIntentId === payment && row.subjectId === subjectId) ?? null;
     };
+    // A terminal refund delivery can write a failed activity with no sessionId.
+    // Without a cs_ session or an invoice marker on the payload, ownership comes
+    // from the subject ticket order or invoice capture evidence, same as an orphan.
+    const unmarkedSubjects = async (kind: 'REGISTRATION' | 'GROUP_ORDER') => {
+      const ids = [...new Set([
+        ...parsed.flatMap(({ payload }) => {
+          const checkoutSession = typeof payload.sessionId === 'string' && payload.sessionId.startsWith('cs_');
+          if (checkoutSession || invoiceOwned(payload)) return [];
+          const group = payload.subjectKind === 'group_order' || payload.subjectKind === 'GROUP_ORDER';
+          if ((kind === 'GROUP_ORDER') !== group) return [];
+          return typeof payload.subjectId === 'string' && payload.subjectId.length > 0 ? [payload.subjectId] : [];
+        }),
+        // A matched activity can sit outside this page and still be recovered from the failed ledger.
+        ...failedOnly.filter(row => (row.subjectKind === 'GROUP_ORDER') === (kind === 'GROUP_ORDER')).map(row => row.subjectId),
+      ])];
+      if (!ids.length) return new Set<string>();
+      const found = kind === 'GROUP_ORDER'
+        ? await tx.groupOrder.findMany({ where: { id: { in: ids }, ticketOrderId: { not: null } }, select: { id: true } })
+        : await tx.registration.findMany({ where: { id: { in: ids }, ticketOrderId: { not: null } }, select: { id: true } });
+      return new Set(found.map(row => row.id));
+    };
+    const unmarkedRegistrations = await unmarkedSubjects('REGISTRATION');
+    const unmarkedGroups = await unmarkedSubjects('GROUP_ORDER');
+    const unmarkedPayments = [...new Set(parsed.flatMap(({ payload }) => {
+      const checkoutSession = typeof payload.sessionId === 'string' && payload.sessionId.startsWith('cs_');
+      if (checkoutSession || invoiceOwned(payload)) return [];
+      const payment = stripeObjectId(payload.stripePaymentId, 'pi') ?? stripeObjectId(pendingFor(payload)?.paymentIntentId, 'pi');
+      return payment ? [payment] : [];
+    })), ...failedOnly.map(row => row.paymentIntentId)];
+    const unmarkedCaptures = unmarkedPayments.length
+      ? await tx.auditLog.findMany({ where: { id: { in: unmarkedPayments.map(captureId) }, action: 'invoice.capture' }, select: { id: true } })
+      : [];
+    const unmarkedCapturedPayments = new Set(unmarkedCaptures.map(row => row.id));
+    const activityInvoiceEvidence = (payload: Payload) => {
+      const subjectId = typeof payload.subjectId === 'string' ? payload.subjectId : null;
+      const group = payload.subjectKind === 'group_order' || payload.subjectKind === 'GROUP_ORDER';
+      if (subjectId && (group ? unmarkedGroups : unmarkedRegistrations).has(subjectId)) return true;
+      const payment = stripeObjectId(payload.stripePaymentId, 'pi') ?? stripeObjectId(pendingFor(payload)?.paymentIntentId, 'pi');
+      return payment != null && unmarkedCapturedPayments.has(captureId(payment));
+    };
     const eligible = (row: PageRow, payload: Payload) => {
       if (payload.disposition === 'manual_review' || payload.refundRetrySuppressed === true) return null;
       // The activity can still read failed when a later succeeded delivery did not update it.
       if (alreadyRefunded(payload.subjectId, stripeObjectId(payload.stripePaymentId, 'pi') ?? stripeObjectId(pendingFor(payload)?.paymentIntentId, 'pi'))) return null;
-      if (typeof payload.sessionId === 'string' && payload.sessionId.startsWith('cs_') && !invoiceOwned(payload)) return null;
+      const checkoutSession = typeof payload.sessionId === 'string' && payload.sessionId.startsWith('cs_');
+      if (checkoutSession && !invoiceOwned(payload)) return null;
+      if (!checkoutSession && !invoiceOwned(payload) && !activityInvoiceEvidence(payload)) return null;
       const pending = pendingFor(payload);
       const failedActivity = payload.refundStatus === 'failed';
       // Pending activity whose ledger later failed is due now. A failed activity still waits on retryAt.
