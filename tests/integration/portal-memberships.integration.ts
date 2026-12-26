@@ -15,6 +15,7 @@ vi.mock('@/lib/db', () => ({ get prisma() { return state.db; } }));
 vi.mock('@/lib/auth', () => ({
   requireAuth: async () => state.actor.id, getCurrentUser: async () => state.actor,
   isClerkConfigured: true, isIdentityProviderConfigured: () => true,
+  requireAdminOrDemoEvent: async () => { throw Error('organizer auth is not reachable from the sponsor portal'); },
   resolveCurrentIdentity: async () => ({ status: 'ok', actor: state.actor, subject: state.actor.id }),
   requirePageActor: async () => {
     if (!state.signedIn) throw Error('signed out');

@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   effectiveBenefits: vi.fn(),
   listBooths: vi.fn(),
   getCompTicketUsage: vi.fn(),
+  sponsorFindFirst: vi.fn(),
 }));
 
 vi.mock("@/lib/sponsor-access", async original => ({
@@ -24,6 +25,7 @@ vi.mock("@/lib/sponsor-access", async original => ({
 }));
 vi.mock("@/lib/auth", () => ({
   requireAuthOrDemoEventSponsor: mocks.access,
+  requireAdminOrDemoEvent: vi.fn(),
   getCurrentUser: mocks.currentUser,
 }));
 
@@ -33,6 +35,7 @@ vi.mock("@/lib/db", () => ({
     sponsorCompTicket: { findMany: mocks.compTicketFindMany },
     registration: { findMany: mocks.registrationFindMany },
     ticketType: { findMany: mocks.ticketTypeFindMany },
+    sponsor: { findFirst: mocks.sponsorFindFirst },
   },
 }));
 
@@ -120,7 +123,10 @@ function pageProps() {
 }
 
 type DashboardProps = {
-  companyProfile: ReactElement<{ company: object }> | null;
+  // #876: the profile panel is followed by the company contacts panel.
+  companyProfile: ReactElement<{
+    children: [ReactElement<{ company: object }>, ReactElement<Record<string, unknown>>];
+  }> | null;
   eventSponsor: Record<string, unknown>;
   passesPanel: CompPassesPanel;
   addOns: Array<Record<string, unknown>>;
@@ -152,6 +158,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       id: EVENT_SPONSOR_ID,
       eventId: "event-demo",
       sponsorId: "sponsor-real",
+      deliverables: [],
       customBenefits: { compTicketAllotment: OVERRIDE_ALLOTMENT },
       logoUrl: null,
       event: {
@@ -369,6 +376,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       }),
     );
     expect(query.select.reps).toBe(false);
+    expect(query.select.deliverables).toBe(false);
     expect(props.companyProfile).toBeNull();
     expect(query.select).not.toHaveProperty("contractUrl");
     expect(query.select).not.toHaveProperty("stripePaymentId");
@@ -388,6 +396,28 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     expect(mocks.compTicketFindMany).not.toHaveBeenCalled();
   });
 
+  it("reads current deadlines inside the authorized deal and rechecks access on reload", async () => {
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
+    const row = await mocks.eventSponsorFindUnique();
+    mocks.eventSponsorFindUnique.mockClear();
+    const item = { id: "a", name: "Logo", status: "PENDING", dueAt: null };
+    const getPanel = async (status: string) => {
+      mocks.eventSponsorFindUnique.mockResolvedValue({ ...row, deliverables: [{ ...item, status }] });
+      const page = await SponsorshipDetailPage(pageProps());
+      return page.props.children[1].props.children[0].props;
+    };
+    expect(await getPanel("PENDING")).toMatchObject({ items: [item], timeZone: "UTC" });
+    const query = mocks.eventSponsorFindUnique.mock.calls[0][0];
+    expect(query.where).toEqual({ id: EVENT_SPONSOR_ID, eventId: row.eventId, sponsorId: row.sponsorId });
+    expect(query.select.deliverables.where).toMatchObject({
+      eventId: row.eventId, eventSponsorId: EVENT_SPONSOR_ID,
+    });
+    expect(await getPanel("RECEIVED")).toMatchObject({ items: [{ ...item, status: "RECEIVED" }] });
+    mocks.sponsorAccessForUser.mockResolvedValue([]);
+    await expect(SponsorshipDetailPage(pageProps())).rejects.toThrow("NEXT_REDIRECT:/sponsor");
+    expect(mocks.eventSponsorFindUnique).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps site admin access without a sponsor assignment", async () => {
     mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "site-admin" });
     mocks.currentUser.mockResolvedValue({ id: "site-admin", role: "admin" });
@@ -403,6 +433,8 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     mocks.eventSponsorFindUnique.mockResolvedValue({ ...row, reps: [] });
     const legacy = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
     expect(dashboardPropsFrom(legacy).companyProfile).toBeNull();
+    // Contact names and addresses are not even read without current membership.
+    expect(mocks.sponsorFindFirst).not.toHaveBeenCalled();
     const query = mocks.eventSponsorFindUnique.mock.calls.at(-1)?.[0];
     expect(query.select.reps.where).toEqual({
       clerkUserId: "owner-user", isSponsorAdmin: true, removedAt: null,
@@ -412,8 +444,29 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     mocks.eventSponsorFindUnique.mockResolvedValue({
       ...row, reps: [{ id: "admin" }], sponsor: { ...row.sponsor, ...company },
     });
+    const contact = {
+      id: "contact-1", name: SPONSOR_CONTACT_NAME, email: SPONSOR_CONTACT_EMAIL, role: "OTHER",
+      isPrimary: true, createdAt: new Date(0),
+    };
+    mocks.sponsorFindFirst.mockResolvedValue({
+      contactName: "Legacy", contactEmail: "legacy@example.com", contacts: [contact],
+    });
     const admin = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
-    expect(dashboardPropsFrom(admin).companyProfile?.props.company).toEqual(company);
+    const [profile, contacts] = dashboardPropsFrom(admin).companyProfile?.props.children ?? [];
+    expect(profile?.props.company).toEqual(company);
+    expect(contacts?.props).toEqual({
+      eventSponsorId: EVENT_SPONSOR_ID, contacts: [contact],
+      embeddedName: "Legacy", embeddedEmail: "legacy@example.com",
+    });
+    // The contact read repeats the membership filter instead of trusting the earlier query.
+    expect(mocks.sponsorFindFirst.mock.calls[0][0].where).toEqual({
+      id: row.sponsorId,
+      events: { some: { id: EVENT_SPONSOR_ID, reps: { some: query.select.reps.where } } },
+    });
+    // A membership removed between the two reads returns no row and renders no contacts.
+    mocks.sponsorFindFirst.mockResolvedValue(null);
+    const raced = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
+    expect(dashboardPropsFrom(raced).companyProfile?.props.children[1]).toBeNull();
   });
 
   it("shows only the claimed attendee name to the owning sponsor", async () => {
