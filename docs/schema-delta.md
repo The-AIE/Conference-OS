@@ -21,6 +21,13 @@ render exactly as before until a later change reads the table.
 - `legacySlug` holds the name path the partner had before the record
   existed, when that path was unambiguous. It is unique within an event and
   follows the same format. Null means the partner had no name path.
+  **Bounded scope:** the legacy name path generator has no length limit, and
+  names up to 200 characters can produce segments up to 399 characters. This
+  change stores legacy paths of 80 characters or fewer only. An 81-character
+  path is refused, and must not be truncated, replaced by an ID or stored as
+  null, since each of those loses the old link. Storing longer paths is a
+  separate additive follow-up that must land before any change creates page
+  records.
 - `draft` and `published` are separate JSON objects. `revision` starts at 1
   and counts draft saves. `publishedRevision` can never exceed it.
 - DRAFT has no snapshot. PUBLISHED always has `published`,
