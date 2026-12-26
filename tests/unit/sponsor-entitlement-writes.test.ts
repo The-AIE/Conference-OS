@@ -143,6 +143,8 @@ function fixture() {
   return { store, db: memoryDb(store) };
 }
 
+const grant = (actorId: string) => async () => actorId;
+
 describe("sponsor entitlement writes (#877)", () => {
   it("saves a tier source without activating either category", async () => {
     const { store, db } = fixture();
@@ -170,7 +172,7 @@ describe("sponsor entitlement writes (#877)", () => {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
       allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }], attendeeReportAllowed: true,
       approvalReason: "Synthetic adjustment",
-    });
+    }, grant("org-1"));
     expect(store.sources[0]).toMatchObject({
       eventSponsorId: "es-a", approvedByUserId: "org-1", approvalReason: "Synthetic adjustment",
     });
@@ -180,13 +182,13 @@ describe("sponsor entitlement writes (#877)", () => {
   it("rejects a foreign tier, add-on, sponsorship, ticket, or global tier and writes nothing", async () => {
     const { store, db } = fixture();
     const base = { eventId: "event-a", actorId: "org-1", allowances: [] as { ticketTypeId: string; quantity: number }[], attendeeReportAllowed: null };
-    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "tier", targetId: "tier-b" })).rejects.toThrow(/Tier is not in this event/);
-    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "tier", targetId: "tier-global" })).rejects.toThrow(/Tier is not in this event/);
-    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "addOn", targetId: "addon-b" })).rejects.toThrow(/Add-on is not in this event/);
-    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "exception", targetId: "es-b", approvalReason: "x" })).rejects.toThrow(/Sponsorship is not in this event/);
+    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "tier", targetId: "tier-b" }, grant("org-1"))).rejects.toThrow(/Tier is not in this event/);
+    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "tier", targetId: "tier-global" }, grant("org-1"))).rejects.toThrow(/Tier is not in this event/);
+    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "addOn", targetId: "addon-b" }, grant("org-1"))).rejects.toThrow(/Add-on is not in this event/);
+    await expect(saveSponsorEntitlementSource(db, { ...base, kind: "exception", targetId: "es-b", approvalReason: "x" }, grant("org-1"))).rejects.toThrow(/Sponsorship is not in this event/);
     await expect(saveSponsorEntitlementSource(db, {
       ...base, kind: "tier", targetId: "tier-a", allowances: [{ ticketTypeId: "ticket-b", quantity: 1 }],
-    })).rejects.toThrow(/Ticket type is not in this event/);
+    }, grant("org-1"))).rejects.toThrow(/Ticket type is not in this event/);
     expect(store.sources).toEqual([]);
     expect(store.audits).toEqual([]);
   });
@@ -196,11 +198,11 @@ describe("sponsor entitlement writes (#877)", () => {
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
       allowances: [], attendeeReportAllowed: null, approvalReason: "  ",
-    })).rejects.toThrow();
+    }, grant("org-1"))).rejects.toThrow();
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
       allowances: [], attendeeReportAllowed: null, approvalReason: "not allowed",
-    })).rejects.toThrow(/Only an exception/);
+    }, grant("org-1"))).rejects.toThrow(/Only an exception/);
   });
 
   it("rolls the source back when the audit write fails", async () => {
@@ -209,7 +211,7 @@ describe("sponsor entitlement writes (#877)", () => {
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "addOn", targetId: "addon-a",
       allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: null,
-    })).rejects.toThrow(/audit failed/);
+    }, grant("org-1"))).rejects.toThrow(/audit failed/);
     expect(store.sources).toEqual([]);
     expect(store.policies.size).toBe(0);
   });
@@ -218,11 +220,11 @@ describe("sponsor entitlement writes (#877)", () => {
     const { store, db } = fixture();
     await saveSponsorEntitlementPolicy(db, {
       eventId: "event-a", actorId: "org-1", ticketsConfigured: false, reportsConfigured: false,
-    });
+    }, grant("org-1"));
     await saveSponsorEntitlementSource(db, {
       eventId: "event-b", actorId: "org-2", kind: "tier", targetId: "tier-b",
       allowances: [], attendeeReportAllowed: null,
-    });
+    }, grant("org-2"));
     const editor = await loadSponsorEntitlementEditor(db, "event-a");
     expect(editor.policy).toEqual({ ticketsConfigured: false, reportsConfigured: false });
     expect(editor.tiers.map(t => t.id)).toEqual(["tier-a"]);
@@ -241,7 +243,7 @@ describe("sponsor entitlement writes (#877)", () => {
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
       allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: false,
-    })).rejects.toThrow(/staging-only/);
+    }, grant("org-1"))).rejects.toThrow(/staging-only/);
     expect(store.sources[0]?.allowances).toEqual([{ ticketTypeId: "ticket-a", quantity: 3 }]);
     expect(store.sources[0]?.attendeeReportAllowed).toBe(true);
     expect(store.audits).toEqual([]);
@@ -252,7 +254,7 @@ describe("sponsor entitlement writes (#877)", () => {
     store.policies.set("event-a", { eventId: "event-a", ticketsConfigured: true, reportsConfigured: false });
     await expect(saveSponsorEntitlementPolicy(db, {
       eventId: "event-a", actorId: "org-1", ticketsConfigured: false, reportsConfigured: false,
-    })).rejects.toThrow(/staging-only/);
+    }, grant("org-1"))).rejects.toThrow(/staging-only/);
     expect(store.policies.get("event-a")).toEqual({
       eventId: "event-a", ticketsConfigured: true, reportsConfigured: false,
     });
@@ -274,7 +276,7 @@ describe("sponsor entitlement writes (#877)", () => {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
       allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }], attendeeReportAllowed: true,
       approvalReason: "Synthetic adjustment",
-    });
+    }, grant("org-1"));
     await expect(retireSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a", reason: "Deal ended",
     }, async () => "org-2")).rejects.toThrow(/Authorization changed/);
@@ -292,5 +294,16 @@ describe("sponsor entitlement writes (#877)", () => {
         before: { approvedByUserId: "org-1", approvalReason: "Synthetic adjustment" },
       },
     });
+  });
+
+  it("rolls back a source save when the grant is revoked after the first recheck", async () => {
+    const { store, db } = fixture();
+    let checks = 0;
+    await expect(saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: false,
+    }, async () => (++checks === 1 ? "org-1" : null))).rejects.toThrow(/Authorization changed/);
+    expect(store.sources).toEqual([]);
+    expect(store.audits).toEqual([]);
   });
 });

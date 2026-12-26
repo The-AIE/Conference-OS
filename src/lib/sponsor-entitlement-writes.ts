@@ -137,8 +137,7 @@ async function requireEvent(db: SponsorEntitlementWriteDb, eventId: string) {
   if (!event) fail("Event not found");
 }
 
-async function recheckGrant(authorize: EntitlementAuthorizer | undefined, actorId: string) {
-  if (!authorize) return;
+async function recheckGrant(authorize: EntitlementAuthorizer, actorId: string) {
   const current = await authorize();
   if (!current || current !== actorId) fail("Authorization changed before the entitlement write");
 }
@@ -238,7 +237,7 @@ export async function loadSponsorEntitlementEditor(db: SponsorEntitlementWriteDb
 export async function saveSponsorEntitlementPolicy(
   db: SponsorEntitlementWriteDb,
   input: SaveEntitlementPolicyInput,
-  authorize?: EntitlementAuthorizer,
+  authorize: EntitlementAuthorizer,
 ) {
   return db.$transaction(async tx => {
     await recheckGrant(authorize, input.actorId);
@@ -248,6 +247,7 @@ export async function saveSponsorEntitlementPolicy(
     }
     const existed = await tx.sponsorEntitlementPolicy.findUnique({ where: { eventId: input.eventId } });
     const saved = await holdInactivePolicy(tx, input.eventId);
+    await recheckGrant(authorize, input.actorId);
     await tx.auditLog.create({
       data: {
         actorType: "HUMAN", actorId: input.actorId, action: "sponsor_entitlement.policy_saved",
@@ -267,7 +267,7 @@ export async function saveSponsorEntitlementPolicy(
 export async function saveSponsorEntitlementSource(
   db: SponsorEntitlementWriteDb,
   input: SaveEntitlementSourceInput,
-  authorize?: EntitlementAuthorizer,
+  authorize: EntitlementAuthorizer,
 ) {
   return db.$transaction(async tx => {
     await recheckGrant(authorize, input.actorId);
@@ -310,6 +310,7 @@ export async function saveSponsorEntitlementSource(
         : input.kind === "addOn" ? { addOnId: input.targetId } : { eventSponsorId: input.targetId }) },
       include: { allowances: true },
     });
+    await recheckGrant(authorize, input.actorId);
     await tx.auditLog.create({
       data: {
         actorType: "HUMAN", actorId: input.actorId, action: "sponsor_entitlement.source_saved",
@@ -324,7 +325,7 @@ export async function saveSponsorEntitlementSource(
 export async function retireSponsorEntitlementSource(
   db: SponsorEntitlementWriteDb,
   input: RetireEntitlementSourceInput,
-  authorize?: EntitlementAuthorizer,
+  authorize: EntitlementAuthorizer,
 ) {
   return db.$transaction(async tx => {
     await recheckGrant(authorize, input.actorId);
@@ -338,6 +339,7 @@ export async function retireSponsorEntitlementSource(
       : { eventId: input.eventId, eventSponsorId: input.targetId };
     const before = await tx.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
     if (!before) fail("Entitlement source not found");
+    await recheckGrant(authorize, input.actorId);
     await tx.sponsorEntitlementSource.delete({ where: { id: before.id } });
     await tx.auditLog.create({
       data: {
