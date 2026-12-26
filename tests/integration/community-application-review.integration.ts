@@ -190,7 +190,10 @@ describeWithPostgres("community application review (#885)", getDb => {
 
   it("reaches every application in a status through pages, oldest included", async () => {
     const f = await fixture();
-    const total = APPLICATION_PAGE_SIZE * 2 + 7;
+    // More than 200 in one status, the size of the cap this paging replaced.
+    const total = APPLICATION_PAGE_SIZE * 4 + 7;
+    const pages = 5;
+    expect(total).toBeGreaterThan(200);
     const start = Date.parse("2026-01-01T00:00:00Z");
     await f.db.communityPartnerApplication.createMany({ data: Array.from({ length: total }, (_, i) => ({
       eventId: f.a.id, retryKey: randomUUID(), groupName: `Group ${i}`, createdAt: new Date(start + i * 1000),
@@ -206,25 +209,25 @@ describeWithPostgres("community application review (#885)", getDb => {
     };
 
     const seen: string[] = [];
-    for (let page = 1; page <= 3; page++) {
+    for (let page = 1; page <= pages; page++) {
       const listed = await pageOf(page);
-      expect(listed).toMatchObject({ page, pageCount: 3, counts: { PENDING: total, DECLINED: 1 } });
-      expect(listed.applications).toHaveLength(page < 3 ? APPLICATION_PAGE_SIZE : 7);
+      expect(listed).toMatchObject({ page, pageCount: pages, counts: { PENDING: total, DECLINED: 1 } });
+      expect(listed.applications).toHaveLength(page < pages ? APPLICATION_PAGE_SIZE : 7);
       seen.push(...listed.applications.map(a => a.groupName));
     }
     expect(new Set(seen).size).toBe(total);
     expect(seen[0]).toBe(`Group ${total - 1}`);
     expect(seen.at(-1)).toBe("Group 0");
     // The oldest pending application can be opened and declined without touching newer ones.
-    const oldest = (await pageOf(3)).applications.at(-1)!;
+    const oldest = (await pageOf(pages)).applications.at(-1)!;
     expect(await as(f.owner, () => declineApplication({ eventId: f.a.id, applicationId: oldest.id })))
       .toMatchObject({ ok: true });
     expect((await pageOf(1)).counts).toMatchObject({ PENDING: total - 1, DECLINED: 2 });
 
     expect((await pageOf(undefined)).page).toBe(1);
     for (const page of [0, -3, 1.5, Number.NaN]) expect((await pageOf(page)).page).toBe(1);
-    expect(await pageOf(99)).toMatchObject({ page: 3, pageCount: 3 });
-    expect(await pageOf(1, "ALL")).toMatchObject({ pageCount: 3 });
+    expect(await pageOf(99)).toMatchObject({ page: pages, pageCount: pages });
+    expect(await pageOf(1, "ALL")).toMatchObject({ pageCount: pages });
     expect(await as(f.outsider, () => listApplicationsForReview({ eventId: f.a.id, page: 2 })))
       .toEqual({ ok: false, reason: "forbidden" });
   }, 120_000);
