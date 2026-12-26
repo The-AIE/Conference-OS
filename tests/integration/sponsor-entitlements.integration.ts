@@ -194,9 +194,10 @@ describeWithPostgres("sponsor entitlements (#874)", getDb => {
       const rows = async () => (await sql.query(check)).rows;
       expect(await rows()).toHaveLength(5);
       for (const row of await rows()) expect(row).toMatchObject({ index_state: "reuse", ready: true });
-      // #881 also references this key. Detach its FK only for the missing and
-      // wrong-column cases below. ROLLBACK restores the FK and original index.
+      // #881 and #886 also reference this key. Detach their FKs only for the missing
+      // and wrong-column cases below. ROLLBACK restores both FKs and the original index.
       await sql.query('ALTER TABLE "CommunityPartnerApplication" DROP CONSTRAINT "CommunityPartnerApplication_eventSponsorId_eventId_fkey"');
+      await sql.query('ALTER TABLE "PartnerPage" DROP CONSTRAINT "PartnerPage_eventSponsorId_eventId_fkey"');
       await sql.query('DROP INDEX "EventSponsor_id_eventId_key"');
       expect(await rows()).toContainEqual(expect.objectContaining({ index_state: "absent", ready: true }));
       await sql.query('CREATE UNIQUE INDEX "EventSponsor_id_eventId_key" ON "EventSponsor" (id, "tierId")');

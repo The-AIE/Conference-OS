@@ -58,12 +58,15 @@ export default function OrgPartnerContactsPanel({
   embeddedEmail?: string | null;
   disabled?: boolean;
   onAdd: (input: ContactInput) => Promise<ActionResult>;
-  onUpdate: (id: string, input: ContactInput) => Promise<ActionResult>;
-  onDelete: (id: string) => Promise<ActionResult>;
+  // `shownEmail` is the address this panel displayed when the edit form
+  // opened or the delete was confirmed, so a caller can refuse a stale row.
+  onUpdate: (id: string, input: ContactInput, shownEmail: string) => Promise<ActionResult>;
+  onDelete: (id: string, shownEmail: string) => Promise<ActionResult>;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingEmail, setEditingEmail] = useState('');
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState<ContactInput>(EMPTY);
   const [isPending, startTransition] = useTransition();
@@ -86,6 +89,7 @@ export default function OrgPartnerContactsPanel({
       isPrimary: c.isPrimary,
     });
     setEditingId(c.id);
+    setEditingEmail(c.email);
     setAdding(false);
     setError(null);
   };
@@ -101,7 +105,7 @@ export default function OrgPartnerContactsPanel({
     setError(null);
     startTransition(async () => {
       const result = editingId
-        ? await onUpdate(editingId, form)
+        ? await onUpdate(editingId, form, editingEmail)
         : await onAdd(form);
       if (!result.success) {
         setError(result.error ?? 'Save failed');
@@ -127,7 +131,7 @@ export default function OrgPartnerContactsPanel({
     if (!window.confirm(label)) return;
     setError(null);
     startTransition(async () => {
-      const result = await onDelete(c.id);
+      const result = await onDelete(c.id, c.email);
       if (!result.success) {
         setError(result.error ?? 'Delete failed');
         return;

@@ -17,7 +17,7 @@ export type LegacyEvidence = { userId: string; emails: string[] | null };
 export class SponsorContactScopeError extends Error {
   constructor() { super('This contact has access at another event. Ask an organizer to make this change.'); }
 }
-class VerificationRequired extends Error {
+export class VerificationRequired extends Error {
   constructor(readonly userId: string) { super('Contact verification required'); }
 }
 
