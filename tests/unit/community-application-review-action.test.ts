@@ -97,6 +97,11 @@ describe("review helpers", () => {
       .toEqual(["PENDING", "APPROVED", "DECLINED", "ALL", "ALL", "ALL", "ALL"]);
   });
 
+  it("reads only a plain positive page number", () => {
+    expect(["1", "7", "250", "0", "-2", "1.5", "2e3", " 3", "abc", ["2"], undefined, "99999999"].map(review.parseApplicationPage))
+      .toEqual([1, 7, 250, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  });
+
   it("links only http and https websites", () => {
     expect(review.safeApplicationWebsite("https://group.example.test/a")).toBe("https://group.example.test/a");
     expect(review.safeApplicationWebsite("http://group.example.test")).toBe("http://group.example.test/");
@@ -119,7 +124,7 @@ describe("CommunityApplicationsClient", () => {
   const render = (over: Partial<Parameters<typeof CommunityApplicationsClient>[0]> = {}) =>
     renderToStaticMarkup(createElement(CommunityApplicationsClient, {
       eventId: "event-1", eventSlug: "summit", eventName: "Summit", status: "ALL", visible: true, canDecide: true,
-      demoMode: false, applications: [row], counts: { PENDING: 1, APPROVED: 0, DECLINED: 0 }, truncated: false,
+      demoMode: false, applications: [row], counts: { PENDING: 1, APPROVED: 0, DECLINED: 0 }, page: 1, pageCount: 1,
       selected: row, selectedMissing: false, ...over,
     }));
   const button = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0];
@@ -131,7 +136,7 @@ describe("CommunityApplicationsClient", () => {
       expect(html).toContain(organizer.email);
     }
     expect(button(html, "Approve")).toContain('disabled=""');
-    expect(button(html, "Decline")).not.toContain("disabled");
+    expect(button(html, "Decline")).not.toContain('disabled=""');
     expect(html).toContain("Approval is not available yet.");
     expect(html).not.toContain('href="javascript:');
   });

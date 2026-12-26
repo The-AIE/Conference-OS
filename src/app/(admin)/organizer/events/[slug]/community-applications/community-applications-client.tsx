@@ -51,7 +51,8 @@ export default function CommunityApplicationsClient(props: {
   demoMode: boolean;
   applications: ApplicationRow[];
   counts: Record<ApplicationStatus, number>;
-  truncated: boolean;
+  page: number;
+  pageCount: number;
   selected: ApplicationRow | null;
   selectedMissing: boolean;
 }) {
@@ -62,13 +63,23 @@ export default function CommunityApplicationsClient(props: {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selectedId = selected?.id ?? null;
-  const confirming = selectedId !== null && confirmingId === selectedId;
+  // Arming Decline lasts only while that application stays open. Closing it, or opening
+  // another, disarms it, so reopening always needs a fresh Decline.
+  const [shownId, setShownId] = useState(selectedId);
+  if (shownId !== selectedId) {
+    setShownId(selectedId);
+    setConfirmingId(null);
+  }
+  const confirming = selectedId !== null && confirmingId === selectedId && shownId === selectedId;
 
   const base = `/organizer/events/${eventSlug}/community-applications`;
-  const href = (next: { status?: ApplicationStatusFilter; application?: string | null }) => {
+  const href = (next: { status?: ApplicationStatusFilter; application?: string | null; page?: number }) => {
     const params = new URLSearchParams();
     const nextStatus = next.status ?? status;
     if (nextStatus !== 'ALL') params.set('status', nextStatus);
+    // A new filter starts at its first page.
+    const nextPage = next.page ?? (next.status === undefined ? props.page : 1);
+    if (nextPage > 1) params.set('page', String(nextPage));
     const application = next.application === undefined ? selected?.id : next.application;
     if (application) params.set('application', application);
     const query = params.toString();
@@ -76,14 +87,19 @@ export default function CommunityApplicationsClient(props: {
   };
   const total = counts.PENDING + counts.APPROVED + counts.DECLINED;
 
-  const decline = (applicationId: string) => {
+  const decline = (application: ApplicationRow) => {
     setMessage(null);
     setError(null);
     startTransition(async () => {
-      const result = await declineCommunityApplicationAction(eventSlug, eventId, applicationId);
-      setConfirmingId(null);
-      if (result.success) setMessage('Application declined. No partner was created and no invitations were sent.');
-      else setError(result.error);
+      const result = await declineCommunityApplicationAction(eventSlug, eventId, application.id);
+      // Only this application's confirmation is cleared, and the result names it, so it cannot
+      // read as the outcome of whichever application is open when the request returns.
+      setConfirmingId(current => (current === application.id ? null : current));
+      if (result.success) {
+        setMessage(`Declined ${application.groupName}. No partner was created and no invitations were sent.`);
+      } else {
+        setError(`${application.groupName}: ${result.error}`);
+      }
       router.refresh();
     });
   };
@@ -210,7 +226,7 @@ export default function CommunityApplicationsClient(props: {
                       <button
                         type="button"
                         onClick={() => {
-                          if (confirmingId === selected.id) decline(selected.id);
+                          if (confirmingId === selected.id) decline(selected);
                         }}
                         disabled={isPending}
                         className="rounded-lg bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
@@ -230,7 +246,8 @@ export default function CommunityApplicationsClient(props: {
                     <button
                       type="button"
                       onClick={() => setConfirmingId(selected.id)}
-                      className="rounded-lg border border-red-700 px-3 py-2 text-sm text-red-200 hover:bg-red-950/40"
+                      disabled={isPending}
+                      className="rounded-lg border border-red-700 px-3 py-2 text-sm text-red-200 hover:bg-red-950/40 disabled:opacity-50"
                     >
                       Decline
                     </button>
@@ -282,8 +299,20 @@ export default function CommunityApplicationsClient(props: {
               </table>
             </div>
           )}
-          {props.truncated ? (
-            <p className="text-xs text-slate-400">Showing the newest 200. Use a status filter to narrow the list.</p>
+          {props.pageCount > 1 ? (
+            <nav aria-label="Application pages" className="flex items-center gap-3 text-sm">
+              {props.page > 1 ? (
+                <Link href={href({ page: props.page - 1, application: null })} className="rounded-lg border border-slate-600 px-3 py-2 text-slate-200 hover:bg-slate-800">
+                  Newer
+                </Link>
+              ) : null}
+              <span className="text-slate-400">Page {props.page} of {props.pageCount}</span>
+              {props.page < props.pageCount ? (
+                <Link href={href({ page: props.page + 1, application: null })} className="rounded-lg border border-slate-600 px-3 py-2 text-slate-200 hover:bg-slate-800">
+                  Older
+                </Link>
+              ) : null}
+            </nav>
           ) : null}
         </>
       )}

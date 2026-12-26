@@ -6,7 +6,8 @@ export const dynamic = 'force-dynamic';
 
 import { notFound } from 'next/navigation';
 import {
-  getApplicationForReview, listApplicationsForReview, parseApplicationStatusFilter, safeApplicationWebsite,
+  getApplicationForReview, listApplicationsForReview, parseApplicationPage, parseApplicationStatusFilter,
+  safeApplicationWebsite,
   type ApplicationForReview,
 } from '@/lib/community-partner-application-review';
 import { prisma } from '@/lib/db';
@@ -15,7 +16,7 @@ import CommunityApplicationsClient, { type ApplicationRow } from './community-ap
 
 interface PageProps {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ status?: string | string[]; application?: string | string[] }>;
+  searchParams: Promise<{ status?: string | string[]; application?: string | string[]; page?: string | string[] }>;
 }
 
 function toRow(application: ApplicationForReview): ApplicationRow {
@@ -40,10 +41,15 @@ export default async function CommunityApplicationsPage({ params, searchParams }
   });
   if (!event) notFound();
 
-  const access = await requireEventScopedPageAccess(slug, event.id, 'event:manage', 'event:manage');
+  // Opening the queue writes nothing, so an address-matched membership is not linked here.
+  const access = await requireEventScopedPageAccess(
+    slug, event.id, 'event:manage', 'event:manage', { linkIdentity: false },
+  );
   const status = parseApplicationStatusFilter(query.status);
   // Demo visitors pass the page gate read-only but hold no event:manage, so this returns nothing for them.
-  const listed = await listApplicationsForReview({ eventId: event.id, status });
+  const listed = await listApplicationsForReview({
+    eventId: event.id, status, page: parseApplicationPage(query.page),
+  });
 
   let selected: ApplicationRow | null = null;
   let selectedMissing = false;
@@ -64,7 +70,8 @@ export default async function CommunityApplicationsPage({ params, searchParams }
       demoMode={event.demoMode === true}
       applications={listed.ok ? listed.applications.map(toRow) : []}
       counts={listed.ok ? listed.counts : { PENDING: 0, APPROVED: 0, DECLINED: 0 }}
-      truncated={listed.ok && listed.truncated}
+      page={listed.ok ? listed.page : 1}
+      pageCount={listed.ok ? listed.pageCount : 1}
       selected={selected}
       selectedMissing={selectedMissing}
     />

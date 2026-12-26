@@ -27,8 +27,9 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import {
-  declineApplication, getApplicationForReview, listApplicationsForReview,
+  APPLICATION_PAGE_SIZE, declineApplication, getApplicationForReview, listApplicationsForReview,
 } from "@/lib/community-partner-application-review";
+import { requireEventScopedPageAccess } from "@/lib/event-member";
 
 const as = <T>(actor: Actor | null, work: () => Promise<T>) => session.run(actor, work);
 const person = (name: string, role = "attendee"): Actor =>
@@ -185,6 +186,132 @@ describeWithPostgres("community application review (#885)", getDb => {
     expect(await decline(f.owner, f.a.id, approved.id)).toEqual({ ok: false, reason: "already_decided", status: "APPROVED" });
 
     expect(await snapshot(f.db)).toEqual(before);
+  }, 120_000);
+
+  it("reaches every application in a status through pages, oldest included", async () => {
+    const f = await fixture();
+    const total = APPLICATION_PAGE_SIZE * 2 + 7;
+    const start = Date.parse("2026-01-01T00:00:00Z");
+    await f.db.communityPartnerApplication.createMany({ data: Array.from({ length: total }, (_, i) => ({
+      eventId: f.a.id, retryKey: randomUUID(), groupName: `Group ${i}`, createdAt: new Date(start + i * 1000),
+    })) });
+    const declined = await f.apply(f.a.id, "Already Declined");
+    await f.db.communityPartnerApplication.update({
+      where: { id: declined.id }, data: { status: "DECLINED", reviewedBy: "earlier", reviewedAt: new Date() },
+    });
+    const pageOf = async (page: number | undefined, status: "PENDING" | "ALL" = "PENDING") => {
+      const listed = await as(f.owner, () => listApplicationsForReview({ eventId: f.a.id, status, page }));
+      if (!listed.ok) throw new Error("expected access");
+      return listed;
+    };
+
+    const seen: string[] = [];
+    for (let page = 1; page <= 3; page++) {
+      const listed = await pageOf(page);
+      expect(listed).toMatchObject({ page, pageCount: 3, counts: { PENDING: total, DECLINED: 1 } });
+      expect(listed.applications).toHaveLength(page < 3 ? APPLICATION_PAGE_SIZE : 7);
+      seen.push(...listed.applications.map(a => a.groupName));
+    }
+    expect(new Set(seen).size).toBe(total);
+    expect(seen[0]).toBe(`Group ${total - 1}`);
+    expect(seen.at(-1)).toBe("Group 0");
+    // The oldest pending application can be opened and declined without touching newer ones.
+    const oldest = (await pageOf(3)).applications.at(-1)!;
+    expect(await as(f.owner, () => declineApplication({ eventId: f.a.id, applicationId: oldest.id })))
+      .toMatchObject({ ok: true });
+    expect((await pageOf(1)).counts).toMatchObject({ PENDING: total - 1, DECLINED: 2 });
+
+    expect((await pageOf(undefined)).page).toBe(1);
+    for (const page of [0, -3, 1.5, Number.NaN]) expect((await pageOf(page)).page).toBe(1);
+    expect(await pageOf(99)).toMatchObject({ page: 3, pageCount: 3 });
+    expect(await pageOf(1, "ALL")).toMatchObject({ pageCount: 3 });
+    expect(await as(f.outsider, () => listApplicationsForReview({ eventId: f.a.id, page: 2 })))
+      .toEqual({ ok: false, reason: "forbidden" });
+  }, 120_000);
+
+  it("refuses a decline whose manager is removed while the request is in flight", async () => {
+    const f = await fixture();
+    const locker = getDb().newClient();
+    try {
+      for (const change of [{ status: "REMOVED" }, { role: "REVIEWER" as const }]) {
+        const application = await f.apply(f.a.id, "Contested Group");
+        const membership = await f.db.eventMember.findFirstOrThrow({ where: { eventId: f.a.id, userId: f.admin.id } });
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        let started!: () => void;
+        const removalStarted = new Promise<void>(resolve => { started = resolve; });
+        // The removal is written but not yet committed when the decline passes its access check.
+        const removal = locker.$transaction(async tx => {
+          await tx.eventMember.update({ where: { id: membership.id }, data: change });
+          started();
+          await held;
+        }, { timeout: 60_000 });
+        await removalStarted;
+        const decline = as(f.admin, () => declineApplication({ eventId: f.a.id, applicationId: application.id }));
+        await expect.poll(async () => Number((await f.db.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS n FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND query ILIKE '%EventMember%FOR SHARE%'`)[0]!.n),
+          { timeout: 30_000, interval: 50 }).toBe(1);
+        release();
+        await removal;
+
+        expect(await decline).toEqual({ ok: false, reason: "forbidden" });
+        expect(await f.db.communityPartnerApplication.findUniqueOrThrow({ where: { id: application.id } }))
+          .toMatchObject({ status: "PENDING", reviewedBy: null, reviewedAt: null });
+        // Another manager still can, and the removed one stays refused.
+        expect(await as(f.admin, () => declineApplication({ eventId: f.a.id, applicationId: application.id })))
+          .toEqual({ ok: false, reason: "forbidden" });
+        await f.db.eventMember.update({ where: { id: membership.id }, data: { status: "ACTIVE", role: "ADMIN" } });
+      }
+    } finally {
+      await locker.$disconnect();
+    }
+  }, 180_000);
+
+  it("makes a removal wait behind a decline that already holds the grant", async () => {
+    const f = await fixture();
+    const application = await f.apply(f.a.id, "Held Group");
+    const membership = await f.db.eventMember.findFirstOrThrow({ where: { eventId: f.a.id, userId: f.admin.id } });
+    const locker = getDb().newClient();
+    try {
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      let locked!: () => void;
+      const lockTaken = new Promise<void>(resolve => { locked = resolve; });
+      // Hold the application row so the decline stops after it has locked the grant.
+      const lock = locker.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM "CommunityPartnerApplication" WHERE id = ${application.id} FOR UPDATE`;
+        locked();
+        await held;
+      }, { timeout: 60_000 });
+      await lockTaken;
+      const decline = as(f.admin, () => declineApplication({ eventId: f.a.id, applicationId: application.id }));
+      const waiting = (pattern: string) => f.db.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE ${pattern}`
+        .then(rows => Number(rows[0]!.n));
+      await expect.poll(() => waiting('%UPDATE%CommunityPartnerApplication%'), { timeout: 30_000, interval: 50 }).toBe(1);
+      // Prisma queries are lazy, so start the removal explicitly.
+      const removal = f.db.eventMember.update({ where: { id: membership.id }, data: { status: "REMOVED" } })
+        .then(member => member);
+      await expect.poll(() => waiting('%UPDATE%EventMember%'), { timeout: 30_000, interval: 50 }).toBe(1);
+      release();
+      await lock;
+
+      expect(await decline).toMatchObject({ ok: true, application: { status: "DECLINED", reviewedBy: f.admin.id } });
+      expect(await removal).toMatchObject({ status: "REMOVED" });
+    } finally {
+      await locker.$disconnect();
+    }
+  }, 180_000);
+
+  it("opens the page for an address-matched manager without linking the account", async () => {
+    const f = await fixture();
+    const before = await snapshot(f.db);
+    expect(await as(f.emailOnly, () =>
+      requireEventScopedPageAccess(f.a.slug, f.a.id, "event:manage", "event:manage", { linkIdentity: false })))
+      .toEqual({ mode: "member", readOnly: false });
+    expect(await snapshot(f.db)).toEqual(before);
+    expect(before.members.find(m => m.email === f.emailOnly.email)?.userId).toBeNull();
   }, 120_000);
 
   it("lets exactly one of two racing reviewers decide and leaves the loser without effect", async () => {

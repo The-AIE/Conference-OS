@@ -374,7 +374,9 @@ export async function requireEventScopedPageAccess(
   eventSlug: string,
   eventId: string,
   viewAction: AuthzAction,
-  manageAction: AuthzAction
+  manageAction: AuthzAction,
+  /** Pass linkIdentity=false when opening the page must write nothing. Default is unchanged. */
+  options: { linkIdentity?: boolean } = {}
 ): Promise<{ mode: "admin" | "demo" | "member"; readOnly: boolean }> {
   let transientError = false;
 
@@ -390,7 +392,7 @@ export async function requireEventScopedPageAccess(
     transientError = result.status === "transient_error";
 
     if (result.status === "ok") {
-      const access = await getEventMemberAccess(eventId);
+      const access = await getEventMemberAccess(eventId, resolveCurrentIdentity, options);
       if (eventMemberAllows(access, viewAction)) {
         return {
           mode: "member",

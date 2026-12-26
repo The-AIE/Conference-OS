@@ -207,11 +207,13 @@ Use **Partners → Partner applications** to review groups that applied to
 partner with the event. You need to manage that event to see the queue.
 
 1. Filter by **Pending**, **Approved**, **Declined**, or **All**. Each filter
-   shows its count.
+   shows its count. The queue shows 50 at a time, newest first. Use **Older**
+   and **Newer** to reach the rest.
 2. Select a group name to open its application. Check the website, the
    description, and every proposed organizer.
 3. Choose **Decline**, then **Confirm decline**. The application records who
-   declined it and when.
+   declined it and when. Closing the application or opening another cancels
+   an unconfirmed decline.
 
 Declining creates no partner and no portal access, and it sends nothing to
 the applicants. Contact them yourself if they should hear back. A decline
