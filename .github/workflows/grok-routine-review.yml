@@ -1,8 +1,14 @@
 name: Grok routine review
 
+# Manual only: XAI_API_KEY is unset, so every automatic pull_request_target
+# run spent a runner minute with the review steps skipped.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull-request number to review
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -10,16 +16,16 @@ permissions:
   issues: write
 
 concurrency:
-  group: grok-routine-review-${{ github.event.pull_request.number }}
+  group: grok-routine-review-${{ inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
   review:
-    if: github.event.pull_request.draft == false
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     env:
       GH_REPO: ${{ github.repository }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_NUMBER: ${{ inputs.pr_number }}
       XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
       HAS_GROK_REVIEW_TOKEN: ${{ secrets.GROK_REVIEW_TOKEN != '' }}
       GROK_MODEL: grok-code-fast-1
@@ -31,6 +37,18 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # workflow_dispatch has no pull_request payload, so resolve the head
+      # repository from the API to keep the same-repository guard.
+      - name: Check pull request head repository
+        id: same-repo
+        if: env.XAI_API_KEY != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::pr_number must be digits only"; exit 1; }
+          head_repo="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq '.head.repo.full_name // ""')"
+          if [ "$head_repo" = "$GH_REPO" ]; then echo "same=true" >> "$GITHUB_OUTPUT"; else echo "same=false" >> "$GITHUB_OUTPUT"; fi
+
       - name: Classify pull request
         id: classify
         if: env.XAI_API_KEY != ''
@@ -39,7 +57,7 @@ jobs:
         run: node scripts/pr-risk-classifier.mjs --repo "$GH_REPO" --pr "$PR_NUMBER" --github-output "$GITHUB_OUTPUT" > risk.json
 
       - name: Advisory review with Grok
-        if: steps.classify.outputs.risk == 'routine' && env.XAI_API_KEY != '' && github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.classify.outputs.risk == 'routine' && env.XAI_API_KEY != '' && steps.same-repo.outputs.same == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/grok-review.mjs
@@ -51,7 +69,7 @@ jobs:
       # condition is equivalent to checking secrets.GROK_REVIEW_TOKEN != ''
       # while remaining valid for GitHub Actions expression contexts.
       - name: Authoritative Grok evidence (dedicated identity only)
-        if: env.HAS_GROK_REVIEW_TOKEN == 'true' && steps.classify.outputs.risk == 'routine' && env.XAI_API_KEY != '' && github.event.pull_request.head.repo.full_name == github.repository
+        if: env.HAS_GROK_REVIEW_TOKEN == 'true' && steps.classify.outputs.risk == 'routine' && env.XAI_API_KEY != '' && steps.same-repo.outputs.same == 'true'
         env:
           GH_TOKEN: ${{ secrets.GROK_REVIEW_TOKEN }}
           POST_GROK_EVIDENCE: "1"
