@@ -1768,6 +1768,8 @@ model EventSponsor {
   /// #1248: applications that were approved into this EventSponsor row.
   mediaPartnerApplications    MediaPartnerApplication[]
   communityPartnerApplications CommunityPartnerApplication[]
+  /// #886: optional self-service page record. Absent = today's page.
+  partnerPage                 PartnerPage?
   /// #1222 onboarding wizard invites for this event-sponsor row.
   onboardingInvites           PartnerOnboardingInvite[] @relation("InviteSponsorship")
   scopedOnboardingInvites     PartnerOnboardingInvite[] @relation("InviteSponsorPair")
@@ -5304,6 +5306,48 @@ model CommunityPartnerOrganizer {
 
   @@unique([applicationId, email])
   @@index([deliveryState, deliveryClaimedAt])
+}
+
+/// #886. A row is authoritative once it exists: only PUBLISHED is public and
+/// WITHDRAWN never falls back to the legacy page.
+enum PartnerPageStatus {
+  DRAFT
+  PUBLISHED
+  WITHDRAWN
+}
+
+/// #886. At most one page per EventSponsor. No row means the partner keeps the
+/// legacy page. Draft and published content are separate snapshots.
+model PartnerPage {
+  id                String            @id @default(cuid())
+  /// Copied from the sponsorship. The composite key below binds both together.
+  eventId           String
+  eventSponsorId    String            @unique
+  eventSponsor      EventSponsor      @relation(fields: [eventSponsorId, eventId], references: [id, eventId], onDelete: Cascade, onUpdate: Restrict)
+  /// Canonical public segment. Unique per event, never derived from the name after creation.
+  slug              String
+  /// The unambiguous name path this partner had when the row was created, if any. Old links keep resolving.
+  legacySlug        String?
+  status            PartnerPageStatus @default(DRAFT)
+  /// Draft edit counter for stale-write checks. Starts at 1.
+  revision          Int               @default(1)
+  /// Public fields only. Never store contacts, ticket data or credentials.
+  draft             Json              @default("{}")
+  /// Snapshot copied from the draft at publication. Draft edits never touch it.
+  published         Json?
+  publishedRevision Int?
+  publishedAt       DateTime?
+  /// Clerk user ids. Attribution only; they grant no access.
+  publishedBy       String?
+  withdrawnAt       DateTime?
+  withdrawnBy       String?
+  updatedBy         String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@unique([eventSponsorId, eventId])
+  @@unique([eventId, slug])
+  @@unique([eventId, legacySlug])
 }
 
 /// #1248: public "become a media partner" application (org-level, not #791
