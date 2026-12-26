@@ -32,6 +32,7 @@ const messages = {
   missing: 'That contact is no longer on file. Refresh and try again.',
   invalid: 'Check the contact name, email and role.',
   last: 'Add another contact before removing the only one.',
+  primary: 'Ask an organizer to change the primary contact for a company with multiple sponsorships.',
   grant: 'This contact can’t be added here. Ask the event organizer to add them.',
 } as const;
 

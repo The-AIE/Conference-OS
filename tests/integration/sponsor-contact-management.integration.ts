@@ -9,7 +9,7 @@ import { describeWithPostgres } from '../helpers/postgres-harness';
 type User = { id: string; email: string; role?: string };
 const state = vi.hoisted(() => ({
   db: undefined as unknown, actor: null as { id: string; email: string; role?: string } | null,
-  verified: vi.fn(), refresh: vi.fn(),
+  owners: vi.fn(async (_email: string): Promise<string[]> => []), verified: vi.fn(), refresh: vi.fn(),
 }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.db; } }));
 vi.mock('@/lib/auth', () => ({
@@ -20,7 +20,7 @@ vi.mock('@/lib/auth', () => ({
   },
 }));
 vi.mock('@/lib/identity/provider', () => ({
-  findVerifiedEmailsForUser: state.verified, findUserIdsWithVerifiedEmail: async () => [],
+  findVerifiedEmailsForUser: state.verified, findUserIdsWithVerifiedEmail: state.owners,
 }));
 vi.mock('@/lib/activity-write-server', () => ({ recordActivity: vi.fn() }));
 vi.mock('@/lib/resend', () => ({ sendEmail: vi.fn() }));
@@ -29,13 +29,15 @@ vi.mock('next/cache', () => ({ revalidatePath: state.refresh }));
 import {
   addSponsorContactAction, removeSponsorContactAction as removeAsSeen, updateSponsorContactAction as updateAsSeen,
 } from '@/app/(public)/sponsor/[eventSponsorId]/contacts-actions';
-import { addOrgPartnerContact } from '@/lib/org-partner-contacts';
+import { sponsorBriefAccess } from '@/lib/sponsor-brief-access';
+import { addOrgPartnerContact, primaryFromSponsor, PRIMARY_CONTACTS_SELECT } from '@/lib/org-partner-contacts';
 import { ONLY_CONTACT_DELETE_ERROR } from '@/lib/org-partner-contacts-core';
 import { createPrismaPartnerOnboardingPorts, redeemPartnerOnboardingInviteWith } from '@/lib/partner-onboarding-server';
 import { sponsorAccessForUser } from '@/lib/sponsor-access';
 
 const unavailable = { success: false, error: 'Contact management is unavailable. Refresh your sponsorship and try again.' };
 const refused = { success: false, error: 'This contact can’t be added here. Ask the event organizer to add them.' };
+const sharedPrimary = { success: false, error: 'Ask an organizer to change the primary contact for a company with multiple sponsorships.' };
 const missing = { success: false, error: 'That contact is no longer on file. Refresh and try again.' };
 const person = (): User => ({ id: randomUUID(), email: randomUUID() + '@example.org' });
 const fields = (email: string, isPrimary = false) => ({ name: 'Riley', email, role: 'MARKETING', isPrimary });
@@ -173,8 +175,47 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     expect((await f.contacts()).map(c => c.email)).toEqual([f.alex.email, next.email]);
   });
 
+  it('preserves sibling broadcast and Morning Brief recipients for an event-local editor (#925)', async () => {
+    const f = await fixture();
+    const other = await f.garden.contact(f.sam.email);
+    await f.onboard(f.sam);
+    await f.onboard(f.alex, f.second.id);
+    state.actor = f.sam;
+    state.owners.mockImplementation(async email => email === f.alex.email ? [f.alex.id] : []);
+    expect((await f.access(f.sam)).map(row => row.id)).toEqual([f.first.id]);
+    const checkRecipients = async () => {
+      const row = await f.db.eventSponsor.findUniqueOrThrow({
+        where: { id: f.second.id },
+        select: { sponsor: { select: { contactEmail: true, contactName: true, ...PRIMARY_CONTACTS_SELECT } } },
+      });
+      expect(primaryFromSponsor(row.sponsor).email).toBe(f.alex.email);
+      const recipient = { clerkUserId: f.alex.id, email: f.alex.email };
+      expect(await sponsorBriefAccess(f.second.eventId, recipient, true))
+        .toEqual([expect.objectContaining({ id: f.second.id })]);
+    };
+    await checkRecipients();
+    expect(await updateSponsorContactAction(f.first.id, other.id, fields(f.sam.email, true))).toEqual(sharedPrimary);
+    await checkRecipients();
+  });
+
+  it('protects the shared primary from direct edits and automatic promotion (#925)', async () => {
+    const f = await fixture();
+    const other = await f.garden.contact(f.sam.email);
+    const lead = f.garden.primary.id;
+    const before = await f.snapshot();
+    expect(await addSponsorContactAction(f.first.id, fields(person().email, true))).toEqual(sharedPrimary);
+    expect(await updateSponsorContactAction(f.first.id, other.id, fields(f.sam.email, true))).toEqual(sharedPrimary);
+    expect(await updateSponsorContactAction(f.first.id, lead, fields(person().email, true))).toEqual(sharedPrimary);
+    expect(await updateSponsorContactAction(f.first.id, lead, fields(f.alex.email, false))).toEqual(sharedPrimary);
+    expect(await removeSponsorContactAction(f.first.id, lead)).toEqual(sharedPrimary);
+    expect(await f.snapshot()).toEqual(before);
+    expect(await updateSponsorContactAction(f.first.id, lead, fields(f.alex.email.toUpperCase(), true)))
+      .toMatchObject({ success: true });
+  });
+
   it('keeps the last contact, promotes a replacement primary and syncs the legacy fields', async () => {
     const f = await fixture();
+    await f.db.eventSponsor.delete({ where: { id: f.second.id } });
     const only = { success: false, error: ONLY_CONTACT_DELETE_ERROR };
     expect(await removeSponsorContactAction(f.first.id, f.garden.primary.id)).toEqual(only);
     expect(await f.contacts()).toHaveLength(1);
@@ -248,6 +289,7 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
 
   it('lets an administrator end their own access, then refuses their next action', async () => {
     const f = await fixture();
+    await f.db.eventSponsor.delete({ where: { id: f.second.id } });
     const keep = await f.garden.contact(person().email);
     expect(await removeSponsorContactAction(f.first.id, f.garden.primary.id)).toMatchObject({ success: true });
     expect(await f.access(f.alex)).toEqual([]);
@@ -257,6 +299,7 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
 
   it('leaves exactly one primary when both contacts are removed at once', async () => {
     const f = await fixture();
+    await f.db.eventSponsor.delete({ where: { id: f.second.id } });
     const second = await f.garden.contact(person().email);
     const results = await Promise.all([
       removeSponsorContactAction(f.first.id, f.garden.primary.id),
@@ -441,18 +484,24 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     const before = await c.state();
     expect(before.contacts).toEqual([]);
     const added = same ? owner.email.toUpperCase() : person().email;
-    expect(await addSponsorContactAction(c.here.id, fields(added, primary))).toMatchObject({ success: true });
+    if (primary && !same) {
+      expect(await addSponsorContactAction(c.here.id, fields(added, true))).toEqual(sharedPrimary);
+      expect(await c.state()).toEqual(before);
+    } else {
+      expect(await addSponsorContactAction(c.here.id, fields(added, primary))).toMatchObject({ success: true });
+    }
 
     const after = await c.state();
     // No permission changed: the same invitations, in the same state, and the same memberships.
     expect(after.invites).toEqual(before.invites);
     expect(after.reps).toEqual(before.reps);
     expect(after.sponsor.clerkUserId).toBeNull();
-    expect(after.contacts.map(row => row.email).sort()).toEqual([...new Set([owner.email, added.toLowerCase()])].sort());
-    expect(after.contacts.filter(row => row.isPrimary)).toHaveLength(1);
-    const lead = after.contacts.find(row => row.isPrimary)!;
-    expect(lead.email).toBe(same || !primary ? owner.email : added);
-    expect(after.sponsor.contactEmail).toBe(lead.email);
+    if (same || !primary) {
+      expect(after.contacts.map(row => row.email).sort()).toEqual([...new Set([owner.email, added.toLowerCase()])].sort());
+      expect(after.contacts.filter(row => row.isPrimary)).toHaveLength(1);
+      expect(after.contacts.find(row => row.isPrimary)!.email).toBe(owner.email);
+      expect(after.sponsor.contactEmail).toBe(owner.email);
+    }
     if (!same) expect(await f.access({ id: randomUUID(), email: added })).toEqual([]);
 
     // The sibling event's invitation still works for the person it was sent to.

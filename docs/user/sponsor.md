@@ -121,6 +121,11 @@ it is never replaced. If that original contact has no usable name, you can
 still add its own email address with a correct name. To add anyone else, or
 if its email is unusable, ask the organizer to correct it first.
 
+If your company sponsors multiple events, ask an organizer to change the
+primary contact or their email address. That includes removing the primary
+contact or making someone else primary. This keeps messages from other
+events going to the same recipient.
+
 Some changes need the organizer. If a contact also has access, or an
 outstanding invitation, at another of your company's events, the portal asks
 you to contact an organizer rather than ending it from here. The portal also declines an email address that
