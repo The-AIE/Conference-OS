@@ -57,15 +57,9 @@ function boundMailboxes(accountId: string, evidence?: LegacyEvidence) {
   return evidence.emails?.map(normalizeContactEmail) ?? null;
 }
 
-/**
- * A contact row is not access, but two older paths read contact addresses:
- * a live invitation for the address, and a company account binding, which
- * opens the portal when the account's primary mailbox is on the record. The
- * evidence does not say which mailbox is primary, so refuse any verified
- * mailbox of the bound account that is not already on the record. An
- * organizer can still add it.
- */
-async function assertNoImplicitGrant(tx: Tx, sponsorId: string, email: string, evidence?: LegacyEvidence) {
+// Even an unverified address can become the bound account's primary later.
+// Check the binding in the write transaction, without a provider snapshot.
+async function assertNoImplicitGrant(tx: Tx, sponsorId: string, email: string) {
   const sponsor = await tx.sponsor.findUnique({
     where: { id: sponsorId },
     select: { clerkUserId: true, contactEmail: true, contacts: { select: { email: true } } },
@@ -75,16 +69,13 @@ async function assertNoImplicitGrant(tx: Tx, sponsorId: string, email: string, e
     ? sponsor.contacts.map(contact => normalizeContactEmail(contact.email))
     : [normalizeContactEmail(sponsor.contactEmail)]);
   if (record.has(email)) return;
+  if (sponsor.clerkUserId) throw new ImplicitGrant();
 
   const invites = await tx.partnerOnboardingInvite.findMany({
     where: { sponsorId, ...liveInvites(new Date()) },
     select: { email: true },
   });
   if (invites.some(invite => normalizeContactEmail(invite.email) === email)) throw new ImplicitGrant();
-
-  if (sponsor.clerkUserId && boundMailboxes(sponsor.clerkUserId, evidence)?.includes(email)) {
-    throw new ImplicitGrant();
-  }
 }
 
 // A promotion redirects organizer mail at every sponsorship. Throw to roll
@@ -175,7 +166,7 @@ export async function addSponsorContact(
   const parsed = parseOrgPartnerContactInput(input);
   if (!parsed.ok) return { ok: false, reason: 'invalid', error: parsed.error };
   return manage(eventSponsorId, actorId, async (tx, parent, evidence) => {
-    await assertNoImplicitGrant(tx, parent.id, parsed.value.email, evidence);
+    await assertNoImplicitGrant(tx, parent.id, parsed.value.email);
     if (!await keepEmbeddedContact(tx, parent, parsed.value.email)) return { ok: false, reason: 'grant' };
     // A first row at the embedded address preserves the same recipient.
     if (parsed.value.isPrimary && await tx.orgPartnerContact.count({ where: { sponsorId: parent.id } }) > 0) {
@@ -207,7 +198,7 @@ export async function updateSponsorContact(
     if (!current || !stillAsSeen(current, seen)) return { ok: false, reason: 'missing' };
     const leaving = normalizeContactEmail(current.email);
     if (leaving !== parsed.value.email) {
-      await assertNoImplicitGrant(tx, parent.id, parsed.value.email, evidence);
+      await assertNoImplicitGrant(tx, parent.id, parsed.value.email);
       await assertNoSiblingLoss(tx, parent, contactId, leaving, evidence);
     }
     // Unchecking the only row keeps it primary in the shared writer.

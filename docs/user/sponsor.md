@@ -115,11 +115,11 @@ primary contact or their email address. That includes removing the primary
 contact or making someone else primary. This keeps messages from other
 events going to the same recipient.
 
-Some changes need the organizer. If a contact also has access, or an
-outstanding invitation, at another of your company's events, the portal asks
-you to contact an organizer rather than ending it from here. The portal also declines an email address that
-an earlier invitation or company account link would turn into access without
-a new invitation.
+If your company still has a legacy account link, ask an organizer to add
+any new email address, including when editing a contact. You can still
+edit names and roles. The portal also protects access and outstanding
+invitations at other events and blocks addresses that would reactivate
+an invitation.
 
 ## Complete the sponsor checklist
 
