@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { resolveSponsorEntitlements } from "@/lib/sponsor-entitlements";
 import {
   loadSponsorEntitlementEditor,
+  retireSponsorEntitlementSource,
   saveSponsorEntitlementPolicy,
   saveSponsorEntitlementSource,
   type SponsorEntitlementWriteDb,
@@ -79,6 +80,9 @@ function memoryDb(store: Store): SponsorEntitlementWriteDb {
         Object.assign(row, data);
         return row;
       },
+      delete: async ({ where }) => {
+        store.sources = store.sources.filter(s => s.id !== where.id);
+      },
     },
     sponsorTicketAllowance: {
       deleteMany: async ({ where }) => {
@@ -131,6 +135,7 @@ function fixture() {
     ],
     sponsorships: [
       { id: "es-a", eventId: "event-a", companyName: "River Guild" },
+      { id: "es-a2", eventId: "event-a", companyName: "River Guild" },
       { id: "es-b", eventId: "event-b", companyName: "Harbor" },
     ],
     policies: new Map(), sources: [], audits: [], failAudit: false,
@@ -144,7 +149,7 @@ describe("sponsor entitlement writes (#877)", () => {
     await saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
       allowances: [{ ticketTypeId: "ticket-a", quantity: 0 }], attendeeReportAllowed: false,
-    });
+    }, async () => "org-1");
     expect(store.policies.get("event-a")).toEqual({
       eventId: "event-a", ticketsConfigured: false, reportsConfigured: false,
     });
@@ -252,5 +257,40 @@ describe("sponsor entitlement writes (#877)", () => {
       eventId: "event-a", ticketsConfigured: true, reportsConfigured: false,
     });
     expect(store.audits).toEqual([]);
+  });
+
+  it("labels two sponsorships that share a company name with their deal ids", async () => {
+    const { db } = fixture();
+    const editor = await loadSponsorEntitlementEditor(db, "event-a");
+    expect(editor.sponsorships.map(row => row.name)).toEqual([
+      "River Guild (es-a)",
+      "River Guild (es-a2)",
+    ]);
+  });
+
+  it("retires a staged exception, keeps the approval in the audit, and writes nothing when the grant changes", async () => {
+    const { store, db } = fixture();
+    await saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }], attendeeReportAllowed: true,
+      approvalReason: "Synthetic adjustment",
+    });
+    await expect(retireSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a", reason: "Deal ended",
+    }, async () => "org-2")).rejects.toThrow(/Authorization changed/);
+    expect(store.sources).toHaveLength(1);
+    await retireSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a", reason: "Deal ended",
+    }, async () => "org-1");
+    expect(store.sources).toEqual([]);
+    expect(store.audits.at(-1)).toMatchObject({
+      action: "sponsor_entitlement.source_retired",
+      actorId: "org-1",
+      diff: {
+        reason: "Deal ended",
+        after: null,
+        before: { approvedByUserId: "org-1", approvalReason: "Synthetic adjustment" },
+      },
+    });
   });
 });

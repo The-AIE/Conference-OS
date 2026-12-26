@@ -12,6 +12,7 @@ import { idParam } from "@/lib/schemas";
 import { sponsorshipActionFailure, type SponsorshipActionResult } from "@/lib/services/sponsorship-action-result";
 import {
   loadSponsorEntitlementEditor,
+  retireSponsorEntitlementSource,
   saveSponsorEntitlementPolicy,
   saveSponsorEntitlementSource,
   type SponsorEntitlementWriteDb,
@@ -33,6 +34,12 @@ async function eventForSlug(slug: string) {
 
 function refresh(slug: string) {
   revalidatePath(`/organizer/events/${slug}/sponsorship`);
+}
+
+async function currentActor(slug: string) {
+  const actorId = await requireEventPermission("event:manage", { eventSlug: slug });
+  if (!actorId) throw appError("ERR_AUTH_001");
+  return actorId;
 }
 
 export async function loadSponsorEntitlementEditorAction(slug: string) {
@@ -59,7 +66,7 @@ export async function saveSponsorEntitlementPolicyAction(
     }
     const event = await eventForSlug(slug);
     if (!event) return { success: false, error: "Event not found" };
-    await saveSponsorEntitlementPolicy(db, { eventId: event.id, actorId, ...parsed });
+    await saveSponsorEntitlementPolicy(db, { eventId: event.id, actorId, ...parsed }, () => currentActor(slug));
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -77,7 +84,29 @@ export async function saveSponsorEntitlementSourceAction(
     if (!actorId) throw appError("ERR_AUTH_001");
     const event = await eventForSlug(slug);
     if (!event) return { success: false, error: "Event not found" };
-    await saveSponsorEntitlementSource(db, { eventId: event.id, actorId, ...parsed });
+    await saveSponsorEntitlementSource(db, { eventId: event.id, actorId, ...parsed }, () => currentActor(slug));
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return sponsorshipActionFailure(error);
+  }
+}
+
+export async function retireSponsorEntitlementSourceAction(
+  slug: string,
+  input: { kind: "tier" | "addOn" | "exception"; targetId: string; reason: string },
+): Promise<SponsorshipActionResult> {
+  try {
+    const parsed = z.object({
+      kind: z.enum(["tier", "addOn", "exception"]),
+      targetId: idParam,
+      reason: z.string().max(500),
+    }).parse(input);
+    const actorId = await requireEventPermission("event:manage", { eventSlug: slug });
+    if (!actorId) throw appError("ERR_AUTH_001");
+    const event = await eventForSlug(slug);
+    if (!event) return { success: false, error: "Event not found" };
+    await retireSponsorEntitlementSource(db, { eventId: event.id, actorId, ...parsed }, () => currentActor(slug));
     refresh(slug);
     return { success: true };
   } catch (error) {

@@ -7,8 +7,8 @@
  *
  * Reads and writes stay inside one event. A missing policy is created with
  * both category switches off, so saving a source does not activate tickets
- * or attendee reports. This module does not resolve entitlements, issue
- * passes, or retire exceptions. Callers authorize first.
+ * or attendee reports. This module does not resolve entitlements or issue
+ * passes. Callers authorize first, and writes recheck that grant.
  */
 import { appError } from "@/lib/errors";
 import { validateSafeFreeText } from "@/lib/input-security";
@@ -33,6 +33,16 @@ export type SaveEntitlementPolicyInput = {
   ticketsConfigured: boolean;
   reportsConfigured: boolean;
 };
+
+export type RetireEntitlementSourceInput = {
+  eventId: string;
+  actorId: string;
+  kind: EntitlementSourceKind;
+  targetId: string;
+  reason: string;
+};
+
+export type EntitlementAuthorizer = () => Promise<string | null | undefined>;
 
 type PolicyRow = { eventId: string; ticketsConfigured: boolean; reportsConfigured: boolean };
 type SourceRow = {
@@ -74,6 +84,7 @@ export type SponsorEntitlementWriteDb = {
       where: { id: string };
       data: Partial<Pick<SourceRow, "attendeeReportAllowed" | "approvedByUserId" | "approvedAt" | "approvalReason">>;
     }): Promise<SourceRow>;
+    delete(args: { where: { id: string } }): Promise<unknown>;
   };
   sponsorTicketAllowance: {
     deleteMany(args: { where: { sourceId: string; eventId: string } }): Promise<unknown>;
@@ -124,6 +135,16 @@ function snapshot(source: SourceRow | null) {
 async function requireEvent(db: SponsorEntitlementWriteDb, eventId: string) {
   const event = await db.event.findUnique({ where: { id: eventId }, select: { id: true } });
   if (!event) fail("Event not found");
+}
+
+async function recheckGrant(authorize: EntitlementAuthorizer | undefined, actorId: string) {
+  if (!authorize) return;
+  const current = await authorize();
+  if (!current || current !== actorId) fail("Authorization changed before the entitlement write");
+}
+
+function sponsorshipLabel(id: string, companyName: string) {
+  return companyName.trim() ? `${companyName} (${id})` : id;
 }
 
 /** Create an inactive policy if needed, then refuse the write unless both switches are still off. */
@@ -196,7 +217,7 @@ export async function loadSponsorEntitlementEditor(db: SponsorEntitlementWriteDb
   const names = new Map<string, string>([
     ...tiers.map(t => [t.id, t.name] as const),
     ...addOns.map(a => [a.id, a.name] as const),
-    ...sponsorships.map(s => [s.id, s.sponsor.companyName] as const),
+    ...sponsorships.map(s => [s.id, sponsorshipLabel(s.id, s.sponsor.companyName)] as const),
   ]);
   return {
     policy: policy
@@ -206,7 +227,7 @@ export async function loadSponsorEntitlementEditor(db: SponsorEntitlementWriteDb
     ticketTypes,
     tiers,
     addOns,
-    sponsorships: sponsorships.map(s => ({ id: s.id, name: s.sponsor.companyName })),
+    sponsorships: sponsorships.map(s => ({ id: s.id, name: sponsorshipLabel(s.id, s.sponsor.companyName) })),
     sources: sources.map(source => ({
       ...snapshot(source)!,
       targetName: names.get(targetIdOf(source)) ?? targetIdOf(source),
@@ -214,8 +235,13 @@ export async function loadSponsorEntitlementEditor(db: SponsorEntitlementWriteDb
   };
 }
 
-export async function saveSponsorEntitlementPolicy(db: SponsorEntitlementWriteDb, input: SaveEntitlementPolicyInput) {
+export async function saveSponsorEntitlementPolicy(
+  db: SponsorEntitlementWriteDb,
+  input: SaveEntitlementPolicyInput,
+  authorize?: EntitlementAuthorizer,
+) {
   return db.$transaction(async tx => {
+    await recheckGrant(authorize, input.actorId);
     await requireEvent(tx, input.eventId);
     if (input.ticketsConfigured || input.reportsConfigured) {
       fail("Entitlement activation is not available on this screen yet");
@@ -238,8 +264,13 @@ export async function saveSponsorEntitlementPolicy(db: SponsorEntitlementWriteDb
   });
 }
 
-export async function saveSponsorEntitlementSource(db: SponsorEntitlementWriteDb, input: SaveEntitlementSourceInput) {
+export async function saveSponsorEntitlementSource(
+  db: SponsorEntitlementWriteDb,
+  input: SaveEntitlementSourceInput,
+  authorize?: EntitlementAuthorizer,
+) {
   return db.$transaction(async tx => {
+    await recheckGrant(authorize, input.actorId);
     await requireEvent(tx, input.eventId);
     await requireTarget(tx, input.eventId, input.kind, input.targetId);
     const tickets = await tx.ticketType.findMany({ where: { eventId: input.eventId }, select: { id: true, name: true } });
@@ -287,5 +318,34 @@ export async function saveSponsorEntitlementSource(db: SponsorEntitlementWriteDb
       },
     });
     return after;
+  });
+}
+
+export async function retireSponsorEntitlementSource(
+  db: SponsorEntitlementWriteDb,
+  input: RetireEntitlementSourceInput,
+  authorize?: EntitlementAuthorizer,
+) {
+  return db.$transaction(async tx => {
+    await recheckGrant(authorize, input.actorId);
+    await requireEvent(tx, input.eventId);
+    await requireTarget(tx, input.eventId, input.kind, input.targetId);
+    const parsed = validateSafeFreeText(input.reason, { maxLength: 500, label: "Retirement reason" });
+    if (!parsed.ok) fail(parsed.error);
+    await holdInactivePolicy(tx, input.eventId);
+    const where = input.kind === "tier" ? { eventId: input.eventId, tierId: input.targetId }
+      : input.kind === "addOn" ? { eventId: input.eventId, addOnId: input.targetId }
+      : { eventId: input.eventId, eventSponsorId: input.targetId };
+    const before = await tx.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
+    if (!before) fail("Entitlement source not found");
+    await tx.sponsorEntitlementSource.delete({ where: { id: before.id } });
+    await tx.auditLog.create({
+      data: {
+        actorType: "HUMAN", actorId: input.actorId, action: "sponsor_entitlement.source_retired",
+        entityType: "SponsorEntitlementSource", entityId: before.id,
+        diff: { before: snapshot(before), after: null, reason: parsed.value },
+      },
+    });
+    return snapshot(before);
   });
 }
