@@ -23,7 +23,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
-    domainEvent: { findUnique: async () => null, createMany: mocks.domainCreateMany, update: mocks.domainUpdate },
+    domainEvent: { findUnique: async () => null, findMany: async () => [], createMany: mocks.domainCreateMany, update: mocks.domainUpdate },
+    auditLog: { findUnique: async () => null },
     pendingRefund: {
       findFirst: async () => null, findUnique: async () => null, deleteMany: async () => ({ count: 0 }),
       upsert: mocks.pendingRefundUpsert,

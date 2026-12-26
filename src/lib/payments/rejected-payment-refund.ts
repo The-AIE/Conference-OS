@@ -11,6 +11,7 @@ import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import { createLogger } from '@/lib/logger';
 import { createPrismaPaymentStateStore } from '@/lib/registration-payment-state';
+import { settlePendingRefundFromTerminalDelivery } from './refund-terminal-delivery';
 
 const log = createLogger('stripe-webhook');
 
@@ -82,6 +83,7 @@ async function persistPendingRefund(input: {
   privacySafe?: boolean;
 }): Promise<void> {
   const attempts = 3;
+  let persisted = false;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       await prisma.pendingRefund.upsert({
@@ -97,7 +99,8 @@ async function persistPendingRefund(input: {
         },
         update: {},
       });
-      return;
+      persisted = true;
+      break;
     } catch (err) {
       if (attempt < attempts) {
         await sleep(200 * attempt);
@@ -121,6 +124,8 @@ async function persistPendingRefund(input: {
       if (input.privacySafe) throw new Error('Refund reconciliation persistence failed');
     }
   }
+  // A terminal delivery can commit between its existence check and this insert.
+  if (persisted && input.status === 'PENDING') await settlePendingRefundFromTerminalDelivery(input.stripeRefundId);
 }
 
 /**
@@ -197,10 +202,17 @@ export async function refundCapturedPayment(
     if ((currentPayload && typeof currentPayload === 'object' && !Array.isArray(currentPayload) && currentPayload.refundStatus === 'succeeded') || known?.status === 'SUCCEEDED') outcome = 'succeeded';
     else if (known && (!refund || (known.status === 'FAILED' && outcome !== 'succeeded'))) outcome = known.status === 'PENDING' ? 'pending' : 'failed';
     const failedAttempt = await tx.pendingRefund.findUnique({ where: { stripeRefundId: marker } });
-    if (refund && failedAttempt && !known) await tx.pendingRefund.upsert({
-      where: { stripeRefundId: refund.id }, update: {},
-      create: { stripeRefundId: refund.id, paymentIntentId: paymentIntent, subjectKind: subject.kind, subjectId: subject.id, eventId: subject.eventId, status: outcome === 'succeeded' ? 'SUCCEEDED' : outcome === 'pending' ? 'PENDING' : 'FAILED', lastError: privacySafe ? (outcome === 'failed' ? 'refund_failed' : null) : refund.failure_reason ?? null, resolvedAt: outcome === 'succeeded' ? new Date() : null },
-    });
+    if (refund && failedAttempt && !known) {
+      await tx.pendingRefund.upsert({
+        where: { stripeRefundId: refund.id }, update: {},
+        create: { stripeRefundId: refund.id, paymentIntentId: paymentIntent, subjectKind: subject.kind, subjectId: subject.id, eventId: subject.eventId, status: outcome === 'succeeded' ? 'SUCCEEDED' : outcome === 'pending' ? 'PENDING' : 'FAILED', lastError: privacySafe ? (outcome === 'failed' ? 'refund_failed' : null) : refund.failure_reason ?? null, resolvedAt: outcome === 'succeeded' ? new Date() : null },
+      });
+      if (outcome === 'pending' && await settlePendingRefundFromTerminalDelivery(refund.id, tx)) {
+        const settled = await tx.pendingRefund.findUnique({ where: { stripeRefundId: refund.id }, select: { status: true } });
+        if (settled?.status === 'SUCCEEDED') outcome = 'succeeded';
+        else if (settled?.status === 'FAILED') outcome = 'failed';
+      }
+    }
     if (refund || known || outcome === 'succeeded') {
       await tx.pendingRefund.deleteMany({ where: { stripeRefundId: marker } });
       if (outcome === 'succeeded' && refund) await tx.pendingRefund.updateMany({ where: { stripeRefundId: refund.id }, data: { status: 'SUCCEEDED', lastError: null, resolvedAt: new Date() } });

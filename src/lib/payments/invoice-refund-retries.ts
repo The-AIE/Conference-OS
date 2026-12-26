@@ -12,7 +12,7 @@ import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 import { captureId } from './invoice-capture-evidence';
 import { paymentAuditData } from './payment-audit';
 import { rejectedRefundScope } from './rejected-payment-refund';
-import { readTerminalRefundStatus } from './refund-terminal-delivery';
+import { readTerminalRefundStatus, settlePendingRefundFromTerminalDelivery } from './refund-terminal-delivery';
 import { stripeObjectId } from './stripe-object-id';
 
 const log = createLogger('invoice-refund-retries');
@@ -259,13 +259,11 @@ async function recordOutcome(claim: Claim, refund: { id: unknown; status?: strin
     });
     if (mapped.pending === 'PENDING') {
       // An early terminal delivery can commit between the read above and this insert.
-      const late = await readTerminalRefundStatus(refundId, tx);
+      // Settle again after the insert so a delivery that landed in that gap cannot leave PENDING.
+      const settledLate = await settlePendingRefundFromTerminalDelivery(refundId, tx);
+      const late = settledLate ? await readTerminalRefundStatus(refundId, tx) : null;
       if (late) {
         const settled = outcomeStatus(late);
-        await tx.pendingRefund.updateMany({
-          where: { stripeRefundId: refundId, status: 'PENDING' },
-          data: { status: settled.pending, lastError: settled.failed ? 'refund_failed' : null, resolvedAt: new Date() },
-        });
         await tx.domainEvent.update({
           where: { id: claim.id },
           data: { payload: {

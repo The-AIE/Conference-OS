@@ -45,7 +45,7 @@ const routeMocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     registration: {},
-    auditLog: {},
+    auditLog: { findUnique: vi.fn(async () => null) },
     // #1584: every applyRefundState call checks for a matching PendingRefund
     // row first. Defaulting to "none found" here means every EXISTING test
     // in this file (none of which are about #1584) falls straight through
@@ -57,6 +57,7 @@ vi.mock('@/lib/db', () => ({
     },
     domainEvent: {
       findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
       update: vi.fn(),
       create: vi.fn(),
     },
