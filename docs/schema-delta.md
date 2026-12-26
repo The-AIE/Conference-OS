@@ -74,9 +74,13 @@ Follow the [migration checklist](release-architecture/migration-safety-checklist
 and obtain owner approval of the reviewed revision before release.
 
 1. Apply `20261226141821_crm_deliverable_revision_890` before any client
-   that reads the table. It is one transaction that adds unique keys on
-   `CrmDeliverable` and creates an empty table. Allow for brief locks on
-   `CrmDeliverable` and `EventSponsor`.
+   that reads the table. Prisma Migrate 7.10.1 sends this file statement
+   by statement, matching the other committed migrations that do not wrap
+   `BEGIN`/`COMMIT`. A failure part-way can leave earlier objects in
+   place, and a retry then stops because those objects already exist.
+   Recover by inspecting the schema and `_prisma_migrations`, finishing
+   the remaining statements, and marking the migration applied. Allow
+   for brief locks on `CrmDeliverable` and `EventSponsor`.
 2. Verify the ledger checksum, no unresolved entries, and no drift against
    the authored schema. Confirm the table is empty and existing
    deliverable rows are unchanged. Test the previous client against
