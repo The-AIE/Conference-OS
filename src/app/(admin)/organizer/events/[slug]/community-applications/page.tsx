@@ -41,7 +41,8 @@ export default async function CommunityApplicationsPage({ params, searchParams }
   });
   if (!event) notFound();
 
-  // Opening the queue writes nothing, so an address-matched membership is not linked here.
+  // This page does no account linking of its own. The enclosing event workspace layout runs the
+  // default access check, which may still link an address-matched membership.
   const access = await requireEventScopedPageAccess(
     slug, event.id, 'event:manage', 'event:manage', { linkIdentity: false },
   );

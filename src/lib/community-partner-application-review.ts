@@ -102,20 +102,28 @@ export async function listApplicationsForReview(input: {
   if (!(await reviewerFor(input.eventId))) return { ok: false, reason: "forbidden" };
   const status = parseApplicationStatusFilter(input.status);
   const where = { eventId: input.eventId, ...(status === "ALL" ? {} : { status }) };
-  const grouped = await prisma.communityPartnerApplication.groupBy({
-    by: ["status"], where: { eventId: input.eventId }, _count: { _all: true },
-  });
-  const counts: Record<ApplicationStatus, number> = { PENDING: 0, APPROVED: 0, DECLINED: 0 };
-  for (const group of grouped) counts[group.status] = group._count._all;
-  const matching = status === "ALL" ? counts.PENDING + counts.APPROVED + counts.DECLINED : counts[status];
-  const pageCount = Math.max(1, Math.ceil(matching / APPLICATION_PAGE_SIZE));
   const requested = Number.isSafeInteger(input.page) && (input.page as number) > 0 ? (input.page as number) : 1;
-  const page = Math.min(requested, pageCount);
-  const applications = await prisma.communityPartnerApplication.findMany({
-    where, select: reviewSelect, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    skip: (page - 1) * APPLICATION_PAGE_SIZE, take: APPLICATION_PAGE_SIZE,
-  });
-  return { ok: true, counts, applications, page, pageCount };
+  // The count and the rows are separate reads, so a concurrent decline can empty the page the
+  // count pointed at. Count again and clamp again rather than show an empty page that has rows.
+  for (let attempt = 0; ; attempt++) {
+    const grouped = await prisma.communityPartnerApplication.groupBy({
+      by: ["status"], where: { eventId: input.eventId }, _count: { _all: true },
+    });
+    const counts: Record<ApplicationStatus, number> = { PENDING: 0, APPROVED: 0, DECLINED: 0 };
+    for (const group of grouped) counts[group.status] = group._count._all;
+    const matching = status === "ALL" ? counts.PENDING + counts.APPROVED + counts.DECLINED : counts[status];
+    const pageCount = Math.max(1, Math.ceil(matching / APPLICATION_PAGE_SIZE));
+    const page = Math.min(requested, pageCount);
+    const applications = await prisma.communityPartnerApplication.findMany({
+      where, select: reviewSelect, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * APPLICATION_PAGE_SIZE, take: APPLICATION_PAGE_SIZE,
+    });
+    const stale = applications.length === 0 && page > 1;
+    if (!stale || attempt >= 2) {
+      // After the retries a still-empty later page reports itself as the last page it can prove.
+      return { ok: true, counts, applications, page, pageCount: stale ? page : pageCount };
+    }
+  }
 }
 
 export async function getApplicationForReview(input: {
@@ -157,10 +165,11 @@ export async function declineApplication(input: {
         SELECT "id" FROM "EventMember" WHERE "id" = ${access.memberId} AND "eventId" = ${eventId} FOR SHARE`;
       // Authorize again through the same path now that the row cannot change. Rechecking only
       // role and status would miss a membership handed to someone else, so the signed-in
-      // account must still match this exact row and still hold event:manage.
+      // account must still resolve to this exact row and still hold event:manage. Which account
+      // a row belongs to is decided by the shared matching rule (linked account or verified
+      // address), not here.
       const current = await reviewerFor(eventId);
-      const stillManages = current?.kind === "member" && current.memberId === access.memberId &&
-        current.clerkUserId === access.clerkUserId;
+      const stillManages = current?.kind === "member" && current.memberId === access.memberId;
       if (!stillManages) return null;
     }
     return tx.communityPartnerApplication.updateMany({

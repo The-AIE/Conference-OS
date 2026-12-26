@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   access: vi.fn(), findEvent: vi.fn(), decline: vi.fn(), revalidate: vi.fn(), logError: vi.fn(), order: [] as string[],
+  groupBy: vi.fn(), findMany: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: m.revalidate }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -15,9 +16,13 @@ vi.mock("@/lib/logger", () => ({ createLogger: () => ({ error: m.logError }) }))
 vi.mock("@/lib/event-member", () => ({
   requireEventMemberAction: (...args: unknown[]) => { m.order.push("authorize"); return m.access(...args); },
 }));
-vi.mock("@/lib/db", () => ({ prisma: { event: {
-  findUnique: (...args: unknown[]) => { m.order.push("event"); return m.findEvent(...args); },
-} } }));
+vi.mock("@/lib/db", () => ({ prisma: {
+  event: { findUnique: (...args: unknown[]) => { m.order.push("event"); return m.findEvent(...args); } },
+  communityPartnerApplication: {
+    groupBy: (...args: unknown[]) => m.groupBy(...args),
+    findMany: (...args: unknown[]) => m.findMany(...args),
+  },
+} }));
 vi.mock("@/lib/community-partner-application-review", async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   declineApplication: (...args: unknown[]) => { m.order.push("decline"); return m.decline(...args); },
@@ -88,6 +93,39 @@ describe("declineCommunityApplicationAction", () => {
   it("exposes no approval action or review function before #888", () => {
     expect(Object.keys(actions)).toEqual(["declineCommunityApplicationAction"]);
     expect(Object.keys(review).filter(name => /approv/i.test(name))).toEqual([]);
+  });
+});
+
+describe("listApplicationsForReview paging under concurrent declines", () => {
+  const pending = (n: number) => [{ status: "PENDING", _count: { _all: n } }];
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `app-${i}` }));
+  const list = (page: number) => review.listApplicationsForReview({ eventId: "event-1", status: "PENDING", page });
+
+  it("counts and clamps again when the counted page has emptied", async () => {
+    // 51 pending puts one row on page 2. A decline lands between the count and the row read.
+    m.groupBy.mockResolvedValueOnce(pending(51)).mockResolvedValueOnce(pending(50));
+    m.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce(rows(50));
+    const listed = await list(2);
+    expect(listed).toMatchObject({ ok: true, page: 1, pageCount: 1, counts: { PENDING: 50 } });
+    expect(listed.ok && listed.applications).toHaveLength(50);
+    expect(m.findMany.mock.calls.map(([args]) => (args as { skip: number }).skip)).toEqual([50, 0]);
+  });
+
+  it("does not read twice for a page that has rows or for an empty first page", async () => {
+    m.groupBy.mockResolvedValue(pending(51));
+    m.findMany.mockResolvedValue(rows(1));
+    expect(await list(2)).toMatchObject({ page: 2, pageCount: 2 });
+    m.groupBy.mockResolvedValue([]);
+    m.findMany.mockResolvedValue([]);
+    expect(await list(1)).toMatchObject({ page: 1, pageCount: 1, applications: [] });
+    expect(m.groupBy).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops retrying and never reports pages past an empty one", async () => {
+    m.groupBy.mockResolvedValue(pending(120));
+    m.findMany.mockResolvedValue([]);
+    expect(await list(3)).toMatchObject({ ok: true, page: 3, pageCount: 3, applications: [] });
+    expect(m.groupBy).toHaveBeenCalledTimes(3);
   });
 });
 
