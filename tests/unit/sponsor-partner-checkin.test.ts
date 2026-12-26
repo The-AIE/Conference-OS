@@ -60,6 +60,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
   requireAuthOrDemoEventSponsor: mocks.requireAuthOrDemoEventSponsor,
+  requireAdminOrDemoEvent: vi.fn(),
   getCurrentUser: mocks.getCurrentUser,
 }));
 
