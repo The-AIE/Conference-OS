@@ -15,7 +15,7 @@ const allowed: string[] = [
   'src/app/(public)/events/[eventSlug]/register/group/actions.ts:6264a71e1a3bbffd3631843173665fb39626aa783bd3b88071d788882d58e387',
   'src/lib/data-subject-rights/erasure-adapters.ts:e614984dc413688cb676ddbf8302338ebe790035c9669dd6c859aae1e5b19656',
   'src/lib/eventbrite/write.ts:056cf101b5e4836461c3a7cd621f51e83aab84988a78bc0f62d9f85dd01de12f',
-  'src/lib/services/sponsorship.ts:7d5f8491e73b21b5b2fe1f25b69a1b767038c9f451c6511235a7e7cba8e1daec',
+  'src/lib/services/sponsor-passes.ts:7d5f8491e73b21b5b2fe1f25b69a1b767038c9f451c6511235a7e7cba8e1daec',
 ];
 function writers(file: string, source: string): string[] {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);

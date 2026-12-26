@@ -4,6 +4,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { DataSubjectDb } from "./subject";
+import { releaseSponsorMemberships } from "@/lib/sponsor-membership-write";
 import { ERASURE_TOKEN, type ErasureDelta } from "./erasure-plan";
 import { freshErasedCapability } from "./alias";
 import { PRIMARY_MODELS } from "./primary-models";
@@ -55,6 +56,7 @@ export async function readErasureRows(db: DataSubjectDb, model: string, ids: rea
       case "SupportCaseParticipant": batch = await db.supportCaseParticipant.findMany(args); break;
       case "MediaRegistration": batch = await db.mediaRegistration.findMany(args); break;
       case "Lead": batch = await db.lead.findMany(args); break;
+      case "CommunityPartnerOrganizer": batch = await db.communityPartnerOrganizer.findMany(args); break;
       case "OrgPartnerContact": batch = await db.orgPartnerContact.findMany(args); break;
       case "PartnerOnboardingInvite": batch = await db.partnerOnboardingInvite.findMany(args); break;
       case "QueueRoutingRule": batch = await db.queueRoutingRule.findMany(args); break;
@@ -127,8 +129,19 @@ export async function applyErasureDelta(db: DataSubjectDb, model: string, row: E
     case "SupportCaseParticipant": result = await db.supportCaseParticipant.updateMany({ where, data: data as Prisma.SupportCaseParticipantUpdateManyMutationInput }); break;
     case "MediaRegistration": result = await db.mediaRegistration.updateMany({ where, data: data as Prisma.MediaRegistrationUpdateManyMutationInput }); break;
     case "Lead": result = await db.lead.updateMany({ where, data: data as Prisma.LeadUpdateManyMutationInput }); break;
+    case "CommunityPartnerOrganizer":
+      result = await db.communityPartnerOrganizer.updateMany({ where, data: data as Prisma.CommunityPartnerOrganizerUpdateManyMutationInput });
+      break;
     case "OrgPartnerContact": result = await db.orgPartnerContact.updateMany({ where, data: data as Prisma.OrgPartnerContactUpdateManyMutationInput }); break;
-    case "PartnerOnboardingInvite": result = await db.partnerOnboardingInvite.updateMany({ where, data: data as Prisma.PartnerOnboardingInviteUpdateManyMutationInput }); break;
+    case "PartnerOnboardingInvite":
+      result = await db.partnerOnboardingInvite.updateMany({ where, data: data as Prisma.PartnerOnboardingInviteUpdateManyMutationInput });
+      // Detachment ends only this invitation's authority. Preserve the
+      // erasure projection, independent grants and the historical rep row.
+      if (result.count === 1 && data.clerkUserId === null && typeof row.clerkUserId === "string" &&
+          typeof row.eventSponsorId === "string") {
+        await releaseSponsorMemberships(db, [{ id: row.id, eventSponsorId: row.eventSponsorId }]);
+      }
+      break;
     case "DirectoryProfile": result = await db.directoryProfile.updateMany({ where, data: data as Prisma.DirectoryProfileUpdateManyMutationInput }); break;
     case "DirectoryConnectToken": result = await db.directoryConnectToken.updateMany({ where, data: data as Prisma.DirectoryConnectTokenUpdateManyMutationInput }); break;
     case "UserProfile": result = await db.userProfile.updateMany({ where, data: data as Prisma.UserProfileUpdateManyMutationInput }); break;

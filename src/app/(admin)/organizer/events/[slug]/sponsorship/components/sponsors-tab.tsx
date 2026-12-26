@@ -8,6 +8,8 @@ import SponsorInvoiceEditor from "@/components/organizer/sponsor-invoice-editor"
 import { useMemo, useState } from "react";
 import { Plus, Trash2, Check, X, CheckSquare, Square, Mail } from "lucide-react";
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
+import { BoothPurchaseToggle } from "./booth-purchase-toggle";
+import { boothPurchaseIds } from "@/lib/sponsor-booth-eligibility";
 import { assignAddOnAction, removeAddOnAssignmentAction, addSponsorAction, addSponsorContactAction, updateSponsorContactAction, deleteSponsorContactAction, setEventSponsorLogoAction, setSponsorPaidAction, removeSponsorAction, setBenefitStatusAction, setCompAllotmentOverrideAction, allocateCompTicketsAction } from "../actions";
 import { invitePartnerToOnboardingAction } from "../invite-actions";
 import { EmptyState } from "@/components/organizer";
@@ -344,10 +346,18 @@ export function SponsorsTab({
                     {es.addOns.length > 0 && (
                       <ul className="space-y-1 mb-2">
                         {es.addOns.map((p) => (
-                          <li key={p.id} className="flex items-center justify-between rounded-lg bg-gray-900/50 px-3 py-1.5">
+                          <li key={p.id} className="flex flex-wrap gap-2 items-center justify-between rounded-lg bg-gray-900/50 px-3 py-1.5">
                             <span className="text-sm text-white">
                               {p.addOn.name} <span className="text-gray-500 text-xs">{dollars(p.addOn.price)}</span>
                             </span>
+                            <BoothPurchaseToggle
+                              slug={slug}
+                              eventSponsorId={es.id}
+                              purchase={p}
+                              enabled={boothPurchaseIds(es.customBenefits).includes(p.id)}
+                              disabled={isPending}
+                              run={run}
+                            />
                             <button onClick={() => run(() => removeAddOnAssignmentAction(slug, es.id, p.addOnId))} className="text-gray-500 hover:text-red-400">
                               <X className="h-3.5 w-3.5" />
                             </button>

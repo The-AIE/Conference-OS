@@ -79,7 +79,7 @@ describe('ticket remaining publication contract (#1832)', () => {
   });
 
   it('leaves rollback-only race-loser branches free of direct invalidation', () => {
-    const sponsorship = source('src/lib/services/sponsorship.ts');
+    const sponsorship = source('src/lib/services/sponsor-passes.ts');
     const invite = source(
       'src/app/(public)/events/[eventSlug]/invite/actions.ts',
     );

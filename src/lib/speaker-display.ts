@@ -157,6 +157,25 @@ export function soleLinkedAccount(
   return ids.size === 1 ? [...ids][0]! : null;
 }
 
+/**
+ * Select profile sources separately from the list of talks. When a single
+ * account is known, only its own appearances may supply fields. With multiple
+ * accounts, keep the first snapshot intact and never mix in another person's
+ * details. Legacy groups with no account can still combine their snapshots.
+ */
+export function speakerProfileSources<T>(
+  appearances: readonly T[],
+  account: (appearance: T) => string | null | undefined,
+) {
+  const ids = appearances.map(account);
+  const linkedId = soleLinkedAccount(ids);
+  const conflict = !linkedId && ids.some(Boolean);
+  const sources = linkedId
+    ? appearances.filter((appearance) => account(appearance) === linkedId)
+    : conflict ? appearances.slice(0, 1) : appearances;
+  return { linkedId, conflict, sources };
+}
+
 /** An empty snapshot, for surfaces that only carry some of the fields. */
 export function speakerSnapshot(fields: Partial<SpeakerDisplay>): SpeakerDisplay {
   return {

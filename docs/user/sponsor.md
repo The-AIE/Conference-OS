@@ -22,16 +22,34 @@ not proof of contract terms, payment, or benefit fulfillment.
 
 ## Sponsor access
 
-Sponsor workspace access is not granted by knowing a URL. It depends on an
-event-specific sponsor association and, in a live installation, the account or
-invitation the organizer configured. Use the exact portal link supplied by the
-organizer and confirm the event and organization at the top of the page.
+Open `/sponsor` to see your sponsorships. Choose a company and event to
+open its dashboard. An active sponsor administrator can manage the specific
+sponsorship they were assigned, even if they also use their account as a
+speaker or reviewer. Being a booth representative alone does not open the
+dashboard. Removing an administrator assignment ends that access.
+
+A sponsor morning brief requires a verified email address for the account
+with access to that event. If you manage several companies at the same event,
+your in-app brief groups their booths and open tasks by company. Your scheduled
+email combines only the companies where that verified address is the primary
+contact and your account has access. Open the sponsor portal to choose a
+dashboard. If a company is missing, check your account and contact details
+with the organizer.
+
+Scheduled sponsor briefs use a general greeting. Text reminders require SMS
+consent on your active event registration with the same account, email and
+phone number. Push notifications go only to active devices linked to that
+account and email address. Your communication preferences still apply.
+If account verification stays unavailable after retries, the event skips
+scheduled sponsor briefs for that morning. Other event roles remain eligible
+for their own briefs.
 
 The portal can include:
 
 - a sponsor success checklist;
 - level, payment state, and benefit usage;
 - company profile and public virtual booth content;
+- company contacts, for active sponsor administrators;
 - offers and booth assets;
 - physical booth selection when inventory is published;
 - complimentary-pass claim links, remaining allotment, and venue check-in status;
@@ -42,6 +60,77 @@ The portal can include:
 - captured leads and consented attendee-list access when enabled.
 
 Availability varies by sponsorship level and event configuration.
+
+## Check package deadlines
+
+Open the sponsorship for the company and event you want to check. Under
+**Package deadlines**, each item shows the organizer’s current status and
+the due date in the event’s time zone. **No deadline set** means the
+organizer has not assigned a date. A waived item requires no further action.
+
+Refresh the dashboard to see changes. Contact the organizer to correct a
+status or ask how to send materials. Checking off a benefit does not change
+the organizer’s record.
+
+## Edit your company profile
+
+After onboarding, sign in at `/sponsor` and open an event where you are an
+active sponsor administrator. Choose **Edit profile** under **Company profile**.
+The invitation is only for setup. A booth assignment or a company contact
+record alone does not grant editing access.
+
+Your company name, website, description and shared logo apply across events.
+Enter an HTTPS logo URL or, when uploads are available, choose a PNG, JPEG
+or WebP file up to 4 MB. Clear the logo field to remove the shared logo.
+
+Check **Public preview** before choosing **Save changes**. It shows both the
+shared logo and the logo this event will use. Events with their own logo,
+including one set during onboarding, keep it. Other events inherit the shared
+logo. Uploading a file changes the preview only. **Cancel** discards the
+draft. Saving does not publish a hidden sponsorship.
+
+## Manage company contacts
+
+Open an event where you are an active sponsor administrator and find
+**Company contacts** below your company profile. Contacts belong to your
+company, so the same list appears for each of its events. A booth assignment
+or a contact record alone does not show this panel.
+
+- **Add contact** records a name, email and role. It does not give that
+  person portal access or send them anything. Ask the event organizer to
+  invite them.
+- **Edit** changes the name, role or email. Changing the email ends the
+  portal access that came from an invitation to the old address. The new
+  address needs its own invitation.
+- **Delete** removes the contact and ends the portal access that came from
+  their invitation. An administrator the organizer assigned directly keeps
+  that assignment until the organizer removes it.
+
+Access follows the email address, not the row. If the same address is on the
+list twice, editing or deleting one entry leaves that access in place; it
+ends when the last entry with that address is changed or removed. If someone
+else changed a contact's email while your page was open, the portal asks you
+to refresh before you edit or delete that contact.
+
+Your company always keeps one primary contact. You cannot remove the only
+contact; add another first. Removing the primary contact makes the earliest
+remaining contact primary. Removing or replacing your own contact ends your
+own access as well. If your company has a single original contact from
+before this list existed, adding someone new keeps that contact on the list;
+it is never replaced. If that original contact has no usable name, you can
+still add its own email address with a correct name. To add anyone else, or
+if its email is unusable, ask the organizer to correct it first.
+
+If your company sponsors multiple events, ask an organizer to change the
+primary contact or their email address. That includes removing the primary
+contact or making someone else primary. This keeps messages from other
+events going to the same recipient.
+
+Some changes need the organizer. If a contact also has access, or an
+outstanding invitation, at another of your company's events, the portal asks
+you to contact an organizer rather than ending it from here. The portal also declines an email address that
+an earlier invitation or company account link would turn into access without
+a new invitation.
 
 ## Complete the sponsor checklist
 
@@ -63,9 +152,12 @@ Use approved image, video, PDF, and URL assets. Check that links use HTTPS, that
 you own or have permission to publish the content, and that the public booth
 does not expose contracts, internal notes, credentials, or attendee data.
 
-Physical booth inventory may not be available until the organizer publishes
-it. A temporary hold is not a final assignment; follow the confirmation shown
-by the portal.
+Physical booths become available after the organizer publishes inventory.
+Your level may include a booth, the organizer may list your level for a
+specific booth, or a purchased add-on may grant access. Size and level
+restrictions still apply. Confirm your hold within 30 minutes. If eligibility
+changes before confirmation, you can release the hold or ask the organizer
+for help. Existing assignments stay visible.
 
 ## Leads and attendee consent
 
@@ -96,6 +188,26 @@ you to scan again, the ticket changed while the scan was saving, for example
 because it was transferred to someone else. A scan shares details with your
 company only; it never adds the attendee to the consented list.
 
+### Download booth leads
+
+Open a sponsorship and choose **Download leads CSV** under **Captured leads**.
+The file includes eligible contacts from every page of this sponsorship.
+It contains first name, last name, email, company and job title as captured.
+Separate conversations can appear as separate rows even with the same email.
+The file excludes CRM enrichment, session scans and the attendee report.
+
+Active sponsor administrators, site administrators and users with a verified
+legacy company account and matching contact can download leads. A booth
+assignment alone grants no export access. Downloads are unavailable in demos.
+
+Manually entered contacts rely on verbal consent at the booth. Badge scans
+require current sharing permission and a valid badge for the same holder.
+The export can therefore contain fewer rows than the dashboard. Keep badge
+disclosure records for as long as you keep leads. The system distinguishes
+badge scans from manual entries through these records. It skips inconsistent
+records. Each download records the account, sponsorship, event and row count.
+If that audit fails, the download stops.
+
 Use captured leads only for the purpose communicated at capture. Keep entered
 CRM values separate from enrichment, follow the event's retention rules, and do
 not upload attendee exports to unapproved AI or advertising systems.
@@ -108,9 +220,43 @@ sitewide organizer access or attempt to reuse another sponsor's URL.
 
 ### Onboarding access
 
-An onboarding link works only for the account that redeemed it, while its email remains a current sponsor contact. The link expires after 24 hours and stops working when onboarding is completed or the organizer revokes it. Removing or replacing a sponsor contact revokes that contact's usable onboarding links. Ask the organizer for a new invitation if needed.
+An organizer can invite more than one person to manage the same event
+sponsorship. Each person redeems a separate invitation using their own
+account. This opens the full sponsor portal for the company at that event.
+It does not grant access to the company's other events. Finishing the
+wizard or letting its link expire leaves the event membership in place.
 
-Removing a linked contact also clears its stored portal account binding. Adding a contact does not grant sponsor portal or attendee export access. Portal access requires an explicitly linked account whose email remains on the sponsor contact record.
+Only the account that redeemed the invitation can resume onboarding while
+its email remains a current sponsor contact. The link expires after 24
+hours and stops working when onboarding is completed or the organizer
+revokes it. Removing the last contact entry for an email address revokes its invitations
+and the access they granted, including after onboarding. Other invitations
+and independent event roles still apply. A booth representative who had
+only booth access before the invitation returns to that role. Adding an
+address back does not restore old invitations. Ask for a new one.
+
+You can redeem an onboarding link with an account you already use as a speaker, reviewer, promoter, or check-in volunteer. Your existing role and its access stay as they are. Attendee and new accounts become sponsor accounts. Onboarding never grants event organizer or site administrator access. If you sign in again after a role change, open the onboarding page without the original link to resume. The emailed link itself works only once. Removing you as a sponsor contact ends your onboarding access but leaves your other roles in place.
+
+The invitation opens the wizard for this company. The wizard accepts logo uploads only for the invited event. What the wizard saves is not limited to that event. The company name, website, description, and contacts are company-wide and show wherever this company appears, including its other events. Saving a logo updates both the company's shared logo and this event's logo. Any other event of this company that has no event-specific logo shows the new shared logo too.
+
+If deleting a contact or changing an email address would end a grant at
+another event, the wizard leaves the contact unchanged. Ask an organizer
+to make the company-wide change. Removing an address can invalidate
+pending invitations at other events too.
+
+When a privacy request removes the account link from an invitation, the
+access it granted ends immediately. Other invitations, independent
+assignments and previous booth access still apply.
+
+A company can also have an existing account link. It gives that account
+access to all events the company sponsors while the account’s verified
+email remains a current contact. Removing the last verified contact for that account
+clears the company link. If the sign-in service confirms the linked account
+no longer exists, the contact removal clears that obsolete link too. If
+verification fails, the edit stays unsaved and you can retry.
+Separate event administrator assignments still apply. An
+organization with both kinds of access appears once per sponsorship.
+Adding a contact alone never grants portal or attendee export access.
 
 If a sponsorship change reports “Request conflicts with current resource state”, refresh the page and try again.
 

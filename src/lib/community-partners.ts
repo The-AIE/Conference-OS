@@ -8,6 +8,7 @@
  * scholarship quotas.
  */
 
+import { revokeSponsorContactInvites, withSponsorContactTransaction } from '@/lib/sponsor-contact-revocation';
 import { prisma } from '@/lib/db';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
@@ -23,7 +24,6 @@ import {
 import {
   ALL_CONTACTS_INCLUDE,
   ensurePrimaryFromEmbedded,
-  revokeSponsorContactInvites,
   normalizeContactEmail,
   primaryFromPartner,
   type OrgPartnerContactView,
@@ -374,39 +374,39 @@ export async function updateCommunityPartner(
   affiliateOrgId: string,
   input: CommunityPartnerParsedInput & { logoUrl: string | null }
 ): Promise<void> {
-  const org = await prisma.affiliateOrganization.findFirst({
-    where: { id: affiliateOrgId, eventId },
-  });
-  if (!org) {
-    throw new Error('Community partner not found for this event');
-  }
-  const meta = parseCommunityPartnerNotes(org.notes);
-  if (!meta.isCommunityPartner) {
-    throw new Error('Not a community partner organization');
-  }
-  if (!meta.eventSponsorId) {
-    throw new Error('Community partner is missing logo placement link');
-  }
+  await withSponsorContactTransaction(async (tx, proof) => {
+    const org = await tx.affiliateOrganization.findFirst({
+      where: { id: affiliateOrgId, eventId },
+    });
+    if (!org) {
+      throw new Error('Community partner not found for this event');
+    }
+    const meta = parseCommunityPartnerNotes(org.notes);
+    if (!meta.isCommunityPartner) {
+      throw new Error('Not a community partner organization');
+    }
+    if (!meta.eventSponsorId) {
+      throw new Error('Community partner is missing logo placement link');
+    }
 
-  const eventSponsor = await prisma.eventSponsor.findFirst({
-    where: { id: meta.eventSponsorId, eventId },
-    include: { sponsor: true },
-  });
-  if (!eventSponsor) {
-    throw new Error('Community partner logo record not found for this event');
-  }
+    const eventSponsor = await tx.eventSponsor.findFirst({
+      where: { id: meta.eventSponsorId, eventId },
+      include: { sponsor: true },
+    });
+    if (!eventSponsor) {
+      throw new Error('Community partner logo record not found for this event');
+    }
 
-  const name = input.name.trim();
-  const contactName = input.contactName?.trim() || name;
-  const contactEmail =
-    input.contactEmail?.trim() || org.contactEmail || syntheticPartnerContactEmail(name, eventId);
-  const notes = encodeCommunityPartnerNotes({
-    affiliateOrgId: org.id,
-    eventSponsorId: eventSponsor.id,
-    freeText: input.notes,
-  });
+    const name = input.name.trim();
+    const contactName = input.contactName?.trim() || name;
+    const contactEmail =
+      input.contactEmail?.trim() || org.contactEmail || syntheticPartnerContactEmail(name, eventId);
+    const notes = encodeCommunityPartnerNotes({
+      affiliateOrgId: org.id,
+      eventSponsorId: eventSponsor.id,
+      freeText: input.notes,
+    });
 
-  await prisma.$transaction(async (tx) => {
     await tx.affiliateOrganization.update({
       where: { id: org.id },
       data: {
@@ -417,9 +417,6 @@ export async function updateCommunityPartner(
         notes,
       },
     });
-    if (normalizeContactEmail(eventSponsor.sponsor.contactEmail) !== normalizeContactEmail(contactEmail)) {
-      await revokeSponsorContactInvites(tx, eventSponsor.sponsorId, eventSponsor.sponsor.contactEmail);
-    }
     await tx.sponsor.update({
       where: { id: eventSponsor.sponsorId },
       data: {
@@ -460,13 +457,15 @@ export async function updateCommunityPartner(
       sponsorPrimary.name !== contactName ||
       sponsorPrimary.email !== contactEmail
     )) {
-      if (normalizeContactEmail(sponsorPrimary.email) !== normalizeContactEmail(contactEmail)) {
-        await revokeSponsorContactInvites(tx, eventSponsor.sponsorId, sponsorPrimary.email);
-      }
       await tx.orgPartnerContact.update({
         where: { id: sponsorPrimary.id },
         data: { name: contactName, email: contactEmail },
       });
+    }
+    for (const old of new Set([eventSponsor.sponsor.contactEmail, sponsorPrimary?.email])) {
+      if (old && normalizeContactEmail(old) !== normalizeContactEmail(contactEmail)) {
+        await revokeSponsorContactInvites(tx, eventSponsor.sponsorId, old, proof);
+      }
     }
   });
 }

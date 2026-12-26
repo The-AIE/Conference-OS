@@ -62,6 +62,8 @@ export type CoverageModel = {
   /** Explicit record-anchor fields establishing ownership; never inferred from prose. */
   ownedVia?: readonly string[];
   email?: readonly string[];
+  /** Each partition requires its own current mailbox; no parent or other side grants it. */
+  mailboxPartitions?: ReadonlyArray<{ email: string; fields: readonly string[] }>;
   phone?: readonly string[];
   /** Scalar-list columns matched with Prisma `has` (exact normalized value). */
   emailList?: readonly string[];
@@ -100,7 +102,7 @@ export const EXPORT_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
   SupportChat: ['id', 'visitorEmail', 'visitorName', 'escalated', 'escalatedAt', 'flagged', 'flagReason', 'resolvedAt', 'topic', 'sentiment', 'createdAt', 'updatedAt'],
   NewsletterSubscriber: ['id', 'email', 'source', 'createdAt'], BroadcastRecipient: ['id', 'name', 'email', 'phone', 'channel', 'status', 'error', 'createdAt'],
   VolunteerSignup: ['id', 'name', 'email', 'phone', 'notes', 'status', 'createdAt', 'updatedAt'], SessionSignup: ['id', 'name', 'email', 'status', 'createdAt', 'updatedAt'],
-  SponsorCompTicket: ['id', 'claimedByEmail', 'status', 'createdAt', 'updatedAt'], CfpReviewer: ['id', 'email', 'name', 'status', 'inviteSentAt', 'createdAt', 'updatedAt'],
+  SponsorCompTicket: ['id', 'assigneeName', 'assigneeEmail', 'lastSentAt', 'claimedByEmail', 'status', 'createdAt', 'updatedAt'], CfpReviewer: ['id', 'email', 'name', 'status', 'inviteSentAt', 'createdAt', 'updatedAt'],
   EulaAcceptance: ['id', 'version', 'acceptedByEmail', 'ipAddress', 'acceptedAt', 'createdAt'],
   BugReport: ['id', 'title', 'description', 'pageContext', 'reporterName', 'reporterEmail', 'status', 'type', 'severity', 'createdAt', 'updatedAt'],
   AttendeeConsent: ['id', 'attendeeEmail', 'purpose', 'consentText', 'consentVersion', 'granted', 'scope', 'sourceIp', 'grantedAt', 'withdrawnAt', 'createdAt', 'updatedAt'],
@@ -114,7 +116,7 @@ export const EXPORT_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
   SupportCaseParticipant: ['id', 'email', 'name', 'source', 'createdAt'],
   MediaRegistration: ['id', 'firstName', 'lastName', 'email', 'outlet', 'roleTitle', 'portfolioUrl', 'coverageIntent', 'datesAttending', 'status', 'reviewNotes', 'revokedAt', 'createdAt', 'updatedAt'],
   Lead: ['id', 'source', 'firstName', 'lastName', 'email', 'companyName', 'jobTitle', 'capturedAt'], OrgPartnerContact: ['id', 'name', 'email', 'role', 'isPrimary', 'createdAt', 'updatedAt'],
-  PartnerOnboardingInvite: ['id', 'email', 'status', 'wizardStep', 'expiresAt', 'redeemedAt', 'revokedAt', 'completedAt', 'createdAt', 'updatedAt'],
+  CommunityPartnerOrganizer: ['id', 'name', 'email', 'deliveryState', 'createdAt', 'updatedAt'], PartnerOnboardingInvite: ['id', 'email', 'status', 'wizardStep', 'expiresAt', 'redeemedAt', 'revokedAt', 'completedAt', 'createdAt', 'updatedAt'],
   QueueRoutingRule: ['id', 'matchKind', 'matchValue', 'priority', 'enabled', 'createdAt', 'updatedAt'],
   DirectoryProfile: ['id', 'visible', 'fieldVisibility', 'contactPolicy', 'bio', 'interests', 'photoUrl', 'xHandle', 'linkedinUrl', 'websiteUrl', 'githubUrl', 'createdAt', 'updatedAt'],
   DirectoryConnectToken: ['id', 'active', 'createdAt', 'revokedAt'],
@@ -206,6 +208,7 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
   DirectoryConnection: linkedRow('A directed edge links two people. Only the initiating subject side (source and createdAt) is exported via fromRegistrationId; peer identity and incoming edges are excluded. Erasure preserves the edge because removing it changes shared contact access.'),
   MessageBlock: linkedRow('A private block links two people. Only the blocker subject side (createdAt) is exported via blockerRegistrationId; blocked identity and incoming blocks are excluded. Erasure preserves this safety preference so it cannot restore unwanted inbound messages.'),
   SponsorBenefitStatus: 'CONFIG/operator-audit: completedBy records the staff or sponsor operator completing a shared entitlement; it is administrative provenance, not subject profile data.',
+  SponsorEntitlementSource: 'CONFIG/operator-audit: approvedByUserId records the organizer who approved an event sponsorship exception. Preserve this administrative provenance.',
   SponsorInventoryCommitment: 'CONFIG/operator-audit: updatedBy records the operator changing shared sponsorship inventory; it is administrative provenance, not subject profile data.',
   RevenueTarget: 'CONFIG/operator-audit: updatedBy records the operator changing shared event revenue planning; it is administrative provenance, not subject profile data.',
   VolunteerWaiverVersion: 'CONFIG/operator-audit: createdById and approvedById record staff authoring and approving a shared legal waiver version; they are retained provenance, not subject profile data.',
@@ -253,6 +256,7 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
   EventAttendeeOrganization: 'CONFIG: Company names and logos are public organization display configuration, not contact records. Excluded from subject erasure and export.',
   AffiliateOrganization: linkedRow('Company record with several OrgPartnerContact rows; its quota and partnership notes belong to the organization. Excluded from subject erasure and export.'),
   Vendor: linkedRow('Company record with embedded contact details and shared quotes, expenses and business notes. Excluded from subject erasure and export.'),
+  CommunityPartnerApplication: linkedRow('Group details and the reviewer decision are shared application records. Export and erase each organizer separately through CommunityPartnerOrganizer.'),
   MediaPartnerApplication: linkedRow('Organization application with shared publication, CTA and review content; the embedded contact is not the organization. Excluded from subject erasure and export.'),
   Session: linkedRow('Program session can have several speakers; only the catalogued primary-speaker columns are owned when speakerClerkUserId matches the verified subject. Shared title, description, organizer-authored speakerBlurb and all other session content remain excluded from subject erasure and export.'),
   VolunteerWaiverAcceptance: linkedRow('Signed waiver evidence links a volunteer to a versioned legal document; erasure is blocked for manual review, preserving typedName and textSnapshot. Excluded from subject erasure and export.'),
@@ -392,6 +396,7 @@ export const PERSON_REFERENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
   'CfpReviewRecusal.reviewerClerkId': PII_EXEMPTIONS.CfpReviewRecusal!,
   'CfpReviewRecusal.clearedByClerkId': PII_EXEMPTIONS.CfpReviewRecusal!,
   'SponsorBenefitStatus.completedBy': PII_EXEMPTIONS.SponsorBenefitStatus!,
+  'SponsorEntitlementSource.approvedByUserId': PII_EXEMPTIONS.SponsorEntitlementSource!,
   'SponsorInventoryCommitment.updatedBy': PII_EXEMPTIONS.SponsorInventoryCommitment!,
   'Sponsor.clerkUserId': PII_EXEMPTIONS.Sponsor!,
   'ApiKey.createdBy': PII_EXEMPTIONS.ApiKey!,
@@ -442,6 +447,7 @@ export const PERSON_REFERENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
   'EventPlan.createdByClerkId': PII_EXEMPTIONS.EventPlan!,
   'EventPlanFigure.acknowledgedByClerkId': PII_EXEMPTIONS.EventPlanFigure!,
   'EventPlanDocument.generatedByClerkId': PII_EXEMPTIONS.EventPlanDocument!,
+  'CommunityPartnerApplication.reviewedBy': PII_EXEMPTIONS.CommunityPartnerApplication!,
   'MediaPartnerApplication.reviewedBy': PII_EXEMPTIONS.MediaPartnerApplication!,
   'BoothStaffToken.issuedByUserId': PII_EXEMPTIONS.BoothStaffToken!,
   'DisposableDatabaseStamp.stampedBy': PII_EXEMPTIONS.DisposableDatabaseStamp!,

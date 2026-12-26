@@ -224,7 +224,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install PostgreSQL 16
-        timeout-minutes: 5
+        timeout-minutes: 3
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-16
@@ -257,11 +257,13 @@ jobs:
         timeout-minutes: 1
         with: { node-version: 22, cache: npm }
       - run: npm ci
-        timeout-minutes: 5
+        timeout-minutes: 3
       - run: npx prisma generate
         timeout-minutes: 1
+      # A healthy run takes about 6 minutes; slow runners were still running
+      # at 8. The cap only bounds a hang: no retry, no test result ignored.
       - name: Integration tests
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose --maxWorkers=2
       # Separate invocations make zero collection of either exact file fail closed.
       # GNU timeout plus kill-after bounds blocked children; step caps include that grace.

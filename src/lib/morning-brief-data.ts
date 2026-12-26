@@ -14,7 +14,6 @@ import {
   buildOrganizerBrief,
   buildReviewerBrief,
   buildSpeakerBrief,
-  buildSponsorBrief,
   buildVendorBrief,
   buildVolunteerBrief,
   isEventDayForBrief,
@@ -28,8 +27,7 @@ import {
   type MorningBriefRole,
 } from '@/lib/morning-brief';
 import { ACTIVE_SESSION_SIGNUP_STATUSES } from '@/lib/session-signups';
-import { sponsorForUser } from '@/lib/services/sponsorship';
-import { resolvePrimaryContact } from '@/lib/org-partner-contacts-core';
+import { assembleSponsorBrief, listSponsorBriefContacts, sponsorBriefAccess } from '@/lib/sponsor-brief-access';
 
 export type EventBriefContext = {
   id: string;
@@ -130,6 +128,7 @@ async function resolveRolesForPerson(input: {
   clerkUserId?: string | null;
   email: string;
   siteRole?: string | null;
+  hasSponsorAccess: boolean;
 }): Promise<MorningBriefRole[]> {
   const email = input.email.trim().toLowerCase();
   const roles: MorningBriefRole[] = [];
@@ -138,7 +137,7 @@ async function resolveRolesForPerson(input: {
     roles.push('organizer');
   }
 
-  const [reviewer, cfp, sponsor, volunteer, vendor, registration] =
+  const [reviewer, cfp, volunteer, vendor, registration] =
     await Promise.all([
       prisma.cfpReviewer.findFirst({
         where: {
@@ -166,9 +165,6 @@ async function resolveRolesForPerson(input: {
         },
         select: { id: true },
       }),
-      input.clerkUserId || email
-        ? sponsorForUser(input.clerkUserId || '', email)
-        : Promise.resolve(null),
       prisma.volunteerSignup.findFirst({
         where: {
           eventId: input.eventId,
@@ -206,23 +202,14 @@ async function resolveRolesForPerson(input: {
 
   if (reviewer) roles.push('reviewer');
   if (cfp) roles.push('speaker');
-  if (sponsor) {
-    const es = await prisma.eventSponsor.findFirst({
-      where: { eventId: input.eventId, sponsorId: sponsor.id },
-      select: { id: true },
-    });
-    if (es) roles.push('sponsor');
-  }
+  if (input.hasSponsorAccess) roles.push('sponsor');
   if (volunteer) roles.push('volunteer');
   if (vendor) roles.push('vendor');
   if (registration) roles.push('attendee');
 
-  // Site-level speaker/sponsor/reviewer without event rows still map if present.
+  // Site-level speaker/reviewer without event rows still map if present.
   if (input.siteRole === 'speaker' && !roles.includes('speaker')) {
     roles.push('speaker');
-  }
-  if (input.siteRole === 'sponsor' && !roles.includes('sponsor')) {
-    roles.push('sponsor');
   }
   if (input.siteRole === 'reviewer' && !roles.includes('reviewer')) {
     roles.push('reviewer');
@@ -363,55 +350,6 @@ async function assembleSpeaker(
     dayKey,
     dayLabel,
     sessions,
-  });
-}
-
-async function assembleSponsor(
-  event: EventBriefContext,
-  dayKey: string,
-  dayLabel: string,
-  person: { name: string; email: string; clerkUserId?: string | null }
-): Promise<MorningBrief | null> {
-  const sponsor = await sponsorForUser(person.clerkUserId || '', person.email);
-  if (!sponsor) return null;
-
-  const es = await prisma.eventSponsor.findFirst({
-    where: { eventId: event.id, sponsorId: sponsor.id },
-    select: {
-      id: true,
-      boothNumber: true,
-      boothLocation: true,
-      benefitStatuses: {
-        where: { completed: false },
-        select: {
-          benefit: { select: { name: true } },
-        },
-        take: 12,
-      },
-    },
-  });
-  if (!es) return null;
-
-  return buildSponsorBrief({
-    recipientName:
-      person.name ||
-      resolvePrimaryContact(sponsor.contacts, {
-        name: sponsor.contactName,
-        email: sponsor.contactEmail,
-      }).name,
-    eventName: event.name,
-    eventSlug: event.slug,
-    eventId: event.id,
-    timezone: event.timezone,
-    dayKey,
-    dayLabel,
-    companyName: sponsor.companyName,
-    boothNumber: es.boothNumber,
-    boothLocation: es.boothLocation,
-    incompleteBenefits: es.benefitStatuses
-      .map((b) => b.benefit?.name?.trim())
-      .filter((n): n is string => Boolean(n)),
-    eventSponsorId: es.id,
   });
 }
 
@@ -641,6 +579,9 @@ export async function assembleMorningBrief(input: {
     clerkUserId: input.clerkUserId ?? null,
   };
 
+  const sponsorships = !input.role || input.role === 'sponsor'
+    ? await sponsorBriefAccess(input.event.id, person, input.role === 'sponsor')
+    : [];
   const roles = input.role
     ? [input.role]
     : await resolveRolesForPerson({
@@ -648,6 +589,7 @@ export async function assembleMorningBrief(input: {
         clerkUserId: person.clerkUserId,
         email,
         siteRole: input.siteRole,
+        hasSponsorAccess: sponsorships.length > 0,
       });
   const role = pickPrimaryRole(roles);
 
@@ -659,10 +601,8 @@ export async function assembleMorningBrief(input: {
     case 'speaker':
       return assembleSpeaker(input.event, dayKey, dayLabel, person);
     case 'sponsor':
-      return (
-        (await assembleSponsor(input.event, dayKey, dayLabel, person)) ??
-        (await assembleAttendee(input.event, dayKey, dayLabel, person))
-      );
+      // A queued contact name can belong to a company that lost access.
+      return assembleSponsorBrief(input.event, dayKey, dayLabel, input.role ? 'there' : person.name, sponsorships);
     case 'volunteer':
       return assembleVolunteer(input.event, dayKey, dayLabel, person);
     case 'vendor':
@@ -682,7 +622,8 @@ export async function assembleMorningBrief(input: {
  */
 export async function listMorningBriefRecipients(
   event: EventBriefContext,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: { skipSponsors?: boolean } = {},
 ): Promise<MorningBriefRecipientData[]> {
   const dayKey = localDayKey(now, event.timezone || 'UTC');
   const byEmail = new Map<
@@ -692,9 +633,7 @@ export async function listMorningBriefRecipients(
 
   const upsert = (
     emailRaw: string,
-    partial: Omit<MorningBriefRecipientData, 'email' | 'dayKey'> & {
-      role: MorningBriefRole;
-    }
+    partial: Omit<MorningBriefRecipientData, 'email' | 'dayKey'>
   ) => {
     const email = emailRaw.trim().toLowerCase();
     if (!email || !email.includes('@')) return;
@@ -776,26 +715,7 @@ export async function listMorningBriefRecipients(
         },
         take: 200,
       }),
-      prisma.eventSponsor.findMany({
-        where: { eventId: event.id },
-        select: {
-          sponsor: {
-            select: {
-              contactEmail: true,
-              contactName: true,
-              contactPhone: true,
-              clerkUserId: true,
-              contacts: {
-                where: { isPrimary: true },
-                take: 1,
-                orderBy: { createdAt: 'asc' as const },
-                select: { name: true, email: true, isPrimary: true },
-              },
-            },
-          },
-        },
-        take: 300,
-      }),
+      options.skipSponsors ? [] : listSponsorBriefContacts(event.id),
       prisma.cfpReviewer.findMany({
         where: {
           eventId: event.id,
@@ -810,7 +730,11 @@ export async function listMorningBriefRecipients(
       }),
     ]);
 
+  const sponsorPhones = new Map<string, { actor: string; phone: string }>();
   for (const r of registrations) {
+    if (r.clerkUserId && r.smsConsent && r.phone) {
+      sponsorPhones.set(r.email.trim().toLowerCase(), { actor: r.clerkUserId, phone: r.phone });
+    }
     upsert(r.email, {
       eventId: event.id,
       eventSlug: event.slug,
@@ -858,22 +782,17 @@ export async function listMorningBriefRecipients(
       phone: v.contactPhone,
     });
   }
-  for (const row of sponsors) {
-    const s = row.sponsor;
-    const primary = resolvePrimaryContact(s?.contacts, {
-      name: s?.contactName,
-      email: s?.contactEmail,
-    });
-    if (!primary.email) continue;
-    upsert(primary.email, {
+  for (const { email, name, clerkUserId } of sponsors) {
+    const existing = byEmail.get(email);
+    if (existing?.clerkUserId && existing.clerkUserId !== clerkUserId) continue;
+    upsert(email, {
       eventId: event.id,
       eventSlug: event.slug,
       eventName: event.name,
       timezone: event.timezone,
       role: 'sponsor',
-      name: primary.name || 'there',
-      phone: s.contactPhone,
-      clerkUserId: s.clerkUserId,
+      name,
+      clerkUserId,
     });
   }
   for (const r of reviewers) {
@@ -888,7 +807,14 @@ export async function listMorningBriefRecipients(
     });
   }
 
-  return [...byEmail.values()].map(({ roles: _roles, ...rest }) => rest);
+  return [...byEmail.values()].map(({ roles: _roles, ...rest }) => {
+    if (rest.role !== 'sponsor') return rest;
+    // Other roles can share the address. Do not combine a phone from one
+    // record with an account or consent flag from a different person.
+    const consent = sponsorPhones.get(rest.email);
+    const phone = consent && consent.actor === rest.clerkUserId ? consent.phone : null;
+    return { ...rest, phone, smsConsent: !!phone };
+  });
 }
 
 /**

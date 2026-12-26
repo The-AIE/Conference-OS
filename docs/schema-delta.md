@@ -1,5 +1,336 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Community partner applications (#881, 2026-12-24)
+
+This change adds empty application and organizer tables and two status
+enums. It performs no backfill, grants no access and sends no mail.
+
+### Submission and review
+
+- #884 writes a CommunityPartnerApplication and its organizers atomically.
+  Use an opaque, nonpersonal `retryKey`. Uniqueness applies to the event
+  and key together. Only that conflict means replay. Return the original
+  confirmation without changing the contacts or repeating a receipt.
+  Names are not unique. Keep contacts out of the shared group name,
+  website and description. Validate those fields and normalize each
+  organizer using `normalizeContactEmail` before insertion. The database
+  checks canonical email storage and uniqueness within the application.
+- #885 and #888 must authorize the event and condition the decision on
+  event ID, application ID and PENDING status. Exactly one update must win.
+  Store the acting Clerk user ID in `reviewedBy` and set `reviewedAt` in
+  that write. Only APPROVED may have a sponsorship link. Use the existing
+  EventSponsor (id, eventId) key for an explicit same-event match or a new
+  sponsorship. A group can submit another application for the same partner.
+  The SQL foreign key clears only eventSponsorId on sponsorship deletion.
+  The event and decision survive. Never provision again from a missing link.
+
+### Invitations and privacy
+
+- #888 queues eligible organizers in the approval transaction. #891
+  dispatches after commit. Null delivery state means no work. Claim
+  QUEUED work by setting SENDING and `deliveryClaimedAt` together. Check
+  the same claim on completion and clear its timestamp when marking SENT
+  or FAILED. Store the current unique `inviteId` before contacting the
+  provider. Reconcile interrupted work before retrying. Recheck the
+  approved application, exact sponsorship, recipient email, eligibility,
+  limits and invitation lifecycle. The foreign key alone checks only that
+  the invitation exists. A missing reference does not authorize a resend.
+- Each verified mailbox exports only its own organizer contact, delivery
+  status, timestamps and a synthetic handle. The shared group record,
+  reviewer, retry key, delivery claim and invite ID stay private. Erasure
+  redacts the name, replaces the address with a row-specific alias and
+  clears the invitation reference, state and claim together. Never enqueue
+  erased addresses. The existing invite policy handles its own records.
+  Do not log contact details or store credentials on the application.
+
+### #881 release checks
+
+Follow the [migration checklist](release-architecture/migration-safety-checklist.md)
+and obtain owner approval of the reviewed revision before release. Confirm
+PostgreSQL 15+ for column-specific SET NULL, the existing sponsorship key
+and the Unicode collation with `SELECT to_regcollation('"und-x-icu"')`.
+Stop if unavailable. Prisma warns about the required event field on the
+composite SetNull relation. The migration limits deletion to the optional
+column. Rehearse unlinking and verify the event ID remains intact.
+
+1. Apply `20261224231700_community_partner_applications_881` before the new
+   client. Allow for foreign key locks on the referenced tables. Then run
+   `20261224231701_dsar_lower_email_indexes_community_organizer_881` and
+   `20261224231702_dsar_identifier_indexes_community_organizer_881` as
+   separate concurrent statements outside transactions.
+2. Verify all three ledger checksums, no unresolved entries, and no drift
+   against both the authored schema and normalized post-apply capture.
+   Run `node scripts/dsar-index-validity.mjs` to check expression index
+   definitions and readiness. Test the previous client against existing
+   sponsorships and invitations before any application writes.
+3. Keep the prior build available. Roll back code with additive storage
+   intact. If organizer data exists, pause intake, delivery and data
+   subject processing until privacy-aware code is restored. Rehearse
+   physical rollback only on disposable databases with both new tables
+   empty. Verify the original catalog, ledger and legacy rows afterward.
+
+## Sponsor pass recipients (#878, 2026-12-24)
+
+`SponsorCompTicket.assigneeName`, `assigneeEmail` and `lastSentAt` are nullable
+and have no defaults. No data is backfilled. Existing allocated, sent,
+claimed and revoked passes keep their IDs, status, token hashes, expiry,
+registration links and inventory impact. This change assigns no passes
+and sends no messages.
+
+### Recipient and claimant privacy
+
+The intended recipient may differ from the person who redeems a link.
+Never derive either identity from the other. The public lookup omits both
+identities. Subject exports match the two email addresses independently.
+Only a matching recipient gets the stored recipient name and delivery time.
+A claimant can export their own redemption email. Neither party receives
+the registration ID or the token fields from this row.
+
+Recipient erasure clears all three assignment fields. Claimant erasure
+applies the existing alias to the redemption email. A matching address in
+both roles receives both treatments. Preserve a different person's data
+and the underlying seat. Recheck current ownership before writing.
+
+### Delivery contract for #882
+
+1. Require a valid, trimmed recipient email for any assignment. Authorize
+   the exact event, sponsorship and unused seat. On assignment, reassignment
+   or resend, commit a fresh token hash and expiry, the recipient, ALLOCATED
+   status and a null `lastSentAt` on that same seat before contacting the
+   provider. Keep the raw link out of logs and audit records.
+2. Only provider acceptance of the current assignment may set SENT and
+   `lastSentAt` together. Match the recipient, token hash, event, sponsorship
+   and still-unused seat atomically. Failure leaves the same seat retryable.
+   A stale response cannot confirm newer delivery. A legacy SENT flag alone
+   provides no proof of delivery. Block manual marking of assigned passes.
+3. Recheck the current token hash, expiry, unclaimed state and scope in the
+   final claim transaction. Roll back the registration if the claim loses
+   a race. Never send to a cleared address or reassign a claimed seat.
+
+### #878 release checks
+
+- Keep the previous build available. Wait for owner approval of the reviewed
+  revision and follow the [migration checklist](release-architecture/migration-safety-checklist.md).
+  Rehearse the full pending span on a fresh isolated target. Apply before
+  serving the new client. Check lock availability for the additive ALTER.
+- Apply `20261224202400_sponsor_pass_assignee_878` first, then
+  `20261224202401_dsar_lower_email_indexes_sponsor_assignee_878` alone,
+  outside a transaction. Verify both finished ledger rows and checksums,
+  no unresolved entries and no drift from the authored or normalized
+  post-apply schema. Run `node scripts/dsar-index-validity.mjs` on the
+  approved target. It checks the definition and readiness of the concurrent
+  lower-email index, which Prisma diff does not verify. Stop on invalid,
+  missing or conflicting indexes. A matching name alone is insufficient.
+- Confirm old-client reads and writes, unchanged legacy links and pass
+  counts. Roll back application traffic to the saved build if needed,
+  leaving additive storage in place. Before reverting to code without
+  recipient privacy support, suspend assignment and subject processing
+  if any recipient data exists. Physical rollback is for disposable
+  rehearsals with empty assignment fields only. Verify the original catalog,
+  ledger and legacy rows after reversal.
+
+## Sponsor entitlements (#874, 2026-12-24)
+
+This migration adds storage only. It assigns no packages, classifies no
+tickets and changes no portal, pass, report or session-scan permissions.
+All four new tables start empty. Existing models gain relations and parent
+indexes without new scalar fields. Default reads of those models work with
+both client versions before and after the migration.
+
+- `SponsorEntitlementPolicy` belongs to one event. Missing policy or a false
+  switch preserves existing behavior for that category. Enable tickets and
+  attendee reports separately. In an enabled category, no applicable grant
+  means no allowance. Removing the last source leaves the switches intact.
+- `SponsorTicketRule` can classify an event ticket as conference or training.
+  A null class leaves it unclassified. Restriction is independent. A required
+  choice references a registration question in the same event and requires
+  the training class. A name, price, role, booth or scan cannot grant access.
+- `SponsorEntitlementSource` refers to exactly one event-owned tier, add-on
+  or sponsorship. Each may appear once per event and exposes a single
+  optional `entitlementSource`. Each unique key follows its foreign key
+  order (parent ID, event ID) so Prisma can validate the inferred inverse
+  after introspection. A separate event index supports event-wide lookups.
+  A sponsorship exception requires the approving organizer's account ID,
+  approval time and a nonblank business reason. Keep personal details out
+  of that reason. Retain the original approver as audit evidence. Global
+  tiers continue to work as before. They cannot receive direct event grants,
+  but an individual sponsorship on a global tier can receive an approved
+  exception.
+- A source can explicitly allow or deny the attendee report. Null records
+  no decision. Each `SponsorTicketAllowance` links a source and ticket type
+  in the same event, once per pair. Quantities must be nonnegative integers.
+  A stored zero is explicit. Deleting a source removes its allowances.
+  Deleting a ticket removes its rule and allowances. Remove references before
+  deleting a tier, add-on, sponsorship, required question or source policy.
+  Deleting an entire event cascades to its configuration.
+
+### Checks for consumers
+
+The organizer and pass workflows (#877 and #879) must verify authorization,
+source precedence and event ownership on writes. Count only actual qualifying
+purchases for this exact sponsorship and add-on. Deduplicate overlapping
+sources and enforce the shared pass budget and inventory in the transaction.
+Recheck each training question at configuration and claim. Require an active
+choice question applicable to the ticket and any conditions, and a submitted
+answer matching an available option. Reject missing or stale choices. Record
+configuration changes and exception approvals in the audit trail. Report
+access (#880) still needs the separate event grant, consent and export audit.
+
+### 874 release checks
+
+1. Preserve the previous production deployment ID and verify the built
+   artifact can still be promoted without rebuilding against a changed
+   database. Keep it serving. Stop if that fallback is unavailable.
+2. After owner approval on the reviewed revision and integration Preview
+   verification, rehearse the entire migration span on an isolated clone of
+   each target. Include the [#869 checks](#869-migration-before-traffic)
+   if that dependency is still pending. Before each apply run the
+   [read-only preflight](release-architecture/sponsor-entitlements-preflight.sql)
+   in the target schema. Require **five rows, all ready**. Save each parent
+   index state and OID. `IF NOT EXISTS` checks only the name. Plan for writes
+   to pause during index construction and foreign key validation.
+3. Dispatch `production-migrate` from trusted `main` with the install key,
+   full reviewed `payload_sha`, an isolated named `rehearsal_target` and
+   `ephemeral_rehearsal` false. Verify the rehearsal first. Only with separate
+   production authorization for that install and payload, repeat the
+   preflight and dispatch with the same inputs and an empty target.
+4. Verify each database before advancing its pin or routing traffic. Require
+   a finished, unrolled ledger row and matching checksum for
+   `20261224175600_sponsor_entitlements_874`, no unresolved migrations, and
+   zero unintended schema drift. Capture the post-apply schema with the
+   rehearsal helper and verify the normalized introspection also produces
+   an empty diff against the database. Compare the five parent keys, eleven
+   validated foreign keys and four validated SQL checks with the
+   [migration](../prisma/migrations/20261224175600_sponsor_entitlements_874/migration.sql).
+   Prisma diff alone cannot verify checks. Confirm preserved index OIDs,
+   empty new tables on first apply and successful old and new client reads
+   of existing parents. Test new client reads of the four tables. For an
+   already applied migration, verify without replaying or clearing data.
+   Then advance the pin, wait for READY and smoke-test existing workflows.
+
+On failure keep or restore the saved build. Inspect the actual schema and
+ledger for partial application with the database owner before retrying.
+Leave the additive schema in place on a code rollback. Once enforcement
+ships, freeze dependent writes and exports before reverting to code that
+ignores these rules. Physical reversal is for disposable rehearsals only.
+It discards configuration. Compare against the recorded baseline, retain
+pre-existing parent keys and dependent constraints, then verify the original
+catalog, ledger and existing rows.
+
+## Community organization links (#869, 2026-12-24)
+
+An event sponsorship may now identify one affiliate organization in its
+own event. Each affiliate can belong to at most one such sponsorship.
+The new `EventSponsor.affiliateOrganizationId` is nullable. Existing rows
+keep their notes and start with no typed link. The migration performs no
+backfill. It changes no quotas, contacts, pass balances or permissions.
+
+`readCommunityPartnerLink` is a read-only lookup for an authorized event.
+It resolves associations as follows.
+
+1. Read the sponsorship in the requested event. Prefer its typed ID. Verify
+   the reverse link and check any existing markers for conflicts. A typed
+   pair may have plain notes.
+2. Only if no typed link exists, follow a note naming an affiliate in this
+   event. Require the affiliate to name this sponsorship in return and have
+   no typed owner. Self-identifiers in the markers must agree.
+3. A sponsorship with neither marker nor typed ID is unlinked. Missing,
+   malformed, duplicated, conflicting or foreign references are invalid.
+   Never choose a different target from a conflicting note or merge records
+   by name or email. Reading does not write a link.
+
+The resolver treats a line starting with `[cos:communityPartner` after
+optional whitespace as a marker. A mention within prose does not count.
+A second marker or malformed marker line invalidates the association.
+
+The existing manager and pass workflows still use notes. Preserve both
+reciprocal markers for their readers and for older clients. A typed link
+alone does not activate those workflows. Use the caller’s transaction
+snapshot for decisions and check authorization separately.
+
+The composite foreign key checks the event and restricts reassignment of
+the referenced key. On deletion, PostgreSQL 15+ clears only the affiliate
+ID. Preserve the SQL column list if recreating the key. Prisma represents
+this as `SetNull` and warns about the required event ID. Deleting a
+sponsorship leaves the affiliate intact. For a code rollback keep the
+additive schema. In a disposable schema reversal compare against the actual
+baseline, preserve any pre-existing parent index and its dependencies, and
+verify the restored ledger and legacy notes. Reversing the schema discards
+any newly populated typed links.
+
+### 869 migration before traffic
+
+The generated client selects `EventSponsor.affiliateOrganizationId` on
+default reads. The sponsor portal and partner manager can fail with
+`P2022` even when no typed links exist. Complete this exception to the
+[release order](RELEASING.md#cut-a-release-normal-path) for each install.
+Keep the old build serving until all checks pass. If this migration has
+already finished, verify steps 3 and 4 without replaying it.
+
+1. After the reviewed `main` commit passes integration Preview and drift
+   checks, rehearse the full pending migration span on an isolated clone of
+   the install's database. Before each apply, run the [read-only preflight](release-architecture/community-partner-link-preflight.sql)
+   in the target schema. Require `ready = true` and record `index_state`.
+   The parent index must match exactly because `IF NOT EXISTS` checks
+   only its name. Plan for write locks on both tables.
+2. Dispatch **Actions → production-migrate** from `main` with the exact
+   `install` key, full 40-hex `payload_sha` and named `rehearsal_target`.
+   Leave `ephemeral_rehearsal` false. Verify the clone as below. Only with
+   separate release-captain authorization for this deployment and install,
+   preflight production and repeat with the same payload and an empty
+   `rehearsal_target`. This second dispatch applies to production.
+3. On **each target**, require a finished, unrolled ledger entry for
+   `20261224160043_community_partner_link_869`, no unresolved migrations
+   and zero drift against the reviewed schema. Check the nullable text
+   column and compare both unique indexes and the validated composite
+   foreign key with the [migration](../prisma/migrations/20261224160043_community_partner_link_869/migration.sql).
+   Require both indexes valid and ready. Confirm `ON UPDATE RESTRICT`
+   and `ON DELETE SET NULL` limited to `affiliateOrganizationId`.
+4. Before routing traffic, use the candidate build's generated Prisma
+   client against that target to run the sponsor portal and partner manager
+   `eventSponsor.findMany` queries with their normal `include` clauses.
+   A column-only probe or a narrow `select` skips this check. Verify both
+   default reads succeed. Only then advance the pin, wait for READY and
+   smoke-test both paths.
+
+On failure, stop promotion and retain the old build. Save the logs and
+compare the ledger and actual objects against the recorded baseline.
+Resolve partial DDL and ledger discrepancies with the database owner
+before any retry. Repeat verification after recovery. If already promoted,
+restore the previous build and retain the additive schema and link data.
+
+## Sponsor invitation integrity (#862, 2026-12-24)
+
+An invitation with an event sponsorship must name the same company as that
+sponsorship. A company-only invitation remains valid. Changing a referenced
+sponsorship’s company fails while an invite still names the original company.
+Deleting the sponsorship keeps the invitation, its history and its company.
+
+Before applying `20261224150925_sponsor_invite_sponsorship_862`, run the
+[read-only preflight](release-architecture/sponsor-invite-preflight.sql)
+in the target schema. **Stop unless the single result has `ready = true`.**
+It requires PostgreSQL 15 or later, zero mismatched invitations and either
+an absent or a compatible `EventSponsor_id_sponsorId_key`. Record the index
+state. Investigate mismatches separately with the data owner. The migration
+does not repair data. PostgreSQL validates existing rows when it adds the
+foreign key. Its `IF NOT EXISTS` index clause checks the name alone, so the
+preflight also verifies the table, column order and index definition.
+
+The new unique index covers `EventSponsor(id, sponsorId)`. The original two
+foreign keys remain. The added composite key uses `ON UPDATE NO ACTION` and
+`ON DELETE SET NULL ("eventSponsorId")`. Prisma represents the latter as
+`SetNull` and warns about the required `sponsorId`. Preserve the explicit
+column list in SQL if the key is recreated. An unqualified composite
+`SET NULL` can try to clear the required company. Schedule the index build
+and foreign key validation when writes to both tables can wait.
+
+Existing clients can continue writing matching and company-only invitations
+after a code rollback. Leave the additive schema in place. For a disposable
+rollback rehearsal, reverse the actual diff against the captured baseline.
+A pre-existing index and its other references must survive. Only a newly
+created index belongs to this migration’s rollback. Verify the restored
+schema, migration history and invitation rows.
+
 ## Implemented: UTM registration and revenue attribution (#141, 2026-07-19)
 
 `PageView` now records bounded source, medium, campaign, content, and term UTM

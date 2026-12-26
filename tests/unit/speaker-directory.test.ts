@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  fetchAllPublishedSpeakerSessions,
   buildDirectorySpeakers,
   type DirectorySessionInput,
 } from "../../src/lib/speaker-directory";
@@ -121,6 +122,33 @@ describe("buildDirectorySpeakers", () => {
     expect(speakers[0].totalAppearances).toBe(2);
   });
 
+  it("does not fill a shared name card from another account's proposal", () => {
+    const recent = session({
+      id: "new", title: "Recent", speakerName: "Ada Lovelace", speakerClerkUserId: "new-account",
+    });
+    const older = session({
+      id: "old", title: "Earlier", speakerName: "ADA LOVELACE", speakerClerkUserId: "old-account",
+      cfpSubmission: {
+        organization: "Other company", jobTitle: "Other title", photoUrl: "/other.jpg",
+        linkedinUrl: "/in/other", xHandle: "@other", youtubeUrl: "/other", websiteUrl: "/site",
+      },
+    });
+    for (const rows of [[recent, older], [older, recent]]) {
+      const [card] = buildDirectorySpeakers(rows);
+      expect(card).toMatchObject({
+        totalAppearances: 2, photo: null, organization: null, jobTitle: null,
+        linkedinUrl: null, xHandle: null, youtubeUrl: null, websiteUrl: null,
+      });
+    }
+    const unlinked = { ...recent, speakerClerkUserId: null, speakerPhoto: "/unlinked.jpg" };
+    for (const rows of [[older, unlinked], [unlinked, older]]) {
+      const [linked] = buildDirectorySpeakers(rows);
+      expect(linked).toMatchObject({ photo: "/other.jpg", organization: "Other company" });
+    }
+    const [same] = buildDirectorySpeakers([recent, { ...older, speakerClerkUserId: "new-account" }]);
+    expect(same.photo).toBe("/other.jpg");
+  });
+
   it("skips sessions without a speaker name", () => {
     const speakers = buildDirectorySpeakers([
       session({
@@ -154,5 +182,36 @@ describe("buildDirectorySpeakers", () => {
       }),
     ]);
     expect(slugify(speakers[0].name)).toBe("alex-rivera");
+  });
+});
+
+const findMany = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db", () => ({ prisma: { session: { findMany } } }));
+
+describe("published directory presenter attribution", () => {
+  it.each([
+    [null, "replacement", "Ada Lovelace", false],
+    ["original", "replacement", "Ada Lovelace", false],
+    [null, null, "New Presenter", false],
+    [null, null, "Ada Lovelace", true],
+    ["original", "original", "Ada L.", true],
+  ] as const)("checks the CFP owner %s against %s and %s", async (clerkUserId, speakerClerkUserId, speakerName, matches) => {
+    const profile = {
+      organization: "Example", jobTitle: "Engineer", photoUrl: "/ada.jpg",
+      linkedinUrl: "/in/ada", xHandle: "@ada", youtubeUrl: "/ada", websiteUrl: "/site",
+    };
+    findMany.mockResolvedValueOnce([{
+      id: "s1", title: "Talk", sessionType: "TALK", eventId: "e1",
+      speakerName, speakerClerkUserId, speakerPhoto: null,
+      event: { name: "Conf", slug: "conf", startDate: new Date("2027-04-01"), endDate: new Date("2027-04-03") },
+      startTime: new Date("2027-04-02T10:00Z"), endTime: new Date("2027-04-02T11:00Z"),
+      cfpSubmission: { ...profile, firstName: "Ada", lastName: "Lovelace", clerkUserId, sessionId: "s1", eventId: "e1" },
+    }]);
+    const rows = await fetchAllPublishedSpeakerSessions();
+    expect(rows[0].cfpSubmission).toEqual(matches ? profile : null);
+    const [card] = buildDirectorySpeakers(rows);
+    expect(card.name).toBe(speakerName);
+    expect(card.photo).toBe(matches ? profile.photoUrl : null);
+    expect(card.talks).toHaveLength(1);
   });
 });

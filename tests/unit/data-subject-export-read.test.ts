@@ -33,8 +33,12 @@ it.each(EXPORT_POLICIES.map(p => p.model))("collects %s with exact fields, no ne
 });
 it("uses one bounded RepeatableRead snapshot and emits all 52 sections", async () => {
   const state = setup(), result = await collectSubjectExport(state.db, { subjectEmail: email });
-  expect(Object.values(result.models).map(rows => rows.length)).toEqual(Array(52).fill(1));
-  expect(result.rowCount).toBe(52);
+  // The 52 established sections and #881 share the same bounded snapshot.
+  const { CommunityPartnerOrganizer, ...established } = result.models;
+  expect(Object.values(established).map(rows => rows.length)).toEqual(Array(52).fill(1));
+  expect(CommunityPartnerOrganizer).toHaveLength(1);
+  expect(Object.keys(result.models)).toHaveLength(53);
+  expect(result.rowCount).toBe(53);
   expect(state.control.options).toEqual({ isolationLevel: "RepeatableRead", timeout: 60000, maxWait: 10000 });
   expect(state.control.transactions).toBe(1);
 });

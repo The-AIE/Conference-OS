@@ -473,8 +473,22 @@ describe('portal boundaries (IDOR seeds)', () => {
       join(repoRoot, 'src/app/(public)/sponsor/[eventSponsorId]/page.tsx'),
       'utf8'
     );
-    expect(pageSrc).toMatch(/sponsor\.id !== es\.sponsorId/);
-    expect(pageSrc).toMatch(/redirect\("\/sponsor"\)/);
+    // Keep page and action guards in sync with the grant resolver. Runtime
+    // denials for both paths live in sponsor-access.integration.ts.
+    const resolver = readFileSync(join(repoRoot, 'src/lib/sponsor-access.ts'), 'utf8');
+    expect(resolver).toMatch(/isSponsorAdmin: true, removedAt: null/);
+    expect(resolver).toContain('const membership = { ...activeSponsorAdmin, clerkUserId }');
+    expect(resolver).toContain('reps: { where: membership');
+    expect(resolver).toMatch(/sponsor\.clerkUserId === clerkUserId && emailIsOnSponsorRecord\(email, sponsor, sponsor\.contacts\)/);
+    expect(resolver).toContain('({ id, eventId, sponsorId }) => ({ id, eventId, sponsorId })');
+
+    const scopedLookup = 'sponsorAccessForUser(user.id, user.email, { id: eventSponsorId })';
+    expect(pageSrc).toContain(scopedLookup);
+    expect(pageSrc).toContain('row.id === eventSponsorId');
+    const denial = 'if (user && user.role !== "admin" && !grant) redirect("/sponsor")';
+    expect(pageSrc).toContain(denial);
+    expect(pageSrc.indexOf(denial)).toBeLessThan(pageSrc.indexOf('prisma.eventSponsor.findUnique'));
+    expect(pageSrc).toContain('where: grant ?? { id: eventSponsorId }');
     expect(pageSrc).toMatch(/eventSponsorId: es\.id/);
 
     const actionsSrc = readFileSync(
@@ -484,12 +498,11 @@ describe('portal boundaries (IDOR seeds)', () => {
       ),
       'utf8'
     );
-    // Mutations load a non-admin sponsorship only when id and the caller's
-    // sponsorId both match, so another sponsor's row is never returned.
-    // The page still rejects with `sponsor.id !== es.sponsorId` after its read.
-    expect(actionsSrc).toMatch(
-      /where:\s*\{\s*id:\s*eventSponsorId,\s*sponsorId:\s*sponsor\.id\s*\}/
-    );
+    expect(actionsSrc).toContain(scopedLookup);
+    expect(actionsSrc).toContain('row.id === eventSponsorId');
+    expect(actionsSrc).toMatch(/if \(!grant\) \{\s*throw appError\('ERR_AUTH_002'/);
+    expect(actionsSrc.indexOf('if (!grant)')).toBeLessThan(actionsSrc.indexOf('prisma.eventSponsor.findFirst'));
+    expect(actionsSrc).toMatch(/prisma\.eventSponsor\.findFirst\(\{\s*where: grant,/);
     expect(actionsSrc).toMatch(/You do not have access to this sponsorship/);
 
     const leadsSrc = readFileSync(

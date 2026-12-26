@@ -141,7 +141,7 @@
   },
   {
     "path": "src/app/(public)/sponsor/[eventSponsorId]/sponsor-dashboard.tsx",
-    "lines": 1049
+    "lines": 645
   },
   {
     "path": "src/app/api/uploadthing/core.ts",
@@ -273,7 +273,7 @@
   },
   {
     "path": "src/lib/morning-brief-data.ts",
-    "lines": 889
+    "lines": 815
   },
   {
     "path": "src/lib/morning-brief.ts",
@@ -288,10 +288,6 @@
     "lines": 606
   },
   {
-    "path": "src/lib/partner-onboarding-server.ts",
-    "lines": 621
-  },
-  {
     "path": "src/lib/public-preview-queries.ts",
     "lines": 732
   },
@@ -301,7 +297,7 @@
   },
   {
     "path": "src/lib/services/sponsorship.ts",
-    "lines": 1411
+    "lines": 995
   },
   {
     "path": "src/lib/site-chrome-config.ts",

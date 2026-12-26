@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { CompPassPartnerStatus } from '@/lib/sponsor-comp-passes';
+
 export type CompUsageView = {
   allotment: number;
   claimed: number;
@@ -18,3 +20,39 @@ export type TicketTypeOption = {
   name: string;
   isComped: boolean;
 };
+
+export type DashboardBooth = {
+  id: string;
+  boothNumber: string;
+  sizeLabel: string;
+  status: string;
+  heldUntil: Date | null;
+};
+
+export type PickableBooth = DashboardBooth & {
+  price: number | null;
+  isFree: boolean;
+};
+
+export type DashboardPassesPanel = {
+  issued: number;
+  claimed: number;
+  checkedIn: number;
+  cancelled: number;
+  unclaimed: number;
+  revoked: number;
+  unknown: number;
+  summaryLabel: string;
+  rows: Array<{
+    id: string;
+    ticketTypeName: string | null;
+    partnerStatus: CompPassPartnerStatus;
+    attendeeName: string | null;
+    checkInAt: string | null;
+    checkInLabel: string | null;
+    canRevoke: boolean;
+  }>;
+};
+
+/** Run a portal action, surfacing its error or refreshing on success. */
+export type RunPortalAction = (fn: () => Promise<{ success: boolean; error?: string }>) => void;

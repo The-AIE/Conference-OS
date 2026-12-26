@@ -34,6 +34,7 @@ const receiptSchema = z.object({
     'BugReport', 'AttendeeConsent', 'CommPreference', 'Invitee', 'CrmContact',
     'CrmContactEnrichment', 'CrmContactLink', 'PushSubscription', 'EventMember', 'CeProgramRole',
     'SupportCase', 'SupportCaseParticipant', 'MediaRegistration', 'Lead', 'OrgPartnerContact',
+    'CommunityPartnerOrganizer',
     'PartnerOnboardingInvite', 'DirectoryProfile', 'DirectoryConnectToken', 'UserProfile', 'CeParticipantProfile',
     'TermsAcceptance', 'SessionReview', 'EventReview', 'DirectoryConnection', 'MessageBlock',
     'Session', 'SessionSpeaker', 'UserBadge', 'KarmaLedgerEntry', 'McpOAuthAuthorizationCode',

@@ -23,7 +23,9 @@ describe("getProfileRoleSections (#280)", () => {
   });
 
   it("adds speaker portal for speaker role", () => {
-    const sections = getProfileRoleSections("speaker");
+    expect(getProfilePortalSections("speaker")).toEqual([]);
+    const memberships = [{ kind: "speaker", label: "Speaker portal", href: "/speaker" }] as const;
+    const sections = getProfileRoleSections("speaker", memberships);
     expect(sections.map((s) => s.id)).toEqual([
       ...alwaysOnIds,
       "speaker",
@@ -31,20 +33,26 @@ describe("getProfileRoleSections (#280)", () => {
     const portal = sections.find((s) => s.id === "speaker");
     expect(portal?.href).toBe("/speaker");
     expect(portal?.ctaLabel).toMatch(/speaker/i);
-    expect(isAttendeeBaselineRole("speaker")).toBe(false);
+    expect(isAttendeeBaselineRole("speaker", memberships)).toBe(false);
   });
 
   it("adds sponsor portal for sponsor role", () => {
-    const sections = getProfileRoleSections("sponsor");
+    expect(getProfilePortalSections("sponsor")).toEqual([]);
+    const sections = getProfileRoleSections("sponsor", [
+      { kind: "sponsor", label: "Sponsor · Example · Summit", href: "/sponsor/one" },
+    ]);
     expect(sections.map((s) => s.id)).toEqual([
       ...alwaysOnIds,
       "sponsor",
     ]);
-    expect(sections.find((s) => s.id === "sponsor")?.href).toBe("/sponsor");
+    expect(sections.find((s) => s.id === "sponsor")?.href).toBe("/sponsor/one");
   });
 
   it("adds reviewer queue for reviewer role", () => {
-    const sections = getProfileRoleSections("reviewer");
+    expect(getProfilePortalSections("reviewer")).toEqual([]);
+    const sections = getProfileRoleSections("reviewer", [
+      { kind: "reviewer", label: "Reviewer queue", href: "/reviewer" },
+    ]);
     expect(sections.map((s) => s.id)).toEqual([
       ...alwaysOnIds,
       "reviewer",
@@ -81,7 +89,9 @@ describe("getProfileRoleSections (#280)", () => {
     expect(getProfilePortalSections("admin").map((s) => s.id)).toEqual([
       "organizer",
     ]);
-    expect(getProfilePortalSections("speaker").every((s) => s.href)).toBe(
+    expect(getProfilePortalSections("speaker", [
+      { kind: "speaker", label: "Speaker portal", href: "/speaker" },
+    ]).every((s) => s.href)).toBe(
       true
     );
   });

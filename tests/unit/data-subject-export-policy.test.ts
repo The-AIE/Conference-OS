@@ -95,7 +95,7 @@ describe("export policy schema and drift guards", () => {
     expect(fields.sort()).toEqual([
       "BroadcastRecipient.name", "CeProgramRole.name", "CfpReviewer.name",
       "CfpSubmission.firstName", "CfpSubmission.jobTitle", "CfpSubmission.lastName",
-      "CfpSubmission.organization", "CrmContact.companyName", "CrmContact.firstName",
+      "CfpSubmission.organization", "CommunityPartnerOrganizer.name", "CrmContact.companyName", "CrmContact.firstName",
       "CrmContact.jobTitle", "CrmContact.lastName", "CrmContactEnrichment.companyName",
       "CrmContactEnrichment.jobTitle", "EventReview.attendeeName", "GroupOrder.purchaserFirstName",
       "GroupOrder.purchaserLastName", "Invitee.name",
@@ -106,7 +106,7 @@ describe("export policy schema and drift guards", () => {
       "SessionReview.attendeeName", "SessionSignup.name", "SessionSpeaker.company",
       "SessionSpeaker.name", "SessionSpeaker.title", "SpeakerApplicant.firstName",
       "SpeakerApplicant.jobTitle", "SpeakerApplicant.lastName", "SpeakerApplicant.organization",
-      "SpeakerComm.recipientName",
+      "SpeakerComm.recipientName", "SponsorCompTicket.assigneeName",
       "SupportChat.visitorName", "TicketOrder.purchaserFirstName", "TicketOrder.purchaserLastName",
       "UserProfile.jobTitle", "UserProfile.workplace", "VirtualRegistration.firstName",
       "VirtualRegistration.lastName", "VirtualRegistration.organization", "VolunteerProfile.name",

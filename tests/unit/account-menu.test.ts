@@ -31,15 +31,21 @@ describe("getAccountMenuItems (#307)", () => {
   });
 
   it("adds Sponsor portal for sponsor role", () => {
-    const items = getAccountMenuItems("sponsor");
-    expect(items.map((i) => i.href)).toEqual([...baseHrefs, "/sponsor"]);
+    expect(getAccountMenuItems("sponsor").map(i => i.href)).toEqual(baseHrefs);
+    const items = getAccountMenuItems("sponsor", [
+      { kind: "sponsor", label: "Sponsor · Example · Summit", href: "/sponsor/one" },
+    ]);
+    expect(items.map((i) => i.href)).toEqual([...baseHrefs, "/sponsor/one"]);
     expect(items.find((i) => i.id === "sponsor")?.label).toBe(
-      "Sponsor portal"
+      "Sponsor · Example · Summit"
     );
   });
 
   it("adds Reviewer queue for reviewers", () => {
-    const items = getAccountMenuItems("reviewer");
+    expect(getAccountMenuItems("reviewer").map(i => i.href)).toEqual(baseHrefs);
+    const items = getAccountMenuItems("reviewer", [
+      { kind: "reviewer", label: "Reviewer queue", href: "/reviewer" },
+    ]);
     expect(items.map((i) => i.href)).toEqual([...baseHrefs, "/reviewer"]);
     expect(items.find((i) => i.id === "reviewer")?.label).toBe(
       "Reviewer queue"

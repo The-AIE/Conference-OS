@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   assertNotDemoEvent: vi.fn(),
   eventSponsorFindUnique: vi.fn(),
   eventSponsorFindFirst: vi.fn(),
-  sponsorForUser: vi.fn(),
+  sponsorAccessForUser: vi.fn(),
   setBenefitStatus: vi.fn(),
   holdBooth: vi.fn(),
   confirmBooth: vi.fn(),
@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   resolveConsentSourceIp: vi.fn(),
 }));
 
+vi.mock("@/lib/sponsor-access", () => ({ sponsorAccessForUser: mocks.sponsorAccessForUser }));
 vi.mock("@/lib/auth", () => ({
   requireAuthOrDemoEventSponsor: mocks.requireAuthOrDemoEventSponsor,
 }));
@@ -65,7 +66,6 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/services/sponsorship", () => ({
-  sponsorForUser: mocks.sponsorForUser,
   setBenefitStatus: mocks.setBenefitStatus,
   holdBooth: mocks.holdBooth,
   confirmBooth: mocks.confirmBooth,
@@ -174,7 +174,7 @@ function prismaTouched() {
     mocks.revokeCompTicket.mock.calls.length +
     mocks.markCompTicketSent.mock.calls.length +
     mocks.discloseConsenteeAttendees.mock.calls.length +
-    mocks.sponsorForUser.mock.calls.length
+    mocks.sponsorAccessForUser.mock.calls.length
   );
 }
 
@@ -189,9 +189,9 @@ describe("sponsor portal mutation guard (#387)", () => {
       email: "owner@example.com",
       role: "sponsor",
     });
-    mocks.sponsorForUser.mockImplementation(async () => {
-      stamp("sponsorForUser");
-      return { id: "sponsor_1" };
+    mocks.sponsorAccessForUser.mockImplementation(async () => {
+      stamp("sponsorAccessForUser");
+      return [{ id: ID, sponsorId: "sponsor_1", eventId: "event_1" }];
     });
     mocks.eventSponsorFindFirst.mockImplementation(async () => {
       stamp("eventSponsor.findFirst");
@@ -247,10 +247,20 @@ describe("sponsor portal mutation guard (#387)", () => {
     },
   );
 
+  it.each(actions)("$name rechecks access even when another sponsorship at the same company remains active", async ({ call }) => {
+    mocks.sponsorAccessForUser.mockResolvedValueOnce([
+      { id: "other", sponsorId: "sponsor_1", eventId: "other_event" },
+    ]);
+    await expect(call()).resolves.toMatchObject({ success: false });
+    expect(mocks.sponsorAccessForUser).toHaveBeenCalledWith("user_1", "owner@example.com", { id: ID });
+    expect(prismaTouched()).toBe(1); // Only the access lookup.
+    expect(mocks.discloseConsenteeAttendees).not.toHaveBeenCalled();
+  });
+
   it("awaits the gate before loading the owned sponsorship, and does not write for a non-owner", async () => {
-    mocks.sponsorForUser.mockImplementation(async () => {
-      stamp("sponsorForUser");
-      return null;
+    mocks.sponsorAccessForUser.mockImplementation(async () => {
+      stamp("sponsorAccessForUser");
+      return [];
     });
 
     const result = await toggleBenefitAction(ID, "benefit_1", true);
@@ -259,7 +269,7 @@ describe("sponsor portal mutation guard (#387)", () => {
       success: false,
       error: "You do not have access to this sponsorship.",
     });
-    expect(calls.map((call) => call.name)).toEqual(["guard", "sponsorForUser"]);
+    expect(calls.map((call) => call.name)).toEqual(["guard", "sponsorAccessForUser"]);
     expect(mocks.eventSponsorFindFirst).not.toHaveBeenCalled();
     expect(mocks.eventSponsorFindUnique).not.toHaveBeenCalled();
     expect(mocks.setBenefitStatus).not.toHaveBeenCalled();
@@ -271,13 +281,13 @@ describe("sponsor portal mutation guard (#387)", () => {
     expect(result).toEqual({ success: true });
     expect(calls.map((call) => call.name)).toEqual([
       "guard",
-      "sponsorForUser",
+      "sponsorAccessForUser",
       "eventSponsor.findFirst",
       "setBenefitStatus",
     ]);
     expect(mocks.eventSponsorFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: ID, sponsorId: "sponsor_1" },
+        where: { id: ID, sponsorId: "sponsor_1", eventId: "event_1" },
       }),
     );
     expect(mocks.requireAuthOrDemoEventSponsor).toHaveBeenCalledWith(

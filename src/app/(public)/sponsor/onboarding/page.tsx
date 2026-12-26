@@ -22,20 +22,20 @@ export default async function PartnerOnboardingIndexPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/sign-in");
 
-  const invite = user.email
-    ? await prisma.partnerOnboardingInvite.findFirst({
+  const invites = user.email
+    ? await prisma.partnerOnboardingInvite.findMany({
         where: {
-          email: user.email.toLowerCase(),
           status: "REDEEMED",
           completedAt: null, revokedAt: null, expiresAt: { gt: new Date() },
           clerkUserId: user.id,
         },
-        orderBy: { updatedAt: "desc" },
+        select: { id: true },
+        orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       })
-    : null;
+    : [];
 
-  if (invite && (await requireBoundInvite(invite.id, user)).ok) {
-    redirect(wizardPathForInvite(invite.id));
+  for (const invite of invites) {
+    if ((await requireBoundInvite(invite.id, user)).ok) redirect(wizardPathForInvite(invite.id));
   }
 
   return (

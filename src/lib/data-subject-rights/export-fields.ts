@@ -157,7 +157,8 @@ const COVERAGE_FIELDS: Readonly<Record<string, Readonly<Record<string, FieldTrea
     id: "handle", name: { kind: "text", authored: "identity", reason: IDENTITY_REASON }, email: "email", status: { values: ["SIGNED_UP", "WAITLISTED", "CANCELLED"] }, createdAt: "date", updatedAt: "date",
   },
   SponsorCompTicket: {
-    id: "handle", claimedByEmail: "email?", status: { values: ["ALLOCATED", "SENT", "CLAIMED", "REVOKED"] }, createdAt: "date", updatedAt: "date",
+    id: "handle", assigneeName: { kind: "text?", authored: "identity", ownerEmailField: "assigneeEmail", reason: IDENTITY_REASON },
+    assigneeEmail: "email?", lastSentAt: "date?", claimedByEmail: "email?", status: { values: ["ALLOCATED", "SENT", "CLAIMED", "REVOKED"] }, createdAt: "date", updatedAt: "date",
   },
   CfpReviewer: {
     id: "handle", email: "email", name: { kind: "text?", authored: "identity", reason: IDENTITY_REASON }, status: { kind: "text", authored: "other", reason: OTHER_REASON }, inviteSentAt: "date?", createdAt: "date", updatedAt: "date",
@@ -218,6 +219,11 @@ const COVERAGE_FIELDS: Readonly<Record<string, Readonly<Record<string, FieldTrea
   Lead: {
     id: "handle", source: { values: ["BOOTH_SCAN", "VIRTUAL_BOOTH", "BADGE_SCAN"] }, firstName: { kind: "text?", authored: "other", reason: LEAD_REASON }, lastName: { kind: "text?", authored: "other", reason: LEAD_REASON }, email: "email?",
     companyName: { kind: "text?", authored: "other", reason: LEAD_REASON }, jobTitle: { kind: "text?", authored: "other", reason: LEAD_REASON }, capturedAt: "date",
+  },
+  CommunityPartnerOrganizer: {
+    id: "handle", name: { kind: "text", authored: "identity", reason: IDENTITY_REASON }, email: "email",
+    deliveryState: { values: ["QUEUED", "SENDING", "SENT", "FAILED"], nullable: true },
+    createdAt: "date", updatedAt: "date",
   },
   OrgPartnerContact: {
     id: "handle", name: { kind: "text", authored: "identity", reason: IDENTITY_REASON }, email: "email", role: { values: ["BILLING", "SIGNATORY", "MARKETING", "ONSITE", "OTHER"] }, isPrimary: "boolean", createdAt: "date", updatedAt: "date",

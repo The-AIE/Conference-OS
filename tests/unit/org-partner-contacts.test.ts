@@ -60,17 +60,21 @@ const { store, prismaMock } = vi.hoisted(() => {
   }
 
   const prismaMock: Record<string, unknown> = {
+    auditLog: { findMany: async () => [] },
     partnerOnboardingInvite: {
       findMany: async ({ where }: { where: { sponsorId: string } }) => store.invites.map((row, i) => ({ ...row, id: String(i) })).filter(row => row.sponsorId === where.sponsorId),
-      updateMany: async ({ where, data }: { where: { id: { in: string[] }; status: { in: string[] } }; data: { status: string; revokedAt: Date } }) => {
-        store.invites.forEach((row, i) => { if (where.id.in.includes(String(i)) && where.status.in.includes(row.status)) Object.assign(row, data); });
+      updateManyAndReturn: async ({ where, data }: { where: { id: { in: string[] }; status: { in: string[] } }; data: { status: string; revokedAt: Date } }) => {
+        return store.invites.flatMap((row, i) => {
+          if (!where.id.in.includes(String(i)) || !where.status.in.includes(row.status)) return [];
+          return [{ ...Object.assign(row, data), id: String(i) }];
+        });
       },
     },
     orgPartnerContact: {
       findMany: async ({ where }: { where: Record<string, unknown> }) =>
         store.rows.filter((r) => matchesWhere(r, where as never)),
       findFirst: async ({ where }: { where: Record<string, unknown> }) =>
-        store.rows.find((r) => matchesWhere(r, where as never)) ?? null,
+        structuredClone(store.rows.find((r) => matchesWhere(r, where as never)) ?? null),
       count: async ({ where }: { where: Record<string, unknown> }) =>
         store.rows.filter((r) => matchesWhere(r, where as never)).length,
       create: async ({
@@ -122,9 +126,9 @@ const { store, prismaMock } = vi.hoisted(() => {
         return removed;
       },
     },
-    eventSponsor: { findFirst: async () => ({ id: "es", sponsorId: "s1", sponsor: store.sponsors.get("s1") }), update: async () => ({}) },
+    eventSponsor: { findFirst: async () => ({ id: "es", sponsorId: "s1", sponsor: structuredClone(store.sponsors.get("s1")) }), update: async () => ({}) },
     sponsor: {
-      findUnique: async ({ where }: { where: { id: string } }) => store.sponsors.get(where.id),
+      findUnique: async ({ where }: { where: { id: string } }) => structuredClone(store.sponsors.get(where.id)),
       updateMany: async ({ where, data }: { where: { id: string; clerkUserId: string }; data: { clerkUserId: null } }) => {
         const row = store.sponsors.get(where.id);
         if (row?.clerkUserId === where.clerkUserId) Object.assign(row, data);
@@ -175,6 +179,8 @@ function resetStore() {
   store.nextId = 1;
 }
 
+const verifiedEmails = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ["old@example.com", "embedded@acme.com"]));
+vi.mock("@/lib/identity/provider", () => ({ findVerifiedEmailsForUser: verifiedEmails }));
 vi.mock("@/lib/db", () => ({ prisma: prismaMock }));
 
 import {
@@ -396,4 +402,15 @@ it("replacing a legacy embedded contact clears its grant and portal binding", as
   await addOrgPartnerContact({ kind: "sponsor", id: "s1" }, { name: "New", email: "new@example.com" });
   expect(store.sponsors.get("s1")!.clerkUserId).toBeNull();
   expect(store.invites[0].status).toBe("REVOKED");
+});
+
+it("rolls back a legacy-bound contact edit if the provider returns an invalid result", async () => {
+  const parent = { kind: "sponsor" as const, id: "s1" };
+  await addOrgPartnerContact(parent, { name: "Owner", email: "owner@example.com" });
+  const { contact } = await addOrgPartnerContact(parent, { name: "Other", email: "other@example.com" });
+  store.sponsors.get(parent.id)!.clerkUserId = "owner";
+  verifiedEmails.mockResolvedValueOnce(null);
+  await expect(deleteOrgPartnerContact(parent, contact.id)).rejects.toThrow("Unable to verify sponsor contact");
+  expect(store.sponsors.get(parent.id)!.clerkUserId).toBe("owner");
+  expect(store.rows.some(row => row.id === contact.id)).toBe(true);
 });
