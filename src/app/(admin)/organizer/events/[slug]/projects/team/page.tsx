@@ -34,6 +34,7 @@ export default async function TeamPage({ params }: TeamPageProps) {
       readOnly={access.readOnly}
       roles={EVENT_MEMBER_ROLES}
       members={members.map((m) => ({
+        id: m.id,
         email: m.email,
         role: m.role,
         userId: m.userId,
