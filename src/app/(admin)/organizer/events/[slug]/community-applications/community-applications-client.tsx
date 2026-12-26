@@ -58,9 +58,11 @@ export default function CommunityApplicationsClient(props: {
   const { eventId, eventSlug, status, applications, counts, selected } = props;
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [confirming, setConfirming] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const selectedId = selected?.id ?? null;
+  const confirming = selectedId !== null && confirmingId === selectedId;
 
   const base = `/organizer/events/${eventSlug}/community-applications`;
   const href = (next: { status?: ApplicationStatusFilter; application?: string | null }) => {
@@ -79,7 +81,7 @@ export default function CommunityApplicationsClient(props: {
     setError(null);
     startTransition(async () => {
       const result = await declineCommunityApplicationAction(eventSlug, eventId, applicationId);
-      setConfirming(false);
+      setConfirmingId(null);
       if (result.success) setMessage('Application declined. No partner was created and no invitations were sent.');
       else setError(result.error);
       router.refresh();
@@ -207,7 +209,9 @@ export default function CommunityApplicationsClient(props: {
                     <>
                       <button
                         type="button"
-                        onClick={() => decline(selected.id)}
+                        onClick={() => {
+                          if (confirmingId === selected.id) decline(selected.id);
+                        }}
                         disabled={isPending}
                         className="rounded-lg bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
                       >
@@ -215,7 +219,7 @@ export default function CommunityApplicationsClient(props: {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirming(false)}
+                        onClick={() => setConfirmingId(null)}
                         disabled={isPending}
                         className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
                       >
@@ -225,7 +229,7 @@ export default function CommunityApplicationsClient(props: {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirming(true)}
+                      onClick={() => setConfirmingId(selected.id)}
                       className="rounded-lg border border-red-700 px-3 py-2 text-sm text-red-200 hover:bg-red-950/40"
                     >
                       Decline
