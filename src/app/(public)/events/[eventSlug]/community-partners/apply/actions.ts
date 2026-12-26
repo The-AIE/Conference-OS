@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { assertNotBot } from '@/lib/bot-protection';
-import { applicationSchema, recordApplication } from '@/lib/community-partner-application';
+import { ApplicationClosedError, applicationSchema, recordApplication } from '@/lib/community-partner-application';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
@@ -31,14 +31,14 @@ export async function submitCommunityPartnerApplication(
   try {
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
-      select: { id: true, name: true, visibility: true, status: true },
+      select: { id: true, visibility: true, status: true },
     });
     if (!event || event.visibility === 'PRIVATE' || event.status !== 'PUBLISHED') {
       return { success: false, error: 'Applications are closed for this event.' };
     }
     await assertNotDemoEvent(event.id);
-    await recordApplication(prisma, event.id, parsed.data, (to, id) => {
-      const text = `We received your community partner application for ${event.name}. The event team will review it. No organizer access has been granted.`;
+    await recordApplication(prisma, { id: event.id, slug: eventSlug }, parsed.data, (to, id, eventName) => {
+      const text = `We received your community partner application for ${eventName}. The event team will review it. No organizer access has been granted.`;
       return sendEmail({
         to, subject: 'Community partner application received',
         text, html: `<p>${escapeHtml(text)}</p>`, idempotencyKey: `community-application-${id}`,
@@ -46,6 +46,9 @@ export async function submitCommunityPartnerApplication(
     });
     return { success: true };
   } catch (error) {
+    if (error instanceof ApplicationClosedError) {
+      return { success: false, error: 'Applications are closed for this event.' };
+    }
     if (error instanceof DemoModeMutationError) return { success: false, error: error.message };
     return { success: false, error: 'We could not confirm your application. Try again using this form.' };
   }

@@ -24,20 +24,48 @@ export const applicationSchema = z.object({
   ),
 }).strict();
 
+export class ApplicationClosedError extends Error {
+  constructor() {
+    super('Applications are closed for this event.');
+    this.name = 'ApplicationClosedError';
+  }
+}
+
 type Application = z.infer<typeof applicationSchema>;
-type Receipt = (email: string, applicationId: string) => Promise<unknown>;
+type Receipt = (email: string, applicationId: string, eventName: string) => Promise<unknown>;
+
+function eventAcceptsApplications(
+  event: { slug: string; status: string; visibility: string | null; demoMode: boolean | null },
+  slug: string
+) {
+  return event.slug === slug
+    && event.status === 'PUBLISHED'
+    && event.visibility !== 'PRIVATE'
+    && event.demoMode !== true;
+}
 
 // One database winner per event and retry key. Never read applicant data back
 // to the caller, even when a replay supplies a different list of organizers.
 export async function recordApplication(
   db: Pick<PrismaClient, '$transaction'>,
-  eventId: string,
+  event: { id: string; slug: string },
   input: Application,
   receipt: Receipt
 ) {
   const { retryKey, groupName, website, description, organizers } = input;
+  const eventId = event.id;
 
   const result = await db.$transaction(async tx => {
+    // Concurrent applicants may share this lock. A concurrent event edit waits
+    // until this transaction commits, then the re-check sees the new row.
+    await tx.$queryRaw`SELECT id FROM "Event" WHERE id = ${eventId} FOR SHARE`;
+    const current = await tx.event.findUnique({
+      where: { id: eventId },
+      select: { name: true, slug: true, status: true, visibility: true, demoMode: true },
+    });
+    if (!current || !eventAcceptsApplications(current, event.slug)) {
+      throw new ApplicationClosedError();
+    }
     const [inserted] = await tx.communityPartnerApplication.createManyAndReturn({
       select: { id: true },
       data: [{ id: randomUUID(), eventId, retryKey, groupName, website: website || null, description: description || null }],
@@ -48,16 +76,16 @@ export async function recordApplication(
         where: { eventId_retryKey: { eventId, retryKey } },
         select: { id: true },
       });
-      return { id: existing.id, created: false };
+      return { id: existing.id, created: false as const };
     }
     await tx.communityPartnerOrganizer.createMany({
       data: organizers.map(({ name, email }) => ({ name, email, applicationId: inserted.id })),
     });
-    return { id: inserted.id, created: true };
+    return { id: inserted.id, created: true as const, eventName: current.name };
   });
   if (result.created) {
     try {
-      await receipt(organizers[0].email, result.id);
+      await receipt(organizers[0].email, result.id, result.eventName);
     } catch {
       // The application is committed. A failed receipt must not prompt another submission.
     }
