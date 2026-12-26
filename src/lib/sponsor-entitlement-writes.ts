@@ -58,6 +58,10 @@ export type SponsorEntitlementWriteDb = {
       create: PolicyRow;
       update: Partial<Pick<PolicyRow, "ticketsConfigured" | "reportsConfigured">>;
     }): Promise<PolicyRow>;
+    updateMany(args: {
+      where: { eventId: string; ticketsConfigured: false; reportsConfigured: false };
+      data: { ticketsConfigured: false; reportsConfigured: false };
+    }): Promise<{ count: number }>;
   };
   sponsorEntitlementSource: {
     findMany(args: { where: { eventId: string }; include: { allowances: true } }): Promise<SourceRow[]>;
@@ -120,6 +124,24 @@ function snapshot(source: SourceRow | null) {
 async function requireEvent(db: SponsorEntitlementWriteDb, eventId: string) {
   const event = await db.event.findUnique({ where: { id: eventId }, select: { id: true } });
   if (!event) fail("Event not found");
+}
+
+/** Create an inactive policy if needed, then refuse the write unless both switches are still off. */
+async function holdInactivePolicy(db: SponsorEntitlementWriteDb, eventId: string) {
+  await db.sponsorEntitlementPolicy.upsert({
+    where: { eventId },
+    create: { eventId, ticketsConfigured: false, reportsConfigured: false },
+    update: {},
+  });
+  const held = await db.sponsorEntitlementPolicy.updateMany({
+    where: { eventId, ticketsConfigured: false, reportsConfigured: false },
+    data: { ticketsConfigured: false, reportsConfigured: false },
+  });
+  const policy = await db.sponsorEntitlementPolicy.findUnique({ where: { eventId } });
+  if (!policy || held.count !== 1 || policy.ticketsConfigured || policy.reportsConfigured) {
+    fail("Entitlement writes are staging-only until activation is available");
+  }
+  return policy;
 }
 
 async function requireTarget(db: SponsorEntitlementWriteDb, eventId: string, kind: EntitlementSourceKind, targetId: string) {
@@ -195,29 +217,18 @@ export async function loadSponsorEntitlementEditor(db: SponsorEntitlementWriteDb
 export async function saveSponsorEntitlementPolicy(db: SponsorEntitlementWriteDb, input: SaveEntitlementPolicyInput) {
   return db.$transaction(async tx => {
     await requireEvent(tx, input.eventId);
-    const before = await tx.sponsorEntitlementPolicy.findUnique({ where: { eventId: input.eventId } });
-    if (before?.ticketsConfigured || before?.reportsConfigured) {
-      fail("Entitlement writes are staging-only until activation is available");
-    }
     if (input.ticketsConfigured || input.reportsConfigured) {
       fail("Entitlement activation is not available on this screen yet");
     }
-    const saved = await tx.sponsorEntitlementPolicy.upsert({
-      where: { eventId: input.eventId },
-      create: {
-        eventId: input.eventId,
-        ticketsConfigured: input.ticketsConfigured,
-        reportsConfigured: input.reportsConfigured,
-      },
-      update: { ticketsConfigured: input.ticketsConfigured, reportsConfigured: input.reportsConfigured },
-    });
+    const existed = await tx.sponsorEntitlementPolicy.findUnique({ where: { eventId: input.eventId } });
+    const saved = await holdInactivePolicy(tx, input.eventId);
     await tx.auditLog.create({
       data: {
         actorType: "HUMAN", actorId: input.actorId, action: "sponsor_entitlement.policy_saved",
         entityType: "SponsorEntitlementPolicy", entityId: input.eventId,
         diff: {
-          before: before
-            ? { ticketsConfigured: before.ticketsConfigured, reportsConfigured: before.reportsConfigured }
+          before: existed
+            ? { ticketsConfigured: existed.ticketsConfigured, reportsConfigured: existed.reportsConfigured }
             : null,
           after: { ticketsConfigured: saved.ticketsConfigured, reportsConfigured: saved.reportsConfigured },
         },
@@ -234,15 +245,7 @@ export async function saveSponsorEntitlementSource(db: SponsorEntitlementWriteDb
     const tickets = await tx.ticketType.findMany({ where: { eventId: input.eventId }, select: { id: true, name: true } });
     const allowances = parseAllowances(input.allowances, new Set(tickets.map(t => t.id)));
     const reason = parseReason(input.kind, input.approvalReason);
-    await tx.sponsorEntitlementPolicy.upsert({
-      where: { eventId: input.eventId },
-      create: { eventId: input.eventId, ticketsConfigured: false, reportsConfigured: false },
-      update: {},
-    });
-    const policy = await tx.sponsorEntitlementPolicy.findUnique({ where: { eventId: input.eventId } });
-    if (policy?.ticketsConfigured || policy?.reportsConfigured) {
-      fail("Entitlement writes are staging-only until activation is available");
-    }
+    await holdInactivePolicy(tx, input.eventId);
     const where = input.kind === "tier" ? { eventId: input.eventId, tierId: input.targetId }
       : input.kind === "addOn" ? { eventId: input.eventId, addOnId: input.targetId }
       : { eventId: input.eventId, eventSponsorId: input.targetId };

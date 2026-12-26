@@ -50,6 +50,15 @@ function memoryDb(store: Store): SponsorEntitlementWriteDb {
         store.policies.set(where.eventId, next);
         return next;
       },
+      updateMany: async ({ where, data }) => {
+        const current = store.policies.get(where.eventId);
+        if (!current || current.ticketsConfigured !== where.ticketsConfigured ||
+            current.reportsConfigured !== where.reportsConfigured) {
+          return { count: 0 };
+        }
+        store.policies.set(where.eventId, { ...current, ...data });
+        return { count: 1 };
+      },
     },
     sponsorEntitlementSource: {
       findMany: async ({ where }) => store.sources.filter(s => s.eventId === where.eventId),
@@ -230,6 +239,18 @@ describe("sponsor entitlement writes (#877)", () => {
     })).rejects.toThrow(/staging-only/);
     expect(store.sources[0]?.allowances).toEqual([{ ticketTypeId: "ticket-a", quantity: 3 }]);
     expect(store.sources[0]?.attendeeReportAllowed).toBe(true);
+    expect(store.audits).toEqual([]);
+  });
+
+  it("refuses a policy save that would clear an already-active switch", async () => {
+    const { store, db } = fixture();
+    store.policies.set("event-a", { eventId: "event-a", ticketsConfigured: true, reportsConfigured: false });
+    await expect(saveSponsorEntitlementPolicy(db, {
+      eventId: "event-a", actorId: "org-1", ticketsConfigured: false, reportsConfigured: false,
+    })).rejects.toThrow(/staging-only/);
+    expect(store.policies.get("event-a")).toEqual({
+      eventId: "event-a", ticketsConfigured: true, reportsConfigured: false,
+    });
     expect(store.audits).toEqual([]);
   });
 });
