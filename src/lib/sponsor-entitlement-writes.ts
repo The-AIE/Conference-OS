@@ -39,6 +39,7 @@ export type RetireEntitlementSourceInput = {
   actorId: string;
   kind: EntitlementSourceKind;
   targetId: string;
+  sourceId: string;
   reason: string;
 };
 
@@ -127,6 +128,7 @@ function snapshot(source: SourceRow | null) {
     targetId: targetIdOf(source),
     attendeeReportAllowed: source.attendeeReportAllowed,
     approvedByUserId: source.approvedByUserId,
+    approvedAt: source.approvedAt,
     approvalReason: source.approvalReason,
     allowances: source.allowances.map(a => ({ ticketTypeId: a.ticketTypeId, quantity: a.quantity })),
   };
@@ -339,6 +341,7 @@ export async function retireSponsorEntitlementSource(
       : { eventId: input.eventId, eventSponsorId: input.targetId };
     const before = await tx.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
     if (!before) fail("Entitlement source not found");
+    if (before.id !== input.sourceId) fail("Entitlement source changed; reload and try again");
     await recheckGrant(authorize, input.actorId);
     await tx.sponsorEntitlementSource.delete({ where: { id: before.id } });
     await tx.auditLog.create({

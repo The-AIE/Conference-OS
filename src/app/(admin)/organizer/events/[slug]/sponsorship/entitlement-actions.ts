@@ -94,12 +94,13 @@ export async function saveSponsorEntitlementSourceAction(
 
 export async function retireSponsorEntitlementSourceAction(
   slug: string,
-  input: { kind: "tier" | "addOn" | "exception"; targetId: string; reason: string },
+  input: { kind: "tier" | "addOn" | "exception"; targetId: string; sourceId: string; reason: string },
 ): Promise<SponsorshipActionResult> {
   try {
     const parsed = z.object({
       kind: z.enum(["tier", "addOn", "exception"]),
       targetId: idParam,
+      sourceId: idParam,
       reason: z.string().max(500),
     }).parse(input);
     const actorId = await requireEventPermission("event:manage", { eventSlug: slug });

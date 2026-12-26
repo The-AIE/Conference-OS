@@ -98,11 +98,12 @@ describe("sponsor entitlement actions (#877)", () => {
 
   it("retires a source as the acting organizer", async () => {
     const result = await retireSponsorEntitlementSourceAction("acme-2027", {
-      kind: "exception", targetId: "es-a", reason: "Deal ended",
+      kind: "exception", targetId: "es-a", sourceId: "src-1", reason: "Deal ended",
     });
     expect(result).toEqual({ success: true });
     expect(mocks.retireSource).toHaveBeenCalledWith(expect.anything(), {
-      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a", reason: "Deal ended",
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      sourceId: "src-1", reason: "Deal ended",
     }, expect.any(Function));
   });
 
@@ -113,7 +114,7 @@ describe("sponsor entitlement actions (#877)", () => {
       return {};
     });
     const result = await retireSponsorEntitlementSourceAction("acme-2027", {
-      kind: "tier", targetId: "tier-a", reason: "No longer needed",
+      kind: "tier", targetId: "tier-a", sourceId: "src-1", reason: "No longer needed",
     });
     expect(result.success).toBe(false);
     expect(mocks.revalidatePath).not.toHaveBeenCalled();

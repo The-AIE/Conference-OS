@@ -277,12 +277,21 @@ describe("sponsor entitlement writes (#877)", () => {
       allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }], attendeeReportAllowed: true,
       approvalReason: "Synthetic adjustment",
     }, grant("org-1"));
+    const sourceId = store.sources[0]!.id;
+    const approvedAt = store.sources[0]!.approvedAt;
     await expect(retireSponsorEntitlementSource(db, {
-      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a", reason: "Deal ended",
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      sourceId, reason: "Deal ended",
     }, async () => "org-2")).rejects.toThrow(/Authorization changed/);
     expect(store.sources).toHaveLength(1);
+    await expect(retireSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      sourceId: "src-replaced", reason: "Deal ended",
+    }, grant("org-1"))).rejects.toThrow(/source changed/);
+    expect(store.sources).toHaveLength(1);
     await retireSponsorEntitlementSource(db, {
-      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a", reason: "Deal ended",
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      sourceId, reason: "Deal ended",
     }, async () => "org-1");
     expect(store.sources).toEqual([]);
     expect(store.audits.at(-1)).toMatchObject({
@@ -291,7 +300,12 @@ describe("sponsor entitlement writes (#877)", () => {
       diff: {
         reason: "Deal ended",
         after: null,
-        before: { approvedByUserId: "org-1", approvalReason: "Synthetic adjustment" },
+        before: {
+          approvedByUserId: "org-1",
+          approvedAt,
+          approvalReason: "Synthetic adjustment",
+          allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }],
+        },
       },
     });
   });

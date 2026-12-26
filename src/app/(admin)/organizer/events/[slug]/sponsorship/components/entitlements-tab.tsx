@@ -70,6 +70,7 @@ export function EntitlementsTab({ slug, run, isPending }: { slug: string; run: R
   const applyTarget = (nextKind: Kind, nextTargetId: string) => {
     setKind(nextKind);
     setTargetId(nextTargetId);
+    setRetireReason("");
     if (editor) applyLoaded(editor, nextKind, nextTargetId);
   };
 
@@ -95,9 +96,11 @@ export function EntitlementsTab({ slug, run, isPending }: { slug: string; run: R
   };
 
   const retireSource = () => {
-    if (!targetId) return;
+    if (!targetId || !selected) return;
     run(async () => {
-      const result = await retireSponsorEntitlementSourceAction(slug, { kind, targetId, reason: retireReason });
+      const result = await retireSponsorEntitlementSourceAction(slug, {
+        kind, targetId, sourceId: selected.id, reason: retireReason,
+      });
       if (result.success) {
         setRetireReason("");
         await reload(kind, targetId);
