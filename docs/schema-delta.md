@@ -1,5 +1,88 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Partner page records (#886, 2026-12-25)
+
+This change adds one empty table, `PartnerPage`, and the
+`PartnerPageStatus` enum. It performs no backfill, changes no existing
+column and adds no reader, writer, route or access. Public partner pages
+render exactly as before until a later change reads the table.
+
+### What the database guarantees
+
+- At most one record per `EventSponsor`. The composite key to
+  `EventSponsor (id, eventId)` binds the record to its sponsorship's event.
+  A record cannot name another event, and a sponsorship cannot move events
+  underneath its record. Deleting the sponsorship deletes the record.
+- `slug` is unique within an event and is a stored value, not a function of
+  the company name, so a rename never changes it. It is lowercase ASCII
+  words joined by single hyphens, 80 characters at most, compared bytewise
+  so the database locale cannot widen it. A slug shaped like a CUID is
+  refused because the public resolver reads that shape as a record ID.
+- `legacySlug` holds the name path the partner had before the record
+  existed, when that path was unambiguous. It is unique within an event and
+  follows the same format. Null means the partner had no name path.
+  **Bounded scope:** the legacy name path generator has no length limit, and
+  names up to 200 characters can produce segments up to 399 characters. This
+  change stores legacy paths of 80 characters or fewer only. An 81-character
+  path is refused, and must not be truncated, replaced by an ID or stored as
+  null, since each of those loses the old link. Storing longer paths is a
+  separate additive follow-up that must land before any change creates page
+  records.
+- `draft` and `published` are separate JSON objects. `revision` starts at 1
+  and counts draft saves. `publishedRevision` can never exceed it.
+- DRAFT has no snapshot. PUBLISHED always has `published`,
+  `publishedRevision` and `publishedAt` together. WITHDRAWN always has
+  `withdrawnAt` and keeps or drops the whole snapshot. No other
+  combination can be stored.
+
+### What later changes must do
+
+- Reading. No record means the legacy page. Any record is authoritative:
+  only PUBLISHED is public, and it serves `published`, never `draft`. DRAFT
+  and WITHDRAWN show nothing and never fall back to the legacy page. Use
+  `partnerPageVisibility` in `src/lib/partner-page-state.ts`. Never delete a
+  record to hide a page. Deleting it would bring the legacy page back.
+  Withdraw it instead.
+- Resolving a path. Match `slug` first, then `legacySlug`, both inside the
+  event. The database keeps each column unique but does not compare one
+  column with the other. When assigning a slug, refuse a value that is
+  another record's `legacySlug`, or the current name path of a partner that
+  has no record yet. Capture `legacySlug` from `uniquePartnerPaths` at
+  creation and never rewrite it. The CUID-shape check covers generated
+  IDs. Also refuse a slug equal to any sponsorship ID in the event.
+- Saving a draft. Update where the ID and the revision the editor loaded
+  both match, increment `revision`, and treat zero updated rows as a stale
+  edit. Do not write `published` in a draft save.
+- Publishing. Copy `draft` to `published` and set `publishedRevision`,
+  `publishedAt` and `publishedBy` in one conditional update.
+- Content. Store public fields only: name, logo, description, website,
+  social links and call to action. Never store contacts, ticket data,
+  discount codes or credentials. Validate and bound the JSON before writing.
+- `publishedBy`, `withdrawnBy` and `updatedBy` are Clerk user IDs kept for
+  attribution. They grant nothing. They follow the person on an account
+  merge. The record belongs to the organization, so it stays out of subject
+  export and erasure.
+
+### #886 release checks
+
+Follow the [migration checklist](release-architecture/migration-safety-checklist.md)
+and obtain owner approval of the reviewed revision before release.
+
+1. Apply `20261225191500_partner_page_886` before any client that reads the
+   table. It is one transaction that creates an empty table. Allow for a
+   brief foreign key lock on `EventSponsor`. It needs the existing
+   `EventSponsor (id, eventId)` unique key and no extension or collation
+   beyond the built-in `"C"`.
+2. Verify the ledger checksum, no unresolved entries, and no drift against
+   the authored schema. Confirm the table is empty and existing sponsorship
+   rows are unchanged. Test the previous client against existing
+   sponsorships, including deleting one.
+3. Roll back code with the additive table intact. The previous client never
+   reads it, and its sponsorship deletes still cascade. Once records exist,
+   do not run older page-rendering code that ignores them, because it would
+   show legacy pages for drafts and withdrawn pages. Rehearse physical
+   rollback only on disposable databases with the table empty.
+
 ## Community partner applications (#881, 2026-12-24)
 
 This change adds empty application and organizer tables and two status
