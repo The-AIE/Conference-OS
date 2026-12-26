@@ -1,0 +1,267 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { randomUUID } from 'node:crypto';
+import { expect, it, vi } from 'vitest';
+import { describeWithPostgres } from '../helpers/postgres-harness';
+
+const state = vi.hoisted(() => ({
+  db: undefined as unknown,
+  actor: null as { id: string; email: string; role: string } | null,
+  refresh: vi.fn(),
+}));
+vi.mock('@/lib/db', () => ({ get prisma() { return state.db; } }));
+vi.mock('@/lib/auth', () => ({
+  requirePageActor: async () => {
+    if (!state.actor) throw new Error('Sign in');
+    return state.actor;
+  },
+}));
+vi.mock('next/cache', () => ({ revalidatePath: state.refresh }));
+
+import {
+  publishPartnerPageAction,
+  savePartnerPageAction,
+} from '@/app/(public)/sponsor/[eventSponsorId]/partner-page-actions';
+import { publishPartnerPage, savePartnerPageDraft } from '@/lib/partner-page';
+
+const draft = {
+  name: 'Guild', logoUrl: null, website: null, socialLinks: [], description: null, callToAction: null,
+};
+
+describeWithPostgres('partner page save and publish (#889)', getDb => {
+  async function fixture() {
+    const db = getDb().client;
+    state.db = db;
+    state.refresh.mockClear();
+    const a = randomUUID();
+    const b = randomUUID();
+    const stranger = randomUUID();
+    state.actor = { id: a, email: a + '@example.test', role: 'speaker' };
+    async function company(companyName: string) {
+      return db.sponsor.create({ data: {
+        companyName, contactName: 'Person', contactEmail: 'person@example.test',
+      } });
+    }
+    const shared = await company('River Guild');
+    const foreign = await company('Other Guild');
+
+    async function partner(sponsorId: string, companyName: string, eventName = 'Sample') {
+      const event = await db.event.create({ data: {
+        slug: randomUUID(), name: eventName, startDate: new Date(), endDate: new Date(),
+      } });
+      const org = await db.affiliateOrganization.create({ data: {
+        eventId: event.id, name: companyName + '-' + randomUUID().slice(0, 8), quota: 1,
+      } });
+      const tier = await db.sponsorTier.create({ data: {
+        eventId: event.id, name: 'Community Partner', price: 0, benefits: [], logoSize: 'small',
+      } });
+      const sponsorship = await db.eventSponsor.create({ data: {
+        eventId: event.id, tierId: tier.id, sponsorId,
+        affiliateOrganizationId: org.id, publishCodeOnPartnerPage: true,
+        customBenefits: { partnerDiscountCodeId: 'keep-me' },
+      } });
+      return { event, org, sponsorship };
+    }
+
+    const one = await partner(shared.id, 'River Guild');
+    const two = await partner(shared.id, 'River Guild', 'Other Event');
+    const other = await partner(foreign.id, 'Other Guild');
+    await db.eventSponsorRep.createMany({ data: [
+      { clerkUserId: a, eventSponsorId: one.sponsorship.id, isSponsorAdmin: true },
+      { clerkUserId: b, eventSponsorId: one.sponsorship.id, isSponsorAdmin: true },
+      { clerkUserId: stranger, eventSponsorId: other.sponsorship.id, isSponsorAdmin: true },
+    ] });
+
+    const read = (eventSponsorId = one.sponsorship.id) =>
+      db.partnerPage.findUnique({ where: { eventSponsorId } });
+    const audits = async (eventSponsorId = one.sponsorship.id) => {
+      const page = await read(eventSponsorId);
+      return page ? db.auditLog.findMany({ where: { entityId: page.id }, orderBy: { createdAt: 'asc' } }) : [];
+    };
+    return { db, a, b, stranger, one, two, other, read, audits };
+  }
+
+  it('lets an authorized organizer save and publish their own page', async () => {
+    const { a, one, read, audits } = await fixture();
+    const saved = await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft: { ...draft, name: 'River Guild' },
+    });
+    expect(saved).toMatchObject({ ok: true, revision: 1 });
+    expect(await publishPartnerPage(a, { eventSponsorId: one.sponsorship.id, revision: 1 }))
+      .toMatchObject({ ok: true, revision: 1 });
+    expect(await read()).toMatchObject({
+      status: 'PUBLISHED', revision: 1, publishedRevision: 1, publishedBy: a,
+      draft: { ...draft, name: 'River Guild' }, published: { ...draft, name: 'River Guild' },
+      legacySlug: 'river-guild', slug: 'river-guild',
+    });
+    expect(await audits()).toMatchObject([
+      { action: 'partner.page.save', actorId: a },
+      { action: 'partner.page.publish', actorId: a },
+    ]);
+  });
+
+  it('returns a conflict for a stale save and writes nothing', async () => {
+    const { a, b, one, read, audits } = await fixture();
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    const before = await read();
+    expect(await savePartnerPageDraft(b, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft: { ...draft, name: 'Stale' },
+    })).toEqual({ ok: false, reason: 'conflict' });
+    expect(await read()).toEqual(before);
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('lets exactly one of two editors save the same revision', async () => {
+    const { a, b, one, read, audits } = await fixture();
+    await savePartnerPageDraft(a, { eventSponsorId: one.sponsorship.id, revision: 0, draft });
+    const results = await Promise.all([
+      savePartnerPageDraft(a, {
+        eventSponsorId: one.sponsorship.id, revision: 1, draft: { ...draft, name: 'One' },
+      }),
+      savePartnerPageDraft(b, {
+        eventSponsorId: one.sponsorship.id, revision: 1, draft: { ...draft, name: 'Two' },
+      }),
+    ]);
+    expect(results.map((row) => row.ok).sort()).toEqual([false, true]);
+    expect(await read()).toMatchObject({ revision: 2, published: null, status: 'DRAFT' });
+    expect(await audits()).toHaveLength(2);
+  });
+
+  it('copies one exact draft and keeps that snapshot while the draft changes', async () => {
+    const { a, b, one, read } = await fixture();
+    await savePartnerPageDraft(a, { eventSponsorId: one.sponsorship.id, revision: 0, draft });
+    expect(await publishPartnerPage(a, { eventSponsorId: one.sponsorship.id, revision: 1 }))
+      .toMatchObject({ ok: true });
+    expect(await savePartnerPageDraft(b, {
+      eventSponsorId: one.sponsorship.id, revision: 1, draft: { ...draft, name: 'Edited' },
+    })).toMatchObject({ ok: true, revision: 2 });
+    expect(await read()).toMatchObject({
+      status: 'PUBLISHED', revision: 2, publishedRevision: 1,
+      published: draft, draft: { ...draft, name: 'Edited' }, publishedBy: a, updatedBy: b,
+    });
+  });
+
+  it('rejects a stale publish after another editor saved', async () => {
+    const { a, b, one, read } = await fixture();
+    await savePartnerPageDraft(a, { eventSponsorId: one.sponsorship.id, revision: 0, draft });
+    await savePartnerPageDraft(b, {
+      eventSponsorId: one.sponsorship.id, revision: 1, draft: { ...draft, name: 'Newer' },
+    });
+    const before = await read();
+    expect(await publishPartnerPage(a, { eventSponsorId: one.sponsorship.id, revision: 1 }))
+      .toEqual({ ok: false, reason: 'conflict' });
+    expect(await read()).toEqual(before);
+    expect(before).toMatchObject({ status: 'DRAFT', published: null, revision: 2 });
+  });
+
+  it('never publishes unseen edits when publication races a save', async () => {
+    const { a, b, one, read } = await fixture();
+    await savePartnerPageDraft(a, { eventSponsorId: one.sponsorship.id, revision: 0, draft });
+    const [saved, published] = await Promise.all([
+      savePartnerPageDraft(a, {
+        eventSponsorId: one.sponsorship.id, revision: 1, draft: { ...draft, name: 'Race' },
+      }),
+      publishPartnerPage(b, { eventSponsorId: one.sponsorship.id, revision: 1 }),
+    ]);
+    expect(saved).toMatchObject({ ok: true });
+    expect(published.ok === true || published.ok === false).toBe(true);
+    const page = await read();
+    expect(page).toMatchObject({ revision: 2, draft: { ...draft, name: 'Race' } });
+    if (published.ok) {
+      expect(page).toMatchObject({ published: draft, publishedRevision: 1 });
+    } else {
+      expect(page).toMatchObject({ published: null, status: 'DRAFT' });
+    }
+  });
+
+  it('denies a revoked editor, another partner, and a second event of the same company', async () => {
+    const { db, a, stranger, one, two, other, read, audits } = await fixture();
+    await savePartnerPageDraft(a, { eventSponsorId: one.sponsorship.id, revision: 0, draft });
+    const before = await read();
+    await db.eventSponsorRep.updateMany({
+      where: { clerkUserId: a, eventSponsorId: one.sponsorship.id },
+      data: { removedAt: new Date() },
+    });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 1, draft: { ...draft, name: 'Nope' },
+    })).toEqual({ ok: false, reason: 'denied' });
+    expect(await publishPartnerPage(a, { eventSponsorId: one.sponsorship.id, revision: 1 }))
+      .toEqual({ ok: false, reason: 'denied' });
+    expect(await savePartnerPageDraft(stranger, {
+      eventSponsorId: one.sponsorship.id, revision: 1, draft,
+    })).toEqual({ ok: false, reason: 'denied' });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: other.sponsorship.id, revision: 0, draft,
+    })).toEqual({ ok: false, reason: 'denied' });
+    expect(await read()).toEqual(before);
+    expect(await audits()).toHaveLength(1);
+
+    await db.eventSponsorRep.create({ data: {
+      clerkUserId: a, eventSponsorId: two.sponsorship.id, isSponsorAdmin: true,
+    } });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: two.sponsorship.id, revision: 0, draft: { ...draft, name: 'Event Two' },
+    })).toMatchObject({ ok: true });
+    expect(await read()).toEqual(before);
+    expect(await read(two.sponsorship.id)).toMatchObject({
+      draft: { ...draft, name: 'Event Two' }, eventId: two.event.id,
+    });
+  });
+
+  it('rejects unsafe content, extra fields, invalid persisted drafts, and leaves code settings alone', async () => {
+    const { db, a, one, read, audits } = await fixture();
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0,
+      draft: { ...draft, website: 'javascript:alert(1)' },
+    })).toEqual({ ok: false, reason: 'invalid' });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0,
+      draft: { ...draft, publishCodeOnPartnerPage: true },
+    })).toEqual({ ok: false, reason: 'invalid' });
+    expect(await read()).toBeNull();
+
+    await savePartnerPageDraft(a, { eventSponsorId: one.sponsorship.id, revision: 0, draft });
+    const page = await read();
+    await db.partnerPage.update({
+      where: { id: page!.id },
+      data: { draft: { ...draft, contactEmail: 'private@example.test' } },
+    });
+    expect(await publishPartnerPage(a, { eventSponsorId: one.sponsorship.id, revision: 1 }))
+      .toEqual({ ok: false, reason: 'invalid' });
+    const sponsor = await db.eventSponsor.findUniqueOrThrow({ where: { id: one.sponsorship.id } });
+    expect(sponsor.publishCodeOnPartnerPage).toBe(true);
+    expect(sponsor.customBenefits).toEqual({ partnerDiscountCodeId: 'keep-me' });
+    expect((await read())?.published).toBeNull();
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('does not create a page record when the legacy name path is longer than 80 characters', async () => {
+    const { db, a, one, read } = await fixture();
+    const longName = 'A'.repeat(81);
+    await db.sponsor.update({
+      where: { id: one.sponsorship.sponsorId },
+      data: { companyName: longName },
+    });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft: { ...draft, name: 'Long Path' },
+    })).toEqual({ ok: false, reason: 'legacy-path' });
+    expect(await read()).toBeNull();
+    expect(await db.partnerPage.count({ where: { eventId: one.event.id } })).toBe(0);
+  });
+
+  it('binds save and publish actions to the signed-in actor', async () => {
+    const { a, one, read } = await fixture();
+    state.actor = { id: a, email: a + '@example.test', role: 'speaker' };
+    expect(await savePartnerPageAction(one.sponsorship.id, 0, draft))
+      .toMatchObject({ success: true, revision: 1 });
+    expect(await publishPartnerPageAction(one.sponsorship.id, 1))
+      .toMatchObject({ success: true, revision: 1 });
+    expect(await read()).toMatchObject({ status: 'PUBLISHED', publishedBy: a });
+    expect(state.refresh).toHaveBeenCalled();
+  });
+});
