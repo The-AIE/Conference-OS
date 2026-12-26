@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { classifyPullRequestRisk } from "./pr-risk-classifier.mjs";
+import { classifyPullRequestRisk, verifyRiskPaths } from "./pr-risk-classifier.mjs";
 
 test("classifies ordinary application and documentation paths as routine", () => {
   assert.deepEqual(
@@ -313,4 +313,42 @@ test("control-file gate split: 6 core stay owner-only, 3 peripheral delegated (M
     assert.equal(r.ownerRequired, false, `${f} rides delegated review, not owner-attest-only`);
     assert.equal(r.tierCReason, "delegated", `${f} must be delegated`);
   }
+});
+
+const revision = { base: "a".repeat(40), head: "b".repeat(40), count: 1 };
+
+test("requires a complete large sync including the last page and unusual paths", () => {
+  const rows = Array.from({ length: 2663 }, (_, i) => ({ filename: `src/file-${i}.ts` }));
+  rows[10].filename = "docs/a\nsecond line.md";
+  const paths = new Set(rows.map(row => row.filename));
+  const pr = { ...revision, count: rows.length };
+  assert.deepEqual(verifyRiskPaths(pr, pr, rows, paths, pr.head), [...paths]);
+  assert.throws(() => verifyRiskPaths(pr, pr, rows.slice(0, -1), paths), /count/);
+  const capped = { ...revision, count: 3001 };
+  const pageLimit = Array.from({ length: 3000 }, (_, i) => ({ filename: String(i) }));
+  assert.throws(() => verifyRiskPaths(capped, capped, pageLimit, paths), /count/);
+});
+
+test("rejects equal-size substitutions, moved revisions and duplicate pages", () => {
+  const row = { filename: "src/safe.ts" };
+  const paths = new Set([row.filename]);
+  const moved = "c".repeat(40);
+  for (const after of [{ ...revision, head: moved }, { ...revision, base: moved }]) {
+    assert.throws(() => verifyRiskPaths(revision, after, [row], paths), /revision/);
+  }
+  assert.throws(() => verifyRiskPaths(revision, revision, [row], paths, moved), /revision/);
+  assert.throws(() => verifyRiskPaths(revision, revision, [row], new Set(["prisma/schema.prisma"])), /immutable/);
+  const pair = { ...revision, count: 2 };
+  assert.throws(() => verifyRiskPaths(pair, pair, [row, row], paths), /duplicate/);
+});
+
+test("a renamed schema keeps its original risk, and a proven empty diff stays empty", () => {
+  const row = { status: "renamed", filename: "docs/old.txt", previous_filename: "prisma/schema.prisma" };
+  const paths = new Set([row.filename, row.previous_filename]);
+  const verified = verifyRiskPaths(revision, revision, [row], paths);
+  assert.equal(classifyPullRequestRisk(verified).schema, true);
+  assert.throws(() => verifyRiskPaths(revision, revision, [{ ...row, previous_filename: null }], paths), /rename/);
+  const empty = { ...revision, count: 0 };
+  assert.deepEqual(verifyRiskPaths(empty, empty, [], new Set()), []);
+  assert.throws(() => verifyRiskPaths(empty, empty, [], null), /immutable/);
 });

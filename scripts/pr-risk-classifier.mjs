@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { treeModeIndex } from "./pr-review-carryover.mjs";
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
@@ -222,7 +223,63 @@ export function classifyPullRequestRisk(files, metadata = {}) {
   };
 }
 
-export async function fetchPullRequestFiles(repo, pullNumber) {
+// Mutable pagination alone cannot prove which revision supplied the paths.
+// Compare both sides of renames against the immutable PR merge-base diff.
+export function verifyRiskPaths(before, after, rows, snapshot, expectedHead) {
+  if (
+    !FULL_SHA_PATTERN.test(before?.head ?? "") ||
+    !FULL_SHA_PATTERN.test(before?.base ?? "") ||
+    (expectedHead !== undefined && before.head !== expectedHead) ||
+    before.head !== after?.head || before.base !== after?.base ||
+    !Number.isSafeInteger(before.count) || before.count !== after?.count ||
+    before.count !== rows.length
+  ) throw new Error("PR revision or changed-file count is inconsistent");
+
+  const paths = new Set();
+  const destinations = new Set();
+  for (const { filename, previous_filename: old, status } of rows) {
+    if (!filename || typeof filename !== "string" || destinations.has(filename)) {
+      throw new Error("Invalid or duplicate PR filename");
+    }
+    destinations.add(filename);
+    paths.add(filename);
+    if (status === "renamed") {
+      if (!old || typeof old !== "string") throw new Error("Missing rename source");
+      paths.add(old);
+    }
+  }
+  if (!snapshot || snapshot.size !== paths.size || [...paths].some(path => !snapshot.has(path))) {
+    throw new Error("PR paths differ from the immutable comparison");
+  }
+  return [...paths];
+}
+
+async function revisionPaths(repo, base, head) {
+  const comparison = await ghJson([
+    "api", `repos/${repo}/compare/${base}...${head}`,
+    "--jq", "{ancestor: .merge_base_commit.sha, rows: [.files[] | {filename, previous_filename, status}]}",
+  ]);
+  if (!FULL_SHA_PATTERN.test(comparison?.ancestor ?? "") || !Array.isArray(comparison.rows)) {
+    throw new Error("Missing merge-base comparison");
+  }
+  // The compare endpoint returns at most 300 file entries, even with pagination.
+  if (comparison.rows.length < 300) {
+    return new Set(comparison.rows.flatMap(row =>
+      row.status === "renamed" ? [row.previous_filename, row.filename] : [row.filename]
+    ));
+  }
+  const [left, right] = await Promise.all([comparison.ancestor, head].map(async sha => {
+    const result = await ghJson(["api", `repos/${repo}/git/trees/${sha}?recursive=1`]);
+    const index = treeModeIndex(result);
+    if (!index || index.size !== result.tree.filter(row => row.type !== "tree").length) {
+      throw new Error("Incomplete revision tree");
+    }
+    return index;
+  }));
+  return new Set([...left.keys(), ...right.keys()].filter(path => left.get(path) !== right.get(path)));
+}
+
+export async function fetchPullRequestFiles(repo, pullNumber, expectedHead) {
   if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) {
     throw new Error("repo must be an owner/name identifier");
   }
@@ -230,16 +287,24 @@ export async function fetchPullRequestFiles(repo, pullNumber) {
     throw new Error("pull number must be a positive integer");
   }
 
+  const metadata = () => ghJson([
+    "api", `repos/${repo}/pulls/${pullNumber}`, "--jq",
+    "{head: .head.sha, base: .base.sha, count: .changed_files}",
+  ]);
+  const before = await metadata();
+  if (!FULL_SHA_PATTERN.test(before?.base ?? "") || !FULL_SHA_PATTERN.test(before?.head ?? "")) {
+    throw new Error("Invalid PR revision");
+  }
   const { stdout } = await execFileAsync(
     "gh",
     [
       "api",
       "--paginate",
-      // Emit only filenames. The files endpoint includes each file's patch,
+      // Emit only path metadata. The files endpoint includes each file's patch,
       // and a large sync PR (2,655 files, about 17 MB of JSON) overflowed the
       // execFile maxBuffer below when the full payload was returned.
       "--jq",
-      ".[].filename | tojson",
+      ".[] | {filename, previous_filename, status} | tojson",
       `repos/${repo}/pulls/${pullNumber}/files?per_page=100`,
     ],
     {
@@ -249,10 +314,12 @@ export async function fetchPullRequestFiles(repo, pullNumber) {
     }
   );
   // tojson keeps one filename per line even when the name contains a newline.
-  return stdout
+  const rows = stdout
     .split(String.fromCharCode(10))
     .filter((line) => line.length > 0)
     .map((line) => JSON.parse(line));
+  const snapshot = await revisionPaths(repo, before.base, before.head);
+  return verifyRiskPaths(before, await metadata(), rows, snapshot, expectedHead);
 }
 
 async function ghJson(args) {
@@ -272,9 +339,9 @@ async function fetchIssueLabels(repo, issueNumber) {
   return issue.labels ?? [];
 }
 
-export async function fetchPullRequestRiskContext(repo, pullNumber) {
+export async function fetchPullRequestRiskContext(repo, pullNumber, expectedHead) {
   const [files, pullRequest, closingIssues] = await Promise.all([
-    fetchPullRequestFiles(repo, pullNumber),
+    fetchPullRequestFiles(repo, pullNumber, expectedHead),
     ghJson(["api", `repos/${repo}/issues/${pullNumber}`]),
     ghJson([
       "pr",

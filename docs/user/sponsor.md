@@ -49,6 +49,7 @@ The portal can include:
 - a sponsor success checklist;
 - level, payment state, and benefit usage;
 - company profile and public virtual booth content;
+- company contacts, for active sponsor administrators;
 - offers and booth assets;
 - physical booth selection when inventory is published;
 - complimentary-pass claim links, remaining allotment, and venue check-in status;
@@ -87,6 +88,44 @@ shared logo and the logo this event will use. Events with their own logo,
 including one set during onboarding, keep it. Other events inherit the shared
 logo. Uploading a file changes the preview only. **Cancel** discards the
 draft. Saving does not publish a hidden sponsorship.
+
+## Manage company contacts
+
+Open an event where you are an active sponsor administrator and find
+**Company contacts** below your company profile. Contacts belong to your
+company, so the same list appears for each of its events. A booth assignment
+or a contact record alone does not show this panel.
+
+- **Add contact** records a name, email and role. It does not give that
+  person portal access or send them anything. Ask the event organizer to
+  invite them.
+- **Edit** changes the name, role or email. Changing the email ends the
+  portal access that came from an invitation to the old address. The new
+  address needs its own invitation.
+- **Delete** removes the contact and ends the portal access that came from
+  their invitation. An administrator the organizer assigned directly keeps
+  that assignment until the organizer removes it.
+
+Access follows the email address, not the row. If the same address is on the
+list twice, editing or deleting one entry leaves that access in place; it
+ends when the last entry with that address is changed or removed. If someone
+else changed a contact's email while your page was open, the portal asks you
+to refresh before you edit or delete that contact.
+
+Your company always keeps one primary contact. You cannot remove the only
+contact; add another first. Removing the primary contact makes the earliest
+remaining contact primary. Removing or replacing your own contact ends your
+own access as well. If your company has a single original contact from
+before this list existed, adding someone new keeps that contact on the list;
+it is never replaced. If that original contact has no usable name, you can
+still add its own email address with a correct name. To add anyone else, or
+if its email is unusable, ask the organizer to correct it first.
+
+Some changes need the organizer. If a contact also has access, or an
+outstanding invitation, at another of your company's events, the portal asks
+you to contact an organizer rather than ending it from here. The portal also declines an email address that
+an earlier invitation or company account link would turn into access without
+a new invitation.
 
 ## Complete the sponsor checklist
 

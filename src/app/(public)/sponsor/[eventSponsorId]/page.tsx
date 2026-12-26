@@ -42,6 +42,7 @@ import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { notFound, redirect } from "next/navigation";
 import { companyEditor } from "@/lib/sponsor-company-access";
 import { isUploadThingConfigured } from "@/lib/uploadthing-cleanup";
+import CompanyContactsPanel from "./company-contacts-panel";
 import CompanyProfilePanel from "./company-profile-panel";
 import { sponsorDeliverablesSelect } from "@/lib/sponsor-deliverables-read";
 import DeliverablesPanel from "./deliverables-panel";
@@ -180,6 +181,26 @@ export default async function SponsorshipDetailPage({
   });
 
   if (!es) notFound();
+
+  // Contact names and addresses go only to a current administrator of this
+  // exact sponsorship. The read carries that membership check itself, so a
+  // removal between the query above and this one returns nothing.
+  const companyContacts = user && es.reps?.length
+    ? await prisma.sponsor.findFirst({
+        where: {
+          id: es.sponsorId,
+          events: { some: { id: es.id, reps: { some: companyEditor(user.id) } } },
+        },
+        select: {
+          contactName: true,
+          contactEmail: true,
+          contacts: {
+            orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+            select: { id: true, name: true, email: true, role: true, isPrimary: true, createdAt: true },
+          },
+        },
+      })
+    : null;
 
   const pickableBooths = await listBoothsForSponsor(es.id);
   const myBooth = activeBoothFor(es.booths) ?? null;
@@ -476,7 +497,7 @@ export default async function SponsorshipDetailPage({
     <>
       <SponsorDashboard
         eventSponsor={dashboardEventSponsor}
-        companyProfile={user && es.reps?.length ? (
+        companyProfile={user && es.reps?.length ? (<>
           <CompanyProfilePanel
             eventSponsorId={es.id}
             eventName={es.event.name}
@@ -489,7 +510,15 @@ export default async function SponsorshipDetailPage({
             }}
             uploadsEnabled={isUploadThingConfigured()}
           />
-        ) : null}
+          {companyContacts ? (
+            <CompanyContactsPanel
+              eventSponsorId={es.id}
+              contacts={companyContacts.contacts}
+              embeddedName={companyContacts.contactName}
+              embeddedEmail={companyContacts.contactEmail}
+            />
+          ) : null}
+        </>) : null}
         myBooth={dashboardBooth}
         pickableBooths={dashboardPickableBooths}
         addOns={dashboardAddOns}
