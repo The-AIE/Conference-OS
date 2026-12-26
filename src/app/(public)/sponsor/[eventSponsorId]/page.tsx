@@ -9,9 +9,9 @@ import {
   requireAuthOrDemoEventSponsor,
 } from "@/lib/auth";
 import { buildSignInUrl } from "@/lib/auth-redirect";
+import { sponsorAccessForUser } from "@/lib/sponsor-access";
 import { prisma } from "@/lib/db";
 import {
-  sponsorForUser,
   computeCompAllotmentUsage,
   getEffectiveBenefitsForEventSponsor,
   resolveCompAllotment,
@@ -40,6 +40,12 @@ import {
 } from "@/lib/external-ticket";
 import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { notFound, redirect } from "next/navigation";
+import { companyEditor } from "@/lib/sponsor-company-access";
+import { isUploadThingConfigured } from "@/lib/uploadthing-cleanup";
+import CompanyContactsPanel from "./company-contacts-panel";
+import CompanyProfilePanel from "./company-profile-panel";
+import { sponsorDeliverablesSelect } from "@/lib/sponsor-deliverables-read";
+import DeliverablesPanel from "./deliverables-panel";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
   type SponsorLeadEnrichmentRow,
@@ -69,12 +75,21 @@ export default async function SponsorshipDetailPage({
   const user = demoPreview ? null : await getCurrentUser();
   if (!demoPreview && !user) redirect(buildSignInUrl(returnPath));
 
+  // Authorize before loading any private dashboard fields. Only a verified
+  // demo session or a site administrator may skip the sponsorship check.
+  const grant = user && user.role !== "admin"
+    ? (await sponsorAccessForUser(user.id, user.email, { id: eventSponsorId }))
+        .find((row) => row.id === eventSponsorId)
+    : null;
+  if (user && user.role !== "admin" && !grant) redirect("/sponsor");
+
   const es = await prisma.eventSponsor.findUnique({
-    where: { id: eventSponsorId },
+    where: grant ?? { id: eventSponsorId },
     select: {
       id: true,
       eventId: true,
       sponsorId: true,
+      deliverables: grant ? sponsorDeliverablesSelect(grant) : false,
       customBenefits: true,
       publishCodeOnPartnerPage: true,
       pipelineStage: true,
@@ -86,6 +101,7 @@ export default async function SponsorshipDetailPage({
           name: true,
           slug: true,
           timezone: true,
+          demoMode: true,
           status: true,
           endDate: true,
           externalTicketUrl: true,
@@ -103,7 +119,11 @@ export default async function SponsorshipDetailPage({
           },
         },
       },
-      sponsor: { select: { companyName: true, logoUrl: true } },
+      reps: user ? { where: companyEditor(user.id), select: { id: true } } : false,
+      sponsor: { select: {
+        companyName: true, logoUrl: true,
+        ...(!demoPreview ? { website: true, description: true } : {}),
+      } },
       tier: {
         select: {
           name: true,
@@ -162,17 +182,25 @@ export default async function SponsorshipDetailPage({
 
   if (!es) notFound();
 
-  // Access: linked sponsor account, contact-email match (auto-link), or admin.
-  // Demo Mode: already verified demoMode EventSponsor in the gate above.
-  if (!demoPreview) {
-    if (!user) redirect(buildSignInUrl(returnPath));
-    if (user.role !== "admin") {
-      const sponsor = await sponsorForUser(user.id, user.email);
-      if (!sponsor || sponsor.id !== es.sponsorId) {
-        redirect("/sponsor");
-      }
-    }
-  }
+  // Contact names and addresses go only to a current administrator of this
+  // exact sponsorship. The read carries that membership check itself, so a
+  // removal between the query above and this one returns nothing.
+  const companyContacts = user && es.reps?.length
+    ? await prisma.sponsor.findFirst({
+        where: {
+          id: es.sponsorId,
+          events: { some: { id: es.id, reps: { some: companyEditor(user.id) } } },
+        },
+        select: {
+          contactName: true,
+          contactEmail: true,
+          contacts: {
+            orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+            select: { id: true, name: true, email: true, role: true, isPrimary: true, createdAt: true },
+          },
+        },
+      })
+    : null;
 
   const pickableBooths = await listBoothsForSponsor(es.id);
   const myBooth = activeBoothFor(es.booths) ?? null;
@@ -469,6 +497,28 @@ export default async function SponsorshipDetailPage({
     <>
       <SponsorDashboard
         eventSponsor={dashboardEventSponsor}
+        companyProfile={user && es.reps?.length ? (<>
+          <CompanyProfilePanel
+            eventSponsorId={es.id}
+            eventName={es.event.name}
+            eventLogoUrl={es.logoUrl}
+            company={{
+              companyName: es.sponsor.companyName,
+              website: es.sponsor.website ?? null,
+              description: es.sponsor.description ?? null,
+              logoUrl: es.sponsor.logoUrl,
+            }}
+            uploadsEnabled={isUploadThingConfigured()}
+          />
+          {companyContacts ? (
+            <CompanyContactsPanel
+              eventSponsorId={es.id}
+              contacts={companyContacts.contacts}
+              embeddedName={companyContacts.contactName}
+              embeddedEmail={companyContacts.contactEmail}
+            />
+          ) : null}
+        </>) : null}
         myBooth={dashboardBooth}
         pickableBooths={dashboardPickableBooths}
         addOns={dashboardAddOns}
@@ -502,8 +552,12 @@ export default async function SponsorshipDetailPage({
         boothPath={boothPath}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
+        {grant && (
+          <DeliverablesPanel items={es.deliverables} timeZone={es.event.timezone} />
+        )}
         <SponsorLeadsPanel
           leads={leadEnrichmentRows}
+          exportSponsorId={user && !access.readOnly && es.event.demoMode === false ? es.id : undefined}
           pagination={{
             page: leadsPage,
             pageSize,

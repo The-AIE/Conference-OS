@@ -229,7 +229,7 @@ describe("buildSpeakerReadinessRows", () => {
     slidesUrl: "https://cdn.example/cobol.pdf",
     avNeeds: "HDMI",
     sessionTrackName: null,
-    sessionSlidesUrl: null,
+    sessionSlidesUrl: "https://cdn.example/current.pdf",
   };
 
   it("marks ready only when every checklist field is present", () => {
@@ -269,6 +269,11 @@ describe("buildSpeakerReadinessRows", () => {
       gaps: "confirmed, bio, photo, slides, AV needs",
       gapCount: 5,
     });
+  });
+
+  it("does not count a past CFP sample as the session deck", () => {
+    const [row] = buildSpeakerReadinessRows([{ ...base, sessionSlidesUrl: null }]);
+    expect(row).toMatchObject({ slides: "Missing", ready: "No", gaps: "slides" });
   });
 
   it("accepts session slides when CFP slides are empty", () => {

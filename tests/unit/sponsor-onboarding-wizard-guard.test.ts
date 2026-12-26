@@ -52,6 +52,7 @@ vi.mock("@/lib/activity-write-server", () => ({
 
 vi.mock("@/lib/db", () => {
   const tx = {
+    auditLog: { findMany: async () => [] },
     partnerOnboardingInvite: { findUnique: mocks.loadOnboardingWizard },
     sponsor: { update: mocks.sponsorUpdate },
     eventSponsor: { update: mocks.eventSponsorUpdate },
@@ -228,7 +229,7 @@ describe("sponsor onboarding wizard guard (#387)", () => {
         expiresAt: new Date("2099-01-01T00:00:00.000Z"),
         clerkUserId: "user_1",
         completedAt: null, revokedAt: null, wizardStep: "profile",
-        sponsor: { id: "sponsor_1", contactEmail: "ada@example.com", contacts: [] },
+        sponsor: { id: "sponsor_1", clerkUserId: "user_1", contactEmail: "ada@example.com", contacts: [] },
         eventSponsorId: "es_1",
         eventSponsor: { id: "es_1", sponsorId: "sponsor_1", eventId: "event_1" },
         contactPhone: "555-0199",
@@ -263,7 +264,7 @@ const bound = () => ({
   id: INVITE, status: "REDEEMED", clerkUserId: "user_1", email: " ADA@example.com ",
   sponsorId: "sponsor_1", eventSponsorId: "es_1", expiresAt: new Date("2099-01-01"),
   completedAt: null, revokedAt: null, wizardStep: "profile",
-  sponsor: { id: "sponsor_1", companyName: "Northstar", contactEmail: "ada@example.com", contacts: [] },
+  sponsor: { id: "sponsor_1", clerkUserId: "user_1", companyName: "Northstar", contactEmail: "ada@example.com", contacts: [] },
   eventSponsor: { id: "es_1", sponsorId: "sponsor_1", eventId: "event_1" },
 });
 describe("bound onboarding grant (#532)", () => {
@@ -278,8 +279,8 @@ describe("bound onboarding grant (#532)", () => {
     { status: "PENDING" }, { status: "EXPIRED" }, { status: "REVOKED" },
     { expiresAt: new Date(0) }, { completedAt: new Date() }, { wizardStep: "complete" },
     { revokedAt: new Date() }, { clerkUserId: "other" }, { email: "other@example.com" },
-    { sponsor: { id: "sponsor_1", contactEmail: "removed@example.com", contacts: [] } },
-    { sponsor: { id: "sponsor_1", contactEmail: "ada@example.com", contacts: [{ email: "replacement@example.com" }] } },
+    { sponsor: { id: "sponsor_1", clerkUserId: "user_1", contactEmail: "removed@example.com", contacts: [] } },
+    { sponsor: { id: "sponsor_1", clerkUserId: "user_1", contactEmail: "ada@example.com", contacts: [{ email: "replacement@example.com" }] } },
     { eventSponsor: { id: "es_1", sponsorId: "other", eventId: "event_1" } },
     { eventSponsor: { id: "other_event_sponsor", sponsorId: "sponsor_1", eventId: "other_event" } },
   ];

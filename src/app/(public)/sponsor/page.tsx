@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { sponsorForUser } from "@/lib/services/sponsorship";
+import { sponsorAccessForUser } from "@/lib/sponsor-access";
 import { ArrowRight, Building2 } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -15,22 +15,34 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function SponsorPage() {
-  await requireAuth();
+type SponsorQuery = Record<string, string | string[] | undefined>;
+
+export default async function SponsorPage({
+  searchParams,
+}: { searchParams?: Promise<SponsorQuery> } = {}) {
+  const userId = await requireAuth();
   const user = await getCurrentUser();
+  const { sponsorId, eventId } = (await searchParams) ?? {};
+  const scoped = sponsorId !== undefined || eventId !== undefined;
 
-  const sponsor = user ? await sponsorForUser(user.id, user.email) : null;
+  const available = user && user.id === userId ? await sponsorAccessForUser(user.id, user.email) : [];
+  // Parameters may only narrow fresh grants. Missing, repeated or forged
+  // values cannot match both strings and must never fall back to all deals.
+  const grants = scoped
+    ? available.filter(grant => grant.sponsorId === sponsorId && grant.eventId === eventId)
+    : available;
 
-  const sponsorships = sponsor
+  const sponsorships = grants.length
     ? await prisma.eventSponsor.findMany({
-        where: { sponsorId: sponsor.id },
-        include: {
-          event: { select: { name: true, slug: true, startDate: true } },
-          tier: true,
-          benefitStatuses: true,
-          virtualBooth: { include: { offers: true, assets: true } },
+        where: { OR: grants },
+        select: {
+          id: true, boothNumber: true,
+          sponsor: { select: { companyName: true } },
+          event: { select: { name: true } },
+          tier: { select: { name: true } },
+          benefitStatuses: { select: { completed: true } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       })
     : [];
 
@@ -40,37 +52,43 @@ export default async function SponsorPage() {
         Sponsor portal
       </p>
       <h1 className="mt-2 text-3xl font-bold tracking-tight text-gray-900">
-        {sponsor ? `Welcome, ${sponsor.companyName}` : "Welcome, sponsor"}
+        Your sponsorships
       </h1>
 
-      {!sponsor || sponsorships.length === 0 ? (
+      {sponsorships.length === 0 ? (
         <div className="mt-8 rounded-lg border border-gray-200 bg-gray-50 p-6">
           <p className="text-gray-700">
-            No sponsorship is linked to your account yet. If your company is a
-            sponsor, make sure you signed in with the contact email on file —
-            or reach out to the organizing team and we&apos;ll connect you.
+            {scoped
+              ? "This sponsorship is unavailable. Check your account or contact the organizing team for access."
+              : "No sponsorship is linked to your account yet. Check that you signed in with the right account or contact the organizing team for access."}
           </p>
           <Link
-            href="/events"
+            href={scoped ? "/sponsor" : "/events"}
             className="mt-4 inline-block rounded-md bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
           >
-            Browse events
+            {scoped ? "View all your sponsorships" : "Browse events"}
           </Link>
         </div>
       ) : (
         <ul className="mt-8 space-y-4">
-          {sponsorships.map((es) => {
+          {sponsorships.map((es, index) => {
             const done = es.benefitStatuses.filter((s) => s.completed).length;
             return (
               <li key={es.id}>
                 <Link
-                  href={`/sponsor/${es.id}`}
+                  href={`/sponsor/${encodeURIComponent(es.id)}`}
+                  prefetch={false}
                   className="flex items-center justify-between gap-4 rounded-lg border border-gray-200 p-5 transition-colors hover:border-[#0055FF] hover:bg-blue-50/40"
                 >
-                  <div className="flex items-start gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
                     <Building2 className="mt-1 h-5 w-5 text-[#0055FF]" />
-                    <div>
-                      <p className="font-semibold text-gray-900">{es.event.name}</p>
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      {sponsorships.length > 1 && (
+                        <p className="text-xs font-medium text-gray-600">
+                          {`Sponsorship ${index + 1} of ${sponsorships.length}`}
+                        </p>
+                      )}
+                      <p className="font-semibold text-gray-900 [overflow-wrap:anywhere]">{es.sponsor.companyName} · {es.event.name}</p>
                       <p className="text-sm text-gray-600">
                         {es.tier.name} sponsor
                         {es.boothNumber ? ` · Booth ${es.boothNumber}` : ""}

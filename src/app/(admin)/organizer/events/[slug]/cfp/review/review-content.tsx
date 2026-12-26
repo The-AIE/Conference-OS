@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { CfpEditNotice } from '@/components/cfp-edit-notice';
+import type { CfpEditSignal } from '@/lib/cfp-edit-signal';
 import { captureClientError } from "@/lib/client-errors";
 import { useState } from 'react';
 import { ChevronLeft, Save } from 'lucide-react';
@@ -28,6 +30,7 @@ export interface CfpSubmissionForReview {
   talkLevel: string;
   trackPreference?: string | null;
   createdAt: string;
+  speakerEdit?: (CfpEditSignal & { timezone: string }) | null;
   /** Current reviewer's scores only (0 or 1 after page filter). */
   scores: CfpReviewScore[];
   /** True when this reviewer has an active COI recusal on the submission. */
@@ -284,6 +287,7 @@ export function ReviewQueueContent({ slug, eventId, submissions }: ReviewContent
           <h2 className="text-2xl font-bold text-white mb-4">
             {currentSubmission.talkTitle}
           </h2>
+          <CfpEditNotice edit={currentSubmission.speakerEdit} />
 
           <div className="grid grid-cols-2 gap-4 mb-6 md:grid-cols-4">
             <div>

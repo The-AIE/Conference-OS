@@ -35,8 +35,9 @@ export function speakerReadinessState(
   const confirmedOk = input.status === "CONFIRMED";
   const bioOk = presentText(input.bio);
   const photoOk = presentText(input.photoUrl);
-  const slidesOk =
-    presentText(input.slidesUrl) || presentText(input.sessionSlidesUrl ?? null);
+  // The CFP slides URL is a sample from a past talk. Only the current
+  // session can supply the deck for this presentation.
+  const slidesOk = presentText(input.sessionSlidesUrl ?? null);
   const avOk = presentText(input.avNeeds);
 
   const gaps: string[] = [];

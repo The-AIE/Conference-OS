@@ -10,6 +10,7 @@
  */
 
 import { createClerkClient } from "@clerk/backend";
+import { onboardingRoleAfterRedeem } from "@/lib/partner-onboarding-core";
 
 export type ClerkInvitationResult = {
   id: string;
@@ -43,7 +44,8 @@ export type PartnerClerkInvitations = {
     expiresInSeconds: number;
   }): Promise<ClerkSignInTokenResult>;
   revokeSignInToken(tokenId: string): Promise<void>;
-  ensureSponsorRole(userId: string, binding: { inviteId: string; sponsorId: string }, extraPublicMetadata?: Record<string, string>): Promise<void>;
+  /** Merge-patches only the invite/sponsor binding, plus `role: "sponsor"` for attendee/new accounts. */
+  ensureSponsorRole(userId: string, binding: { inviteId: string; sponsorId: string }): Promise<void>;
 };
 
 function isClerkSecretConfigured(
@@ -110,23 +112,25 @@ export function createClerkInvitations(
       }
     },
 
-    async ensureSponsorRole(userId, binding, extraPublicMetadata) {
+    async ensureSponsorRole(userId, binding) {
       const clerk = client(env);
       const user = await clerk.users.getUser(userId);
-      const existing =
+      const existingRole =
         user.publicMetadata && typeof user.publicMetadata === "object"
-          ? (user.publicMetadata as Record<string, unknown>)
-          : {};
-      const keepAdmin = existing.role === "admin";
-      await clerk.users.updateUser(userId, {
-        publicMetadata: {
-          ...existing,
-          ...extraPublicMetadata,
-          role: keepAdmin ? "admin" : "sponsor",
-          partnerOnboardingInviteId: binding.inviteId,
-          partnerOnboardingSponsorId: binding.sponsorId,
-        },
-      });
+          ? (user.publicMetadata as Record<string, unknown>).role
+          : undefined;
+      // #860: never replay what was read. Send a deep-merge patch of only the trusted binding IDs so
+      // a concurrent change (MCP or site-role revocation, a role grant) to any other key survives.
+      // A preserved role (admin, sponsor, the four responsibilities) is omitted entirely; only an
+      // attendee, new or unrecognised account is patched to sponsor.
+      const publicMetadata: Record<string, string> = {
+        partnerOnboardingInviteId: binding.inviteId,
+        partnerOnboardingSponsorId: binding.sponsorId,
+      };
+      if (onboardingRoleAfterRedeem(existingRole) !== existingRole) {
+        publicMetadata.role = "sponsor";
+      }
+      await clerk.users.updateUserMetadata(userId, { publicMetadata });
     },
   };
 }

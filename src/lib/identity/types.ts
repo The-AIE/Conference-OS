@@ -37,6 +37,15 @@ export type IdentityResolution =
   | { status: "unauthenticated" }
   | { status: "transient_error" };
 
+/** A successful exact user-id lookup confirmed the account is absent.
+ * All callers still fail closed unless they explicitly handle this case. */
+export class IdentityAccountMissingError extends Error {
+  constructor() {
+    super("Verified account addresses unavailable");
+    this.name = "IdentityAccountMissingError";
+  }
+}
+
 /**
  * Server-side identity boundary. Authentication providers implement this;
  * product authorization code consumes it without importing provider SDKs.

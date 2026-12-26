@@ -10,6 +10,8 @@
  * optional Twilio with attendee smsConsent required.
  */
 
+import { StepError } from 'inngest';
+import { SPONSOR_VERIFICATION_UNAVAILABLE } from '@/lib/sponsor-brief-access';
 import { createLogger } from "@/lib/logger";
 import { inngest } from '@/inngest/client';
 import {
@@ -84,10 +86,22 @@ export const morningBriefCron = inngest.createFunction(
     let recipientsQueued = 0;
 
     for (const event of dueEvents) {
-      const recipients = await step.run(
-        `list-recipients-${event.id}`,
-        async () => listMorningBriefRecipients(event, now)
-      );
+      const listId = `list-recipients-${event.id}`;
+      let recipients: MorningBriefRecipientData[];
+      try {
+        recipients = await step.run(listId, () => listMorningBriefRecipients(event, now));
+      } catch (error) {
+        // Only the SDK's exhausted step may fall back. A live lookup failure
+        // must reach Inngest first so the original recipient step can retry.
+        if (!(error instanceof StepError) || error.stepId !== listId ||
+            error.message !== SPONSOR_VERIFICATION_UNAVAILABLE) throw error;
+        recipients = await step.run(`list-non-sponsor-recipients-${event.id}`, () => {
+          log.warn('Sponsor verification retries exhausted. Skipping sponsor briefs for this event.', {
+            eventId: event.id,
+          });
+          return listMorningBriefRecipients(event, now, { skipSponsors: true });
+        });
+      }
 
       const startDate = toIso(event.startDate);
       const endDate = toIso(event.endDate);

@@ -324,7 +324,7 @@ const INTENDED_DECLARATION_CHANGES = {
   "volunteers.ts:serializeVolunteerGrant": null,
   "volunteers.ts:serializeVolunteerProfile": null,
   // P4 uses concrete Prisma delegates for every catalog adapter.
-  "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
+  "subject.ts:DataSubjectDb": "3d4d7ea5cae2029511616b7dee32e06bfcd211459b767250a87f502a4db0756b",
   // Historical guard still needs this helper; its comment now identifies the active collector.
   "subject.ts:findSubjectRegistrations": "c7a210f7149b3bf3e3e4d98b1f80a6f5191bbfab75e7653337313e9fad10ee2c",
   // Retained reasons reference independently validated codes in the operator result.
@@ -419,6 +419,15 @@ function liveFiles() {
     ? { ...file, entryText: file.text, text: files.find(item => item.name === "erasure-orchestration.ts").text }
     : file);
 }
+
+test("#881 adds only the community organizer delegate to the reviewed DataSubjectDb", () => {
+  const file = liveFiles().find(item => item.name === "subject.ts");
+  const declaration = parseTopLevel(file.text, file.name).declarations.find(item => item.name === "DataSubjectDb");
+  const previous = declaration.text.replace("  | 'communityPartnerOrganizer'\n", "");
+  assert.notEqual(previous, declaration.text);
+  assert.equal(createHash("sha256").update(previous).digest("hex"),
+    "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707");
+});
 
 test("live split declarations preserve the pre-keyed baseline except explicit reviewed changes", () => {
   assertLiveDeclarations(liveFiles());

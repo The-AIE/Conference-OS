@@ -92,6 +92,7 @@ export type DataSubjectDb = Pick<
   | 'supportCaseParticipant'
   | 'mediaRegistration'
   | 'lead'
+  | 'communityPartnerOrganizer'
   | 'orgPartnerContact'
   | 'partnerOnboardingInvite'
   | 'queueRoutingRule'

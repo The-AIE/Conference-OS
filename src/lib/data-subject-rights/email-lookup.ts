@@ -14,9 +14,10 @@ import { normalizeSubjectEmail } from './email-identity';
 export const EMAIL_COLUMNS = {
   AffiliateOrganization: ['contactEmail'], AttendeeConsent: ['attendeeEmail'], BroadcastRecipient: ['email'], BugReport: ['reporterEmail'], CeProgramRole: ['email'], CfpReviewer: ['email'],
   CfpSubmission: ['email'], CommPreference: ['email'], CrmContact: ['email'], DataSubjectRequest: ['subjectEmail'], EulaAcceptance: ['acceptedByEmail'], EventMember: ['email'],
+  CommunityPartnerOrganizer: ['email'],
   GroupOrder: ['purchaserEmail'], GroupSeat: ['inviteEmail'], Invitee: ['email'], Lead: ['email'], MediaPartnerApplication: ['contactEmail'], MediaRegistration: ['email'],
   NewsletterSubscriber: ['email'], OrgPartnerContact: ['email'], PartnerOnboardingInvite: ['email'], PushSubscription: ['email'], Registration: ['email'], ScholarshipApplication: ['email'],
-  SessionSignup: ['email'], SpeakerApplicant: ['emailNorm'], SpeakerComm: ['recipientEmail'], Sponsor: ['contactEmail'], SponsorCompTicket: ['claimedByEmail'], SupportCase: ['fromEmail'],
+  SessionSignup: ['email'], SpeakerApplicant: ['emailNorm'], SpeakerComm: ['recipientEmail'], Sponsor: ['contactEmail'], SponsorCompTicket: ['claimedByEmail', 'assigneeEmail'], SupportCase: ['fromEmail'],
   SupportCaseParticipant: ['email'], SupportChat: ['visitorEmail'], TicketOrder: ['purchaserEmail', 'billingEmail'], Vendor: ['contactEmail'], VirtualRegistration: ['email'],
   VolunteerProfile: ['email', 'emailNormalized'], VolunteerSignup: ['email'],
 } as const;

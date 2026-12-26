@@ -119,7 +119,7 @@ export function parseCfpCoPresenters(
   }
 }
 
-function buildCfpSubmissionSchema(profileRequired: boolean) {
+function buildCfpFields(profileRequired: boolean) {
   return z
   .object({
     firstName: requiredText(1, 100, 'First name is required and must be 100 characters or fewer'),
@@ -170,8 +170,13 @@ function buildCfpSubmissionSchema(profileRequired: boolean) {
       error: () => RECORDING_RELEASE_REQUIRED_MESSAGE,
     }),
   })
-  .strict()
-  .superRefine((data, ctx) => {
+  .strict();
+}
+
+type CfpDisplayFields = Pick<z.output<ReturnType<typeof buildCfpFields>>,
+  'bio' | 'talkTitle' | 'talkAbstract' | 'firstName' | 'lastName' | 'coPresenters'>;
+
+function checkCfpDisplayFields(data: CfpDisplayFields, ctx: z.RefinementCtx) {
     // Public / program-facing free text only. Private logistics notes
     // (travelDetails, avNeeds, speakerNotes) are organizer-only and are not
     // blocked by this gate.
@@ -221,8 +226,25 @@ function buildCfpSubmissionSchema(profileRequired: boolean) {
       }
       seen.add(key);
     });
-  });
 }
+
+function buildCfpSubmissionSchema(profileRequired: boolean) {
+  return buildCfpFields(profileRequired).superRefine(checkCfpDisplayFields);
+}
+
+// Only speaker-supplied profile and proposal fields. No ownership, decisions,
+// recording consent, or logistics. Future create fields stay opt-in here.
+export const cfpEditSchema = z.strictObject({
+  submissionId: z.string().trim().min(1).max(200),
+  expectedUpdatedAt: z.iso.datetime({ precision: 3 }),
+  fields: buildCfpFields(true).pick({
+    firstName: true, lastName: true, bio: true, photoUrl: true,
+    organization: true, jobTitle: true, linkedinUrl: true, xHandle: true,
+    youtubeUrl: true, websiteUrl: true, talkTitle: true, talkAbstract: true,
+    talkFormat: true, talkLevel: true, trackPreference: true, slidesUrl: true,
+    videoUrl: true, speakerNotes: true, coPresenters: true,
+  }).superRefine(checkCfpDisplayFields),
+});
 
 /** New proposals: the speaker profile (photo, organization, job title, LinkedIn) is required. */
 export const cfpSubmissionSchema = buildCfpSubmissionSchema(true);

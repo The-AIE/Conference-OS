@@ -32,7 +32,7 @@ import {
   findVerifiedEmailsForUser as findAddressesThroughProvider,
   setIdentityProviderForTests,
 } from '@/lib/identity/provider';
-import type { IdentityProvider } from '@/lib/identity/types';
+import { IdentityAccountMissingError, type IdentityProvider } from '@/lib/identity/types';
 import { installClerkServerEnv } from '../helpers/clerk-session';
 
 let users: ClerkUserLike[];
@@ -137,7 +137,7 @@ describe('selectUserIdsWithVerifiedEmail (#2001 PR 2)', () => {
 });
 
 it('returns only verified mailboxes of the exact account and fails closed when unavailable', async () => {
-  mocks.getUserList.mockResolvedValue({ data: [user('user_subject', address(' Ada@Example.com '), address('other@example.com'), address('unverified@example.com', 'unverified'))] });
+  mocks.getUserList.mockResolvedValue({ totalCount: 1, data: [user('user_subject', address(' Ada@Example.com '), address('other@example.com'), address('unverified@example.com', 'unverified'))] });
   await expect(findAddressesThroughProvider('user_subject')).resolves.toEqual(['ada@example.com', 'other@example.com']);
   expect(mocks.getUserList).toHaveBeenCalledWith({ userId: ['user_subject'], limit: 1 });
   for (const data of [[], [user('user_neighbor', address('ada@example.com'))]]) {
@@ -148,6 +148,26 @@ it('returns only verified mailboxes of the exact account and fails closed when u
   await expect(findVerifiedEmailsForUser('user_subject')).rejects.toThrow('provider unavailable');
   setIdentityProviderForTests({ ...clerkIdentityProvider, findVerifiedEmailsForUser: undefined });
   expect(() => findAddressesThroughProvider('user_subject')).toThrow('Verified account addresses unavailable');
+});
+
+it('distinguishes confirmed account absence from incomplete or failed identity lookups', async () => {
+  mocks.getUserList.mockResolvedValueOnce({ data: [], totalCount: 0 });
+  await expect(findAddressesThroughProvider('user_subject')).rejects.toBeInstanceOf(IdentityAccountMissingError);
+  expect(mocks.getUserList).toHaveBeenCalledWith({ userId: ['user_subject'], limit: 1 });
+
+  for (const result of [
+    { data: [] }, { data: [], totalCount: 1 }, { data: null, totalCount: 0 },
+    { data: [user('other')], totalCount: 1 }, { data: [user('user_subject')], totalCount: 2 },
+    { data: [{ id: 'user_subject' }], totalCount: 1 },
+    { data: [user('user_subject', address('bad'))], totalCount: 1 },
+  ]) {
+    mocks.getUserList.mockResolvedValueOnce(result);
+    await expect(findAddressesThroughProvider('user_subject')).rejects.not.toBeInstanceOf(IdentityAccountMissingError);
+  }
+  mocks.getUserList.mockRejectedValueOnce(new Error('provider unavailable'));
+  await expect(findAddressesThroughProvider('user_subject')).rejects.not.toBeInstanceOf(IdentityAccountMissingError);
+  mocks.getUserList.mockResolvedValueOnce({ data: [user('user_subject')], totalCount: 1 });
+  await expect(findAddressesThroughProvider('user_subject')).resolves.toEqual([]);
 });
 
 describe('findUserIdsWithVerifiedEmail: Clerk adapter (#2001 PR 2)', () => {
@@ -196,6 +216,7 @@ describe('findUserIdsWithVerifiedEmail: Clerk adapter (#2001 PR 2)', () => {
       /not configured/,
     );
     await expect(findVerifiedEmailsForUser('user_subject')).rejects.toThrow('Verified account addresses unavailable');
+    await expect(findVerifiedEmailsForUser('user_subject')).rejects.not.toBeInstanceOf(IdentityAccountMissingError);
     expect(mocks.getUserList).not.toHaveBeenCalled();
   });
 

@@ -28,6 +28,7 @@ function model(
     ownershipJustification?: string;
     ownedVia?: readonly string[];
     ownedColumns?: readonly string[];
+    mailboxPartitions?: CoverageModel['mailboxPartitions'];
   },
 ): CoverageModel {
   const exportJustification = EXPORT_JUSTIFICATION[schemaModel];
@@ -35,6 +36,7 @@ function model(
     delegate,
     model: schemaModel, ownership: extra?.config ? 'config' : 'owned',
     ...(email ? { email } : {}),
+    ...(extra?.mailboxPartitions ? { mailboxPartitions: extra.mailboxPartitions } : {}),
     ...(id ? { id } : {}),
     ...(extra?.phone ? { phone: extra.phone } : {}),
     ...(extra?.emailList ? { emailList: extra.emailList } : {}),
@@ -113,8 +115,15 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
   model(
     'sponsorCompTicket',
     'SponsorCompTicket',
-    { claimedByEmail: 'alias' },
-    ['claimedByEmail'],
+    { claimedByEmail: 'alias', assigneeName: 'null', assigneeEmail: 'null', lastSentAt: 'null' },
+    ['claimedByEmail', 'assigneeEmail'],
+    undefined,
+    {
+      mailboxPartitions: [
+        { email: 'claimedByEmail', fields: ['claimedByEmail'] },
+        { email: 'assigneeEmail', fields: ['assigneeEmail', 'assigneeName', 'lastSentAt'] },
+      ],
+    },
   ),
   model(
     'cfpReviewer',
@@ -235,6 +244,11 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'lead',
     'Lead',
     { firstName: 'name', lastName: 'name', email: 'alias', companyName: 'null', jobTitle: 'null' },
+    ['email'],
+  ),
+  model(
+    'communityPartnerOrganizer', 'CommunityPartnerOrganizer',
+    { name: 'name', email: 'aliasRow', inviteId: 'null', deliveryState: 'null', deliveryClaimedAt: 'null' },
     ['email'],
   ),
   model('orgPartnerContact', 'OrgPartnerContact', { name: 'name', email: 'alias' }, ['email']),
@@ -387,6 +401,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
 export const REMOVED_LINKED_MODELS = [
   'PageView', 'Post', 'SessionPullQuote', 'DirectoryConnection', 'MessageBlock',
   'EventSponsor', 'AffiliateOrganization', 'Vendor', 'MediaPartnerApplication', 'Session', 'VolunteerWaiverAcceptance', 'MessageReport', 'SessionAttendanceEvidence', 'AttendanceException', 'SupportCaseViewer', 'CrmDeliverable', 'Project', 'ProjectMilestone', 'ProjectTask', 'ProjectTaskNote', 'ProjectTaskAttachment', 'EventPlan', 'EventPlanFigure', 'EventPlanDocument', 'BoothStaffToken',
+  'CommunityPartnerApplication',
   'AttendeeMessage',
   'Broadcast',
   'CfpReviewRecusal',
@@ -408,5 +423,5 @@ export const REMOVED_LINKED_MODELS = [
 /** Company rows may contain multiple contacts; never infer personal ownership. */
 export const ORGANIZATION_RECORD_MODELS: ReadonlySet<string> = new Set([
   'Organization', 'Sponsor', 'EventSponsor', 'AffiliateOrganization', 'Vendor',
-  'MediaPartnerApplication', 'EventAttendeeOrganization',
+  'MediaPartnerApplication', 'CommunityPartnerApplication', 'EventAttendeeOrganization',
 ]);

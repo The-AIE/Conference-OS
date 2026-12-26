@@ -58,7 +58,11 @@ describe("pure catalog export projection", () => {
     expect(EXPORT_POLICIES.map(p => p.model).sort()).toEqual([
       ...ERASE_MODELS, ...COVERAGE_MODELS.filter(p => p.ownership === "owned").map(p => p.model),
     ].sort());
-    expect(new Set(EXPORT_POLICIES.map(p => p.model)).size).toBe(52);
+    // Preserve the original catalog and require the #881 addition exactly once.
+    const established = EXPORT_POLICIES.filter(p => p.model !== "CommunityPartnerOrganizer");
+    expect(new Set(established.map(p => p.model)).size).toBe(52);
+    expect(EXPORT_POLICIES.filter(p => p.model === "CommunityPartnerOrganizer")).toHaveLength(1);
+    expect(new Set(EXPORT_POLICIES.map(p => p.model)).size).toBe(53);
   });
   it.each(Object.entries(expectedPrimary))("projects exact primary keys: %s", (model, keys) => {
     expect(Object.keys(project(model)).sort()).toEqual(keys.split(" ").sort());

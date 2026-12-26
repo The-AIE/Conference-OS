@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { beforeEach, expect, it, vi } from 'vitest';
+import type * as LoggerModule from '@/lib/logger';
 import { Prisma } from '@prisma/client';
 const m = vi.hoisted(() => ({ transaction: vi.fn(), event: vi.fn(), sponsor: vi.fn(), tier: vi.fn(), booth: vi.fn(), addon: vi.fn(), count: vi.fn(), write: vi.fn(), effect: vi.fn(), log: vi.fn(), contact: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ requireAuthOrDemoEventSponsor: async () => ({ readOnly: false }) }));
@@ -10,7 +11,7 @@ vi.mock('@/lib/event-permission', () => ({ requireEventPermission: async () => '
 vi.mock('@/lib/test-mode-server', () => ({ getCurrentUserOrTestIdentity: async () => ({ id: 'actor', role: 'admin' }) }));
 vi.mock('@/lib/db', () => ({ prisma: { $transaction: m.transaction, event: { findUnique: m.event }, eventSponsor: { findUnique: m.event }, boothSpace: { findFirst: m.booth } } }));
 vi.mock('next/cache', () => ({ revalidatePath: m.effect }));
-vi.mock('@/lib/logger', async original => ({ ...await original<typeof import('@/lib/logger')>(), createLogger: () => ({ error: m.log, warn: m.log }) }));
+vi.mock('@/lib/logger', async original => ({ ...await original<typeof LoggerModule>(), createLogger: () => ({ error: m.log, warn: m.log }) }));
 import * as organizer from '@/app/(admin)/organizer/events/[slug]/sponsorship/actions';
 import * as portal from '@/app/(public)/sponsor/[eventSponsorId]/actions';
 const sponsorInput = { companyName: 'Company', contactName: 'Person', contactEmail: 'person@northstar-fixture.com', tierId: 'tier' };
@@ -21,7 +22,7 @@ const booth = { id: 'booth', eventId: 'event', boothNumber: 'A12', sizeLabel: 'l
 beforeEach(() => {
   vi.resetAllMocks();
   m.event.mockResolvedValue({ id: 'event', slug: 'summit', event: { id: 'event', slug: 'summit' } });
-  m.sponsor.mockResolvedValue({ id: 'sponsor', eventId: 'event', tierId: 'tier', tier: { boothSizeOptions: [] } });
+  m.sponsor.mockResolvedValue({ id: 'sponsor', eventId: 'event', tierId: 'tier', tier: { eventId: 'event', boothIncluded: true, boothSizeOptions: [] } });
   m.tier.mockResolvedValue({ id: 'tier', eventId: 'event', name: 'Gold', maxSponsors: null });
   m.booth.mockResolvedValueOnce(null).mockResolvedValue(booth);
   m.addon.mockResolvedValue({ id: 'addon', isActive: true, inventory: 5 });
@@ -42,7 +43,7 @@ const outcomes = [
   ['tier assigned', () => organizer.deleteTierAction('summit', 'tier'), () => m.count.mockResolvedValue(3), 'Cannot delete: 3 sponsor(s) are on this level. Move them first.'],
   ['booth assigned', () => organizer.deleteBoothAction('summit', 'booth'), () => m.booth.mockReset().mockResolvedValue({ ...booth, status: 'ASSIGNED' }), 'Cannot delete an assigned booth. Release it first.'],
   ['already has booth', hold, () => m.booth.mockReset().mockResolvedValue(booth), 'You already have booth A12. Release it before picking another.'],
-  ['booth allowance', hold, () => m.sponsor.mockResolvedValue({ eventId: 'event', tier: { boothSizeOptions: ['small', 'medium'] } }), 'Your level allows small or medium booths only.'],
+  ['booth allowance', hold, () => m.sponsor.mockResolvedValue({ eventId: 'event', tier: { eventId: 'event', boothIncluded: true, boothSizeOptions: ['small', 'medium'] } }), 'Your level allows small or medium booths only.'],
   ['booth reserved', hold, () => m.booth.mockReset().mockResolvedValueOnce(null).mockResolvedValue({ ...booth, tierIds: ['other'] }), 'This booth is reserved for a different sponsorship level.'],
   ['booth taken', hold, () => m.booth.mockReset().mockResolvedValueOnce(null).mockResolvedValue({ ...booth, status: 'ASSIGNED' }), 'Booth A12 was just taken. Pick another.'],
   ['add-on unavailable', purchase, () => m.addon.mockResolvedValue({ isActive: false }), 'This add-on is no longer available.'],

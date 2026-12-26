@@ -556,4 +556,12 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261217032905_sponsor_invoice_tracking",
   "20261223201000_badge_scan_and_sponsor_reps",
   "20261223202000_partner_page_publish_code",
+  "20261224150925_sponsor_invite_sponsorship_862",
+  "20261224160043_community_partner_link_869",
+  "20261224175600_sponsor_entitlements_874",
+  "20261224202400_sponsor_pass_assignee_878",
+  "20261224202401_dsar_lower_email_indexes_sponsor_assignee_878",
+  "20261224231700_community_partner_applications_881",
+  "20261224231701_dsar_lower_email_indexes_community_organizer_881",
+  "20261224231702_dsar_identifier_indexes_community_organizer_881",
 ] as const;

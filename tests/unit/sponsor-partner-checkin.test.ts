@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   requireAuthOrDemoEventSponsor: vi.fn(),
   getCurrentUser: vi.fn(),
-  sponsorForUser: vi.fn(),
+  sponsorAccessForUser: vi.fn(),
   revalidatePath: vi.fn(),
   redirect: vi.fn((to: string) => {
     throw new Error(`REDIRECT:${to}`);
@@ -35,6 +35,9 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
+vi.mock("@/lib/sponsor-access", async original => ({
+  ...await original<object>(), sponsorAccessForUser: mocks.sponsorAccessForUser,
+}));
 vi.mock("@/lib/db", () => ({
   prisma: {
     discountCode: {
@@ -57,6 +60,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
   requireAuthOrDemoEventSponsor: mocks.requireAuthOrDemoEventSponsor,
+  requireAdminOrDemoEvent: vi.fn(),
   getCurrentUser: mocks.getCurrentUser,
 }));
 
@@ -67,7 +71,6 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/services/sponsorship", () => ({
-  sponsorForUser: mocks.sponsorForUser,
   getEffectiveBenefitsForEventSponsor: vi.fn(async () => ({
     benefits: [],
     statuses: [],
@@ -111,7 +114,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
   mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
-  mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+  mocks.sponsorAccessForUser.mockResolvedValue([{ id: "es_echo", sponsorId: "sp_echo", eventId: "event_1" }]);
   mocks.eventFindUnique.mockResolvedValue({ timezone: "America/New_York", ticketSaleOpen: true });
   mocks.ticketTypeFindMany.mockResolvedValue([{ id: "tt_comm", name: "Community Pass", isComped: true, price: 0 }]);
   mocks.eventSponsorFindUnique.mockResolvedValue({
@@ -205,8 +208,9 @@ describe("partner portal: claimed / checked-in passes", () => {
   });
 
   it("does not load attendee data for a different partner's user", async () => {
-    mocks.sponsorForUser.mockResolvedValue({ id: "sp_other" });
+    mocks.sponsorAccessForUser.mockResolvedValue([{ id: "es_other", sponsorId: "sp_other", eventId: "event_1" }]);
     await expect(renderProps()).rejects.toThrow("REDIRECT:/sponsor");
+    expect(mocks.eventSponsorFindUnique).not.toHaveBeenCalled();
     expect(mocks.sponsorCompTicketFindMany).not.toHaveBeenCalled();
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
   });

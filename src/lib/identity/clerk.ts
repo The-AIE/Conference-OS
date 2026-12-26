@@ -5,10 +5,11 @@
 
 import "server-only";
 import { assertClerkProductionKeys } from "@/lib/clerk-production-keys";
-import type {
-  IdentityActor,
-  IdentityProvider,
-  IdentityResolution,
+import {
+  IdentityAccountMissingError,
+  type IdentityActor,
+  type IdentityProvider,
+  type IdentityResolution,
 } from "@/lib/identity/types";
 import {
   normalizeEmailAddress,
@@ -228,11 +229,18 @@ export async function findUserIdsWithVerifiedEmail(
 }
 
 export async function findVerifiedEmailsForUser(userId: string): Promise<string[]> {
-  if (!isClerkIdentityConfigured()) throw new Error("Verified account addresses unavailable");
+  if (!userId.trim() || !isClerkIdentityConfigured()) throw new Error("Verified account addresses unavailable");
   const { clerkClient } = await import("@clerk/nextjs/server");
   const client = await clerkClient();
-  const { data } = await client.users.getUserList({ userId: [userId], limit: 1 });
-  if (data.length !== 1 || data[0].id !== userId) throw new Error("Verified account addresses unavailable");
+  const { data, totalCount } = await client.users.getUserList({ userId: [userId], limit: 1 });
+  // A missing user is distinct from a failed lookup and from a present
+  // account with no verified addresses. Both failure cases still throw.
+  if (Array.isArray(data) && data.length === 0 && totalCount === 0) throw new IdentityAccountMissingError();
+  if (!Array.isArray(data) || data.length !== 1 || totalCount !== 1 || data[0]?.id !== userId ||
+      !Array.isArray(data[0].emailAddresses) ||
+      data[0].emailAddresses.some(address => !normalizeEmailAddress(address?.emailAddress))) {
+    throw new Error("Verified account addresses unavailable");
+  }
   return mapClerkUserToActor(data[0]).verifiedEmails;
 }
 

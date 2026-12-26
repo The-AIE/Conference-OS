@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { reviewerMembershipFilter } from '@/lib/reviewer-membership';
 import { prisma } from '@/lib/db';
 import { getCurrentUser, isIdentityProviderConfigured } from '@/lib/auth';
 import { authorizeEventMember } from '@/lib/authz';
@@ -51,16 +52,6 @@ export async function getEventCfpReviewerAccess(
           verifiedEmail = user.email.trim().toLowerCase();
         }
 
-        const orFilters: Array<
-          | { clerkUserId: string }
-          | { email: { equals: string; mode: 'insensitive' } }
-        > = [{ clerkUserId: userId }];
-        if (verifiedEmail) {
-          orFilters.push({
-            email: { equals: verifiedEmail, mode: 'insensitive' },
-          });
-        }
-
         let reviewer: {
           id: string;
           clerkUserId: string | null;
@@ -72,7 +63,7 @@ export async function getEventCfpReviewerAccess(
             where: {
               eventId,
               status: { not: 'REMOVED' },
-              OR: orFilters,
+              OR: reviewerMembershipFilter({ clerkUserId: userId }, verifiedEmail),
             },
             select: {
               id: true,
