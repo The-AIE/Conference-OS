@@ -482,4 +482,56 @@ describe("sponsor entitlement writes (#877)", () => {
     row.approvedAt = new Date(row.approvedAt!.getTime() + 1);
     expect(await reviewedState(db)).not.toBe(original);
   });
+
+  for (const operation of ["save", "retire"] as const) {
+    it(`locks and re-reads before ${operation} when the source changes after its first read`, async () => {
+      const { store, db } = fixture();
+      const input = {
+        eventId: "event-a", actorId: "org-1", kind: "tier" as const, targetId: "tier-a",
+        allowances: [{ ticketTypeId: "ticket-a", quantity: 3 }],
+        attendeeReportAllowed: false, expectedSourceState: null,
+      };
+      await saveSponsorEntitlementSource(db, input, grant("org-1"));
+      const initial = (await loadSponsorEntitlementEditor(db, "event-a")).sources[0]!;
+      const beforeAudits = structuredClone(store.audits);
+      const events: string[] = [];
+      const originalHold = db.sponsorEntitlementPolicy.updateMany;
+      const originalFind = db.sponsorEntitlementSource.findFirst;
+      db.sponsorEntitlementPolicy.updateMany = async args => {
+        const result = await originalHold(args);
+        events.push("policy");
+        return result;
+      };
+      db.sponsorEntitlementSource.findFirst = async args => {
+        const observed = await originalFind(args);
+        events.push("read");
+        if (events.filter(event => event === "read").length === 1) {
+          store.sources[0]!.allowances[0]!.quantity = 0;
+        }
+        return observed;
+      };
+      db.$queryRaw = async <T,>(query: TemplateStringsArray, ...values: unknown[]) => {
+        expect(query.join("?")).toMatch(/SponsorEntitlementSource.*FOR UPDATE/);
+        expect(values).toEqual([initial.id]);
+        events.push("source lock");
+        return [] as T;
+      };
+      db.$transaction = async fn => fn(db);
+      db.sponsorEntitlementSource.update = async () => { throw new Error("unexpected source update"); };
+      db.sponsorEntitlementSource.delete = async () => { throw new Error("unexpected source delete"); };
+      db.sponsorEntitlementSource.create = async () => { throw new Error("unexpected source create"); };
+      db.sponsorTicketAllowance.deleteMany = async () => { throw new Error("unexpected allowance delete"); };
+      db.sponsorTicketAllowance.createMany = async () => { throw new Error("unexpected allowance create"); };
+      const attempt = operation === "save"
+        ? saveSponsorEntitlementSource(db, { ...input, expectedSourceState: initial.sourceState }, grant("org-1"))
+        : retireSponsorEntitlementSource(db, {
+          eventId: input.eventId, actorId: input.actorId, kind: input.kind, targetId: input.targetId,
+          sourceId: initial.id, expectedSourceState: initial.sourceState, reason: "Stale decision",
+        }, grant("org-1"));
+      await expect(attempt).rejects.toThrow(/source changed/);
+      expect(events).toEqual(["policy", "read", "source lock", "read"]);
+      expect(store.sources[0]!.allowances).toEqual([{ ticketTypeId: "ticket-a", quantity: 0 }]);
+      expect(store.audits).toEqual(beforeAudits);
+    });
+  }
 });
