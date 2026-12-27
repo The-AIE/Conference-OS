@@ -29,7 +29,7 @@ vi.mock('next/cache', () => ({ revalidatePath: state.refresh }));
 import {
   addSponsorContactAction, removeSponsorContactAction as removeAsSeen, updateSponsorContactAction as updateAsSeen,
 } from '@/app/(public)/sponsor/[eventSponsorId]/contacts-actions';
-import { sponsorBriefAccess } from '@/lib/sponsor-brief-access';
+import { listSponsorBriefContacts, sponsorBriefAccess } from '@/lib/sponsor-brief-access';
 import { addOrgPartnerContact, primaryFromSponsor, PRIMARY_CONTACTS_SELECT } from '@/lib/org-partner-contacts';
 import { ONLY_CONTACT_DELETE_ERROR } from '@/lib/org-partner-contacts-core';
 import { createPrismaPartnerOnboardingPorts, redeemPartnerOnboardingInviteWith } from '@/lib/partner-onboarding-server';
@@ -59,6 +59,7 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     const alex = person();
     const sam = person();
     state.actor = alex;
+    state.owners.mockReset().mockResolvedValue([]);
     state.verified.mockReset().mockImplementation(async (id: string) => [id === sam.id ? sam.email : alex.email]);
     const tier = await db.sponsorTier.create({ data: { name: 'Partner', price: 0, benefits: [], logoSize: 'small' } });
     async function company(owner: User) {
@@ -190,6 +191,8 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
       });
       expect(primaryFromSponsor(row.sponsor).email).toBe(f.alex.email);
       const recipient = { clerkUserId: f.alex.id, email: f.alex.email };
+      expect(await listSponsorBriefContacts(f.second.eventId))
+        .toEqual([expect.objectContaining(recipient)]);
       expect(await sponsorBriefAccess(f.second.eventId, recipient, true))
         .toEqual([expect.objectContaining({ id: f.second.id })]);
     };
@@ -351,13 +354,56 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     expect(await updateSponsorContactAction(f.first.id, f.garden.primary.id, fields(legacy.email, true))).toEqual(refused);
     expect(await f.snapshot()).toEqual(before);
     expect(await f.access(legacy)).toEqual([]);
-    // Fail closed when the identity provider cannot confirm the account's mailboxes.
     state.verified.mockRejectedValue(new Error('provider down'));
-    expect(await addSponsorContactAction(f.first.id, fields(person().email))).toEqual(unavailable);
+    expect(await addSponsorContactAction(f.first.id, fields(person().email))).toEqual(refused);
     expect(await f.snapshot()).toEqual(before);
-    // An unrelated address is fine once the provider answers again.
-    state.verified.mockImplementation(async () => [legacy.email]);
-    expect(await addSponsorContactAction(f.first.id, fields(person().email))).toMatchObject({ success: true });
+  });
+
+  it('does not trust a verified-address snapshot that became stale before commit (#926)', async () => {
+    const f = await fixture();
+    const legacy = person();
+    const proposed = person().email;
+    await f.db.sponsor.update({ where: { id: f.garden.sponsor.id }, data: { clerkUserId: legacy.id } });
+    const before = await f.snapshot();
+    let primary = legacy.email;
+    state.verified.mockClear();
+    state.verified.mockImplementation(async (id: string) => {
+      if (id !== legacy.id) return [f.alex.email];
+      const snapshot = [primary];
+      // Simulate verification after the provider took its snapshot, before the writer resumes.
+      primary = proposed;
+      return snapshot;
+    });
+    const result = await addSponsorContactAction(f.first.id, fields(proposed));
+    // The fixed writer never needs the snapshot. Also cover a later change of primary.
+    primary = proposed;
+    const fresh = await f.access({ id: legacy.id, email: primary });
+    expect(fresh).toEqual([]);
+    expect(result).toEqual(refused);
+    expect(state.verified).not.toHaveBeenCalled();
+    expect(await f.snapshot()).toEqual(before);
+  });
+
+  it('cannot seed future legacy access even before the mailbox is verified (#926)', async () => {
+    const f = await fixture();
+    const legacy = person();
+    const future = person().email;
+    const other = await f.garden.contact(f.sam.email);
+    await f.db.sponsor.update({ where: { id: f.garden.sponsor.id }, data: { clerkUserId: legacy.id } });
+    state.verified.mockResolvedValue([legacy.email]);
+    const before = await f.snapshot();
+    expect(await addSponsorContactAction(f.first.id, fields(future))).toEqual(refused);
+    expect(await updateSponsorContactAction(f.first.id, other.id, fields(future))).toEqual(refused);
+    expect(state.verified).not.toHaveBeenCalled();
+    expect(await f.snapshot()).toEqual(before);
+    state.verified.mockRejectedValue(new Error('provider down'));
+    expect(await removeSponsorContactAction(f.first.id, other.id)).toEqual(unavailable);
+    expect(await f.snapshot()).toEqual(before);
+    state.verified.mockResolvedValue([future, legacy.email]);
+    expect(await f.access({ ...legacy, email: future })).toEqual([]);
+    expect(await updateSponsorContactAction(f.first.id, other.id, fields(f.sam.email.toUpperCase())))
+      .toMatchObject({ success: true });
+    expect(await removeSponsorContactAction(f.first.id, other.id)).toMatchObject({ success: true });
     expect((await f.db.sponsor.findUniqueOrThrow({ where: { id: f.garden.sponsor.id } })).clerkUserId).toBe(legacy.id);
   });
 
@@ -426,7 +472,9 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     const before = await f.snapshot();
     const blocked = { success: false, error: 'This contact has access at another event. Ask an organizer to make this change.' };
     expect(await removeSponsorContactAction(f.first.id, row.id)).toEqual(blocked);
-    expect(await updateSponsorContactAction(f.first.id, row.id, fields(person().email))).toEqual(blocked);
+    expect(await updateSponsorContactAction(f.first.id, row.id, fields(person().email))).toEqual(refused);
+    // Reusing an existing address still cannot revoke access at the sibling.
+    expect(await updateSponsorContactAction(f.first.id, row.id, fields(secondary))).toEqual(blocked);
     expect(await f.snapshot()).toEqual(before);
     expect(await f.access(legacy)).toHaveLength(2);
 
@@ -473,6 +521,27 @@ describeWithPostgres('sponsor dashboard contact management (#876)', getDb => {
     });
     return { sponsor, here, there, pending, owner, state };
   }
+
+  it('blocks new mailboxes before any provider lookup on a bound embedded-only company (#926)', async () => {
+    const f = await fixture();
+    const legacy = person();
+    const future = person().email;
+    const c = await embeddedOnly(f, { name: 'Owner', email: person().email });
+    await f.db.sponsor.update({ where: { id: c.sponsor.id }, data: { clerkUserId: legacy.id } });
+    const before = await c.state();
+    state.verified.mockClear();
+    state.verified.mockResolvedValue([legacy.email]);
+    for (const primary of [false, true]) {
+      expect(await addSponsorContactAction(c.here.id, fields(future, primary))).toEqual(refused);
+    }
+    expect(state.verified).not.toHaveBeenCalled();
+    expect(await c.state()).toEqual(before);
+    state.verified.mockResolvedValue([future, legacy.email]);
+    expect(await f.access({ id: legacy.id, email: future })).toEqual([]);
+    expect(await addSponsorContactAction(c.here.id, fields(before.sponsor.contactEmail.toUpperCase())))
+      .toMatchObject({ success: true });
+    expect((await c.state()).invites).toEqual(before.invites);
+  });
 
   it.each([
     { primary: false, same: false }, { primary: true, same: false },

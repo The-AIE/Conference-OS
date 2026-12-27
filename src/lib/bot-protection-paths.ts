@@ -121,6 +121,9 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   { path: "/events/*/media/apply", method: "POST" },
   { path: "/media/apply", method: "POST" }, // custom-domain short path
 
+  { path: "/events/*/community-partners/apply", method: "POST" },
+  { path: "/community-partners/apply", method: "POST" },
+
   // Protect media-partner applications at both canonical and custom-domain paths.
   { path: "/events/*/media-partners/apply", method: "POST" },
   { path: "/media-partners/apply", method: "POST" },
