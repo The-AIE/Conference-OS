@@ -22,6 +22,20 @@ const MESSAGES = {
   demo: 'Changes are not saved in Demo Mode.',
 } as const;
 
+/**
+ * Refresh the queue after a decision that is already final. A cache failure here must not turn a
+ * committed decline, or a decision someone else already made, into a reported write failure.
+ */
+function refreshQueue(slug: string): void {
+  try {
+    revalidatePath(`/organizer/events/${slug}/community-applications`);
+  } catch (error) {
+    log.error('community applications queue refresh failed', undefined, {
+      name: error instanceof Error ? error.name : 'unknown',
+    });
+  }
+}
+
 /** Decline one pending application. There is no approve action until #888. */
 export async function declineCommunityApplicationAction(
   slug: string,
@@ -39,11 +53,11 @@ export async function declineCommunityApplicationAction(
 
     const result = await declineApplication({ eventId: event.id, applicationId });
     if (result.ok) {
-      revalidatePath(`/organizer/events/${slug}/community-applications`);
+      refreshQueue(slug);
       return { success: true, status: 'DECLINED' };
     }
     if (result.reason === 'already_decided') {
-      revalidatePath(`/organizer/events/${slug}/community-applications`);
+      refreshQueue(slug);
       return {
         success: false, status: result.status,
         error: result.status === 'DECLINED'

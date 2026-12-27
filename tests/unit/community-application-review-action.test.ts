@@ -90,6 +90,24 @@ describe("declineCommunityApplicationAction", () => {
     }
   });
 
+  it("reports the decision that stands when the queue refresh fails after it", async () => {
+    m.revalidate.mockImplementation(() => { throw new Error("cache down for organizer@example.test"); });
+    const cases = [
+      [{ ok: true, application: { id: "app-1", status: "DECLINED" } }, { success: true, status: "DECLINED" }],
+      [{ ok: false, reason: "already_decided", status: "DECLINED" },
+        { success: false, status: "DECLINED", error: "This application was already declined. Nothing changed." }],
+      [{ ok: false, reason: "already_decided", status: "APPROVED" },
+        { success: false, status: "APPROVED", error: "This application was already decided. Nothing changed." }],
+    ] as const;
+    for (const [result, expected] of cases) {
+      m.decline.mockResolvedValue(result);
+      expect(await decline()).toEqual(expected);
+    }
+    expect(m.revalidate).toHaveBeenCalledTimes(3);
+    expect(m.logError).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(m.logError.mock.calls)).not.toContain("example.test");
+  });
+
   it("keeps applicant details out of the response and the log when a write fails", async () => {
     m.decline.mockRejectedValue(new Error("constraint failed for organizer@example.test"));
     const result = await decline();
