@@ -105,6 +105,38 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
     ]);
   });
 
+  it('does not assign an ambiguous existing name as the first canonical path of same-event partners', async () => {
+    const { db, a, one, read } = await fixture();
+    await db.eventSponsor.update({ where: { id: one.sponsorship.id }, data: { pipelineStage: 'COMMITTED' } });
+    const otherSponsor = await db.sponsor.create({ data: {
+      companyName: 'RIVER GUILD', contactName: 'Synthetic', contactEmail: 'peer@example.test',
+    } });
+    const otherOrg = await db.affiliateOrganization.create({ data: {
+      eventId: one.event.id, name: 'Duplicate company fixture', quota: 1,
+    } });
+    const other = await db.eventSponsor.create({ data: {
+      eventId: one.event.id, tierId: one.sponsorship.tierId, sponsorId: otherSponsor.id,
+      affiliateOrganizationId: otherOrg.id, pipelineStage: 'COMMITTED',
+    } });
+    await db.eventSponsorRep.create({ data: {
+      eventSponsorId: other.id, clerkUserId: a, isSponsorAdmin: true,
+    } });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    const firstPage = await read();
+    expect(firstPage?.slug).not.toBe('river-guild');
+    expect(firstPage?.legacySlug).toBeNull();
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: other.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    const secondPage = await read(other.id);
+    expect(secondPage?.slug).not.toBe('river-guild');
+    expect(secondPage?.legacySlug).toBeNull();
+    expect(secondPage?.slug).not.toBe(firstPage?.slug);
+    expect(await db.partnerPage.count({ where: { eventId: one.event.id } })).toBe(2);
+  });
+
   it('returns a conflict for a stale save and writes nothing', async () => {
     const { a, b, one, read, audits } = await fixture();
     expect(await savePartnerPageDraft(a, {

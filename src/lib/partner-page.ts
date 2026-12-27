@@ -90,8 +90,12 @@ async function reservedPaths(tx: Tx, eventId: string, eventSlug: string, eventSp
   }
   const recorded = new Set(pages.map((page) => page.eventSponsorId));
   for (const row of rows) {
-    if (row.id === eventSponsorId || recorded.has(row.id)) continue;
+    const nameSlug = slugify(row.companyName);
     const segment = pathSegment(paths.get(row.id) ?? '');
+    // A shared or unusable name is not a public path. Keep that slug reserved
+    // so the first page record cannot claim it as a canonical segment.
+    if (nameSlug && segment !== nameSlug) taken.add(nameSlug);
+    if (row.id === eventSponsorId || recorded.has(row.id)) continue;
     if (segment && segment !== row.id) taken.add(segment);
   }
   return { paths, taken, companyName: rows.find((row) => row.id === eventSponsorId)?.companyName ?? '' };
