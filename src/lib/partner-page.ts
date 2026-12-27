@@ -78,6 +78,15 @@ async function authorizePartner(tx: Tx, actorId: string, eventSponsorId: string)
 }
 
 async function reservedPaths(tx: Tx, eventId: string, eventSlug: string, eventSponsorId: string) {
+  // Lock every same-event company row before reading names. A concurrent
+  // rename that committed after this snapshot then fails serialization and
+  // retries, so the first save cannot keep a name path that is no longer unique.
+  await tx.$queryRaw<{ id: string }[]>`
+    SELECT s.id FROM "Sponsor" s
+    JOIN "EventSponsor" es ON es."sponsorId" = s.id
+    WHERE es."eventId" = ${eventId}
+    ORDER BY s.id
+    FOR SHARE OF s`;
   const [sponsors, pages] = await Promise.all([
     tx.eventSponsor.findMany({
       where: { eventId },

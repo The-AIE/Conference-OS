@@ -369,6 +369,71 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
     expect(await read()).toMatchObject({ slug: 'river-guild', legacySlug: 'river-guild' });
   });
 
+  async function peerRenameFixture() {
+    const f = await fixture();
+    const peer = await f.db.sponsor.create({ data: {
+      companyName: 'Peer Guild', contactName: 'Synthetic', contactEmail: 'peer@example.test',
+    } });
+    const org = await f.db.affiliateOrganization.create({ data: {
+      eventId: f.one.event.id, name: 'Peer fixture', quota: 1,
+    } });
+    await f.db.eventSponsor.create({ data: {
+      eventId: f.one.event.id, tierId: f.one.sponsorship.tierId, sponsorId: peer.id,
+      affiliateOrganizationId: org.id, pipelineStage: 'COMMITTED',
+    } });
+    await f.db.eventSponsor.update({
+      where: { id: f.one.sponsorship.id }, data: { pipelineStage: 'COMMITTED' },
+    });
+    return { ...f, peer, rename: { where: { id: peer.id }, data: { companyName: 'RIVER GUILD' } } };
+  }
+
+  it('allocates from the committed roster when a peer rename wins first', async () => {
+    const f = await peerRenameFixture();
+    const rival = getDb().newClient();
+    let pending: ReturnType<typeof savePartnerPageDraft> | undefined;
+    try {
+      await rival.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "EventSponsorRep"
+          WHERE "eventSponsorId" = ${f.one.sponsorship.id} AND "clerkUserId" = ${f.a} FOR UPDATE`;
+        expect(locked).toHaveLength(1);
+        pending = savePartnerPageDraft(f.a, {
+          eventSponsorId: f.one.sponsorship.id, revision: 0, draft,
+        });
+        const until = Date.now() + 3000;
+        while (Date.now() < until) {
+          const [row] = await tx.$queryRaw<{ blocked: boolean }[]>`
+            SELECT EXISTS (SELECT FROM pg_stat_activity
+              WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS blocked`;
+          if (row.blocked) {
+            await tx.sponsor.update(f.rename);
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        throw new Error('First save did not reach the grant lock');
+      }, { timeout: 10000 });
+      expect(await pending).toMatchObject({ ok: true, revision: 1 });
+      const after = await f.read();
+      expect(after?.legacySlug).toBeNull();
+      expect(after?.slug).not.toBe('river-guild');
+      expect(await f.audits()).toHaveLength(1);
+    } finally {
+      await pending?.catch(() => {});
+      await rival.$disconnect();
+    }
+  });
+
+  it('keeps the unique name path when the first save wins before a peer rename', async () => {
+    const f = await peerRenameFixture();
+    expect(await savePartnerPageDraft(f.a, {
+      eventSponsorId: f.one.sponsorship.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    await f.db.sponsor.update(f.rename);
+    expect(await f.read()).toMatchObject({ slug: 'river-guild', legacySlug: 'river-guild' });
+    expect(await f.audits()).toHaveLength(1);
+  });
+
   it('denies a save after the community tier is renamed', async () => {
     const { db, a, one, read } = await fixture();
     await db.sponsorTier.update({
