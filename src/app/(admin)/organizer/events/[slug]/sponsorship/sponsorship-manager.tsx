@@ -6,7 +6,7 @@
  */
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Award, Gift, Store, Building2, BarChart3 } from "lucide-react";
+import { Award, Gift, Store, Building2, BarChart3, Ticket } from "lucide-react";
 import { ErrorBanner } from "@/components/organizer";
 import { type Props } from "./components/_shared";
 import { LevelsTab } from "./components/levels-tab";
@@ -14,6 +14,7 @@ import { AddOnsTab } from "./components/addons-tab";
 import { BoothsTab } from "./components/booths-tab";
 import { SponsorsTab } from "./components/sponsors-tab";
 import { TrackerTab } from "./components/tracker-tab";
+import { EntitlementsTab } from "./components/entitlements-tab";
 
 export default function SponsorshipManager({
   eventId,
@@ -29,7 +30,7 @@ export default function SponsorshipManager({
   ticketTypes,
 }: Props) {
   const router = useRouter();
-  const [tab, setTab] = useState<'levels' | 'addons' | 'booths' | 'sponsors' | 'tracker'>('levels');
+  const [tab, setTab] = useState<'levels' | 'addons' | 'entitlements' | 'booths' | 'sponsors' | 'tracker'>('levels');
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -56,6 +57,7 @@ export default function SponsorshipManager({
   const tabs = [
     { key: 'levels' as const, label: 'Levels & Benefits', icon: Award },
     { key: 'addons' as const, label: 'Add-Ons', icon: Gift },
+    { key: 'entitlements' as const, label: 'Entitlements', icon: Ticket },
     { key: 'booths' as const, label: 'Booths', icon: Store },
     { key: 'sponsors' as const, label: 'Sponsors', icon: Building2 },
     { key: 'tracker' as const, label: 'Inventory & Revenue', icon: BarChart3 },
@@ -114,6 +116,7 @@ export default function SponsorshipManager({
         <LevelsTab eventId={eventId} slug={slug} tiers={tiers} addOns={addOns} run={run} isPending={isPending} />
       )}
       {tab === 'addons' && <AddOnsTab eventId={eventId} slug={slug} addOns={addOns} run={run} isPending={isPending} />}
+      {tab === 'entitlements' && <EntitlementsTab slug={slug} run={run} isPending={isPending} />}
       {tab === 'booths' && <BoothsTab eventId={eventId} slug={slug} booths={booths} run={run} isPending={isPending} />}
       {tab === 'sponsors' && (
         <SponsorsTab
