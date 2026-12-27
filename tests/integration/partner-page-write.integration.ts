@@ -299,6 +299,122 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
     expect(state.refresh).toHaveBeenCalled();
   });
 
+  it('keeps a committed save successful when cache refresh fails', async () => {
+    const { a, one, read } = await fixture();
+    state.actor = { id: a, email: a + '@example.test', role: 'speaker' };
+    state.refresh.mockImplementation((path: string) => {
+      if (path.includes('/partners')) throw new Error('Synthetic refresh failure');
+    });
+    try {
+      expect(await savePartnerPageAction(' ' + one.sponsorship.id + ' ', 0, draft))
+        .toMatchObject({ success: true, revision: 1 });
+      expect(await read()).toMatchObject({ revision: 1, draft });
+      expect(state.refresh).toHaveBeenCalledWith('/sponsor/' + one.sponsorship.id);
+    } finally {
+      state.refresh.mockReset();
+    }
+  });
+
+  it('lets a null or false demoMode event save and denies a demo event', async () => {
+    const { db, a, one, two, read } = await fixture();
+    await db.event.update({ where: { id: one.event.id }, data: { demoMode: null } });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    await db.eventSponsorRep.create({ data: {
+      clerkUserId: a, eventSponsorId: two.sponsorship.id, isSponsorAdmin: true,
+    } });
+    await db.event.update({ where: { id: two.event.id }, data: { demoMode: false } });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: two.sponsorship.id, revision: 0, draft: { ...draft, name: 'Event Two' },
+    })).toMatchObject({ ok: true, revision: 1 });
+    await db.event.update({ where: { id: one.event.id }, data: { demoMode: true } });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 1, draft: { ...draft, name: 'Nope' },
+    })).toEqual({ ok: false, reason: 'denied' });
+    expect(await publishPartnerPage(a, { eventSponsorId: one.sponsorship.id, revision: 1 }))
+      .toEqual({ ok: false, reason: 'denied' });
+    expect(await read()).toMatchObject({ revision: 1, published: null, status: 'DRAFT' });
+  });
+
+  it('does not give a later partner a path another page still reserves after a rename', async () => {
+    const { db, a, one, read } = await fixture();
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    expect(await read()).toMatchObject({ slug: 'river-guild', legacySlug: 'river-guild' });
+    await db.sponsor.update({
+      where: { id: one.sponsorship.sponsorId },
+      data: { companyName: 'Renamed Guild' },
+    });
+    const laterSponsor = await db.sponsor.create({ data: {
+      companyName: 'River Guild', contactName: 'Synthetic', contactEmail: 'later@example.test',
+    } });
+    const laterOrg = await db.affiliateOrganization.create({ data: {
+      eventId: one.event.id, name: 'Later guild fixture', quota: 1,
+    } });
+    const later = await db.eventSponsor.create({ data: {
+      eventId: one.event.id, tierId: one.sponsorship.tierId, sponsorId: laterSponsor.id,
+      affiliateOrganizationId: laterOrg.id,
+    } });
+    await db.eventSponsorRep.create({ data: {
+      eventSponsorId: later.id, clerkUserId: a, isSponsorAdmin: true,
+    } });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: later.id, revision: 0, draft: { ...draft, name: 'River Guild' },
+    })).toMatchObject({ ok: true, revision: 1 });
+    const laterPage = await read(later.id);
+    expect(laterPage?.slug).not.toBe('river-guild');
+    expect(laterPage?.legacySlug).toBeNull();
+    expect(await read()).toMatchObject({ slug: 'river-guild', legacySlug: 'river-guild' });
+  });
+
+  it('denies a save after the community tier is renamed', async () => {
+    const { db, a, one, read } = await fixture();
+    await db.sponsorTier.update({
+      where: { id: one.sponsorship.tierId },
+      data: { name: 'Gold Sponsor' },
+    });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft,
+    })).toEqual({ ok: false, reason: 'denied' });
+    expect(await read()).toBeNull();
+  });
+
+  it('observes a community tier rename before save commits', async () => {
+    const f = await fixture();
+    const rival = getDb().newClient();
+    let pending: ReturnType<typeof savePartnerPageDraft> | undefined;
+    try {
+      await rival.$transaction(async (tx) => {
+        await tx.sponsorTier.update({
+          where: { id: f.one.sponsorship.tierId },
+          data: { name: 'Gold Sponsor' },
+        });
+        pending = savePartnerPageDraft(f.a, {
+          eventSponsorId: f.one.sponsorship.id, revision: 0, draft,
+        });
+        const deadline = Date.now() + 3000;
+        while (Date.now() < deadline) {
+          const [row] = await tx.$queryRaw<{ blocked: boolean }[]>`
+            SELECT EXISTS (
+              SELECT FROM pg_stat_activity
+              WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            ) AS blocked`;
+          if (row.blocked) return;
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        throw new Error('Missing overlapping page write');
+      }, { timeout: 10000 });
+      expect(await pending).toEqual({ ok: false, reason: 'denied' });
+      expect(await f.read()).toBeNull();
+      expect(await f.audits()).toEqual([]);
+    } finally {
+      await pending?.catch(() => {});
+      await rival.$disconnect();
+    }
+  });
+
   async function seeded() {
     const f = await fixture();
     expect(await savePartnerPageDraft(f.a, {

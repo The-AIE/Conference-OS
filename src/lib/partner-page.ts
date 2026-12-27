@@ -43,7 +43,7 @@ async function lockEditor(tx: Tx, actorId: string, eventSponsorId: string) {
     SELECT r.id FROM "EventSponsorRep" r
     JOIN "EventSponsor" s ON s.id = r."eventSponsorId"
     JOIN "Event" e ON e.id = s."eventId"
-    WHERE s.id = ${eventSponsorId} AND NOT e."demoMode"
+    WHERE s.id = ${eventSponsorId} AND e."demoMode" IS NOT TRUE
       AND r."clerkUserId" = ${actorId} AND r."isSponsorAdmin" AND r."removedAt" IS NULL
     FOR SHARE OF r, s, e`;
   return grants.length > 0;
@@ -54,13 +54,20 @@ async function authorizePartner(tx: Tx, actorId: string, eventSponsorId: string)
   const sponsor = await tx.eventSponsor.findFirst({
     where: { id: eventSponsorId },
     select: {
-      id: true, eventId: true, publishCodeOnPartnerPage: true, customBenefits: true,
+      id: true, eventId: true, tierId: true, publishCodeOnPartnerPage: true, customBenefits: true,
       event: { select: { slug: true, demoMode: true } },
       sponsor: { select: { companyName: true } },
-      tier: { select: { name: true, price: true, kind: true } },
     },
   });
-  if (!sponsor || sponsor.event.demoMode || !isCommunityPartnerTier(sponsor.tier)) return null;
+  if (!sponsor || sponsor.event.demoMode) return null;
+  const lockedTier = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "SponsorTier" WHERE id = ${sponsor.tierId} FOR SHARE`;
+  if (!lockedTier.length) return null;
+  const tier = await tx.sponsorTier.findUnique({
+    where: { id: sponsor.tierId },
+    select: { name: true, price: true, kind: true },
+  });
+  if (!tier || !isCommunityPartnerTier(tier)) return null;
   const link = await readCommunityPartnerLink(tx, sponsor.eventId, sponsor.id);
   if (link.status !== 'typed' && link.status !== 'notes') return null;
   const org = await tx.$queryRaw<{ id: string }[]>`
@@ -122,7 +129,9 @@ async function createPage(
   const segment = pathSegment(paths.get(sponsor.id) ?? '');
   const named = Boolean(segment && segment !== sponsor.id);
   if (named && segment.length > SLUG_MAX) return { ok: false, reason: 'legacy-path' };
-  const legacySlug = named && storedSlug(segment) ? segment : null;
+  // A stored page keeps its original path after a company rename. Do not
+  // hand that reserved segment to a later partner whose name now matches.
+  const legacySlug = named && storedSlug(segment) && !taken.has(segment) ? segment : null;
   const slug = legacySlug ?? nextSlug(slugify(companyName).slice(0, SLUG_MAX).replace(/-+$/g, ''), taken);
   if (!slug || taken.has(slug)) return { ok: false, reason: 'conflict' };
   try {

@@ -8,6 +8,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { requirePageActor } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { logWarn } from '@/lib/logger';
 import { publishPartnerPage, savePartnerPageDraft } from '@/lib/partner-page';
 import { slugify } from '@/lib/slug';
 
@@ -60,21 +61,37 @@ function respond(result: Awaited<ReturnType<typeof savePartnerPageDraft>>) {
   return unavailable;
 }
 
+async function finish(
+  sponsorId: string,
+  result: Awaited<ReturnType<typeof savePartnerPageDraft>>,
+) {
+  if (result.ok) {
+    try {
+      await refresh(sponsorId);
+    } catch (error) {
+      logWarn('Partner page cache refresh failed after a committed write', {
+        scope: 'partner-page',
+        eventSponsorId: sponsorId,
+        err: error instanceof Error ? error.message : 'unknown',
+      });
+    }
+  }
+  return respond(result);
+}
+
 export async function savePartnerPageAction(
   sponsorId: string,
   expectedRevision: number,
   draft: unknown,
 ) {
   const actor = await requirePageActor('/sponsor').catch(() => null);
-  if (!actor || !eventSponsorId.safeParse(sponsorId).success || !revision.safeParse(expectedRevision).success) {
-    return unavailable;
-  }
+  const parsedId = eventSponsorId.safeParse(sponsorId);
+  const parsedRevision = revision.safeParse(expectedRevision);
+  if (!actor || !parsedId.success || !parsedRevision.success) return unavailable;
   try {
-    const result = await savePartnerPageDraft(actor.id, {
-      eventSponsorId: sponsorId, revision: expectedRevision, draft,
-    });
-    if (result.ok) await refresh(sponsorId);
-    return respond(result);
+    return await finish(parsedId.data, await savePartnerPageDraft(actor.id, {
+      eventSponsorId: parsedId.data, revision: parsedRevision.data, draft,
+    }));
   } catch {
     return unavailable;
   }
@@ -82,15 +99,13 @@ export async function savePartnerPageAction(
 
 export async function publishPartnerPageAction(sponsorId: string, expectedRevision: number) {
   const actor = await requirePageActor('/sponsor').catch(() => null);
-  if (!actor || !eventSponsorId.safeParse(sponsorId).success || !revision.safeParse(expectedRevision).success) {
-    return unavailable;
-  }
+  const parsedId = eventSponsorId.safeParse(sponsorId);
+  const parsedRevision = revision.safeParse(expectedRevision);
+  if (!actor || !parsedId.success || !parsedRevision.success) return unavailable;
   try {
-    const result = await publishPartnerPage(actor.id, {
-      eventSponsorId: sponsorId, revision: expectedRevision,
-    });
-    if (result.ok) await refresh(sponsorId);
-    return respond(result);
+    return await finish(parsedId.data, await publishPartnerPage(actor.id, {
+      eventSponsorId: parsedId.data, revision: parsedRevision.data,
+    }));
   } catch {
     return unavailable;
   }
