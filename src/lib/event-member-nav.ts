@@ -35,9 +35,10 @@ export function isOrganizerNavReachableForEventMember(
   // These pages already enforce event-scoped permissions server-side:
   // - projects → tasks:view / tasks:manage
   // - speaker-cards → event:manage
+  // - community-applications → event:manage
   // Keep this explicit and fail-closed; adding a nav registration alone must
   // never expose a new EventMember route.
-  return segment === "projects" || segment === "speaker-cards";
+  return segment === "projects" || segment === "speaker-cards" || segment === "community-applications";
 }
 
 /**

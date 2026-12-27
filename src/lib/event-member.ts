@@ -236,6 +236,12 @@ export function isReviewerAllowedOrganizerPath(pathname: string): boolean {
   return /\/organizer\/events\/[^/]+\/cfp(?:\/|$)/.test(pathname);
 }
 
+/** The partner-application queue, whose open must not link an address-matched grant. */
+export function isCommunityApplicationsPath(pathname: string, eventSlug: string): boolean {
+  const base = `/organizer/events/${eventSlug}/community-applications`;
+  return pathname === base || pathname.startsWith(`${base}/`) || pathname.startsWith(`${base}?`);
+}
+
 /**
  * Event workspace gate for layout: admin/demo (existing) OR EventMember.
  * Pure REVIEWER is only allowed on CFP paths; otherwise redirect /reviewer.
@@ -286,7 +292,10 @@ export async function requireEventWorkspaceAccess(
   }
 
   if (event && isIdentityProviderConfigured()) {
-    const memberAccess = await getEventMemberAccess(event.id);
+    // The partner-application queue promises that opening it writes nothing, including
+    // through this enclosing workspace gate.
+    const linkIdentity = !isCommunityApplicationsPath(pathname ?? "", eventSlug);
+    const memberAccess = await getEventMemberAccess(event.id, resolveCurrentIdentity, { linkIdentity });
     if (memberAccess?.kind === "member") {
       const role = memberAccess.eventMemberRole;
       const reviewerOnly = role === "REVIEWER";
@@ -374,7 +383,9 @@ export async function requireEventScopedPageAccess(
   eventSlug: string,
   eventId: string,
   viewAction: AuthzAction,
-  manageAction: AuthzAction
+  manageAction: AuthzAction,
+  /** Pass linkIdentity=false when opening the page must write nothing. Default is unchanged. */
+  options: { linkIdentity?: boolean } = {}
 ): Promise<{ mode: "admin" | "demo" | "member"; readOnly: boolean }> {
   let transientError = false;
 
@@ -390,7 +401,7 @@ export async function requireEventScopedPageAccess(
     transientError = result.status === "transient_error";
 
     if (result.status === "ok") {
-      const access = await getEventMemberAccess(eventId);
+      const access = await getEventMemberAccess(eventId, resolveCurrentIdentity, options);
       if (eventMemberAllows(access, viewAction)) {
         return {
           mode: "member",
