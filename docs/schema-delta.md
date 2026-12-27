@@ -1,5 +1,95 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Sponsor deliverable revisions (#890, 2026-12-26)
+
+This change adds one empty table, `CrmDeliverableRevision`, and the
+`CrmDeliverableSubmissionKind` enum. It also adds two unique keys on
+`CrmDeliverable` so a revision can bind to its deliverable's event and
+sponsorship. It performs no backfill, changes no existing column, and
+adds no reader, writer, route or access. Existing deliverables keep
+working with no revisions. Organizers still mark receipt by hand until
+#894 writes submissions.
+
+### What the database guarantees
+
+- Each revision belongs to one `CrmDeliverable`. The composite key
+  `(deliverableId, eventId, eventSponsorId)` must match that deliverable.
+  A revision cannot name another event or another sponsorship. A
+  deliverable with a null `eventSponsorId` cannot receive a revision.
+- `(eventSponsorId, eventId)` must match an `EventSponsor`. Cross-event
+  sponsorship references are refused.
+- `revision` is a per-deliverable sequence starting at 1. The same number
+  on two deliverables is allowed. A duplicate number on one deliverable
+  is rejected. Writers insert `max(revision)+1` and treat a unique
+  conflict as a stale submit.
+- There is no `updatedAt`.
+- `kind` is `MATERIALS`, `SESSION` or `DEMO`. `payload` is a JSON object
+  whose keys are limited by kind:
+  - MATERIALS: required `title`; optional `url`, `notes`, `fileUrl`
+  - SESSION: required `title`; optional `abstract`, `speakerName`,
+    `speakerEmail`, `speakerBio`, `durationMinutes`
+  - DEMO: required `title`; optional `description`, `url`,
+    `requirements`, `contactName`, `contactEmail`
+  Unknown keys, a missing title, a non-HTTPS URL, or a duration outside
+  1–480 are refused. Writers still validate and bound the payload, and
+  they reject unsafe links, before insert.
+- Deleting the deliverable deletes its revisions. Deleting the
+  sponsorship deletes its revisions and still clears
+  `CrmDeliverable.eventSponsorId` as before. Existing deliverables with
+  no revisions are unchanged.
+
+### Writer contract
+
+- Later writers insert the next revision and leave prior versions in
+  place. Append-only is that writer contract for #894, matching volunteer
+  waiver text: this schema installs no database trigger and does not
+  claim database-level immutability. A SQL `UPDATE` or `DELETE` of a
+  stored revision currently succeeds. Parent deletion still cascades
+  those rows.
+
+### Privacy, export, erasure and account deletion
+
+- The revision is a shared organization record. Subject export and
+  erasure leave it unchanged. A speaker name, speaker email, contact
+  name or contact email in `payload` is submission content for the
+  sponsorship, not a personal profile row.
+- `submittedBy` is a Clerk user id kept for attribution. It grants
+  nothing. It follows the person on an account merge. Account deletion
+  does not remove the revision history.
+- `payload` carries no Clerk user id.
+
+### What later changes must do
+
+- #894 inserts a revision and sets `RECEIVED` in one transaction. It
+  rechecks membership, event, sponsorship, current revision and waiver
+  at write time. A stale revision conflicts without writing. Waived
+  items stay read-only. `SponsorBenefitStatus` is not updated.
+- Read the latest revision by `deliverableId` ordered by `revision`
+  descending. Insert the next revision. Do not update or delete a stored
+  row.
+
+### #890 release checks
+
+Follow the [migration checklist](release-architecture/migration-safety-checklist.md)
+and obtain owner approval of the reviewed revision before release.
+
+1. Apply `20261226141821_crm_deliverable_revision_890` before any client
+   that reads the table. Prisma Migrate 7.10.1 sends this file statement
+   by statement, matching the other committed migrations that do not wrap
+   `BEGIN`/`COMMIT`. A failure part-way can leave earlier objects in
+   place, and a retry then stops because those objects already exist.
+   Recover by inspecting the schema and `_prisma_migrations`, finishing
+   the remaining statements, and marking the migration applied. Allow
+   for brief locks on `CrmDeliverable` and `EventSponsor`.
+2. Verify the ledger checksum, no unresolved entries, and no drift against
+   the authored schema. Confirm the table is empty and existing
+   deliverable rows are unchanged. Test the previous client against
+   existing deliverables, including deleting a sponsorship.
+3. Roll back code with the additive table intact. The previous client
+   never reads it, and its deliverable and sponsorship deletes still
+   succeed. Rehearse physical rollback only on disposable databases with
+   the table empty.
+
 ## Partner page records (#886, 2026-12-25)
 
 This change adds one empty table, `PartnerPage`, and the

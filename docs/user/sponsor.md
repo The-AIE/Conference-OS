@@ -136,11 +136,11 @@ primary contact or their email address. That includes removing the primary
 contact or making someone else primary. This keeps messages from other
 events going to the same recipient.
 
-Some changes need the organizer. If a contact also has access, or an
-outstanding invitation, at another of your company's events, the portal asks
-you to contact an organizer rather than ending it from here. The portal also declines an email address that
-an earlier invitation or company account link would turn into access without
-a new invitation.
+If your company still has a legacy account link, ask an organizer to add
+any new email address, including when editing a contact. You can still
+edit names and roles. The portal also protects access and outstanding
+invitations at other events and blocks addresses that would reactivate
+an invitation.
 
 ## Complete the sponsor checklist
 
@@ -271,3 +271,9 @@ Adding a contact alone never grants portal or attendee export access.
 If a sponsorship change reports “Request conflicts with current resource state”, refresh the page and try again.
 
 “Booth is retired and read-only” means the booth cannot be changed; choose another booth or contact the organizer. “This add-on is sold out.” means its inventory is exhausted; choose another add-on or contact the organizer. Unexpected failures show “Something went wrong”.
+
+## Apply as a community partner
+
+On a published public event’s **Partners** page, choose **Apply to be a community partner**. Enter your group name and add the organizers who represent it. Use a different email address for each person. The first organizer receives the receipt.
+
+The on-screen confirmation means the application was saved even if email delivery fails. If the connection drops, retry on the same page. Submitting an application does not issue invites, reserve tickets or grant portal access.

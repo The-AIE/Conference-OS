@@ -403,6 +403,7 @@ export const REMOVED_LINKED_MODELS = [
   'EventSponsor', 'AffiliateOrganization', 'Vendor', 'MediaPartnerApplication', 'Session', 'VolunteerWaiverAcceptance', 'MessageReport', 'SessionAttendanceEvidence', 'AttendanceException', 'SupportCaseViewer', 'CrmDeliverable', 'Project', 'ProjectMilestone', 'ProjectTask', 'ProjectTaskNote', 'ProjectTaskAttachment', 'EventPlan', 'EventPlanFigure', 'EventPlanDocument', 'BoothStaffToken',
   'CommunityPartnerApplication',
   'PartnerPage',
+  'CrmDeliverableRevision',
   'AttendeeMessage',
   'Broadcast',
   'CfpReviewRecusal',
@@ -426,4 +427,5 @@ export const ORGANIZATION_RECORD_MODELS: ReadonlySet<string> = new Set([
   'Organization', 'Sponsor', 'EventSponsor', 'AffiliateOrganization', 'Vendor',
   'MediaPartnerApplication', 'CommunityPartnerApplication', 'EventAttendeeOrganization',
   'PartnerPage',
+  'CrmDeliverableRevision',
 ]);
