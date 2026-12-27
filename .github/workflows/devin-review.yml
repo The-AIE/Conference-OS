@@ -12,9 +12,9 @@ name: Devin Review
 # account's review quota on every push. Maintainers can still request a
 # review of a fork's pull request with workflow_dispatch.
 
+# Manual only: DEVIN_API_KEY / DEVIN_ORG_ID are unset, so every automatic
+# pull_request_target run spent a runner minute and skipped the review.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
       pr_number:
