@@ -10,6 +10,7 @@
  * or attendee reports. This module does not resolve entitlements or issue
  * passes. Callers authorize first, and writes recheck that grant.
  */
+import { createHash } from "node:crypto";
 import { appError } from "@/lib/errors";
 import { validateSafeFreeText } from "@/lib/input-security";
 
@@ -22,6 +23,8 @@ export type SaveEntitlementSourceInput = {
   actorId: string;
   kind: EntitlementSourceKind;
   targetId: string;
+  /** Fingerprint of the source the organizer reviewed. Null only when no source existed. */
+  expectedSourceState: string | null;
   allowances: EntitlementAllowanceInput[];
   attendeeReportAllowed: boolean | null;
   approvalReason?: string | null;
@@ -40,6 +43,7 @@ export type RetireEntitlementSourceInput = {
   kind: EntitlementSourceKind;
   targetId: string;
   sourceId: string;
+  expectedSourceState: string;
   reason: string;
 };
 
@@ -132,6 +136,35 @@ function snapshot(source: SourceRow | null) {
     approvalReason: source.approvalReason,
     allowances: source.allowances.map(a => ({ ticketTypeId: a.ticketTypeId, quantity: a.quantity })),
   };
+}
+
+const SOURCE_STATE_RE = /^[a-f0-9]{64}$/;
+
+/**
+ * Equality of the reviewed source, not a monotonic revision. Includes identity,
+ * allowances (zero is distinct from omitted), report choice, and approval
+ * attribution so an in-place edit cannot be overwritten or retired from a stale editor.
+ */
+function sourceState(source: SourceRow | null): string | null {
+  if (!source) return null;
+  const allowances = source.allowances
+    .map(a => [a.ticketTypeId, a.quantity] as const)
+    .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+  return createHash("sha256").update(JSON.stringify([
+    source.id, source.eventId, kindOf(source), targetIdOf(source),
+    source.attendeeReportAllowed, source.approvedByUserId,
+    source.approvedAt?.toISOString() ?? null,
+    source.approvalReason, allowances,
+  ])).digest("hex");
+}
+
+function requireSourceState(source: SourceRow | null, expected: string | null, allowAbsent: boolean) {
+  if (expected === null) {
+    if (!allowAbsent) fail("Entitlement source changed; reload and try again");
+  } else if (typeof expected !== "string" || !SOURCE_STATE_RE.test(expected)) {
+    fail("Entitlement source changed; reload and try again");
+  }
+  if (sourceState(source) !== expected) fail("Entitlement source changed; reload and try again");
 }
 
 async function requireEvent(db: SponsorEntitlementWriteDb, eventId: string) {
@@ -231,6 +264,7 @@ export async function loadSponsorEntitlementEditor(db: SponsorEntitlementWriteDb
     sponsorships: sponsorships.map(s => ({ id: s.id, name: sponsorshipLabel(s.id, s.sponsor.companyName) })),
     sources: sources.map(source => ({
       ...snapshot(source)!,
+      sourceState: sourceState(source)!,
       targetName: names.get(targetIdOf(source)) ?? targetIdOf(source),
     })),
   };
@@ -283,6 +317,7 @@ export async function saveSponsorEntitlementSource(
       : input.kind === "addOn" ? { eventId: input.eventId, addOnId: input.targetId }
       : { eventId: input.eventId, eventSponsorId: input.targetId };
     const before = await tx.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
+    requireSourceState(before, input.expectedSourceState, true);
     const approval = input.kind === "exception"
       ? { approvedByUserId: input.actorId, approvedAt: new Date(), approvalReason: reason }
       : { approvedByUserId: null, approvedAt: null, approvalReason: null };
@@ -342,6 +377,7 @@ export async function retireSponsorEntitlementSource(
     const before = await tx.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
     if (!before) fail("Entitlement source not found");
     if (before.id !== input.sourceId) fail("Entitlement source changed; reload and try again");
+    requireSourceState(before, input.expectedSourceState, false);
     await recheckGrant(authorize, input.actorId);
     await tx.sponsorEntitlementSource.delete({ where: { id: before.id } });
     await tx.auditLog.create({

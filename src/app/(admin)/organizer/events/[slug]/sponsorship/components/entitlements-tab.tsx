@@ -53,6 +53,7 @@ export function EntitlementsTab({ slug, run, isPending }: { slug: string; run: R
     }
     setLoadError(null);
     setEditor(result.editor);
+    setRetireReason("");
     applyLoaded(result.editor, nextKind, nextTargetId);
   }, [slug, kind, targetId]);
 
@@ -86,11 +87,11 @@ export function EntitlementsTab({ slug, run, isPending }: { slug: string; run: R
     });
     run(async () => {
       const result = await saveSponsorEntitlementSourceAction(slug, {
-        kind, targetId, allowances,
+        kind, targetId, expectedSourceState: selected?.sourceState ?? null, allowances,
         attendeeReportAllowed: report === "none" ? null : report === "allow",
         approvalReason: kind === "exception" ? reason : null,
       });
-      if (result.success) await reload(kind, targetId);
+      if (result.success || result.error?.includes("source changed")) await reload(kind, targetId);
       return result;
     });
   };
@@ -99,12 +100,10 @@ export function EntitlementsTab({ slug, run, isPending }: { slug: string; run: R
     if (!targetId || !selected) return;
     run(async () => {
       const result = await retireSponsorEntitlementSourceAction(slug, {
-        kind, targetId, sourceId: selected.id, reason: retireReason,
+        kind, targetId, sourceId: selected.id, expectedSourceState: selected.sourceState, reason: retireReason,
       });
-      if (result.success) {
-        setRetireReason("");
-        await reload(kind, targetId);
-      }
+      if (result.success) setRetireReason("");
+      if (result.success || result.error?.includes("source changed")) await reload(kind, targetId);
       return result;
     });
   };

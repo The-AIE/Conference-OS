@@ -59,7 +59,7 @@ describe("sponsor entitlement actions (#877)", () => {
   it("does not write when the caller is unauthorized", async () => {
     mocks.requireAdmin.mockRejectedValueOnce(new Error("Unauthorized"));
     const result = await saveSponsorEntitlementSourceAction("acme-2027", {
-      kind: "tier", targetId: "tier-a", allowances: [], attendeeReportAllowed: null,
+      kind: "tier", targetId: "tier-a", expectedSourceState: null, allowances: [], attendeeReportAllowed: null,
     });
     expect(result.success).toBe(false);
     expect(mocks.saveSource).not.toHaveBeenCalled();
@@ -67,12 +67,13 @@ describe("sponsor entitlement actions (#877)", () => {
 
   it("saves a source as the acting organizer", async () => {
     const result = await saveSponsorEntitlementSourceAction("acme-2027", {
-      kind: "exception", targetId: "es-a", allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }],
+      kind: "exception", targetId: "es-a", expectedSourceState: null,
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }],
       attendeeReportAllowed: true, approvalReason: "Synthetic adjustment",
     });
     expect(result).toEqual({ success: true });
     expect(mocks.saveSource).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a", expectedSourceState: null,
     }), expect.any(Function));
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/events/acme-2027/sponsorship");
   });
@@ -98,12 +99,13 @@ describe("sponsor entitlement actions (#877)", () => {
 
   it("retires a source as the acting organizer", async () => {
     const result = await retireSponsorEntitlementSourceAction("acme-2027", {
-      kind: "exception", targetId: "es-a", sourceId: "src-1", reason: "Deal ended",
+      kind: "exception", targetId: "es-a", sourceId: "src-1",
+      expectedSourceState: "a".repeat(64), reason: "Deal ended",
     });
     expect(result).toEqual({ success: true });
     expect(mocks.retireSource).toHaveBeenCalledWith(expect.anything(), {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
-      sourceId: "src-1", reason: "Deal ended",
+      sourceId: "src-1", expectedSourceState: "a".repeat(64), reason: "Deal ended",
     }, expect.any(Function));
   });
 
@@ -114,9 +116,29 @@ describe("sponsor entitlement actions (#877)", () => {
       return {};
     });
     const result = await retireSponsorEntitlementSourceAction("acme-2027", {
-      kind: "tier", targetId: "tier-a", sourceId: "src-1", reason: "No longer needed",
+      kind: "tier", targetId: "tier-a", sourceId: "src-1",
+      expectedSourceState: "a".repeat(64), reason: "No longer needed",
     });
     expect(result.success).toBe(false);
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed or missing state fingerprints before either mutation", async () => {
+    const invalid = [undefined, "", "x".repeat(64)];
+    for (const expectedSourceState of invalid) {
+      const save = await saveSponsorEntitlementSourceAction("acme-2027", {
+        kind: "tier", targetId: "tier-a", allowances: [], attendeeReportAllowed: null,
+        expectedSourceState: expectedSourceState as string,
+      });
+      expect(save.success).toBe(false);
+      const retire = await retireSponsorEntitlementSourceAction("acme-2027", {
+        kind: "tier", targetId: "tier-a", sourceId: "src-1", reason: "No longer needed",
+        expectedSourceState: expectedSourceState as string,
+      });
+      expect(retire.success).toBe(false);
+    }
+    expect(mocks.saveSource).not.toHaveBeenCalled();
+    expect(mocks.retireSource).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 });

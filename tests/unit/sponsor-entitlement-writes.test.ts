@@ -62,13 +62,13 @@ function memoryDb(store: Store): SponsorEntitlementWriteDb {
       },
     },
     sponsorEntitlementSource: {
-      findMany: async ({ where }) => store.sources.filter(s => s.eventId === where.eventId),
-      findFirst: async ({ where }) => store.sources.find(s =>
+      findMany: async ({ where }) => structuredClone(store.sources.filter(s => s.eventId === where.eventId)),
+      findFirst: async ({ where }) => structuredClone(store.sources.find(s =>
         s.eventId === where.eventId &&
         (where.tierId === undefined || s.tierId === where.tierId) &&
         (where.addOnId === undefined || s.addOnId === where.addOnId) &&
         (where.eventSponsorId === undefined || s.eventSponsorId === where.eventSponsorId)
-      ) ?? null,
+      ) ?? null),
       create: async ({ data }) => {
         const row = { id: `src-${store.sources.length + 1}`, allowances: [], ...data };
         store.sources.push(row);
@@ -145,11 +145,16 @@ function fixture() {
 
 const grant = (actorId: string) => async () => actorId;
 
+async function reviewedState(db: SponsorEntitlementWriteDb, eventId = "event-a") {
+  return (await loadSponsorEntitlementEditor(db, eventId)).sources[0]?.sourceState ?? null;
+}
+
 describe("sponsor entitlement writes (#877)", () => {
   it("saves a tier source without activating either category", async () => {
     const { store, db } = fixture();
     await saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      expectedSourceState: null,
       allowances: [{ ticketTypeId: "ticket-a", quantity: 0 }], attendeeReportAllowed: false,
     }, async () => "org-1");
     expect(store.policies.get("event-a")).toEqual({
@@ -170,6 +175,7 @@ describe("sponsor entitlement writes (#877)", () => {
     const { store, db } = fixture();
     await saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      expectedSourceState: null,
       allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }], attendeeReportAllowed: true,
       approvalReason: "Synthetic adjustment",
     }, grant("org-1"));
@@ -181,7 +187,10 @@ describe("sponsor entitlement writes (#877)", () => {
 
   it("rejects a foreign tier, add-on, sponsorship, ticket, or global tier and writes nothing", async () => {
     const { store, db } = fixture();
-    const base = { eventId: "event-a", actorId: "org-1", allowances: [] as { ticketTypeId: string; quantity: number }[], attendeeReportAllowed: null };
+    const base = {
+      eventId: "event-a", actorId: "org-1", expectedSourceState: null,
+      allowances: [] as { ticketTypeId: string; quantity: number }[], attendeeReportAllowed: null,
+    };
     await expect(saveSponsorEntitlementSource(db, { ...base, kind: "tier", targetId: "tier-b" }, grant("org-1"))).rejects.toThrow(/Tier is not in this event/);
     await expect(saveSponsorEntitlementSource(db, { ...base, kind: "tier", targetId: "tier-global" }, grant("org-1"))).rejects.toThrow(/Tier is not in this event/);
     await expect(saveSponsorEntitlementSource(db, { ...base, kind: "addOn", targetId: "addon-b" }, grant("org-1"))).rejects.toThrow(/Add-on is not in this event/);
@@ -197,10 +206,12 @@ describe("sponsor entitlement writes (#877)", () => {
     const { db } = fixture();
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      expectedSourceState: null,
       allowances: [], attendeeReportAllowed: null, approvalReason: "  ",
     }, grant("org-1"))).rejects.toThrow();
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      expectedSourceState: null,
       allowances: [], attendeeReportAllowed: null, approvalReason: "not allowed",
     }, grant("org-1"))).rejects.toThrow(/Only an exception/);
   });
@@ -210,6 +221,7 @@ describe("sponsor entitlement writes (#877)", () => {
     store.failAudit = true;
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "addOn", targetId: "addon-a",
+      expectedSourceState: null,
       allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: null,
     }, grant("org-1"))).rejects.toThrow(/audit failed/);
     expect(store.sources).toEqual([]);
@@ -223,6 +235,7 @@ describe("sponsor entitlement writes (#877)", () => {
     }, grant("org-1"));
     await saveSponsorEntitlementSource(db, {
       eventId: "event-b", actorId: "org-2", kind: "tier", targetId: "tier-b",
+      expectedSourceState: null,
       allowances: [], attendeeReportAllowed: null,
     }, grant("org-2"));
     const editor = await loadSponsorEntitlementEditor(db, "event-a");
@@ -242,6 +255,7 @@ describe("sponsor entitlement writes (#877)", () => {
     });
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      expectedSourceState: null,
       allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: false,
     }, grant("org-1"))).rejects.toThrow(/staging-only/);
     expect(store.sources[0]?.allowances).toEqual([{ ticketTypeId: "ticket-a", quantity: 3 }]);
@@ -274,24 +288,26 @@ describe("sponsor entitlement writes (#877)", () => {
     const { store, db } = fixture();
     await saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
+      expectedSourceState: null,
       allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }], attendeeReportAllowed: true,
       approvalReason: "Synthetic adjustment",
     }, grant("org-1"));
     const sourceId = store.sources[0]!.id;
     const approvedAt = store.sources[0]!.approvedAt;
+    const expectedSourceState = (await reviewedState(db))!;
     await expect(retireSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
-      sourceId, reason: "Deal ended",
+      sourceId, expectedSourceState, reason: "Deal ended",
     }, async () => "org-2")).rejects.toThrow(/Authorization changed/);
     expect(store.sources).toHaveLength(1);
     await expect(retireSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
-      sourceId: "src-replaced", reason: "Deal ended",
+      sourceId: "src-replaced", expectedSourceState, reason: "Deal ended",
     }, grant("org-1"))).rejects.toThrow(/source changed/);
     expect(store.sources).toHaveLength(1);
     await retireSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "exception", targetId: "es-a",
-      sourceId, reason: "Deal ended",
+      sourceId, expectedSourceState, reason: "Deal ended",
     }, async () => "org-1");
     expect(store.sources).toEqual([]);
     expect(store.audits.at(-1)).toMatchObject({
@@ -315,9 +331,130 @@ describe("sponsor entitlement writes (#877)", () => {
     let checks = 0;
     await expect(saveSponsorEntitlementSource(db, {
       eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      expectedSourceState: null,
       allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: false,
     }, async () => (++checks === 1 ? "org-1" : null))).rejects.toThrow(/Authorization changed/);
     expect(store.sources).toEqual([]);
     expect(store.audits).toEqual([]);
+  });
+
+  it("refuses a stale save after the same source id changes", async () => {
+    const { store, db } = fixture();
+    const input = {
+      eventId: "event-a", actorId: "org-1", kind: "exception" as const, targetId: "es-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 2 }], attendeeReportAllowed: null as boolean | null,
+      approvalReason: "First approval",
+    };
+    await saveSponsorEntitlementSource(db, { ...input, expectedSourceState: null }, grant("org-1"));
+    const initial = (await loadSponsorEntitlementEditor(db, "event-a")).sources[0]!;
+    await saveSponsorEntitlementSource(db, {
+      ...input, expectedSourceState: initial.sourceState, actorId: "org-2",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 0 }], attendeeReportAllowed: false,
+      approvalReason: "Second approval",
+    }, grant("org-2"));
+    const latest = (await loadSponsorEntitlementEditor(db, "event-a")).sources[0]!;
+    expect(latest.id).toBe(initial.id);
+    const before = structuredClone({ sources: store.sources, audits: store.audits });
+    await expect(saveSponsorEntitlementSource(db, {
+      ...input, expectedSourceState: initial.sourceState,
+    }, grant("org-1"))).rejects.toThrow(/source changed/);
+    expect({ sources: store.sources, audits: store.audits }).toEqual(before);
+    expect(latest.sourceState).not.toBe(initial.sourceState);
+    await retireSponsorEntitlementSource(db, {
+      eventId: input.eventId, actorId: "org-2", kind: input.kind, targetId: input.targetId,
+      sourceId: latest.id, expectedSourceState: latest.sourceState, reason: "Current decision",
+    }, grant("org-2"));
+    expect(store.sources).toEqual([]);
+    expect(store.audits.at(-1)).toMatchObject({
+      diff: {
+        before: {
+          approvalReason: "Second approval",
+          allowances: [{ ticketTypeId: "ticket-a", quantity: 0 }],
+          attendeeReportAllowed: false,
+        },
+      },
+    });
+  });
+
+  it("refuses stale retirement of an in-place edited source", async () => {
+    const { store, db } = fixture();
+    const input = {
+      eventId: "event-a", actorId: "org-1", kind: "tier" as const, targetId: "tier-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 3 }], attendeeReportAllowed: null as boolean | null,
+    };
+    await saveSponsorEntitlementSource(db, { ...input, expectedSourceState: null }, grant("org-1"));
+    const initial = (await loadSponsorEntitlementEditor(db, "event-a")).sources[0]!;
+    await saveSponsorEntitlementSource(db, {
+      ...input, expectedSourceState: initial.sourceState,
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 0 }],
+    }, grant("org-1"));
+    const before = structuredClone({ sources: store.sources, audits: store.audits });
+    await expect(retireSponsorEntitlementSource(db, {
+      eventId: input.eventId, actorId: input.actorId, kind: input.kind, targetId: input.targetId,
+      sourceId: initial.id, expectedSourceState: initial.sourceState, reason: "Old decision",
+    }, grant("org-1"))).rejects.toThrow(/source changed/);
+    expect({ sources: store.sources, audits: store.audits }).toEqual(before);
+  });
+
+  it("refuses to recreate a retired source from a stale save", async () => {
+    const { store, db } = fixture();
+    const input = {
+      eventId: "event-a", actorId: "org-1", kind: "tier" as const, targetId: "tier-a",
+      allowances: [] as { ticketTypeId: string; quantity: number }[], attendeeReportAllowed: true as boolean | null,
+    };
+    await saveSponsorEntitlementSource(db, { ...input, expectedSourceState: null }, grant("org-1"));
+    const selected = (await loadSponsorEntitlementEditor(db, "event-a")).sources[0]!;
+    await retireSponsorEntitlementSource(db, {
+      eventId: input.eventId, actorId: input.actorId, kind: input.kind, targetId: input.targetId,
+      sourceId: selected.id, expectedSourceState: selected.sourceState, reason: "Current decision",
+    }, grant("org-1"));
+    await expect(saveSponsorEntitlementSource(db, {
+      ...input, expectedSourceState: selected.sourceState,
+    }, grant("org-1"))).rejects.toThrow(/source changed/);
+    expect(store.sources).toEqual([]);
+    expect(store.audits).toHaveLength(2);
+  });
+
+  it("refuses a create after another organizer stages the same target", async () => {
+    const { store, db } = fixture();
+    const input = {
+      eventId: "event-a", actorId: "org-1", kind: "tier" as const, targetId: "tier-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 0 }], attendeeReportAllowed: false as boolean | null,
+      expectedSourceState: null,
+    };
+    await saveSponsorEntitlementSource(db, input, grant("org-1"));
+    await expect(saveSponsorEntitlementSource(db, {
+      ...input, allowances: [], attendeeReportAllowed: null,
+    }, grant("org-1"))).rejects.toThrow(/source changed/);
+    expect(store.sources[0]?.allowances).toEqual(input.allowances);
+    expect(store.audits).toHaveLength(1);
+  });
+
+  it("fingerprints state independent of allowance order but not explicit zero or approval attribution", async () => {
+    const { store, db } = fixture();
+    store.tickets.push({ id: "ticket-a2", eventId: "event-a", name: "Other type" });
+    const input = {
+      eventId: "event-a", actorId: "org-1", kind: "exception" as const, targetId: "es-a",
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 0 }, { ticketTypeId: "ticket-a2", quantity: 1 }],
+      attendeeReportAllowed: null as boolean | null, approvalReason: "Original approval", expectedSourceState: null,
+    };
+    await saveSponsorEntitlementSource(db, input, grant("org-1"));
+    const original = (await reviewedState(db))!;
+    expect(original).toMatch(/^[a-f0-9]{64}$/);
+    const row = store.sources[0]!;
+    row.allowances.reverse();
+    expect(await reviewedState(db)).toBe(original);
+    row.allowances.pop();
+    expect(await reviewedState(db)).not.toBe(original);
+    row.allowances.push(input.allowances[0]!);
+    expect(await reviewedState(db)).toBe(original);
+    row.attendeeReportAllowed = false;
+    expect(await reviewedState(db)).not.toBe(original);
+    row.attendeeReportAllowed = null;
+    row.approvedByUserId = "org-2";
+    expect(await reviewedState(db)).not.toBe(original);
+    row.approvedByUserId = "org-1";
+    row.approvedAt = new Date(row.approvedAt!.getTime() + 1);
+    expect(await reviewedState(db)).not.toBe(original);
   });
 });

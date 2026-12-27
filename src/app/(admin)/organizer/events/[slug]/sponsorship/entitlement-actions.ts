@@ -20,9 +20,12 @@ import {
 
 const db = prisma as unknown as SponsorEntitlementWriteDb;
 
+const sourceState = z.string().regex(/^[a-f0-9]{64}$/);
+
 const sourceInput = z.object({
   kind: z.enum(["tier", "addOn", "exception"]),
   targetId: idParam,
+  expectedSourceState: sourceState.nullable(),
   allowances: z.array(z.object({ ticketTypeId: idParam, quantity: z.number().int().min(0) })).max(100),
   attendeeReportAllowed: z.boolean().nullable(),
   approvalReason: z.string().max(500).nullable().optional(),
@@ -94,13 +97,20 @@ export async function saveSponsorEntitlementSourceAction(
 
 export async function retireSponsorEntitlementSourceAction(
   slug: string,
-  input: { kind: "tier" | "addOn" | "exception"; targetId: string; sourceId: string; reason: string },
+  input: {
+    kind: "tier" | "addOn" | "exception";
+    targetId: string;
+    sourceId: string;
+    expectedSourceState: string;
+    reason: string;
+  },
 ): Promise<SponsorshipActionResult> {
   try {
     const parsed = z.object({
       kind: z.enum(["tier", "addOn", "exception"]),
       targetId: idParam,
       sourceId: idParam,
+      expectedSourceState: sourceState,
       reason: z.string().max(500),
     }).parse(input);
     const actorId = await requireEventPermission("event:manage", { eventSlug: slug });
