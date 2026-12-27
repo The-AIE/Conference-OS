@@ -65,6 +65,7 @@ type SourceRow = {
 
 export type SponsorEntitlementWriteDb = {
   $transaction<T>(fn: (tx: SponsorEntitlementWriteDb) => Promise<T>): Promise<T>;
+  $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
   event: { findUnique(args: { where: { id: string }; select: { id: true } }): Promise<{ id: string } | null> };
   sponsorEntitlementPolicy: {
     findUnique(args: { where: { eventId: string } }): Promise<PolicyRow | null>;
@@ -181,6 +182,23 @@ function sponsorshipLabel(id: string, companyName: string) {
   return companyName.trim() ? `${companyName} (${id})` : id;
 }
 
+function isUniqueConflict(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}
+
+/** Retry once after a concurrent first insert. PostgreSQL aborts the losing transaction on P2002. */
+async function runEntitlementWrite<T>(
+  db: SponsorEntitlementWriteDb,
+  fn: (tx: SponsorEntitlementWriteDb) => Promise<T>,
+) {
+  try {
+    return await db.$transaction(fn);
+  } catch (error) {
+    if (!isUniqueConflict(error)) throw error;
+    return db.$transaction(fn);
+  }
+}
+
 /** Create an inactive policy if needed, then refuse the write unless both switches are still off. */
 async function holdInactivePolicy(db: SponsorEntitlementWriteDb, eventId: string) {
   await db.sponsorEntitlementPolicy.upsert({
@@ -197,6 +215,22 @@ async function holdInactivePolicy(db: SponsorEntitlementWriteDb, eventId: string
     fail("Entitlement writes are staging-only until activation is available");
   }
   return policy;
+}
+
+async function lockSourceRow(db: SponsorEntitlementWriteDb, sourceId: string) {
+  await db.$queryRaw`SELECT id FROM "SponsorEntitlementSource" WHERE id = ${sourceId} FOR UPDATE`;
+}
+
+async function readLockedSource(
+  db: SponsorEntitlementWriteDb,
+  where: { eventId: string; tierId?: string; addOnId?: string; eventSponsorId?: string },
+) {
+  const current = await db.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
+  if (current) {
+    await lockSourceRow(db, current.id);
+    return db.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
+  }
+  return null;
 }
 
 async function requireTarget(db: SponsorEntitlementWriteDb, eventId: string, kind: EntitlementSourceKind, targetId: string) {
@@ -275,7 +309,7 @@ export async function saveSponsorEntitlementPolicy(
   input: SaveEntitlementPolicyInput,
   authorize: EntitlementAuthorizer,
 ) {
-  return db.$transaction(async tx => {
+  return runEntitlementWrite(db, async tx => {
     await recheckGrant(authorize, input.actorId);
     await requireEvent(tx, input.eventId);
     if (input.ticketsConfigured || input.reportsConfigured) {
@@ -305,7 +339,7 @@ export async function saveSponsorEntitlementSource(
   input: SaveEntitlementSourceInput,
   authorize: EntitlementAuthorizer,
 ) {
-  return db.$transaction(async tx => {
+  return runEntitlementWrite(db, async tx => {
     await recheckGrant(authorize, input.actorId);
     await requireEvent(tx, input.eventId);
     await requireTarget(tx, input.eventId, input.kind, input.targetId);
@@ -316,7 +350,7 @@ export async function saveSponsorEntitlementSource(
     const where = input.kind === "tier" ? { eventId: input.eventId, tierId: input.targetId }
       : input.kind === "addOn" ? { eventId: input.eventId, addOnId: input.targetId }
       : { eventId: input.eventId, eventSponsorId: input.targetId };
-    const before = await tx.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
+    const before = await readLockedSource(tx, where);
     requireSourceState(before, input.expectedSourceState, true);
     const approval = input.kind === "exception"
       ? { approvedByUserId: input.actorId, approvedAt: new Date(), approvalReason: reason }
@@ -364,7 +398,7 @@ export async function retireSponsorEntitlementSource(
   input: RetireEntitlementSourceInput,
   authorize: EntitlementAuthorizer,
 ) {
-  return db.$transaction(async tx => {
+  return runEntitlementWrite(db, async tx => {
     await recheckGrant(authorize, input.actorId);
     await requireEvent(tx, input.eventId);
     await requireTarget(tx, input.eventId, input.kind, input.targetId);
@@ -374,7 +408,7 @@ export async function retireSponsorEntitlementSource(
     const where = input.kind === "tier" ? { eventId: input.eventId, tierId: input.targetId }
       : input.kind === "addOn" ? { eventId: input.eventId, addOnId: input.targetId }
       : { eventId: input.eventId, eventSponsorId: input.targetId };
-    const before = await tx.sponsorEntitlementSource.findFirst({ where, include: { allowances: true } });
+    const before = await readLockedSource(tx, where);
     if (!before) fail("Entitlement source not found");
     if (before.id !== input.sourceId) fail("Entitlement source changed; reload and try again");
     requireSourceState(before, input.expectedSourceState, false);

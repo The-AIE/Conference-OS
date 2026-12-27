@@ -47,7 +47,8 @@ async function currentActor(slug: string) {
 
 export async function loadSponsorEntitlementEditorAction(slug: string) {
   try {
-    await requireEventPermission("event:manage", { eventSlug: slug });
+    const actorId = await requireEventPermission("event:manage", { eventSlug: slug });
+    if (!actorId) throw appError("ERR_AUTH_001");
     const event = await eventForSlug(slug);
     if (!event) return { success: false as const, error: "Event not found" };
     return { success: true as const, editor: await loadSponsorEntitlementEditor(db, event.id) };

@@ -56,6 +56,20 @@ describe("sponsor entitlement actions (#877)", () => {
     expect(mocks.loadEditor).toHaveBeenCalledWith(expect.anything(), "event-a");
   });
 
+  it("does not read the editor when permission is missing or throws", async () => {
+    mocks.requireAdmin.mockResolvedValueOnce(null);
+    const missing = await loadSponsorEntitlementEditorAction("acme-2027");
+    expect(missing.success).toBe(false);
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.loadEditor).not.toHaveBeenCalled();
+
+    mocks.requireAdmin.mockRejectedValueOnce(new Error("Unauthorized"));
+    const thrown = await loadSponsorEntitlementEditorAction("acme-2027");
+    expect(thrown.success).toBe(false);
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.loadEditor).not.toHaveBeenCalled();
+  });
+
   it("does not write when the caller is unauthorized", async () => {
     mocks.requireAdmin.mockRejectedValueOnce(new Error("Unauthorized"));
     const result = await saveSponsorEntitlementSourceAction("acme-2027", {

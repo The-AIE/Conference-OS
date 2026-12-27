@@ -30,6 +30,7 @@ type Store = {
 
 function memoryDb(store: Store): SponsorEntitlementWriteDb {
   const db: SponsorEntitlementWriteDb = {
+    $queryRaw: async <T,>() => [] as T,
     $transaction: async fn => {
       const snap = structuredClone({
         policies: [...store.policies.entries()], sources: store.sources, audits: store.audits,
@@ -324,6 +325,30 @@ describe("sponsor entitlement writes (#877)", () => {
         },
       },
     });
+  });
+
+  it("retries once after a concurrent first policy insert", async () => {
+    const { store, db } = fixture();
+    let upserts = 0;
+    const original = db.sponsorEntitlementPolicy.upsert;
+    db.sponsorEntitlementPolicy.upsert = async args => {
+      upserts += 1;
+      if (upserts === 1) {
+        store.policies.set("event-a", {
+          eventId: "event-a", ticketsConfigured: false, reportsConfigured: false,
+        });
+        throw Object.assign(new Error("Unique constraint"), { code: "P2002" });
+      }
+      return original(args);
+    };
+    await saveSponsorEntitlementSource(db, {
+      eventId: "event-a", actorId: "org-1", kind: "tier", targetId: "tier-a",
+      expectedSourceState: null,
+      allowances: [{ ticketTypeId: "ticket-a", quantity: 1 }], attendeeReportAllowed: false,
+    }, grant("org-1"));
+    expect(upserts).toBe(2);
+    expect(store.sources).toHaveLength(1);
+    expect(store.audits).toHaveLength(1);
   });
 
   it("rolls back a source save when the grant is revoked after the first recheck", async () => {
