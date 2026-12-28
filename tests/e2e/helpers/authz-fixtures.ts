@@ -113,58 +113,89 @@ export async function createAuthzPartnerOnboardingFixture(opts: {
   eventId: string;
   email: string;
   clerkUserId?: string | null;
+  /** Explicit invalid legacy fixture for the fail-closed guard assertion. */
+  omitMembership?: boolean;
   label: string;
 }): Promise<AuthzPartnerInviteFixture> {
   const email = opts.email.trim().toLowerCase();
   const suffix = `${opts.label}-${Date.now().toString(36)}`;
-  const sponsor = await authzPrisma.sponsor.create({
-    data: {
-      companyName: `Authz Partner ${suffix}`,
-      contactName: `Contact ${opts.label}`,
-      contactEmail: email,
-    },
-    select: { id: true },
-  });
-  const tier = await authzPrisma.sponsorTier.create({
-    data: {
-      eventId: opts.eventId,
-      name: `Authz Tier ${suffix}`,
-      price: 0,
-      logoSize: 'small',
-      benefits: [],
-    },
-    select: { id: true },
-  });
-  const eventSponsor = await authzPrisma.eventSponsor.create({
-    data: {
-      eventId: opts.eventId,
-      sponsorId: sponsor.id,
-      tierId: tier.id,
-    },
-    select: { id: true },
-  });
-  const now = new Date();
-  const invite = await authzPrisma.partnerOnboardingInvite.create({
-    data: {
+  return authzPrisma.$transaction(async (tx) => {
+    const sponsor = await tx.sponsor.create({
+      data: {
+        companyName: `Authz Partner ${suffix}`,
+        contactName: `Contact ${opts.label}`,
+        contactEmail: email,
+      },
+      select: { id: true },
+    });
+    const tier = await tx.sponsorTier.create({
+      data: {
+        eventId: opts.eventId,
+        name: `Authz Tier ${suffix}`,
+        price: 0,
+        logoSize: 'small',
+        benefits: [],
+      },
+      select: { id: true },
+    });
+    const eventSponsor = await tx.eventSponsor.create({
+      data: {
+        eventId: opts.eventId,
+        sponsorId: sponsor.id,
+        tierId: tier.id,
+      },
+      select: { id: true },
+    });
+    const now = new Date();
+    const created = await tx.partnerOnboardingInvite.create({
+      data: {
+        sponsorId: sponsor.id,
+        eventSponsorId: eventSponsor.id,
+        email,
+        clerkKind: 'SIGN_IN_TOKEN',
+        clerkUserId: opts.clerkUserId ?? null,
+        status: 'REDEEMED',
+        wizardStep: 'profile',
+        expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+        redeemedAt: now,
+        issuedByUserId: 'authz-matrix-issuer',
+      },
+      select: { id: true },
+    });
+    // Match the persisted scoped grant from claimSponsorMembership for a fresh
+    // redemption. Never set the legacy company-wide account binding for this.
+    // Playwright's fixture process cannot import the server-only writer.
+    if (opts.clerkUserId && !opts.omitMembership) {
+      const rep = await tx.eventSponsorRep.create({
+        data: {
+          eventSponsorId: eventSponsor.id,
+          clerkUserId: opts.clerkUserId,
+          isSponsorAdmin: true,
+          addedByUserId: null,
+        },
+        select: { id: true },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: 'partner-onboarding',
+          actorType: 'SYSTEM',
+          action: 'sponsor.invitation_granted',
+          entityType: 'PartnerOnboardingInvite',
+          entityId: created.id,
+          diff: {
+            repId: rep.id, previous: 'none', removedThrough: 0,
+            staffAdded: false, boothOperator: null,
+          },
+        },
+      });
+    }
+    return {
       sponsorId: sponsor.id,
       eventSponsorId: eventSponsor.id,
-      email,
-      clerkKind: 'SIGN_IN_TOKEN',
-      clerkUserId: opts.clerkUserId ?? null,
-      status: 'REDEEMED',
-      wizardStep: 'profile',
-      expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
-      redeemedAt: now,
-      issuedByUserId: 'authz-matrix-issuer',
-    },
-    select: { id: true },
+      inviteId: created.id,
+      wizardPath: `/sponsor/onboarding/${created.id}`,
+    };
   });
-  return {
-    sponsorId: sponsor.id,
-    eventSponsorId: eventSponsor.id,
-    inviteId: invite.id,
-    wizardPath: `/sponsor/onboarding/${invite.id}`,
-  };
 }
 
 /** Best-effort teardown of fixture event (cascades EventMember). */
@@ -191,6 +222,19 @@ export async function destroyAuthzSponsors(
       // Already removed or never created.
     }
   }
+}
+
+/** Receipts are deliberately not FK-cascaded. Remove only these test invites. */
+export async function destroyAuthzPartnerInviteReceipts(inviteIds: Array<string | undefined>): Promise<void> {
+  const ids = inviteIds.filter((id): id is string => Boolean(id));
+  if (!ids.length) return;
+  await authzPrisma.auditLog.deleteMany({
+    where: {
+      actorId: 'partner-onboarding', actorType: 'SYSTEM',
+      action: 'sponsor.invitation_granted', entityType: 'PartnerOnboardingInvite',
+      entityId: { in: ids },
+    },
+  });
 }
 
 export async function disconnectAuthzPrisma(): Promise<void> {

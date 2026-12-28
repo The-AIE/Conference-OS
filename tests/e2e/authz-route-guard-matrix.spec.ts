@@ -48,6 +48,7 @@ import {
   createAuthzEventFixture,
   createAuthzPartnerOnboardingFixture,
   destroyAuthzEventFixture,
+  destroyAuthzPartnerInviteReceipts,
   destroyAuthzSponsors,
   disconnectAuthzPrisma,
   isLocalDatabaseUrl,
@@ -246,6 +247,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
   let partnerInvite: AuthzPartnerInviteFixture | undefined;
   /** Redeemed invite bound to a different email on event B (#1358 M4). */
   let foreignPartnerInvite: AuthzPartnerInviteFixture | undefined;
+  let ungrantedPartnerInvite: AuthzPartnerInviteFixture | undefined;
   const users: Partial<Record<AuthzPersona, CreatedClerkUser>> = {};
   let partnerUser: CreatedClerkUser | undefined;
   const createdUserIds: string[] = [];
@@ -288,6 +290,13 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       email: partnerUser?.email ?? `e2e-authz-partner-a-${unique}@example.com`,
       clerkUserId: partnerUser?.userId ?? null,
       label: 'a',
+    });
+    ungrantedPartnerInvite = await createAuthzPartnerOnboardingFixture({
+      eventId: fixture.eventId,
+      email: partnerUser?.email ?? `e2e-authz-partner-a-${unique}@example.com`,
+      clerkUserId: partnerUser?.userId ?? null,
+      label: 'ungranted',
+      omitMembership: true,
     });
     foreignPartnerInvite = await createAuthzPartnerOnboardingFixture({
       eventId: otherEvent.eventId,
@@ -351,11 +360,13 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     for (const userId of ids) {
       await deleteClerkUser(userId);
     }
+    await destroyAuthzPartnerInviteReceipts([partnerInvite?.inviteId, ungrantedPartnerInvite?.inviteId, foreignPartnerInvite?.inviteId]);
     await destroyAuthzEventFixture(fixture?.eventId);
     await destroyAuthzEventFixture(otherEvent?.eventId);
     await destroyAuthzEventFixture(crmEvent?.eventId);
     await destroyAuthzSponsors([
       partnerInvite?.sponsorId,
+      ungrantedPartnerInvite?.sponsorId,
       foreignPartnerInvite?.sponsorId,
     ]);
     await disconnectAuthzPrisma();
@@ -464,7 +475,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
         throw new Error(localDatabaseSkipReason());
       }
-      if (!fixture || !otherEvent || !partnerInvite || !foreignPartnerInvite) {
+      if (!fixture || !otherEvent || !partnerInvite || !foreignPartnerInvite || !ungrantedPartnerInvite) {
         throw new Error(
           'Partner-onboarding fixtures required under AUTHZ_REQUIRE_REAL_CLERK=1'
         );
@@ -486,6 +497,9 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       );
       test.skip(!partnerUser, 'Partner Clerk persona was not created');
     }
+    if (!ungrantedPartnerInvite) {
+      throw new Error('Ungranted partner invite fixture was not created');
+    }
 
     await clearBrowserSession(page);
     await setupAuthzClerkTestingToken(page);
@@ -496,6 +510,9 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       ownWizard,
       `partner-invite must allow own wizard ${partnerInvite!.wizardPath} (got ${ownWizard})`
     ).toBe('allow');
+
+    const ungranted = await classifyRouteOutcome(page, ungrantedPartnerInvite.wizardPath);
+    expect(ungranted, 'redeemed invite with same Clerk subject/email but no scoped grant').toBe('unauthorized');
 
     const organizerRoutes: RouteKey[] = ['event_dashboard', 'site_admin'];
     const ownOrganizer = routesForSlug(fixture!.slug, partnerInvite!.inviteId);
