@@ -89,6 +89,16 @@ including one set during onboarding, keep it. Other events inherit the shared
 logo. Uploading a file changes the preview only. **Cancel** discards the
 draft. Saving does not publish a hidden sponsorship.
 
+## Save and publish a community partner page
+
+Community partner administrators keep a separate event page from the shared
+company profile. The page holds the public name, logo, description, website,
+social links and call to action for that event only. Saving a draft does not
+change the published page. Publishing copies the draft you loaded. If another
+administrator saved first, refresh and save again. Removing your administrator
+assignment ends this access. A public name path longer than 80 characters
+cannot start a page record; ask the organizer to shorten the partner name.
+
 ## Manage company contacts
 
 Open an event where you are an active sponsor administrator and find
