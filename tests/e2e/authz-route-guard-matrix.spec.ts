@@ -496,7 +496,9 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
         'Foreign partner invite fixture was not created'
       );
       test.skip(!partnerUser, 'Partner Clerk persona was not created');
-      test.skip(!ungrantedPartnerInvite, 'Ungranted partner invite fixture was not created');
+    }
+    if (!ungrantedPartnerInvite) {
+      throw new Error('Ungranted partner invite fixture was not created');
     }
 
     await clearBrowserSession(page);
@@ -509,7 +511,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
       `partner-invite must allow own wizard ${partnerInvite!.wizardPath} (got ${ownWizard})`
     ).toBe('allow');
 
-    const ungranted = await classifyRouteOutcome(page, ungrantedPartnerInvite!.wizardPath);
+    const ungranted = await classifyRouteOutcome(page, ungrantedPartnerInvite.wizardPath);
     expect(ungranted, 'redeemed invite with same Clerk subject/email but no scoped grant').toBe('unauthorized');
 
     const organizerRoutes: RouteKey[] = ['event_dashboard', 'site_admin'];
