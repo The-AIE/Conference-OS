@@ -37,6 +37,16 @@ it('maps the same six public fields for preview, detail and directory', () => {
   }
 });
 
+it('trims padded public names and rejects raw control or overlong text', () => {
+  expect(previewPartnerPageContent({
+    ...fields,
+    name: '  River Guild  ',
+    callToAction: { ...item, label: '  Join  ' },
+  })).toStrictEqual(fields);
+  expect(previewPartnerPageContent({ ...fields, name: '\tRiver Guild' })).toBeNull();
+  expect(previewPartnerPageContent({ ...fields, name: 'A'.repeat(121) })).toBeNull();
+});
+
 it.each([
   { website: 'javascript:alert(1)' },
   { website: 'https://user@example.org/' },
