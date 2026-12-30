@@ -35,7 +35,7 @@ const addOn = (n: number, allowances?: Record<string, number>, extra: Partial<So
 const exception = (allowances?: Record<string, number>, extra: Partial<Source> = {}) =>
   source("src-exception", { eventSponsorId: "es-1", ...approval, ...extra }, allowances);
 const purchase = (n: number, eventSponsorId = "es-1", eventId = E) =>
-  ({ eventSponsorId, addOnId: `addon-${n}`, addOn: { eventId } });
+  ({ paid: true, eventSponsorId, addOnId: `addon-${n}`, addOn: { eventId } });
 const rule = (ticketTypeId: string, classification: "CONFERENCE" | "TRAINING" | null, extra = {}) =>
   ({ ticketTypeId, eventId: E, classification, restricted: false, requiredTrainingQuestionId: null, ...extra });
 
@@ -435,6 +435,14 @@ describe("loadSponsorEntitlements", () => {
   }
   const sponsorship = { id: "es-1", eventId: E, tierId: "tier-1", addOns: [purchase(1)] };
 
+  it("selects payment state and excludes unpaid quantities through the loader", async () => {
+    const row = { ...sponsorship, addOns: [{ ...purchase(1), paid: false }] };
+    const { db, calls } = reader([row]);
+    const resolved = await loadSponsorEntitlements(db, { eventId: E, eventSponsorId: "es-1" });
+    expect(calls[0]).toMatchObject({ select: { addOns: { select: { paid: true } } } });
+    expect(resolved?.tickets).toMatchObject({ byTicketType: [{ ticketTypeId: "conf", limit: 4 }] });
+  });
+
   it("resolves a sponsorship from event-scoped reads", async () => {
     const { db, calls } = reader([sponsorship]);
     const resolved = await loadSponsorEntitlements(db, { eventId: E, eventSponsorId: "es-1" });
@@ -460,5 +468,46 @@ describe("loadSponsorEntitlements", () => {
     const { db } = reader([]);
     db.eventSponsor.findFirst = async () => ({ ...sponsorship, eventId: "event-b" });
     expect(await loadSponsorEntitlements(db, { eventId: E, eventSponsorId: "es-1" })).toBeNull();
+  });
+});
+
+describe("only paid purchases activate package benefits (#877)", () => {
+  const unpaid = { ...purchase(1), paid: false };
+  const paid = { ...purchase(1), paid: true };
+  const grant = addOn(1, { conf: 2 }, { attendeeReportAllowed: true });
+  const deny = addOn(1, {}, { attendeeReportAllowed: false });
+  it("does not grant tickets or report access on an unpaid purchase", () => {
+    const r = resolve({ sources: [grant], purchases: [unpaid] });
+    expect([sponsorTicketLimit(r, "conf"), sponsorAttendeeReportAllowed(r)]).toEqual([0, false]);
+  });
+  it("does not let an unpaid negative override a tier permission", () => {
+    const sources = [tier({}, { attendeeReportAllowed: true }), deny];
+    expect(sponsorAttendeeReportAllowed(resolve({ sources, purchases: [unpaid] }))).toBe(true);
+    expect(sponsorAttendeeReportAllowed(resolve({ sources, purchases: [paid] }))).toBe(false);
+  });
+  it("counts a paid add-on once alongside the tier and ignores an unpaid second add-on", () => {
+    const sources = [tier({ conf: 4 }), grant, addOn(2, { conf: 8 }, { attendeeReportAllowed: false })];
+    const purchases = [paid, paid, { ...purchase(2), paid: false }];
+    const r = resolve({ sources, purchases });
+    expect([sponsorTicketLimit(r, "conf"), sponsorAttendeeReportAllowed(r)]).toEqual([6, true]);
+  });
+  it("preserves an approved scoped exception without activating other unpaid benefits", () => {
+    const sources = [grant, exception({ train: 1 }, { attendeeReportAllowed: false })];
+    const r = resolve({ sources, purchases: [unpaid] });
+    expect([sponsorTicketLimit(r, "train"), sponsorTicketLimit(r, "conf"), sponsorAttendeeReportAllowed(r)]).toEqual([1, 0, false]);
+  });
+  it("allows only the explicit approved replacement, including zero", () => {
+    const sources = [tier({ conf: 4, train: 2 }), deny, exception({ conf: 0 }, { attendeeReportAllowed: true })];
+    const r = resolve({ sources, purchases: [paid] });
+    expect([sponsorTicketLimit(r, "conf"), sponsorTicketLimit(r, "train"), sponsorAttendeeReportAllowed(r)]).toEqual([0, 2, true]);
+  });
+  it("never grants on a foreign paid purchase or missing policy", () => {
+    for (const p of [purchase(1, "es-2"), purchase(1, "es-1", "event-b")]) {
+      const r = resolve({ sources: [grant], purchases: [{ ...p, paid: true }] });
+      expect([sponsorTicketLimit(r, "conf"), sponsorAttendeeReportAllowed(r)]).toEqual([0, false]);
+    }
+    const r = resolve({ policy: null, sources: [grant], purchases: [paid] });
+    expect(sponsorAttendeeReportAllowed(r)).toBeNull();
+    expect(sponsorTicketLimit(r, "conf")).toBeNull();
   });
 });

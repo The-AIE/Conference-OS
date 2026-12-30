@@ -12,18 +12,18 @@
  * Precedence, per event and per sponsorship:
  *
  * 1. A category that is not configured for the event resolves to
- *    `configured: false`. Callers keep their prior behavior for it.
+ *    `configured: false`. This state never grants report access.
  * 2. Applicable sources are the source for the sponsorship's own tier, the
- *    source for each add-on this exact sponsorship holds a purchase of, and
+ *    source for each paid add-on of this exact sponsorship, and
  *    the approved exception for this exact sponsorship. Each source counts
  *    once however many times it or its purchase is supplied. Copies of one
  *    source ID that disagree throw.
  * 3. Tickets, per ticket type: an exception row replaces the package total
  *    for that ticket type only. Without one, the limit is the tier quantity
- *    plus each purchased add-on quantity. A ticket type no applicable source
+ *    plus each paid add-on quantity. A ticket type no applicable source
  *    names has no allowance. A stored zero is an explicit limit of zero.
  * 4. Attendee report: a decision on the exception wins. Without one, any
- *    explicit denial from the tier or a purchased add-on denies, otherwise
+ *    explicit denial from the tier or a paid add-on denies, otherwise
  *    any explicit allowance allows, otherwise there is no decision. Only
  *    `allowed` permits anything, and #880 still requires its own checks.
  *
@@ -59,7 +59,7 @@ export type SponsorEntitlementInput = {
     approvalReason: string | null;
     allowances: { ticketTypeId: string; eventId: string; quantity: number }[];
   }[];
-  purchases: { eventSponsorId: string; addOnId: string; addOn: { eventId: string } }[];
+  purchases: { paid: boolean; eventSponsorId: string; addOnId: string; addOn: { eventId: string } }[];
 };
 
 export type SponsorTicketContribution = {
@@ -144,14 +144,13 @@ function sourceFingerprint(source: Source): string {
 }
 
 /**
- * The one place that decides whether a purchase row counts. It mirrors the
- * existing benefit code: a row for this exact sponsorship whose add-on is in
- * the sponsorship's event. Whether payment is also required is not decided here.
+ * Only paid purchases of this sponsorship in the same event qualify.
+ * A scoped exception applies separately and never activates a whole add-on.
  */
 export function qualifyingAddOnIds(input: Pick<SponsorEntitlementInput, "sponsorship" | "purchases">) {
   const { id, eventId } = input.sponsorship;
   return new Set(input.purchases
-    .filter(p => p.eventSponsorId === id && p.addOn.eventId === eventId)
+    .filter(p => p.paid === true && p.eventSponsorId === id && p.addOn.eventId === eventId)
     .map(p => p.addOnId));
 }
 
@@ -281,7 +280,7 @@ export type SponsorEntitlementReader = {
     where: { id: string; eventId: string };
     select: {
       id: true; eventId: true; tierId: true;
-      addOns: { select: { eventSponsorId: true; addOnId: true; addOn: { select: { eventId: true } } } };
+      addOns: { select: { paid: true; eventSponsorId: true; addOnId: true; addOn: { select: { eventId: true } } } };
     };
   }): Promise<(SponsorEntitlementInput["sponsorship"] & { addOns: SponsorEntitlementInput["purchases"] }) | null> };
   sponsorEntitlementPolicy: { findUnique(args: { where: { eventId: string } }): Promise<SponsorEntitlementInput["policy"]> };
@@ -307,7 +306,7 @@ export async function loadSponsorEntitlements(
     where: { id: eventSponsorId, eventId },
     select: {
       id: true, eventId: true, tierId: true,
-      addOns: { select: { eventSponsorId: true, addOnId: true, addOn: { select: { eventId: true } } } },
+      addOns: { select: { paid: true, eventSponsorId: true, addOnId: true, addOn: { select: { eventId: true } } } },
     },
   });
   if (!found || found.eventId !== eventId || found.id !== eventSponsorId) return null;
