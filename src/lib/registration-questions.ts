@@ -26,7 +26,7 @@ export interface PublicRegistrationQuestion {
 }
 
 export function questionAppliesToTicket(
-  question: PublicRegistrationQuestion,
+  question: Pick<PublicRegistrationQuestion, "ticketTypeIds">,
   ticketTypeId: string
 ) {
   return question.ticketTypeIds.length === 0 || question.ticketTypeIds.includes(ticketTypeId);

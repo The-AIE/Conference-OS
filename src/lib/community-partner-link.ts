@@ -12,7 +12,7 @@ type PartnerLink =
 // Free text can discuss the marker, including after a real marker. Only
 // lines starting with the reserved bracketed token can describe a link.
 // Parse just that line so whitespace cannot join a split marker across lines.
-function linkMarker(notes: string | null) {
+export function partnerLinkMarker(notes: string | null | undefined) {
   const lines = notes
     ?.split(/[\r\n\u2028\u2029]/)
     .filter(line => /^\s*\[cos:communityPartner\b/.test(line)) ?? [];
@@ -36,7 +36,7 @@ export async function readCommunityPartnerLink(
     select: { affiliateOrganizationId: true, notes: true },
   });
   if (!sponsor) return { status: "invalid" };
-  const forward = linkMarker(sponsor.notes);
+  const forward = partnerLinkMarker(sponsor.notes);
   if (!forward) return { status: "invalid" };
   const typed = sponsor.affiliateOrganizationId !== null;
   const id = sponsor.affiliateOrganizationId ?? forward.affiliateOrgId;
@@ -49,7 +49,7 @@ export async function readCommunityPartnerLink(
   if (!org || (org.eventSponsor?.id ?? null) !== (typed ? eventSponsorId : null)) {
     return { status: "invalid" };
   }
-  const reverse = linkMarker(org.notes);
+  const reverse = partnerLinkMarker(org.notes);
   if (!reverse) return { status: "invalid" };
   // A legacy pair needs both markers. A typed pair accepts plain notes,
   // but never follows an inconsistent or ambiguous marker in either record.

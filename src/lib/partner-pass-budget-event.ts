@@ -31,6 +31,7 @@ type LoadedPartnerOrg = {
   id: string;
   eventId: string;
   notes: string | null;
+  eventSponsor: { id: string } | null;
   quota: number;
   name: string;
 };
@@ -39,6 +40,7 @@ type LoadedPartnerSponsor = {
   id: string;
   eventId: string;
   notes: string | null;
+  affiliateOrganizationId: string | null;
   customBenefits: unknown;
   tier: { ticketsIncluded: number };
 };
@@ -93,7 +95,8 @@ function affiliateSnapshotFromLoaded(input: {
   const orgScholarships = scholarshipsForOrg(input.scholarships, input.org.id);
   const issuedSeats = claimedSeatsForAffiliate(input.sponsors, input.seats, input.org.id);
   const orgMeta = parseCommunityPartnerNotes(input.org.notes);
-  if (!orgMeta.isCommunityPartner) {
+  const typedSponsor = input.org.eventSponsor && input.sponsorsById.get(input.org.eventSponsor.id);
+  if (!orgMeta.isCommunityPartner && !parseCommunityPartnerNotes(typedSponsor?.notes).isCommunityPartner) {
     const allotment = floorCount(input.org.quota);
     return {
       ...usageFromCounts({
@@ -167,7 +170,7 @@ async function loadEventPartnerBudgetRows(
   const [orgs, sponsors, seats, scholarships] = await Promise.all([
     client.affiliateOrganization.findMany({
       where: { eventId },
-      select: { id: true, eventId: true, notes: true, quota: true, name: true },
+      select: { id: true, eventId: true, notes: true, quota: true, name: true, eventSponsor: { select: { id: true } } },
     }),
     client.eventSponsor.findMany({
       where: { eventId },
@@ -175,6 +178,7 @@ async function loadEventPartnerBudgetRows(
         id: true,
         eventId: true,
         notes: true,
+        affiliateOrganizationId: true,
         customBenefits: true,
         tier: { select: { ticketsIncluded: true } },
       },
@@ -239,7 +243,9 @@ export async function readSponsorPassBudgetsForEvent(
   for (const eventSponsor of loaded.sponsors) {
     const seats = seatsForSponsor(loaded.seats, eventSponsor.id);
     const sponsorMeta = parseCommunityPartnerNotes(eventSponsor.notes);
-    if (!sponsorMeta.isCommunityPartner) {
+    const orgId = sponsorMeta.affiliateOrgId ?? eventSponsor.affiliateOrganizationId;
+    const org = orgId ? loaded.orgsById.get(orgId) ?? null : null;
+    if (!sponsorMeta.isCommunityPartner && !parseCommunityPartnerNotes(org?.notes).isCommunityPartner) {
       const allotment = resolveCompAllotment({
         tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
         customBenefits: eventSponsor.customBenefits,
@@ -252,9 +258,6 @@ export async function readSponsorPassBudgetsForEvent(
       });
       continue;
     }
-    const org = sponsorMeta.affiliateOrgId
-      ? loaded.orgsById.get(sponsorMeta.affiliateOrgId) ?? null
-      : null;
     const linkStatus = resolveCommunityPartnerLink({
       eventId,
       eventSponsor,
