@@ -155,13 +155,18 @@ export async function markCompTicketSent(eventId: string, compTicketId: string) 
   requireEventId(eventId);
   const existing = await prisma.sponsorCompTicket.findFirst({
     where: { id: compTicketId, eventId, status: { in: ["ALLOCATED", "SENT"] } },
-    select: { id: true },
+    select: { id: true, eventSponsorId: true, claimTokenHash: true },
   });
   if (!existing) throw new Error("Pass not found or is no longer open.");
   const updated = await prisma.sponsorCompTicket.updateMany({
     where: {
       id: compTicketId,
       eventId,
+      eventSponsorId: existing.eventSponsorId,
+      claimTokenHash: existing.claimTokenHash,
+      // Assigned seats require the versioned, audited assignment command.
+      assigneeEmail: null, assigneeName: null, lastSentAt: null, claimedByEmail: null,
+      claimedByRegistrationId: null,
       status: { in: ["ALLOCATED", "SENT"] },
     },
     data: { status: "SENT" },
@@ -180,15 +185,20 @@ export async function revokeCompTicket(eventId: string, compTicketId: string) {
   requireEventId(eventId);
   const row = await prisma.sponsorCompTicket.findFirst({
     where: { id: compTicketId, eventId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, eventSponsorId: true, claimTokenHash: true },
   });
   if (!row) throw new Error("Pass not found for this event.");
   if (row.status === "CLAIMED") {
     throw new Error("Claimed passes cannot be revoked; cancel the registration instead.");
   }
-  if (row.status === "REVOKED") return row;
+  if (row.status === "REVOKED") return { id: row.id, status: row.status };
   const updated = await prisma.sponsorCompTicket.updateMany({
-    where: { id: compTicketId, eventId, status: row.status },
+    where: {
+      id: compTicketId, eventId, status: row.status, eventSponsorId: row.eventSponsorId,
+      claimTokenHash: row.claimTokenHash, claimedByRegistrationId: null,
+      // Assigned seats require the versioned, audited assignment command.
+      assigneeEmail: null, assigneeName: null, lastSentAt: null, claimedByEmail: null,
+    },
     data: { status: "REVOKED" },
   });
   if (updated.count !== 1) throw new Error("Pass not found for this event.");
@@ -346,6 +356,12 @@ export async function claimCompTicket(input: ClaimCompTicketInput): Promise<{
         where: {
           id: seat.id,
           eventId: event.id,
+          eventSponsorId: seat.eventSponsorId,
+          ticketTypeId: seat.ticketTypeId,
+          claimTokenHash: tokenHash,
+          claimTokenExpiresAt: seat.claimTokenExpiresAt
+            ? { equals: seat.claimTokenExpiresAt, gt: new Date() }
+            : null,
           status: { in: ["ALLOCATED", "SENT"] },
           claimedByRegistrationId: null,
         },
@@ -355,9 +371,13 @@ export async function claimCompTicket(input: ClaimCompTicketInput): Promise<{
           claimedByRegistrationId: registration.id,
         },
       });
+      // The write may have waited on a row lock after its timestamp was
+      // captured. Throw inside the transaction so the seat, registration,
+      // answers and inventory all roll back together on expiry.
+      if (seat.claimTokenExpiresAt && seat.claimTokenExpiresAt.getTime() <= Date.now()) {
+        throw new Error("CLAIM:This claim link has expired.");
+      }
       if (claimed.count !== 1) {
-        // Race: another claim won. Leave the orphan registration? Prefer fail
-        // loudly; inventory will hold a cancelled path — cancel the reg.
         await tx.registration.update({
           where: { id: registration.id },
           data: { status: "CANCELLED" },

@@ -237,10 +237,12 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   if (pass && !assigned && !partyMatches("claimedByEmail")) invalid();
   const limits = budget();
   return Object.fromEntries(policy.exportFields.map(field => {
-    // Neither typed dates nor the exact-identifier fallback for text grants a claimant recipient data.
+    // A claimant must not learn whether another recipient exists, has a name or was sent a link.
     if (pass && !assigned) {
       if (field === "lastSentAt") return [field, null];
-      if (field === "assigneeName" && props[field]!.value !== null) return [field, REDACTED];
+      if (field === "assigneeName") return [field, REDACTED];
+      // Keep non-null email values on the validated email projection path.
+      if (field === "assigneeEmail" && props[field]!.value === null) return [field, REDACTED];
     }
     const declared = policy.fields[field]!;
     // Downgrade before traversal; ambiguous ownership never authorizes prose.

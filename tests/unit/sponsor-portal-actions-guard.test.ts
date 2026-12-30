@@ -9,7 +9,9 @@
  * Demo preview is read-only. A signed-in caller who does not own the
  * sponsorship does not receive that row and does not reach the mutation.
  */
+import type * as DemoGuard from "@/lib/demo-mode-guard";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DemoModeMutationError } from "@/lib/demo-mode-guard";
 
 const mocks = vi.hoisted(() => ({
   requireAuthOrDemoEventSponsor: vi.fn(),
@@ -48,7 +50,8 @@ vi.mock("@/lib/test-mode-server", () => ({
   getCurrentUserOrTestIdentity: mocks.getCurrentUserOrTestIdentity,
 }));
 
-vi.mock("@/lib/demo-mode-guard", () => ({
+vi.mock("@/lib/demo-mode-guard", async importOriginal => ({
+  ...await importOriginal<typeof DemoGuard>(),
   assertNotDemoEvent: mocks.assertNotDemoEvent,
 }));
 
@@ -61,7 +64,7 @@ vi.mock("@/lib/db", () => ({
     boothSpace: { findUnique: mocks.boothFindUnique },
     virtualBoothOffer: { findUnique: mocks.offerFindUnique },
     virtualBoothAsset: { findUnique: mocks.assetFindUnique },
-    sponsorCompTicket: { findUnique: mocks.compFindUnique },
+    sponsorCompTicket: { findUnique: mocks.compFindUnique, findFirst: mocks.compFindUnique },
   },
 }));
 
@@ -255,6 +258,38 @@ describe("sponsor portal mutation guard (#387)", () => {
     expect(mocks.sponsorAccessForUser).toHaveBeenCalledWith("user_1", "owner@example.com", { id: ID });
     expect(prismaTouched()).toBe(1); // Only the access lookup.
     expect(mocks.discloseConsenteeAttendees).not.toHaveBeenCalled();
+  });
+
+  const passActions = actions.filter(action => action.name.includes("CompTicket"));
+  it("covers all three legacy pass commands", () => {
+    expect(passActions.map(a => a.name)).toEqual([
+      "allocateCompTicketsAction", "revokeCompTicketAction", "markCompTicketSentAction",
+    ]);
+  });
+
+  it.each(passActions)("$name binds the session before even an admin read", async ({ call }) => {
+    mocks.getCurrentUserOrTestIdentity.mockResolvedValueOnce({ id: "different", role: "admin" });
+    await expect(call()).resolves.toMatchObject({ success: false });
+    expect(mocks.getCurrentUserOrTestIdentity).toHaveBeenCalledOnce();
+    expect(prismaTouched()).toBe(0);
+  });
+
+  it.each(passActions)("$name keeps a signed-in admin off a demo event", async ({ call }) => {
+    mocks.getCurrentUserOrTestIdentity.mockResolvedValueOnce({ id: "user_1", role: "admin" });
+    mocks.eventSponsorFindUnique.mockResolvedValueOnce({ id: ID, event: { id: "event_1", slug: "demo" } });
+    mocks.assertNotDemoEvent.mockRejectedValueOnce(new DemoModeMutationError());
+    await expect(call()).resolves.toMatchObject({ success: false });
+    expect(mocks.assertNotDemoEvent).toHaveBeenCalledWith("event_1");
+    expect(prismaTouched()).toBe(1);
+  });
+
+  it.each(passActions)("$name preserves a matching sponsor session", async ({ call }) => {
+    mocks.compFindUnique.mockResolvedValue({ id: "comp_1" });
+    mocks.allocateCompTickets.mockResolvedValue({ seats: [], usage: { remaining: 0 } });
+    await expect(call()).resolves.toMatchObject({ success: true });
+    expect(mocks.assertNotDemoEvent).toHaveBeenCalledWith("event_1");
+    expect(mocks.allocateCompTickets.mock.calls.length + mocks.revokeCompTicket.mock.calls.length +
+      mocks.markCompTicketSent.mock.calls.length).toBe(1);
   });
 
   it("awaits the gate before loading the owned sponsorship, and does not write for a non-owner", async () => {

@@ -33,9 +33,24 @@ describe("sponsor pass export (#878)", () => {
     expect(() => project("other@example.test")).toThrow("EXPORT_PROJECTION_INVALID");
   });
 
-  it("keeps legacy rows unassigned and recognizes one mailbox in both roles", () => {
-    expect(project(claimant, { ...pass, assigneeEmail: null, assigneeName: null, lastSentAt: null }))
-      .toMatchObject({ assigneeName: null, assigneeEmail: null, lastSentAt: null, claimedByEmail: claimant });
+  it("gives the claimant the same projection with or without a recipient or delivery (#882)", () => {
+    const sent = project(claimant);
+    for (const fields of [
+      { assigneeEmail: null, assigneeName: null, lastSentAt: null },
+      { assigneeEmail: null, assigneeName: null, lastSentAt: now },
+      { assigneeName: null, lastSentAt: null },
+      { assigneeName: null },
+      { lastSentAt: null },
+    ]) {
+      expect(project(claimant, { ...pass, ...fields })).toEqual(sent);
+    }
+    expect(() => project(claimant, { ...pass, assigneeEmail: 42 })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(project(recipient, { ...pass, lastSentAt: null })).toMatchObject({
+      assigneeName: "Assigned Guest", assigneeEmail: recipient, lastSentAt: null, claimedByEmail: "[redacted]",
+    });
+  });
+
+  it("recognizes one mailbox in both roles", () => {
     expect(project(recipient, { ...pass, claimedByEmail: recipient })).toMatchObject({
       assigneeName: "Assigned Guest", assigneeEmail: recipient, lastSentAt: now.toISOString(), claimedByEmail: recipient,
     });
