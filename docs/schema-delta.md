@@ -358,18 +358,18 @@ Neither writes, assigns a package or checks authorization. Nothing calls
 them yet, so sponsor behavior is unchanged.
 
 - **Not configured.** A missing policy or a false switch resolves that
-  category to `configured: false`. Callers keep their prior behavior.
+  category to `configured: false`. This never grants report access.
 - **Applicable sources.** The source for the sponsorship's own tier, the
-  source for each add-on this exact sponsorship holds a purchase of in this
+  source for each paid add-on held by this exact sponsorship in this
   event, and the approved exception for this exact sponsorship. A source or
   purchase supplied twice counts once.
 - **Tickets.** An exception row replaces the package total for the ticket
   type it names and leaves other ticket types alone. Otherwise the limit is
-  the tier quantity plus each purchased add-on quantity. A ticket type no
+  the tier quantity plus each paid add-on quantity. A ticket type no
   applicable source names has no allowance. A stored zero is an explicit
   limit of zero. Conference, training and unclassified totals never pool.
 - **Attendee report.** A decision on the exception wins. Otherwise an
-  explicit denial from the tier or a purchased add-on denies, then an
+  explicit denial from the tier or a paid add-on denies, then an
   explicit allowance allows, then there is no decision. Only an allowance
   permits, and #880 still applies its own grant, consent and audit checks.
 - **Bad rows.** Rows from another event are never applied and are counted
@@ -382,9 +382,12 @@ them yet, so sponsor behavior is unchanged.
   so the answer never depends on the order rows arrive in. Identical
   copies count once.
 
-Whether an unpaid add-on purchase qualifies is undecided. The resolver
-follows the existing benefit code and counts the purchase row. Organizer
-controls, reduction warnings and exception retirement remain open in #877.
+Only `EventSponsorAddOn.paid === true` activates the add-on. An unpaid
+purchase cannot grant tickets, allow a report or veto another permission.
+An organizer may separately approve a scoped exception with a reason,
+approver and time. Only the specific decisions in that exception apply.
+A lower limit does not revoke issued seats. Organizer controls, reduction
+warnings and exception retirement remain open in #877.
 
 ### 874 release checks
 
