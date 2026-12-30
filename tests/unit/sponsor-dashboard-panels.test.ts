@@ -11,11 +11,12 @@
 
 import { createElement } from 'react';
 import { act, fireEvent } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { render, screen } from '../helpers/component-render';
 
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
+  disclose: vi.fn(),
   allocate: vi.fn(),
   revoke: vi.fn(),
   hold: vi.fn(),
@@ -31,7 +32,7 @@ vi.mock('@/app/(public)/sponsor/[eventSponsorId]/actions', () => ({
   deleteOfferAction: vi.fn(),
   addAssetAction: vi.fn(),
   deleteAssetAction: vi.fn(),
-  discloseConsenteeAttendeesAction: vi.fn(),
+  discloseConsenteeAttendeesAction: mocks.disclose,
   allocateCompTicketsAction: mocks.allocate,
   revokeCompTicketAction: mocks.revoke,
   holdBoothAction: mocks.hold,
@@ -66,6 +67,7 @@ function props(overrides: { myBooth?: Booth | null; boothIncluded?: boolean; pic
     },
     compUsage: { allotment: 4, claimed: 1, open: 0, remaining: 3, summaryLabel: '1 / 4', tierTicketsIncluded: 4, overrideAllotment: null },
     ticketTypes: [{ id: 't1', name: 'GA', isComped: false }, { id: 't2', name: 'Comp', isComped: true }],
+    reportAvailable: true,
     boothPath: '/events/conf/booth/es-1',
   };
 }
@@ -73,6 +75,55 @@ function props(overrides: { myBooth?: Booth | null; boothIncluded?: boolean; pic
 const flush = () => act(async () => { await Promise.resolve(); });
 
 beforeEach(() => { vi.clearAllMocks(); });
+
+it.each(['denied', 'transport'])('clears the old consent list and audit summary during a %s retry', async failure => {
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn(() => 'blob:synthetic');
+    static revokeObjectURL = revoke;
+  });
+  onTestFinished(() => {
+    clicked.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  let settle!: () => void;
+  mocks.disclose.mockResolvedValueOnce({
+    success: true, attendees: [{ registrationId: 'r1', firstName: 'Test', lastName: 'Guest', email: 'guest@example.test' }],
+    auditLogId: 'first-audit', csv: 'email\nguest@example.test', totalRegistrations: 2, excludedCount: 1,
+  });
+  mocks.disclose.mockReturnValueOnce(new Promise((resolve, reject) => {
+    settle = () => failure === 'denied'
+      ? resolve({ success: false, error: 'fixture-private-detail' })
+      : reject(new Error('fixture-private-detail'));
+  }));
+
+  render(createElement(SponsorDashboard, props()));
+  const download = () => fireEvent.click(screen.getByRole('button', { name: /View & download consented list/ }));
+  download();
+  await flush();
+  screen.getByText('guest@example.test');
+  screen.getByText(/first-audit/);
+  expect(clicked).toHaveBeenCalledTimes(1);
+  expect(revoke).toHaveBeenCalledWith('blob:synthetic');
+  download();
+  // Settle the transition even when a stale display regresses. A pending
+  // action can otherwise interfere with unrelated dashboard tests.
+  try {
+    expect(screen.queryByText('guest@example.test')).toBeNull();
+    expect(screen.queryByText(/first-audit/)).toBeNull();
+    expect(screen.queryByText(/excluded without active consent/)).toBeNull();
+  } finally {
+    await act(async () => { settle(); });
+  }
+  screen.getByText('Could not load consented attendees.');
+  expect(screen.queryByText(/fixture-private-detail/)).toBeNull();
+  expect(screen.queryByText('guest@example.test')).toBeNull();
+  expect(screen.queryByText(/first-audit/)).toBeNull();
+  expect(mocks.disclose).toHaveBeenCalledTimes(2);
+  expect(clicked).toHaveBeenCalledTimes(1);
+  expect(revoke).toHaveBeenCalledTimes(1);
+});
 
 it('renders the booth panel between add-ons and the virtual booth, and the passes panel last', () => {
   const { container } = render(createElement(SponsorDashboard, props()));
@@ -126,6 +177,63 @@ it('reports panel validation and action failures in the dashboard error banner',
   expect(mocks.revoke).toHaveBeenCalledWith('es-1', 'c1');
   expect(screen.getByText('revoke failed')).toBeTruthy();
   expect(mocks.refresh).not.toHaveBeenCalled();
+});
+
+it('unmounts the report and clears its data when eligibility changes', async () => {
+  const data = props();
+  const view = render(createElement(SponsorDashboard, { ...data, reportAvailable: false }));
+  expect(screen.queryByText('Consented attendee list')).toBeNull();
+  expect(screen.queryByRole('button', { name: /View & download/ })).toBeNull();
+  view.rerender(createElement(SponsorDashboard, data));
+  mocks.disclose.mockResolvedValueOnce({
+    success: true, attendees: [{ registrationId: 'r1', firstName: 'Test', lastName: 'Guest', email: 'guest@example.test' }],
+    auditLogId: 'old-audit', totalRegistrations: 1, excludedCount: 0,
+  });
+  fireEvent.click(screen.getByRole('button', { name: /View & download/ }));
+  await flush();
+  screen.getByText('guest@example.test');
+  view.rerender(createElement(SponsorDashboard, { ...data, reportAvailable: false }));
+  expect(screen.queryByText('guest@example.test')).toBeNull();
+  view.rerender(createElement(SponsorDashboard, data));
+  expect(screen.queryByText('guest@example.test')).toBeNull();
+  expect(screen.queryByText(/old-audit/)).toBeNull();
+});
+
+it.each(['sponsorship changes', 'eligibility is lost and restored'])(
+  'discards an in-flight download after %s', async change => {
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn(() => 'blob:synthetic');
+    static revokeObjectURL = vi.fn();
+  });
+  onTestFinished(() => {
+    clicked.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  let settle!: () => void;
+  mocks.disclose.mockReturnValueOnce(new Promise(resolve => {
+    settle = () => resolve({ success: true, auditLogId: 'stale-audit', csv: 'email', attendees: [] });
+  }));
+  const data = props();
+  const view = render(createElement(SponsorDashboard, data));
+  fireEvent.click(screen.getByRole('button', { name: /View & download/ }));
+  try {
+    if (change === 'sponsorship changes') {
+      view.rerender(createElement(SponsorDashboard, { ...data, eventSponsor: { ...data.eventSponsor, id: 'es-2' } }));
+    } else {
+      view.rerender(createElement(SponsorDashboard, { ...data, reportAvailable: false }));
+      expect(screen.queryByRole('heading', { name: 'Consented attendee list' })).toBeNull();
+      view.rerender(createElement(SponsorDashboard, data));
+      screen.getByRole('heading', { name: 'Consented attendee list' });
+    }
+  } finally {
+    // Finish the original transition even if the intermediate assertion fails.
+    await act(async () => { settle(); });
+  }
+  expect(mocks.disclose).toHaveBeenCalledWith('es-1');
+  expect(clicked).not.toHaveBeenCalled();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  expect(screen.queryByText(/stale-audit/)).toBeNull();
 });
 
 it('holds a pickable booth for the sponsor', async () => {

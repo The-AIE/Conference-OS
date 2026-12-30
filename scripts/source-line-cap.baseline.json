@@ -140,10 +140,6 @@
     "lines": 640
   },
   {
-    "path": "src/app/(public)/sponsor/[eventSponsorId]/sponsor-dashboard.tsx",
-    "lines": 645
-  },
-  {
     "path": "src/app/api/uploadthing/core.ts",
     "lines": 774
   },
