@@ -878,6 +878,7 @@ test.describe('authz route-guard matrix (#588 / #690)', () => {
     const memberAdminNav = await collectEventNavHrefs(page);
     expect(memberAdminNav).toEqual([
       `/organizer/events/${slug}/speaker-cards`,
+      `/organizer/events/${slug}/community-applications`,
       `/organizer/events/${slug}/projects`,
     ]);
     for (const href of memberAdminNav) {
