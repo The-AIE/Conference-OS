@@ -13,6 +13,7 @@ import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { revalidatePath } from 'next/cache';
+import { lockSponsorReportAccess } from '@/lib/sponsor-report-access';
 import { sponsorAccessForUser } from '@/lib/sponsor-access';
 import * as sponsorship from '@/lib/services/sponsorship';
 import {
@@ -453,7 +454,7 @@ export type DiscloseAttendeesResult = {
 /**
  * Export consented attendee PII for this sponsorship. Only attendees with
  * current (not withdrawn) sponsor_data_sharing consent are included.
- * Every call writes an AuditLog entry. Gated by owning sponsor or admin.
+ * Every successful export requires current access, report permission and an audit.
  */
 export async function discloseConsenteeAttendeesAction(
   eventSponsorId: string
@@ -468,6 +469,9 @@ export async function discloseConsenteeAttendeesAction(
 
   try {
     const { user, es } = await authorize(eventSponsorId);
+    if (portalAccess.mode !== 'user' || user.id !== portalAccess.userId) {
+      return { success: false, error: 'Could not load consented attendees.' };
+    }
     const sourceIp = await resolveConsentSourceIp();
 
     // The event's consent lock, exclusive: a withdrawal that commits first is
@@ -476,6 +480,10 @@ export async function discloseConsenteeAttendeesAction(
     const result = await prisma.$transaction(
       async (tx) => {
         await lockSponsorConsentForExport(tx, es.event.id);
+        const allowed = await lockSponsorReportAccess(tx, user, {
+          id: es.id, eventId: es.event.id, sponsorId: es.sponsorId,
+        });
+        if (!allowed) return null;
         return discloseConsenteeAttendees(tx, {
           eventId: es.event.id,
           actorId: user.id,
@@ -488,6 +496,7 @@ export async function discloseConsenteeAttendeesAction(
       { maxWait: 10_000, timeout: 30_000 }
     );
 
+    if (!result) return { success: false, error: 'Could not load consented attendees.' };
     return {
       success: true,
       attendees: result.attendees,
@@ -498,10 +507,7 @@ export async function discloseConsenteeAttendeesAction(
       disclosedAt: result.disclosedAt,
     };
   } catch (error) {
-    log.error('discloseConsenteeAttendeesAction failed:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Could not load attendees',
-    };
+    log.error('Sponsor attendee export failed', undefined, boundedErrorFields(error));
+    return { success: false, error: 'Could not load consented attendees.' };
   }
 }

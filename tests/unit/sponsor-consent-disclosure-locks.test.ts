@@ -34,6 +34,9 @@ vi.mock("@/lib/test-mode-server", () => ({ getCurrentUserOrTestIdentity: mocks.c
 // The sponsor-portal session gate from main (#397); its own behavior is
 // tested in sponsor-portal-actions-guard.test.ts.
 vi.mock("@/lib/auth", () => ({ requireAuthOrDemoEventSponsor: mocks.portalAccess }));
+vi.mock("@/lib/sponsor-report-access", () => ({
+  lockSponsorReportAccess: async () => { mocks.calls.push("report permission"); return true; },
+}));
 vi.mock("@/lib/demo-mode-guard", () => ({ assertNotDemoEvent: vi.fn() }));
 vi.mock("@/lib/services/sponsorship", () => ({ sponsorForUser: vi.fn() }));
 vi.mock("@/lib/identity/provider", () => ({ findUserIdsWithVerifiedEmail: mocks.verifiedOwners }));
@@ -133,12 +136,27 @@ beforeEach(() => {
 });
 
 describe("sponsor consented-attendee export", () => {
+  it("returns no rows, CSV, counts or error details when the disclosure audit fails", async () => {
+    const privateFailure = new Error("fixture-private-audit-detail");
+    mocks.auditCreate.mockRejectedValueOnce(privateFailure);
+    const result = await discloseConsenteeAttendeesAction("es_1");
+    expect(mocks.auditCreate).toHaveBeenCalledOnce();
+    expect(result).toEqual({ success: false, error: "Could not load consented attendees." });
+    expect(logMocks.error).toHaveBeenCalledWith(
+      "Sponsor attendee export failed", undefined, { name: "Error", code: "UNKNOWN" },
+    );
+    expect(logMocks.error.mock.calls.flat()).not.toContain(privateFailure);
+  });
+
   it("takes the event's consent lock exclusive inside a transaction before reading consent", async () => {
     const result = await discloseConsenteeAttendeesAction("es_1");
 
     expect(result).toMatchObject({ success: true });
     expect(mocks.calls.slice(0, 2)).toEqual(["begin", "lock"]);
     expect(mocks.calls.indexOf("read consent")).toBeGreaterThan(mocks.calls.indexOf("lock"));
+    expect(mocks.calls.indexOf("report permission")).toBeGreaterThan(mocks.calls.indexOf("lock"));
+    expect(mocks.calls.indexOf("read registrations")).toBeGreaterThan(mocks.calls.indexOf("report permission"));
+    expect(mocks.calls.indexOf("read consent")).toBeGreaterThan(mocks.calls.indexOf("report permission"));
     // Exclusive on the event key every withdrawal takes shared; badge scans
     // lock per attendee only, so they never wait for an export.
     expect(lockSql()).toHaveLength(1);

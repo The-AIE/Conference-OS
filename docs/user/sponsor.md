@@ -186,9 +186,16 @@ for help. Existing assignments stay visible.
 ## Leads and attendee consent
 
 Sponsor access is not blanket permission to access or market to attendees.
+The **Consented attendee list** appears only when your sponsorship includes
+the event-wide report and you still have access. Booth leads, session scans
+and attendee consent alone do not grant report access. Each request checks
+your current package and access again before reading attendee details.
+
 Only attendees who explicitly consented to sponsor data sharing may appear in a
 consented list. Withdrawn consent must be honored immediately, and downloads
-are audit-relevant.
+are audit-relevant. Requesting a new list clears the previous results and
+audit summary from the dashboard. If the request fails, retry for a fresh
+list. Files you already downloaded are unchanged.
 
 Scanning an attendee's badge at your booth is different: letting you scan
 their badge is the attendee's consent to share their details with your

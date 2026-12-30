@@ -9,6 +9,7 @@ import {
   requireAuthOrDemoEventSponsor,
 } from "@/lib/auth";
 import { buildSignInUrl } from "@/lib/auth-redirect";
+import { sponsorReportAvailable } from "@/lib/sponsor-report-access";
 import { sponsorAccessForUser } from "@/lib/sponsor-access";
 import { prisma } from "@/lib/db";
 import {
@@ -254,7 +255,7 @@ export default async function SponsorshipDetailPage({
     ),
   ];
 
-  const [registrations, eventTicketTypes, compUsage, partnerDiscount] = await Promise.all([
+  const [registrations, eventTicketTypes, compUsage, partnerDiscount, reportAvailable] = await Promise.all([
     registrationIds.length > 0
       ? prisma.registration.findMany({
           where: { id: { in: registrationIds }, eventId: es.eventId },
@@ -282,6 +283,9 @@ export default async function SponsorshipDetailPage({
     }),
     demoPreview ? Promise.resolve(null) : getCompTicketUsage(es.id),
     loadPartnerDiscountCodeView(es, { maskCode: demoPreview }),
+    !user || access.readOnly || user.id !== access.userId || es.event.demoMode
+      ? false
+      : sponsorReportAvailable(prisma, { id: es.id, eventId: es.eventId, sponsorId: es.sponsorId }),
   ]);
 
   const registrationFacts = new Map(
@@ -505,6 +509,7 @@ export default async function SponsorshipDetailPage({
     <>
       <SponsorDashboard
         eventSponsor={dashboardEventSponsor}
+        reportAvailable={reportAvailable}
         companyProfile={user && es.reps?.length ? (<>
           <CompanyProfilePanel
             eventSponsorId={es.id}

@@ -10,7 +10,7 @@ import { isAnonymizedEmail } from '@/lib/data-subject-rights/alias';
 import { prisma } from '@/lib/db';
 import type { IdentityActor } from '@/lib/identity/types';
 import { withOpenedLeadContactFields } from '@/lib/lead-contact-encryption';
-import { emailIsOnSponsorRecord } from '@/lib/partner-onboarding-core';
+import { lockSponsorExportAccess } from '@/lib/sponsor-export-access';
 import { escapeCsvField } from '@/lib/reports/csv';
 import { sponsorAccessForUser, type SponsorAccess } from '@/lib/sponsor-access';
 import {
@@ -35,31 +35,6 @@ export function leadCsvRow(contact: Contact) {
     // Some spreadsheet readers discard controls and invisible prefixes.
     return escapeCsvField(/^[\s\p{Cc}\p{Cf}]*[=+@-]/u.test(raw) ? "'" + raw : raw);
   }).join(',');
-}
-
-// Recheck the exact portal grant after entering the transaction. Hold the
-// sponsorship, demo flag and granting rows through the audit commit.
-async function lockAccess(tx: Tx, id: string, user: IdentityActor, grant?: SponsorAccess) {
-  const [scope] = await tx.$queryRaw<SponsorAccess[]>`
-    SELECT s.id, s."eventId", s."sponsorId"
-    FROM "EventSponsor" s JOIN "Event" e ON e.id = s."eventId"
-    WHERE s.id = ${id} AND e."demoMode" = false FOR SHARE OF s, e`;
-  if (!scope || user.role === 'admin') return scope;
-  if (!grant || grant.eventId !== scope.eventId || grant.sponsorId !== scope.sponsorId) return null;
-  const members = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "EventSponsorRep" WHERE "eventSponsorId" = ${id}
-      AND "clerkUserId" = ${user.id} AND "isSponsorAdmin" AND "removedAt" IS NULL FOR SHARE`;
-  if (members.length) return scope;
-  if (!user.email) return null;
-  // FOR UPDATE also prevents insertion of a first contact (which would
-  // replace the legacy embedded email as the authoritative contact list).
-  const [sponsor] = await tx.$queryRaw<{ contactEmail: string }[]>`
-    SELECT "contactEmail" FROM "Sponsor" WHERE id = ${scope.sponsorId}
-      AND "clerkUserId" = ${user.id} FOR UPDATE`;
-  if (!sponsor) return null;
-  const contacts = await tx.$queryRaw<{ email: string }[]>`
-    SELECT email FROM "OrgPartnerContact" WHERE "sponsorId" = ${scope.sponsorId} FOR SHARE`;
-  return emailIsOnSponsorRecord(user.email, sponsor, contacts) ? scope : null;
 }
 
 // Both booth capture branches write BOOTH_SCAN without registrationId.
@@ -190,7 +165,7 @@ export async function exportSponsorLeads(id: string, user: IdentityActor) {
     (await sponsorAccessForUser(user.id, user.email, { id })).find(row => row.id === id);
   if (!grant && user.role !== 'admin') return null;
   return prisma.$transaction(async tx => {
-    const scope = await lockAccess(tx, id, user, grant);
+    const scope = await lockSponsorExportAccess(tx, id, user, grant);
     if (!scope) return null;
     const rows = await eligibleRows(tx, scope.eventId, await readCaptures(tx, scope));
     await tx.auditLog.create({

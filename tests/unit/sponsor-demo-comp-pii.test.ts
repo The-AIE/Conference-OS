@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   access: vi.fn(),
+  report: vi.fn(),
   currentUser: vi.fn(),
   eventSponsorFindUnique: vi.fn(),
   compTicketFindMany: vi.fn(),
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/sponsor-access", async original => ({
   ...await original<object>(), sponsorAccessForUser: mocks.sponsorAccessForUser,
 }));
+vi.mock("@/lib/sponsor-report-access", () => ({ sponsorReportAvailable: mocks.report }));
 vi.mock("@/lib/auth", () => ({
   requireAuthOrDemoEventSponsor: mocks.access,
   requireAdminOrDemoEvent: vi.fn(),
@@ -137,6 +139,7 @@ type DashboardProps = {
   passesPanel: CompPassesPanel;
   addOns: Array<Record<string, unknown>>;
   compUsage: Record<string, unknown>;
+  reportAvailable: boolean;
 };
 
 type SponsorPageElement = ReactElement<{
@@ -154,6 +157,7 @@ function passesFrom(page: SponsorPageElement): CompPassesPanel {
 describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.report.mockResolvedValue(false);
     mocks.currentUser.mockResolvedValue({
       id: "owner-user",
       email: "owner@example.com",
@@ -364,6 +368,8 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       summaryLabel: "1 claimed · 0 of 1 remaining",
       tierTicketsIncluded: 1,
     });
+    expect(props.reportAvailable).toBe(false);
+    expect(mocks.report).not.toHaveBeenCalled();
     expect(props.addOns).toEqual([
       expect.objectContaining({ id: "addon-real", purchaseCount: 2 }),
     ]);
@@ -425,6 +431,17 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     mocks.sponsorAccessForUser.mockResolvedValue([]);
     await expect(SponsorshipDetailPage(pageProps())).rejects.toThrow("NEXT_REDIRECT:/sponsor");
     expect(mocks.eventSponsorFindUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])("projects only current report eligibility (%s) for the authorized sponsor", async allowed => {
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
+    const es = await mocks.eventSponsorFindUnique();
+    mocks.eventSponsorFindUnique.mockResolvedValue({ ...es, event: { ...es.event, demoMode: false } });
+    mocks.report.mockResolvedValue(allowed);
+    const page = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
+    expect(mocks.report).toHaveBeenCalledWith(expect.anything(),
+      { id: EVENT_SPONSOR_ID, eventId: "event-demo", sponsorId: "sponsor-real" });
+    expect(dashboardPropsFrom(page).reportAvailable).toBe(allowed);
   });
 
   it("keeps site admin access without a sponsor assignment", async () => {
