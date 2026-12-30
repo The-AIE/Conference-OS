@@ -52,6 +52,7 @@ repository's public tracker; use a full URL when the prose intends a clickable l
 | Install content pack (prospectus, chrome, homepage, assets) | [`content-pack.md`](./content-pack.md) |
 | Changing `prisma/schema.prisma` | [`runbooks/query-indexes.md`](./runbooks/query-indexes.md), and the schema rules in [`../AGENTS.md`](../AGENTS.md) |
 | Test gates | [`testing-strategy.md`](./testing-strategy.md) |
+| Risk tiers, merge evidence and escalation cadence | [`runbooks/risk-based-development.md`](./runbooks/risk-based-development.md) |
 | Shipping an organizer/attendee-facing change | Update the relevant [`user/`](./user/) guide before the issue closes. Convention (issue #989), not a hard CI gate like the API catalog's — a feature still churning through review rounds shouldn't get user-facing prose written against behavior that's still moving. |
 
 ### If something is on fire
