@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   sponsorAccessForUser: vi.fn(),
   effectiveBenefits: vi.fn(),
   listBooths: vi.fn(),
+  availability: vi.fn(),
   getCompTicketUsage: vi.fn(),
   sponsorFindFirst: vi.fn(),
 }));
@@ -122,7 +123,12 @@ function pageProps() {
   };
 }
 
+vi.mock("@/lib/services/sponsor-pass-availability", () => ({
+  sponsorPassAvailability: mocks.availability,
+}));
+
 type DashboardProps = {
+  ticketTypes: unknown[];
   // #876: the profile panel is followed by the company contacts panel.
   companyProfile: ReactElement<{
     children: [ReactElement<{ company: object }>, ReactElement<Record<string, unknown>>];
@@ -265,6 +271,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         checkInAt: null,
       },
     ]);
+    mocks.availability.mockResolvedValue(null);
     mocks.ticketTypeFindMany.mockResolvedValue([
       { id: "ticket-real", name: "Sponsor pass", isComped: true, price: 0 },
     ]);
@@ -346,6 +353,8 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         virtualBooth: null,
       }),
     );
+    expect(mocks.availability).not.toHaveBeenCalled();
+    expect(props.ticketTypes).toEqual([]);
     expect(props.compUsage).not.toHaveProperty("overrideAllotment");
     expect(props.compUsage).toEqual({
       allotment: 1,
@@ -467,6 +476,19 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     mocks.sponsorFindFirst.mockResolvedValue(null);
     const raced = await SponsorshipDetailPage(pageProps()) as SponsorPageElement;
     expect(dashboardPropsFrom(raced).companyProfile?.props.children[1]).toBeNull();
+  });
+
+  it("sends only permitted choices and their remaining counts to the owner", async () => {
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
+    mocks.ticketTypeFindMany.mockResolvedValue([
+      { id: "ticket-real", name: "Sponsor pass", isComped: true, price: 0 },
+      { id: "hidden", name: "Private", isComped: false, price: 999 },
+    ]);
+    mocks.availability.mockResolvedValue(new Map([["ticket-real", 2]]));
+    const props = dashboardPropsFrom(await SponsorshipDetailPage(pageProps()) as SponsorPageElement);
+    expect(mocks.availability).toHaveBeenCalledWith(expect.anything(),
+      { eventId: "event-demo", eventSponsorId: EVENT_SPONSOR_ID }, OVERRIDE_ALLOTMENT - 1);
+    expect(props.ticketTypes).toEqual([{ id: "ticket-real", name: "Sponsor pass", isComped: true, remaining: 2 }]);
   });
 
   it("shows only the claimed attendee name to the owning sponsor", async () => {

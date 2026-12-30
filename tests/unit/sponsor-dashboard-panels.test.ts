@@ -177,3 +177,23 @@ it('keeps release available without offering confirmation after booth eligibilit
   expect(mocks.release).toHaveBeenCalledTimes(2);
   expect(mocks.confirm).not.toHaveBeenCalled();
 });
+
+it('caps the selected type and drops stale choices after a refresh', async () => {
+  const data = { ...props(), ticketTypes: [
+    { id: 't1', name: 'GA', isComped: false, remaining: 2 },
+    { id: 't2', name: 'Comp', isComped: true, remaining: 1 },
+  ] };
+  const view = render(createElement(SponsorDashboard, data));
+  const count = screen.getByLabelText('Number of claim links');
+  expect(count.getAttribute('max')).toBe('1');
+  expect(screen.getByRole('option', { name: /Comp .*1 remaining/ })).toBeTruthy();
+  fireEvent.change(count, { target: { value: '2' } });
+  fireEvent.click(screen.getByRole('button', { name: /Generate 2 links/ }));
+  expect(mocks.allocate).not.toHaveBeenCalled();
+  view.rerender(createElement(SponsorDashboard, { ...data, ticketTypes: data.ticketTypes.slice(0, 1) }));
+  expect(count.getAttribute('max')).toBe('2');
+  mocks.allocate.mockResolvedValue({ success: true, seats: [] });
+  fireEvent.click(screen.getByRole('button', { name: /Generate 2 links/ }));
+  await flush();
+  expect(mocks.allocate).toHaveBeenCalledWith('es-1', { ticketTypeId: 't1', count: 2, expiryDays: 30 });
+});

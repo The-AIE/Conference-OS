@@ -144,7 +144,7 @@ export default function SponsorClaimClient({ seat }: { seat: SeatData }) {
                   >
                     <option value="">Select</option>
                     {q.options.map((option) => (
-                      <option key={option}>{option}</option>
+                      <option key={option} value={option}>{option}</option>
                     ))}
                   </select>
                 ) : q.type === "MULTISELECT" ? (
@@ -164,7 +164,7 @@ export default function SponsorClaimClient({ seat }: { seat: SeatData }) {
                     className="mt-1 min-h-28 w-full rounded border px-3 py-2"
                   >
                     {q.options.map((option) => (
-                      <option key={option}>{option}</option>
+                      <option key={option} value={option}>{option}</option>
                     ))}
                   </select>
                 ) : q.type === "CHECKBOX" ? (

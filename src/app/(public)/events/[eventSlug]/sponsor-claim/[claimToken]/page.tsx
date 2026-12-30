@@ -7,6 +7,7 @@ import { findCompTicketByClaimToken } from "@/lib/services/sponsorship-read";
 import { compClaimUnavailableReason } from "@/lib/services/sponsorship";
 import { TokenFlowState } from "@/components/token-flow-state";
 import { buildSignInUrl } from "@/lib/auth-redirect";
+import { CLAIM_UNAVAILABLE, sponsorClaimRequirements } from "@/lib/services/sponsor-claim-requirements";
 import SponsorClaimClient from "./claim-client";
 
 export const dynamic = "force-dynamic";
@@ -44,21 +45,34 @@ export default async function SponsorCompClaimPage({
     );
   }
 
-  let ticketTypeName = "Event pass";
-  if (seat.ticketTypeId) {
-    const tt = await prisma.ticketType.findUnique({
-      where: { id: seat.ticketTypeId },
-      select: { name: true },
-    });
-    if (tt) ticketTypeName = tt.name;
-  }
-
-  const unavailable = compClaimUnavailableReason({
+  const statusError = compClaimUnavailableReason({
     status: seat.status,
     claimTokenExpiresAt: seat.claimTokenExpiresAt,
     eventSlug: seat.event.slug,
     expectedEventSlug: eventSlug,
   });
+  const requirements = !statusError && seat.ticketTypeId
+    ? await sponsorClaimRequirements(prisma, {
+        eventId: seat.event.id, eventSponsorId: seat.eventSponsor.id, ticketTypeId: seat.ticketTypeId,
+      }, seat.event.registrationQuestions).catch(() => null)
+    : null;
+  const ticket = requirements && seat.ticketTypeId
+    ? await prisma.ticketType.findFirst({
+        where: { id: seat.ticketTypeId, eventId: seat.event.id },
+        select: { name: true },
+      })
+    : null;
+  if (!requirements || !ticket) {
+    return (
+      <TokenFlowState
+        tone="invalid"
+        title="Pass unavailable"
+        message={statusError ?? CLAIM_UNAVAILABLE}
+        eventSlug={eventSlug}
+        eventName={seat.event.name}
+      />
+    );
+  }
 
   const payload = {
     claimToken,
@@ -67,13 +81,13 @@ export default async function SponsorCompClaimPage({
       ? seat.claimTokenExpiresAt.toISOString()
       : null,
     ticketTypeId: seat.ticketTypeId,
-    ticketTypeName,
-    unavailable,
+    ticketTypeName: ticket.name,
+    unavailable: null,
     sponsorCompanyName: seat.eventSponsor.sponsor.companyName,
     event: {
       slug: seat.event.slug,
       name: seat.event.name,
-      registrationQuestions: seat.event.registrationQuestions,
+      registrationQuestions: requirements.questions,
     },
   };
 

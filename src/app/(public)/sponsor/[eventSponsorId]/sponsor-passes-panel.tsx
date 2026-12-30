@@ -59,15 +59,23 @@ export default function SponsorPassesPanel({
   const [allocateExpiryDays, setAllocateExpiryDays] = useState('30');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const selected = ticketTypes.find(t => t.id === allocateTicketTypeId)
+    ?? ticketTypes.find(t => t.isComped) ?? ticketTypes[0];
+  const maxLinks = Math.min(compUsage.remaining, selected?.remaining ?? compUsage.remaining, 100);
+
   const generateLinks = () => {
     setError(null);
-    const count = parseInt(allocateCount || '0', 10);
-    if (!allocateTicketTypeId) {
+    const count = Number(allocateCount);
+    if (!selected) {
       setError('Choose a ticket type for the complimentary passes.');
       return;
     }
-    if (!Number.isFinite(count) || count < 1) {
+    if (!Number.isInteger(count) || count < 1) {
       setError('Enter how many claim links to generate (at least 1).');
+      return;
+    }
+    if (count > maxLinks) {
+      setError(`You can generate up to ${maxLinks} links for this type at a time.`);
       return;
     }
     const expiryDays = allocateExpiryDays.trim()
@@ -75,7 +83,7 @@ export default function SponsorPassesPanel({
       : null;
     startTransition(async () => {
       const result = await allocateCompTicketsAction(eventSponsorId, {
-        ticketTypeId: allocateTicketTypeId,
+        ticketTypeId: selected.id,
         count,
         expiryDays:
           expiryDays != null && Number.isFinite(expiryDays) && expiryDays > 0
@@ -84,6 +92,7 @@ export default function SponsorPassesPanel({
       });
       if (!result.success) {
         setError(result.error || 'Could not generate claim links');
+        router.refresh();
         return;
       }
       setFreshLinks(
@@ -129,7 +138,7 @@ export default function SponsorPassesPanel({
               <p className="text-xs font-medium text-gray-800">Generate claim links</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <select
-                  value={allocateTicketTypeId}
+                  value={selected?.id ?? ''}
                   onChange={(e) => setAllocateTicketTypeId(e.target.value)}
                   className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
                   aria-label="Ticket type for complimentary passes"
@@ -138,13 +147,14 @@ export default function SponsorPassesPanel({
                     <option key={t.id} value={t.id}>
                       {t.name}
                       {t.isComped ? ' (comp)' : ''}
+                      {t.remaining != null ? ` · ${t.remaining} remaining` : ''}
                     </option>
                   ))}
                 </select>
                 <input
                   type="number"
                   min={1}
-                  max={compUsage.remaining}
+                  max={maxLinks}
                   value={allocateCount}
                   onChange={(e) => setAllocateCount(e.target.value)}
                   className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"

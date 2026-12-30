@@ -73,9 +73,22 @@ describe('rolled-back claim races do not invalidate public counts (#1832)', () =
       event: {
         findUnique: vi.fn().mockResolvedValue({ id: 'event-1', slug: 'summit' }),
       },
-      sponsorCompTicket: {
+      eventSponsor: {
         findFirst: vi.fn().mockResolvedValue({
-          id: 'comp-1',
+          id: 'sponsor-1', eventId: 'event-1', tierId: 'tier-1', addOns: [],
+        }),
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'sponsor-1', eventId: 'event-1', notes: null, customBenefits: null,
+          tier: { ticketsIncluded: 1 }, event: { slug: 'summit' },
+        }),
+      },
+      sponsorEntitlementPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
+      sponsorTicketRule: { findMany: vi.fn().mockResolvedValue([]) },
+      sponsorEntitlementSource: { findMany: vi.fn().mockResolvedValue([]) },
+      sponsorCompTicket: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'comp-1', status: 'ALLOCATED', claimedByRegistrationId: null }]),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'comp-1', eventSponsorId: 'sponsor-1',
           eventId: 'event-1',
           ticketTypeId: 'ticket-1',
           status: 'ALLOCATED',
@@ -184,9 +197,22 @@ describe('invite and sponsor comp claims refuse duplicates with the explicit mes
       event: {
         findUnique: vi.fn().mockResolvedValue({ id: 'event-1', slug: 'summit' }),
       },
-      sponsorCompTicket: {
+      eventSponsor: {
         findFirst: vi.fn().mockResolvedValue({
-          id: 'comp-1',
+          id: 'sponsor-1', eventId: 'event-1', tierId: 'tier-1', addOns: [],
+        }),
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'sponsor-1', eventId: 'event-1', notes: null, customBenefits: null,
+          tier: { ticketsIncluded: 1 }, event: { slug: 'summit' },
+        }),
+      },
+      sponsorEntitlementPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
+      sponsorTicketRule: { findMany: vi.fn().mockResolvedValue([]) },
+      sponsorEntitlementSource: { findMany: vi.fn().mockResolvedValue([]) },
+      sponsorCompTicket: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'comp-1', status: 'ALLOCATED', claimedByRegistrationId: null }]),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'comp-1', eventSponsorId: 'sponsor-1',
           eventId: 'event-1',
           ticketTypeId: 'ticket-1',
           status: 'ALLOCATED',

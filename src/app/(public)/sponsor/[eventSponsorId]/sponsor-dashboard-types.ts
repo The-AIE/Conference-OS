@@ -19,6 +19,7 @@ export type TicketTypeOption = {
   id: string;
   name: string;
   isComped: boolean;
+  remaining?: number;
 };
 
 export type DashboardBooth = {

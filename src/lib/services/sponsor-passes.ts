@@ -20,6 +20,10 @@ import {
   issueCompClaimToken,
   compClaimUnavailableReason,
 } from "@/lib/sponsor-comp-tickets";
+import { isDriverSerializationConflict } from "@/lib/serializable-retry-policy";
+import { CLAIM_UNAVAILABLE, sponsorClaimRequirements } from "@/lib/services/sponsor-claim-requirements";
+import { sponsorPassAvailability } from "@/lib/services/sponsor-pass-availability";
+import { appError } from "@/lib/errors";
 import { assertCanConsumeSponsorPasses } from "@/lib/partner-pass-budget";
 import {
   createRegistrationInInventoryTransaction,
@@ -94,11 +98,17 @@ export async function allocateCompTicketsWithClient(client: Pick<typeof prisma, 
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
   try {
     return await withSerializableRetryWithClient(client, async (tx) => {
-      await assertCanConsumeSponsorPasses(tx, {
+      const budget = await assertCanConsumeSponsorPasses(tx, {
         eventId: data.eventId,
         eventSponsorId: es.id,
         count: data.count,
       });
+      const available = await sponsorPassAvailability(tx, {
+        eventId: data.eventId, eventSponsorId: es.id,
+      }, budget.remaining);
+      if (available !== null && (available.get(ticketType.id) ?? 0) < data.count) {
+        throw appError("ERR_API_001", { message: "That ticket type or quantity is unavailable." });
+      }
       const created: AllocatedCompTicket[] = [];
       for (let i = 0; i < data.count; i += 1) {
         const issued = issueCompClaimToken({
@@ -274,12 +284,33 @@ export async function claimCompTicket(input: ClaimCompTicketInput): Promise<{
           conditionalEquals: true,
         },
       });
+      const requirements = await sponsorClaimRequirements(tx, {
+        eventId: event.id, eventSponsorId: seat.eventSponsorId, ticketTypeId: seat.ticketTypeId,
+      }, questions).catch((error: unknown) => {
+        if (isDriverSerializationConflict(error)) throw error;
+        return null;
+      });
+      if (!requirements) throw new Error(`CLAIM:${CLAIM_UNAVAILABLE}`);
       const validation = validateRegistrationAnswers(
-        questions,
+        requirements.questions,
         seat.ticketTypeId,
         input.answers ?? {}
       );
       if (!validation.ok) throw new Error(`CLAIM:${validation.error}`);
+
+      // Hidden questions are omitted by general validation, even for forged answers.
+      if (requirements.trainingId !== null) {
+        const trainingId = requirements.trainingId;
+        const stored = validation.values.find(answer => answer.questionId === trainingId)?.value;
+        const submitted = input.answers?.[trainingId];
+        // General SELECT validation trims input before checking membership.
+        // A stale or direct submission must not resolve to a different option.
+        if (stored === undefined || (Array.isArray(stored)
+          ? !Array.isArray(submitted) || stored.length !== submitted.length || stored.some((v, i) => v !== submitted[i])
+          : stored !== submitted)) {
+          throw new Error("CLAIM:Select a training option for this pass.");
+        }
+      }
 
       // Leave a sponsor pass unclaimed when its email already owns a registration.
       await assertNoActiveRegistration(seat.eventId, email, tx);

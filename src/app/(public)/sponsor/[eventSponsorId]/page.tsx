@@ -21,6 +21,7 @@ import {
   getCompTicketUsage,
   listBoothsForSponsor,
 } from "@/lib/services/sponsorship-read";
+import { sponsorPassAvailability } from "@/lib/services/sponsor-pass-availability";
 import { shapeCompPasses } from "@/lib/sponsor-comp-passes";
 import { buildSponsorSuccessChecklist } from "@/lib/success-checklists";
 import {
@@ -327,6 +328,13 @@ export default async function SponsorshipDetailPage({
     ? computeCompAllotmentUsage(allotment, passes)
     : compUsage;
 
+  const available = demoPreview || !compUsage ? new Map<string, number>()
+    : await sponsorPassAvailability(prisma, { eventId: es.eventId, eventSponsorId: es.id }, compUsage.remaining);
+  const passChoices = eventTicketTypes.flatMap(({ id, name, isComped }) => {
+    const remaining = available === null ? dashboardCompUsage.remaining : available.get(id) ?? 0;
+    return remaining > 0 ? [{ id, name, isComped, remaining }] : [];
+  });
+
   const benefitsCompletedCount = effectiveBenefits.filter((b) =>
     effectiveStatuses.some((s) => s.benefitId === b.id && s.completed)
   ).length;
@@ -530,7 +538,7 @@ export default async function SponsorshipDetailPage({
         }))}
         passesPanel={dashboardPassesPanel}
         compUsage={{
-          allotment,
+          allotment: dashboardCompUsage.allotment,
           claimed: dashboardCompUsage.claimed,
           open: dashboardCompUsage.open,
           remaining: dashboardCompUsage.remaining,
@@ -540,11 +548,7 @@ export default async function SponsorshipDetailPage({
             ? { overrideAllotment: compUsage.overrideAllotment }
             : {}),
         }}
-        ticketTypes={eventTicketTypes.map((ticketType) => ({
-          id: ticketType.id,
-          name: ticketType.name,
-          isComped: ticketType.isComped,
-        }))}
+        ticketTypes={passChoices}
         successChecklist={successChecklist}
         partnerDiscount={partnerDiscount}
         partnerPagePath={partnerPagePath}

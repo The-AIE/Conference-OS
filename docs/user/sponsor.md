@@ -156,6 +156,20 @@ an invitation.
 A visible edit control does not guarantee write permission. In Demo Mode,
 server guards reject sponsor mutations even when the full interface is shown.
 
+When the organizer sets limits by ticket type, **Generate claim links** shows
+only the types you can still issue. Conference and training passes have
+separate limits and share your overall allotment. Other sponsors may also
+be issuing links. If availability changes, check the updated counts before
+trying again. A link does not reserve a seat in public registration.
+
+## Claim a complimentary pass
+
+Open your private link and complete the required fields. For a training pass,
+choose a workshop if prompted. The event checks your sponsor's current
+allowance and available seats again when you submit. If the pass becomes
+unavailable, contact your sponsor before trying another link. A failed
+claim does not register you or use a seat.
+
 ## Booths, offers, and assets
 
 Use approved image, video, PDF, and URL assets. Check that links use HTTPS, that

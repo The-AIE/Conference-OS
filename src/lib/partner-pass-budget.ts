@@ -10,6 +10,7 @@
  */
 
 import type { Prisma } from "@prisma/client";
+import { partnerLinkMarker } from "@/lib/community-partner-link";
 import { parseCommunityPartnerNotes } from "@/lib/community-partners-core";
 import {
   computeCompAllotmentUsage,
@@ -155,15 +156,18 @@ export function resolveCommunityPartnerLink(input: {
     id: string;
     eventId: string;
     notes: string | null | undefined;
+    affiliateOrganizationId?: string | null;
   } | null;
   affiliateOrg: {
     id: string;
     eventId: string;
     notes: string | null | undefined;
+    eventSponsor?: { id: string } | null;
   } | null;
 }): PartnerLinkStatus {
-  const sponsorMeta = parseCommunityPartnerNotes(input.eventSponsor?.notes);
-  const orgMeta = parseCommunityPartnerNotes(input.affiliateOrg?.notes);
+  const sponsorMeta = partnerLinkMarker(input.eventSponsor?.notes);
+  const orgMeta = partnerLinkMarker(input.affiliateOrg?.notes);
+  if (!sponsorMeta || !orgMeta) return "invalid";
   const sponsorMarked = Boolean(input.eventSponsor && sponsorMeta.isCommunityPartner);
   const orgMarked = Boolean(input.affiliateOrg && orgMeta.isCommunityPartner);
 
@@ -172,6 +176,13 @@ export function resolveCommunityPartnerLink(input: {
   if (input.eventSponsor.eventId !== input.eventId) return "invalid";
   if (input.affiliateOrg.eventId !== input.eventId) return "invalid";
   if (!sponsorMarked || !orgMarked) return "invalid";
+
+  // A typed link alone does not activate legacy pass workflows. When
+  // reciprocal markers exist they must agree with both ends of #869.
+  const typedOrg = input.eventSponsor.affiliateOrganizationId ?? null;
+  const typedOwner = input.affiliateOrg.eventSponsor?.id ?? null;
+  if (typedOrg !== null && typedOrg !== input.affiliateOrg.id) return "invalid";
+  if (typedOwner !== (typedOrg === null ? null : input.eventSponsor.id)) return "invalid";
 
   const sponsorPointsToOrg = sponsorMeta.affiliateOrgId === input.affiliateOrg.id;
   const orgPointsToSponsor = orgMeta.eventSponsorId === input.eventSponsor.id;
@@ -282,6 +293,8 @@ export async function readSponsorPassBudget(
       id: true,
       eventId: true,
       notes: true,
+      affiliateOrganizationId: true,
+      affiliateOrganization: { select: { notes: true } },
       customBenefits: true,
       tier: { select: { ticketsIncluded: true } },
       event: { select: { slug: true } },
@@ -296,7 +309,10 @@ export async function readSponsorPassBudget(
     : null;
   const sponsorMeta = parseCommunityPartnerNotes(eventSponsor.notes);
 
-  if (!sponsorMeta.isCommunityPartner || !honorOverride) {
+  // A typed relationship alone keeps the ordinary tier. A marker on
+  // either end requires reciprocal validation before using any allowance.
+  const partnerMarked = parseCommunityPartnerNotes(eventSponsor.affiliateOrganization?.notes).isCommunityPartner;
+  if ((!sponsorMeta.isCommunityPartner && !partnerMarked) || !honorOverride) {
     const allotment = resolveCompAllotment({
       tierTicketsIncluded: eventSponsor.tier.ticketsIncluded,
       customBenefits: honorOverride ? eventSponsor.customBenefits : null,
@@ -313,10 +329,11 @@ export async function readSponsorPassBudget(
     };
   }
 
-  const org = sponsorMeta.affiliateOrgId
+  const orgId = sponsorMeta.affiliateOrgId ?? eventSponsor.affiliateOrganizationId;
+  const org = orgId
     ? await client.affiliateOrganization.findFirst({
-        where: { id: sponsorMeta.affiliateOrgId, eventId: eventSponsor.eventId },
-        select: { id: true, eventId: true, notes: true, quota: true, name: true },
+        where: { id: orgId, eventId: eventSponsor.eventId },
+        select: { id: true, eventId: true, notes: true, quota: true, name: true, eventSponsor: { select: { id: true } } },
       })
     : null;
   const linkStatus = resolveCommunityPartnerLink({
@@ -368,14 +385,14 @@ export async function readAffiliatePartnerPassBudget(
 ): Promise<PartnerPassBudgetSnapshot & { orgName: string; orgQuota: number }> {
   const org = await client.affiliateOrganization.findFirst({
     where: { id: input.affiliateOrganizationId, eventId: input.eventId },
-    select: { id: true, eventId: true, notes: true, quota: true, name: true },
+    select: { id: true, eventId: true, notes: true, quota: true, name: true, eventSponsor: { select: { id: true, notes: true } } },
   });
   if (!org) {
     throw new PartnerPassBudgetError("Affiliate organization not found for this event.");
   }
 
   const orgMeta = parseCommunityPartnerNotes(org.notes);
-  if (!orgMeta.isCommunityPartner) {
+  if (!orgMeta.isCommunityPartner && !parseCommunityPartnerNotes(org.eventSponsor?.notes).isCommunityPartner) {
     const scholarships = await loadActiveScholarshipGrants(client, input.eventId, org.id);
     const seats = await loadAffiliateIssuedClaimedSeats(client, input.eventId, org.id);
     const allotment = floorCount(org.quota);
@@ -401,6 +418,7 @@ export async function readAffiliatePartnerPassBudget(
           id: true,
           eventId: true,
           notes: true,
+          affiliateOrganizationId: true,
           customBenefits: true,
           tier: { select: { ticketsIncluded: true } },
         },

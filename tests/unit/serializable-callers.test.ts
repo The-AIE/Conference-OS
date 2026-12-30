@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import type * as EventPermission from '@/lib/event-permission';
+import type * as DemoGuard from '@/lib/demo-mode-guard';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 
@@ -13,15 +15,18 @@ vi.mock('@/lib/identity/clerk-invitations', () => ({ createClerkInvitations: () 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: async () => m.actor.id, getCurrentUser: async () => m.actor,
   requirePageActor: async () => m.actor,
-  requireAuthOrDemoEventSponsor: async () => ({ readOnly: false }),
+  requireAuthOrDemoEventSponsor: async () => ({ mode: 'user', userId: m.actor.id, readOnly: false }),
 }));
 vi.mock('@/lib/event-permission', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/event-permission')>(),
+  ...await importOriginal<typeof EventPermission>(),
   requireEventPermission: vi.fn(), requireSiteAdmin: async () => m.actor.id,
 }));
 vi.mock('@/lib/crm/subject', () => ({ resolveCrmSubject: async () => ({ kind: 'SPEAKER', id: 'speaker' }) }));
 vi.mock('@/lib/test-mode-server', () => ({ getCurrentUserOrTestIdentity: async () => m.actor }));
-vi.mock('@/lib/demo-mode-guard', () => ({ assertNotDemoEvent: vi.fn() }));
+vi.mock('@/lib/demo-mode-guard', async (importOriginal) => ({
+  ...await importOriginal<typeof DemoGuard>(),
+  assertNotDemoEvent: vi.fn(),
+}));
 vi.mock('@/lib/session-reminders-dispatch', () => ({ cancelSessionReminder: m.effect, scheduleReminderForSignupId: m.effect }));
 vi.mock('next/cache', () => ({ revalidatePath: m.effect, revalidateTag: m.effect, unstable_cache: (fn: unknown) => fn }));
 vi.mock('@/lib/db', () => ({ prisma: {
@@ -189,8 +194,23 @@ it('redemption retries only database work and revokes the provider invite once a
 });
 
 
+function unconfiguredCompPolicy() {
+  return {
+    sponsorEntitlementPolicy: { findUnique: async () => null },
+    sponsorTicketRule: { findMany: async () => [] },
+    sponsorEntitlementSource: { findMany: async () => [] },
+  };
+}
+
+async function readCompSponsor({ where }: { where: { id: string; eventId: string } }) {
+  expect(where).toEqual({ id: 'sponsor', eventId: 'event' });
+  return { id: 'sponsor', eventId: 'event', tierId: 'tier', addOns: [] };
+}
+
 it('comp allocation re-reads an override between attempts and cannot overshoot the new cap', async () => {
   let attempts = 0;
+  m.read.mockResolvedValueOnce({ id: 'sponsor', eventId: 'event', event: { slug: 'event' } })
+    .mockResolvedValueOnce({ id: 'ticket', name: 'General' });
   const created: unknown[] = [];
   const current = vi.fn().mockResolvedValueOnce({
     id: 'sponsor', eventId: 'event', notes: null, tier: { ticketsIncluded: 3 }, customBenefits: null,
@@ -202,7 +222,7 @@ it('comp allocation re-reads an override between attempts and cannot overshoot t
   m.transaction.mockImplementation(async run => {
     attempts++;
     const pending: unknown[] = [];
-    const result = await run({ eventSponsor: { findUnique: current }, sponsorCompTicket: {
+    const result = await run({ ...unconfiguredCompPolicy(), eventSponsor: { findFirst: readCompSponsor, findUnique: current }, sponsorCompTicket: {
       findMany: async () => [], create: async ({ data }: { data: unknown }) => { pending.push(data); return { id: 'seat', status: 'ALLOCATED' }; },
     } });
     if (attempts === 1) throw conflict();
@@ -288,7 +308,7 @@ it.each(adapterConflicts)('comp allocation reruns the callback after adapter rol
   m.read.mockResolvedValue({ id: 'sponsor', eventId: 'event', event: { slug: 'event' }, tier: { ticketsIncluded: 1 }, compTickets: [{ status: 'ALLOCATED' }] });
   m.transaction.mockImplementation(async run => {
     const pending: unknown[] = [];
-    const result = await run({ eventSponsor: { findFirst: async () => ({ tier: { ticketsIncluded: 1 } }), findUnique: async () => ({ id: 'sponsor', eventId: 'event', notes: null, customBenefits: null, tier: { ticketsIncluded: 1 }, event: { slug: 'event' } }) }, sponsorCompTicket: {
+    const result = await run({ ...unconfiguredCompPolicy(), eventSponsor: { findFirst: readCompSponsor, findUnique: async () => ({ id: 'sponsor', eventId: 'event', notes: null, customBenefits: null, tier: { ticketsIncluded: 1 }, event: { slug: 'event' } }) }, sponsorCompTicket: {
       findMany: async () => [], create: async ({ data }: { data: unknown }) => { pending.push(data); return { id: 'seat', status: 'ALLOCATED' }; },
     } });
     if (++attempts === 1) throw error;
@@ -359,14 +379,16 @@ it.each([
   ['portal', () => portal.allocateCompTicketsAction('sponsor', compInput)],
 ] as const)('%s allocation readback cannot masquerade as exhausted transaction work', async (_name, call) => {
   const before = { id: 'event', slug: 'event', eventId: 'event', name: 'General', event: { id: 'event', slug: 'event' } };
-  m.read.mockImplementation(async () => {
+  m.read.mockImplementation(async ({ where }: { where: { id?: string; slug?: string } }) => {
     if (m.transaction.mock.calls.length) throw conflict();
-    return before;
+    return { ...before, id: where.id ?? before.id };
   });
   m.transaction.mockImplementation(async (run) => {
     const seats: Array<{ id: string; status: string; claimedByRegistrationId: null }> = [];
     return run({
+      ...unconfiguredCompPolicy(),
       eventSponsor: {
+        findFirst: readCompSponsor,
         findUnique: async () => ({
           id: 'sponsor', eventId: 'event', notes: null, customBenefits: null,
           tier: { ticketsIncluded: 3 }, event: { slug: 'event' },
