@@ -16,6 +16,7 @@ import {
   evaluateOwnerAttestationPrerequisites,
   evaluateReviewEvidence,
   priorReviewedHeads,
+  implementerVendorsFromCommits,
 } from "./pr-review-evidence.mjs";
 import {
   classifyPullRequestRisk,
@@ -74,8 +75,11 @@ export function evaluateMergeReviewEvidence(args) {
     }),
   });
   // Keep the shared gate intact. This additional merge-only evaluation must
-  // authenticate the independent app through the same evaluator and policy,
+  // authenticate an independent reviewer through the same evaluator and policy,
   // without another provider, owner attestation, or carried head satisfying it.
+  // Any comment provider marked `independentReviewer` in the trust file may
+  // supply it, so one reviewer being offline does not stop the queue. Each must
+  // still be proven distinct from the implementer, by account or by vendor.
   const independent = evaluateReviewEvidence({
     ...args,
     checks: [],
@@ -86,7 +90,7 @@ export function evaluateMergeReviewEvidence(args) {
     equivalentHeadActors: {},
     trustConfig: {
       trustedCommentProviders: (args.trustConfig?.trustedCommentProviders ?? [])
-        .filter((provider) => provider.actor === "aie-independent-review[bot]"),
+        .filter((provider) => provider.independentReviewer === true),
     },
   });
   const comment = (args.comments ?? []).find(
@@ -670,7 +674,7 @@ export function decideMerge({
     evidence.independentReview.headSha !== headSha
   ) {
     return block(
-      `independent review requires authenticated aie-independent-review[bot] VERDICT: PASS for the exact current head ${headSha}`
+      `independent review requires an authenticated VERDICT: PASS for the exact current head ${headSha} from a trusted reviewer that did not write the change`
     );
   }
   if (
@@ -885,13 +889,26 @@ async function evaluatePullRequestEvidence({
   );
   const requiredCheckWorkflowPath = fileURLToPath(REQUIRED_CHECK_WORKFLOW_PATH);
   try {
-    const [trustConfig, comments, headCommit, requiredCheckWorkflow] =
-      await Promise.all([
-        readFile(trustConfigPath, "utf8").then(JSON.parse),
-        ghPaginated(`repos/${repo}/issues/${pullNumber}/comments?per_page=100`),
-        ghJson(`repos/${repo}/commits/${headSha}`),
-        readFile(requiredCheckWorkflowPath, "utf8"),
-      ]);
+    const [
+      trustConfig,
+      comments,
+      headCommit,
+      requiredCheckWorkflow,
+      pullRequestCommits,
+    ] = await Promise.all([
+      readFile(trustConfigPath, "utf8").then(JSON.parse),
+      ghPaginated(`repos/${repo}/issues/${pullNumber}/comments?per_page=100`),
+      ghJson(`repos/${repo}/commits/${headSha}`),
+      readFile(requiredCheckWorkflowPath, "utf8"),
+      ghPaginated(`repos/${repo}/pulls/${pullNumber}/commits?per_page=100`).catch(
+        () => null
+      ),
+    ]);
+    // Only a list ending at the evaluated head describes its implementers.
+    const implementerVendors =
+      normalize(pullRequestCommits?.at(-1)?.sha) === normalize(headSha)
+        ? implementerVendorsFromCommits(pullRequestCommits)
+        : null;
     const ownerLogin = ownerLoginFromRequiredCheckWorkflow(
       requiredCheckWorkflow
     );
@@ -952,6 +969,7 @@ async function evaluatePullRequestEvidence({
       pullRequestAuthor: pullRequest?.user?.login ?? null,
       equivalentHeads,
       equivalentHeadActors,
+      implementerVendors,
     });
   } catch (error) {
     return {

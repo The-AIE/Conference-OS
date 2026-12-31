@@ -238,9 +238,13 @@ name and logo policy.
   invalidates earlier review, so expect review on the final head.
 - Say what you tested and how. For UI changes include screenshots at desktop
   and mobile widths.
-- Changes to the database schema, payments, secrets handling, auth and
-  consent policy, CI workflows, or this file are reviewed by a maintainer
-  before merge. Production promotion and releases are handled by maintainers
+- A change merges on green required checks plus one passing review of the
+  exact head from an agent that wrote none of it. That covers schema,
+  payments, auth and consent changes too. The full rule is
+  [`docs/runbooks/risk-based-development.md`](docs/runbooks/risk-based-development.md).
+- Changes to the review and merge controls, CI workflows, or this file are
+  merged by a maintainer. Production migrations, production promotion and
+  releases are handled by maintainers
   ([`docs/RELEASING.md`](docs/RELEASING.md)); contributors never push to
   `release`.
 

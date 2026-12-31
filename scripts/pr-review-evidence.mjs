@@ -322,10 +322,26 @@ function latestTrustedDevinReview(
 // could implement head A, review head A, and have a *different* identity rebase
 // A into head B: at B the provider looks distinct from the current implementer,
 // and its own self-review of A would carry forward.
+//
+// A provider configured with `vendor` is an agent that reviews under an account
+// it shares with the work it reviews (both the Claude and the ChatGPT Codex
+// apps comment as the owner), so a login comparison cannot tell reviewer from
+// implementer. Its independence is measured by vendor instead: every commit in
+// the pull request must name who wrote it in an `Agent-Vendor` trailer, and
+// none may name this provider's vendor. A commit with no trailer leaves the
+// implementer unresolved, which never satisfies the gate.
 function implementerSeparation(
   provider,
-  { pullRequestAuthor, headCommitActors, reviewedHeadActors }
+  { pullRequestAuthor, headCommitActors, reviewedHeadActors, implementerVendors }
 ) {
+  if (typeof provider?.vendor === "string" && provider.vendor.length > 0) {
+    if (!Array.isArray(implementerVendors) || implementerVendors.length === 0) {
+      return "unresolved";
+    }
+    return implementerVendors.map(normalize).includes(normalize(provider.vendor))
+      ? "self"
+      : "distinct";
+  }
   if (provider?.requireDistinctImplementer !== true) return "unenforced";
   // `null` means the caller could not resolve who produced the reviewed head, so
   // independence from that implementer cannot be proven.
@@ -339,6 +355,57 @@ function implementerSeparation(
     .map(normalize);
   if (implementers.length === 0) return "unresolved";
   return implementers.includes(normalize(provider.actor)) ? "self" : "distinct";
+}
+
+const AGENT_VENDOR_TRAILER = /^Agent-Vendor:[ \t]+([a-z0-9][a-z0-9._-]{0,31})[ \t]*$/gim;
+const AUTHOR_CREDIT_TRAILER = /^(?:Co-authored-by|Patch-Author):[ \t]+(.+)$/gim;
+const CREDITED_AGENT_VENDORS = ["claude", "codex", "grok", "cursor", "devin", "gemini"];
+// GitHub lists at most this many commits for a pull request. A longer history
+// cannot be read in full, so its implementers are unresolved.
+export const PULL_REQUEST_COMMIT_LIMIT = 250;
+
+/**
+ * Vendors that wrote a pull request, from the `Agent-Vendor` trailer of each
+ * commit GitHub lists for it. Returns `null` when any commit names no vendor,
+ * or when the list is missing, empty or truncated. A commit may carry several
+ * trailers, for example when one agent applies another's patch. An agent named
+ * in a `Co-authored-by` or `Patch-Author` line is counted as an author too.
+ *
+ * A merge commit GitHub itself created through "Update branch" is skipped: its
+ * committer is `web-flow`, GitHub only creates it when the merge is clean, and
+ * it adds no content of its own. Any other merge commit must carry a trailer.
+ *
+ * The trailer is written by the commit's author, so this is defense in depth
+ * between cooperating agents, not a cryptographic identity boundary.
+ */
+export function implementerVendorsFromCommits(commits) {
+  if (!Array.isArray(commits) || commits.length === 0) return null;
+  if (commits.length >= PULL_REQUEST_COMMIT_LIMIT) return null;
+  const vendors = new Set();
+  for (const commit of commits) {
+    const parents = Array.isArray(commit?.parents) ? commit.parents.length : 0;
+    if (parents > 1 && normalize(commit?.committer?.login) === "web-flow") {
+      continue;
+    }
+    const message = String(commit?.commit?.message ?? "");
+    const found = [...message.matchAll(AGENT_VENDOR_TRAILER)].map((match) =>
+      normalize(match[1])
+    );
+    if (found.length === 0) return null;
+    for (const vendor of found) vendors.add(vendor);
+    // A credit line names a second author. When it names a known agent, that
+    // agent also wrote this commit and may not review it. Credits only add
+    // vendors: they never stand in for a missing Agent-Vendor trailer.
+    for (const credit of message.matchAll(AUTHOR_CREDIT_TRAILER)) {
+      const name = normalize(credit[1]);
+      for (const vendor of CREDITED_AGENT_VENDORS) {
+        if (new RegExp(`(^|[^a-z0-9])${vendor}([^a-z0-9]|$)`).test(name)) {
+          vendors.add(vendor);
+        }
+      }
+    }
+  }
+  return vendors.size > 0 ? [...vendors].sort() : null;
 }
 
 // GitHub's author_association is "OWNER" only when the commenter's account
@@ -477,6 +544,10 @@ export function evaluateReviewEvidence({
   // from this map resolves to `null` (unresolved) and cannot carry that
   // provider's evidence.
   equivalentHeadActors = {},
+  // Vendors named by the `Agent-Vendor` trailers of every commit in the pull
+  // request (see `implementerVendorsFromCommits`). `null` means they could not
+  // be resolved, and a vendor-bound provider then proves no independence.
+  implementerVendors = null,
   // The trusted-base CLI computes this from authenticated GitHub Actions
   // check runs on the exact current head. `null` preserves historical behavior
   // for pure-function callers that do not wire this signal.
@@ -576,6 +647,7 @@ export function evaluateReviewEvidence({
         separation: implementerSeparation(evidence.provider, {
           pullRequestAuthor,
           headCommitActors,
+          implementerVendors,
           reviewedHeadActors: carried
             ? Array.isArray(equivalentHeadActors?.[reviewedHead]) &&
                 equivalentHeadActors[reviewedHead].length > 0
@@ -943,12 +1015,21 @@ async function main(argv) {
     pullRequest?.head?.sha,
     args.expectedHead
   );
-  const [checks, headCommit] = await Promise.all([
+  const [checks, headCommit, pullRequestCommits] = await Promise.all([
     ghPages(
       `repos/${args.repo}/commits/${headSha}/check-runs?per_page=100`
     ).then((pages) => pages.flatMap((page) => page.check_runs ?? [page])),
     ghJson([`repos/${args.repo}/commits/${headSha}`]),
+    ghPages(
+      `repos/${args.repo}/pulls/${args.pullNumber}/commits?per_page=100`
+    ).catch(() => null),
   ]);
+  // The list must end at the head this run evaluates. A push between the two
+  // reads leaves the implementers unresolved rather than describing another head.
+  const implementerVendors =
+    normalize(pullRequestCommits?.at(-1)?.sha) === headSha
+      ? implementerVendorsFromCommits(pullRequestCommits)
+      : null;
   // GitHub resolves `.author.login` / `.committer.login` on a commit object
   // by matching the raw git author/committer email to a verified GitHub
   // account email; it is null when no account matches. This is the account
@@ -1020,6 +1101,7 @@ async function main(argv) {
     pullRequestAuthor: pullRequest?.user?.login ?? null,
     equivalentHeads,
     equivalentHeadActors,
+    implementerVendors,
     ownerAttestationPrerequisites,
   });
 
