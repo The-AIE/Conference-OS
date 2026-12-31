@@ -91,12 +91,18 @@ draft. Saving does not publish a hidden sponsorship.
 
 ## Save and publish a community partner page
 
-Community partner administrators keep a separate event page from the shared
-company profile. The page holds the public name, logo, description, website,
-social links and call to action for that event only. Saving a draft does not
-change the published page. Publishing copies the draft you loaded. If another
-administrator saved first, refresh and save again. Removing your administrator
-assignment ends this access. A public name path longer than 80 characters
+After onboarding, sign in at `/sponsor` and open your community partner
+event. Find **Partner page** below the sponsorship dashboard. Only active
+community partner administrators for that event can open it.
+
+The partner page is separate from the shared company profile. It holds the
+public name, logo, description, website, social links and call to action for
+that event only. Saving a draft does not
+change the published page. Choose **Preview** to check the public fields,
+**Save draft** to persist them and **Publish saved draft** to publish that
+revision. If another administrator saved first, your unsaved text remains
+visible; copy any edits you want to retain before choosing **Discard edits
+and reload**. Removing your administrator assignment ends this access. A public name path longer than 80 characters
 cannot start a page record; ask the organizer to shorten the partner name.
 
 ## Manage company contacts

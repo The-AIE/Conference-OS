@@ -27,7 +27,7 @@ import {
   publishPartnerPageAction,
   savePartnerPageAction,
 } from '@/app/(public)/sponsor/[eventSponsorId]/partner-page-actions';
-import { publishPartnerPage, savePartnerPageDraft } from '@/lib/partner-page';
+import { publishPartnerPage, readPartnerPageEditor, savePartnerPageDraft } from '@/lib/partner-page';
 
 const draft = {
   name: 'Guild', logoUrl: null, website: null, socialLinks: [], description: null, callToAction: null,
@@ -85,6 +85,120 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
     };
     return { db, a, b, stranger, one, two, other, read, audits };
   }
+
+  it('reads only the authorized event draft across fresh editing sessions without creating a row', async () => {
+    const { db, a, b, stranger, one, two, other, read } = await fixture();
+    const eventSponsorId = one.sponsorship.id;
+    const target = { eventId: one.event.id, eventSponsorId };
+    expect(await readPartnerPageEditor(a, eventSponsorId)).toEqual({
+      ...target, pageId: null, revision: 0, status: 'DRAFT', publishedRevision: null, draft: {},
+    });
+    expect(await read()).toBeNull();
+    expect(await savePartnerPageDraft(a, { eventSponsorId, revision: 0, draft })).toMatchObject({ ok: true });
+    expect(await publishPartnerPage(a, { eventSponsorId, revision: 1 })).toMatchObject({ ok: true });
+    const unpublished = { ...draft, name: 'Draft only' };
+    expect(await savePartnerPageDraft(a, { eventSponsorId, revision: 1, draft: unpublished }))
+      .toMatchObject({ ok: true, revision: 2 });
+    expect(await readPartnerPageEditor(b, eventSponsorId)).toEqual({
+      ...target, pageId: (await read())?.id, revision: 2, status: 'PUBLISHED',
+      publishedRevision: 1, draft: unpublished,
+    });
+    expect((await read())?.published).toEqual(draft);
+    expect(await readPartnerPageEditor(stranger, eventSponsorId)).toBeNull();
+    expect(await readPartnerPageEditor(a, two.sponsorship.id)).toBeNull();
+    expect(await readPartnerPageEditor(a, other.sponsorship.id)).toBeNull();
+    expect(await readPartnerPageEditor('', eventSponsorId)).toBeNull();
+    await db.eventSponsorRep.updateMany({ where: { clerkUserId: b, eventSponsorId }, data: { isSponsorAdmin: false } });
+    expect(await readPartnerPageEditor(b, eventSponsorId)).toBeNull();
+    await db.eventSponsorRep.updateMany({ where: { clerkUserId: a, eventSponsorId }, data: { removedAt: new Date() } });
+    expect(await readPartnerPageEditor(a, eventSponsorId)).toBeNull();
+  });
+
+  it('denies editor reads when the linked event enters demo mode', async () => {
+    const { db, a, one } = await fixture();
+    expect(await readPartnerPageEditor(a, one.sponsorship.id)).not.toBeNull();
+    await db.event.update({ where: { id: one.event.id }, data: { demoMode: true } });
+    expect(await readPartnerPageEditor(a, one.sponsorship.id)).toBeNull();
+  });
+
+  it('denies a scoped editor reader for a foreign event tier, even when the partner link is valid', async () => {
+    const { db, a, one, two, read } = await fixture();
+    await db.eventSponsor.update({
+      where: { id: one.sponsorship.id },
+      data: { tierId: two.sponsorship.tierId },
+    });
+    expect(await readPartnerPageEditor(a, one.sponsorship.id)).toBeNull();
+    expect(await read()).toBeNull();
+  });
+
+  it('denies first save when a same-event partner references another event tier', async () => {
+    const { db, a, one, two, read, audits } = await fixture();
+    await db.eventSponsor.update({
+      where: { id: one.sponsorship.id },
+      data: { tierId: two.sponsorship.tierId },
+    });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft,
+    })).toEqual({ ok: false, reason: 'denied' });
+    expect(await read()).toBeNull();
+    expect(await audits()).toHaveLength(0);
+  });
+
+  it('denies a stale save after the tier changes to a foreign event', async () => {
+    const { db, a, one, two, read, audits } = await fixture();
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    const before = await read();
+    await db.eventSponsor.update({
+      where: { id: one.sponsorship.id },
+      data: { tierId: two.sponsorship.tierId },
+    });
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 1, draft: { ...draft, name: 'Foreign' },
+    })).toEqual({ ok: false, reason: 'denied' });
+    expect(await read()).toEqual(before);
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('denies publishing a previously saved draft after the tier changes to a foreign event', async () => {
+    const { db, a, one, two, read, audits } = await fixture();
+    expect(await savePartnerPageDraft(a, {
+      eventSponsorId: one.sponsorship.id, revision: 0, draft,
+    })).toMatchObject({ ok: true, revision: 1 });
+    const before = await read();
+    await db.eventSponsor.update({
+      where: { id: one.sponsorship.id },
+      data: { tierId: two.sponsorship.tierId },
+    });
+    expect(await publishPartnerPage(a, { eventSponsorId: one.sponsorship.id, revision: 1 }))
+      .toEqual({ ok: false, reason: 'denied' });
+    expect(await read()).toEqual(before);
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('preserves global community tier eligibility and scopes a published row after a tier move', async () => {
+    const { db, a, one, two, read, audits } = await fixture();
+    const eventSponsorId = one.sponsorship.id;
+    await db.sponsorTier.update({
+      where: { id: one.sponsorship.tierId }, data: { eventId: null },
+    });
+    await db.eventSponsor.update({ where: { id: eventSponsorId }, data: { paid: true } });
+    expect(await readPartnerPageEditor(a, eventSponsorId)).not.toBeNull();
+    expect(await savePartnerPageDraft(a, { eventSponsorId, revision: 0, draft }))
+      .toMatchObject({ ok: true, revision: 1 });
+    expect(await publishPartnerPage(a, { eventSponsorId, revision: 1 }))
+      .toMatchObject({ ok: true, revision: 1 });
+    const before = await read();
+    expect(before).toMatchObject({ status: 'PUBLISHED', publishedRevision: 1, published: draft });
+    expect(await readPartnerPageEditor(a, eventSponsorId)).toMatchObject({ status: 'PUBLISHED', publishedRevision: 1, draft });
+    await db.eventSponsor.update({
+      where: { id: eventSponsorId }, data: { tierId: two.sponsorship.tierId },
+    });
+    expect(await readPartnerPageEditor(a, eventSponsorId)).toBeNull();
+    expect(await read()).toEqual(before);
+    expect(await audits()).toHaveLength(2);
+  });
 
   it('lets an authorized organizer save and publish their own page', async () => {
     const { a, one, read, audits } = await fixture();
@@ -446,7 +560,7 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
     expect(await read()).toBeNull();
   });
 
-  it('observes a community tier rename before save commits', async () => {
+  it.each(['rename', 'event move'] as const)('observes a community tier %s before save commits', async (change) => {
     const f = await fixture();
     const rival = getDb().newClient();
     let pending: ReturnType<typeof savePartnerPageDraft> | undefined;
@@ -454,7 +568,7 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
       await rival.$transaction(async (tx) => {
         await tx.sponsorTier.update({
           where: { id: f.one.sponsorship.tierId },
-          data: { name: 'Gold Sponsor' },
+          data: change === 'rename' ? { name: 'Gold Sponsor' } : { eventId: f.two.event.id },
         });
         pending = savePartnerPageDraft(f.a, {
           eventSponsorId: f.one.sponsorship.id, revision: 0, draft,
