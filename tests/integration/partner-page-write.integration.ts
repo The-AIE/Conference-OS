@@ -517,6 +517,47 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
     expect(await f.read(peer.id)).toMatchObject({ legacyLongSlug: second });
   });
 
+  it.each([
+    [81, 'short-first', 'DRAFT'],
+    [81, 'long-first', 'DRAFT'],
+    [399, 'short-first', 'DRAFT'],
+    [399, 'long-first', 'DRAFT'],
+    [81, 'short-first', 'PUBLISHED'],
+    [399, 'short-first', 'WITHDRAWN'],
+  ] as const)(
+    'keeps an 80-character path apart from its %i-character extension (%s, 80-character owner %s)',
+    async (length, order, status) => {
+      const f = await fixture();
+      const short = 'r'.repeat(80);
+      const long = 'r'.repeat(length);
+      await rename(f, short);
+      const peer = await laterPartner(f, long);
+      const ids = [f.one.sponsorship.id, peer.id];
+      if (order === 'long-first') ids.reverse();
+      expect(await savePartnerPageDraft(f.a, { eventSponsorId: ids[0], revision: 0, draft }))
+        .toMatchObject({ ok: true, revision: 1 });
+      if (status === 'PUBLISHED') {
+        expect(await publishPartnerPage(f.a, { eventSponsorId: ids[0], revision: 1 }))
+          .toMatchObject({ ok: true });
+      }
+      if (status === 'WITHDRAWN') {
+        await f.db.partnerPage.update({ where: { id: (await f.read())!.id }, data: {
+          status, withdrawnAt: new Date(), withdrawnBy: 'user_organizer',
+        } });
+      }
+      expect(await savePartnerPageDraft(f.a, { eventSponsorId: ids[1], revision: 0, draft }))
+        .toMatchObject({ ok: true, revision: 1 });
+      const [mine, theirs] = [await f.read(), await f.read(peer.id)];
+      // The 80-character owner keeps its own path in both orders.
+      expect(mine).toMatchObject({
+        status, slug: short, legacySlug: short, legacyLongSlug: null, legacyLongSlugKey: null,
+      });
+      // The extension gets a different address and its whole original path.
+      expect(theirs).toMatchObject({ slug: 'r'.repeat(78) + '-2', legacySlug: null, legacyLongSlug: long });
+      expect(Buffer.from(theirs!.legacyLongSlugKey!).equals(partnerPageLongSlugKey(long))).toBe(true);
+    },
+  );
+
   it('lets exactly one of two concurrent first saves record the long path', async () => {
     const f = await fixture();
     const path = 'r'.repeat(120);
