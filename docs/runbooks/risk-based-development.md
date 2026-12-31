@@ -47,6 +47,12 @@ cannot use an agent review until the commit is replaced by one that has it. A
 person's own commits need a trailer for the same reason; `Agent-Vendor: human`
 is fine.
 
+The trailer goes in the last paragraph of the commit message, where the hook
+puts it. One commit needs none: the merge GitHub makes when an App asks it to
+update a branch. GitHub refuses that request when the merge conflicts, so the
+commit adds nothing of its own. A merge made any other way needs a trailer,
+including a conflict resolved in the web editor.
+
 ## The review
 
 The reviewer reads the diff at the exact head and posts one comment through its
@@ -78,9 +84,11 @@ Rules for the reviewer:
   a new issue. It does not hold this merge.
 - **Do not add process.** A reviewer cannot require a step this file does not
   list.
-- **Three rounds at most.** If the third review still fails, the writer splits
-  the change or asks the third trusted reviewer to settle the open finding.
-  That verdict stands.
+- **Three rounds at most.** A FAIL holds its head until the same reviewer
+  replaces it or the head changes; another reviewer's PASS on that head does
+  not clear it. If the third review still fails, the writer splits the change,
+  or pushes its answer to the finding and asks a different trusted reviewer to
+  review the new head. That verdict stands.
 
 Rules for the writer:
 
@@ -112,8 +120,11 @@ Agents prepare these completely and then ask once. They never do them alone.
 - Real customer email or text, live ticket sales, refunds, new spending
 - Credentials, access and repository settings
 - Anything that cannot be undone
-- Changes to this file, `.github/review-evidence-trust.json`, and the review
-  and merge scripts and workflows. The owner merges those by hand.
+- Changes to this file, `AGENTS.md`, `.github/review-evidence-trust.json`,
+  the review and merge scripts, and every CI workflow under `.github/`. The
+  owner merges those by hand. `merge-on-green` does not enforce this yet, so
+  agents hold these changes for the owner themselves. Whether the machine
+  should enforce it is open in #953.
 
 ## Reporting
 

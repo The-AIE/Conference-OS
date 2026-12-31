@@ -80,33 +80,42 @@ export function evaluateMergeReviewEvidence(args) {
   // Any comment provider marked `independentReviewer` in the trust file may
   // supply it, so one reviewer being offline does not stop the queue. Each must
   // still be proven distinct from the implementer, by account or by vendor.
-  const independent = evaluateReviewEvidence({
-    ...args,
-    checks: [],
-    reviews: [],
-    reviewComments: [],
-    ownerLogin: null,
-    equivalentHeads: [],
-    equivalentHeadActors: {},
-    trustConfig: {
-      trustedCommentProviders: (args.trustConfig?.trustedCommentProviders ?? [])
-        .filter((provider) => provider.independentReviewer === true),
-    },
-  });
-  const comment = (args.comments ?? []).find(
-    (item) => String(item.id) === independent.evidenceId
-  );
-  // The existing publisher includes a verdict per reviewer. Every explicit
-  // verdict must pass; a pass marker alone does not establish that verdict.
-  const verdicts = [...String(comment?.body ?? "").matchAll(/^\s*VERDICT:\s*([^\r\n]*)/gim)];
-  return {
-    ...evidence,
-    independentReview: {
-      pass: independent.pass === true &&
+  // Each independent reviewer is evaluated on its own, so one reviewer's
+  // incomplete or self-authored comment cannot hide another's valid review. A
+  // trusted FAIL is not lost by this: it already fails the shared gate above.
+  const independentPass = (args.trustConfig?.trustedCommentProviders ?? [])
+    .filter((provider) => provider.independentReviewer === true)
+    .some((provider) => {
+      const independent = evaluateReviewEvidence({
+        ...args,
+        checks: [],
+        reviews: [],
+        reviewComments: [],
+        ownerLogin: null,
+        equivalentHeads: [],
+        equivalentHeadActors: {},
+        trustConfig: { trustedCommentProviders: [provider] },
+      });
+      const comment = (args.comments ?? []).find(
+        (item) => String(item.id) === independent.evidenceId
+      );
+      // The existing publisher includes a verdict per reviewer. Every explicit
+      // verdict must pass; a pass marker alone does not establish that verdict.
+      const verdicts = [
+        ...String(comment?.body ?? "").matchAll(/^\s*VERDICT:\s*([^\r\n]*)/gim),
+      ];
+      return (
+        independent.pass === true &&
         independent.evidenceType === "trusted-comment" &&
         independent.separation === "distinct" &&
         verdicts.length > 0 &&
-        verdicts.every((match) => normalize(match[1]) === "pass"),
+        verdicts.every((match) => normalize(match[1]) === "pass")
+      );
+    });
+  return {
+    ...evidence,
+    independentReview: {
+      pass: independentPass,
       headSha: normalize(args.headSha),
     },
   };

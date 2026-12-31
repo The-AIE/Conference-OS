@@ -1975,3 +1975,53 @@ test("two-agent lane: a provider not marked independentReviewer cannot supply th
     assert.equal(decide({ evidence }).merge, false);
   }
 });
+
+test("two-agent lane: one reviewer's incomplete comment does not hide another's valid review", () => {
+  // Codex comes first in the trust file and posted a pass marker with no verdict.
+  const markerOnly = { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict: "" }), id: 951 };
+  const evidence = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [markerOnly, independentComment()],
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    implementerVendors: ["claude"],
+  });
+  assert.equal(evidence.independentReview.pass, true);
+
+  // A self-authored review from one agent does not hide the other agent's review.
+  const both = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [
+      { ...agentIndependentComment(CLAUDE_REVIEW_APP), id: 952 },
+      agentIndependentComment(CODEX_REVIEW_APP),
+    ],
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["claude"],
+    implementerVendors: ["claude"],
+  });
+  assert.equal(both.independentReview.pass, true);
+});
+
+test("two-agent lane: a trusted FAIL still blocks when another reviewer passes the same head", () => {
+  const evidence = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [
+      { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict: "FAIL", result: "fail" }), id: 953 },
+      independentComment(),
+    ],
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    implementerVendors: ["claude"],
+  });
+  assert.equal(evidence.pass, false);
+  assert.equal(
+    decide({ pullRequest: { labels: [{ name: "routine" }] }, evidence }).merge,
+    false
+  );
+});

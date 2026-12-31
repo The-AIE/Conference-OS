@@ -371,9 +371,16 @@ export const PULL_REQUEST_COMMIT_LIMIT = 250;
  * trailers, for example when one agent applies another's patch. An agent named
  * in a `Co-authored-by` or `Patch-Author` line is counted as an author too.
  *
- * A merge commit GitHub itself created through "Update branch" is skipped: its
- * committer is `web-flow`, GitHub only creates it when the merge is clean, and
- * it adds no content of its own. Any other merge commit must carry a trailer.
+ * Only the commit message's final paragraph is its trailer block, so an
+ * `Agent-Vendor` line quoted in the body names nobody. Credits are read from
+ * the whole message, because a credit can only add a vendor.
+ *
+ * One kind of commit is skipped: a merge whose committer is `web-flow` and
+ * whose author is a GitHub App. An App can only produce that through the
+ * update-branch API, which refuses a conflicting merge, so the commit adds no
+ * content of its own. A `web-flow` merge authored by a user account may be a
+ * conflict resolution written in the web editor, so it must carry a trailer
+ * like any other commit.
  *
  * The trailer is written by the commit's author, so this is defense in depth
  * between cooperating agents, not a cryptographic identity boundary.
@@ -384,11 +391,16 @@ export function implementerVendorsFromCommits(commits) {
   const vendors = new Set();
   for (const commit of commits) {
     const parents = Array.isArray(commit?.parents) ? commit.parents.length : 0;
-    if (parents > 1 && normalize(commit?.committer?.login) === "web-flow") {
+    if (
+      parents > 1 &&
+      normalize(commit?.committer?.login) === "web-flow" &&
+      commit?.author?.type === "Bot"
+    ) {
       continue;
     }
     const message = String(commit?.commit?.message ?? "");
-    const found = [...message.matchAll(AGENT_VENDOR_TRAILER)].map((match) =>
+    const trailerBlock = message.trimEnd().split(/\r?\n[ \t]*\r?\n/).at(-1) ?? "";
+    const found = [...trailerBlock.matchAll(AGENT_VENDOR_TRAILER)].map((match) =>
       normalize(match[1])
     );
     if (found.length === 0) return null;

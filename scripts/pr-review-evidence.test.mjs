@@ -2269,8 +2269,30 @@ test("implementerVendorsFromCommits skips only GitHub's own update-branch merges
   const two = [{ sha: "1".repeat(40) }, { sha: "2".repeat(40) }];
   const githubMerge = commit("Merge branch 'main' into feat/x", {
     parents: two,
+    author: { login: "aie-merge-captain[bot]", type: "Bot" },
     committer: { login: "web-flow" },
   });
+  // A person can resolve a conflict in the web editor, which also commits as
+  // web-flow and can carry new content. That merge must name its vendor.
+  for (const author of [{ login: "mrhinkle", type: "User" }, null, undefined]) {
+    const webResolution = commit("Merge branch 'main' into feat/x", {
+      parents: two,
+      author,
+      committer: { login: "web-flow" },
+    });
+    assert.equal(implementerVendorsFromCommits([claude, webResolution]), null);
+  }
+  assert.deepEqual(
+    implementerVendorsFromCommits([
+      claude,
+      commit("Merge branch 'main' into feat/x\n\nAgent-Vendor: codex", {
+        parents: two,
+        author: { login: "mrhinkle", type: "User" },
+        committer: { login: "web-flow" },
+      }),
+    ]),
+    ["claude", "codex"]
+  );
   assert.deepEqual(implementerVendorsFromCommits([claude, githubMerge]), ["claude"]);
   // A hand-made merge can carry conflict resolutions, so it must name its vendor.
   const handMerge = commit("Merge branch 'main' into feat/x", {
@@ -2330,4 +2352,29 @@ test("two-agent lane: a reviewer credited on the patch cannot pass it", async ()
     implementerVendors: vendors,
   });
   assert.equal(result.pass, false);
+});
+
+test("implementerVendorsFromCommits reads Agent-Vendor only from the final trailer block", () => {
+  // The body quotes the trailer as an example. The real trailer block names no vendor.
+  const quoted = commit(
+    "docs: explain commit attribution\n\nExample:\nAgent-Vendor: claude\n\nThe example above illustrates the format.\n\nSigned-off-by: Writer <writer@example.test>"
+  );
+  assert.equal(implementerVendorsFromCommits([quoted]), null);
+  // The same body with a real trailer resolves to the real one only.
+  const real = commit(
+    "docs: explain commit attribution\n\nExample:\nAgent-Vendor: claude\n\nSigned-off-by: Writer <writer@example.test>\nAgent-Vendor: codex\n"
+  );
+  assert.deepEqual(implementerVendorsFromCommits([real]), ["codex"]);
+  // Windows line endings and trailing blank lines do not hide the block.
+  assert.deepEqual(
+    implementerVendorsFromCommits([commit("fix: x\r\n\r\nSigned-off-by: W <w@example.test>\r\nAgent-Vendor: claude\r\n\r\n")]),
+    ["claude"]
+  );
+  // A credit in an earlier paragraph still adds its vendor.
+  assert.deepEqual(
+    implementerVendorsFromCommits([
+      commit("fix: x\n\nCo-authored-by: Codex <c@example.test>\n\nSigned-off-by: W <w@example.test>\nAgent-Vendor: claude"),
+    ]),
+    ["claude", "codex"]
+  );
 });
