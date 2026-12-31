@@ -12,7 +12,7 @@ import { subjectCoverageContext } from "@/lib/data-subject-rights/coverage";
 import { discoverErasure, inspectErasureObservation } from "@/lib/data-subject-rights/erasure-discovery";
 import { issueCompClaimToken } from "@/lib/sponsor-comp-tickets";
 import { findCompTicketByClaimToken } from "@/lib/services/sponsorship-read";
-import { claimCompTicket } from "@/lib/services/sponsor-passes";
+import { claimCompTicket, markCompTicketSent, revokeCompTicket } from "@/lib/services/sponsor-passes";
 
 const state = vi.hoisted(() => ({ client: undefined as PrismaClient | undefined }));
 vi.mock("@/lib/db", () => ({ get prisma() { return state.client; } }));
@@ -43,6 +43,174 @@ describeWithPostgres("sponsor pass recipient privacy (#878)", getDb => {
       vi.unstubAllEnvs();
     }
   }
+
+  it.each(["before-write", "during-write"] as const)("rolls back an expiring claim %s", async phase => {
+    await withPasses(async ({ f, scope }) => {
+      const { token, tokenHash } = issueCompClaimToken();
+      const expires = new Date(Date.now() + 60_000);
+      const pass = await f.db.sponsorCompTicket.create({ data: {
+        ...scope, claimTokenHash: tokenHash, claimTokenExpiresAt: expires, status: "SENT",
+      } });
+      const inventory = () => f.db.registration.count({ where: { eventId: scope.eventId, ticketTypeId: scope.ticketTypeId } });
+      const answers = () => f.db.registrationAnswer.count({ where: { registration: { eventId: scope.eventId } } });
+      const before = await Promise.all([inventory(), answers()]);
+      let predicate: unknown;
+      let insertedAnswers = 0;
+      state.client = f.db.$extends({ query: {
+        registration: {
+          async create({ args, query }) {
+            const row = await query(args);
+            if (phase === "before-write") vi.setSystemTime(expires);
+            return row;
+          },
+        },
+        registrationAnswer: {
+          async createMany({ args, query }) {
+            const rows = await query(args);
+            insertedAnswers = rows.count;
+            return rows;
+          },
+        },
+        sponsorCompTicket: {
+          async updateMany({ args, query }) {
+            predicate = args.where;
+            if (phase === "during-write") vi.setSystemTime(expires);
+            return query(args);
+          },
+        },
+      } }) as unknown as PrismaClient;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        await expect(claimCompTicket({
+          claimToken: token, eventSlug: f.id("event"), email: f.email("expired"),
+          firstName: "Synthetic", lastName: "Guest", answers: { [f.id("question")]: "Synthetic answer" },
+        })).rejects.toThrow("This claim link has expired.");
+      } finally {
+        vi.useRealTimers();
+        state.client = getDb().client;
+      }
+      expect(insertedAnswers).toBe(1);
+      expect(predicate).toMatchObject({
+        ...scope, id: pass.id, claimTokenHash: tokenHash, claimedByRegistrationId: null,
+        status: { in: ["ALLOCATED", "SENT"] }, claimTokenExpiresAt: { equals: expires, gt: expect.anything() },
+      });
+      expect(await Promise.all([inventory(), answers()])).toEqual(before);
+      expect(await f.db.sponsorCompTicket.findUniqueOrThrow({ where: { id: pass.id } })).toEqual(pass);
+    });
+  }, 60_000);
+
+  it.each(["rotate", "revoke"] as const)("rechecks a concurrent %s after link lookup", async change => {
+    await withPasses(async ({ f, scope }) => {
+      const { token, tokenHash } = issueCompClaimToken();
+      const pass = await f.db.sponsorCompTicket.create({ data: {
+        ...scope, claimTokenHash: tokenHash, status: "SENT",
+      } });
+      const next = issueCompClaimToken();
+      const email = f.email("loser");
+      let changed = false;
+      state.client = f.db.$extends({ query: { sponsorCompTicket: {
+        async findFirst({ args, query }) {
+          const row = await query(args);
+          if (row && !changed) {
+            changed = true;
+            await f.rival.sponsorCompTicket.update({
+              where: { id: pass.id },
+              data: change === "rotate" ? { claimTokenHash: next.tokenHash } : { status: "REVOKED" },
+            });
+          }
+          return row;
+        },
+      } } }) as unknown as PrismaClient;
+      const redeem = (claimToken: string) => claimCompTicket({
+        claimToken, eventSlug: f.id("event"), email, firstName: "Synthetic", lastName: "Guest",
+      });
+      try {
+        await expect(redeem(token)).rejects.toThrow(change === "rotate" ? /invalid/ : /revoked/);
+      } finally {
+        state.client = getDb().client;
+      }
+      expect(changed).toBe(true);
+      expect(await f.db.registration.count({ where: { eventId: scope.eventId, email } })).toBe(0);
+      expect(await f.db.sponsorCompTicket.findUniqueOrThrow({ where: { id: pass.id } })).toMatchObject({
+        status: change === "rotate" ? "SENT" : "REVOKED", claimedByRegistrationId: null, claimedByEmail: null,
+        claimTokenHash: change === "rotate" ? next.tokenHash : tokenHash,
+      });
+      if (change === "rotate") {
+        await redeem(next.token);
+        expect(await f.db.registration.count({ where: { eventId: scope.eventId, email } })).toBe(1);
+      }
+    });
+  }, 60_000);
+
+  it.each(["sent", "revoke"] as const)("rejects stale %s after a same-status rotation", async operation => {
+    await withPasses(async ({ f, scope }) => {
+      const { tokenHash } = issueCompClaimToken();
+      const pass = await f.db.sponsorCompTicket.create({ data: {
+        ...scope, claimTokenHash: tokenHash, status: "ALLOCATED",
+      } });
+      const next = issueCompClaimToken();
+      let switched = false;
+      state.client = f.db.$extends({ query: { sponsorCompTicket: {
+        async findFirst({ args, query }) {
+          const row = await query(args);
+          if (row && !switched) {
+            await f.rival.sponsorCompTicket.update({
+              where: { id: pass.id }, data: { claimTokenHash: next.tokenHash },
+            });
+            switched = true;
+          }
+          return row;
+        },
+      } } }) as unknown as PrismaClient;
+      const command = operation === "sent" ? markCompTicketSent : revokeCompTicket;
+      try {
+        await expect(command(scope.eventId, pass.id).then(() => "changed")).rejects.toThrow(/not found/i);
+      } finally {
+        state.client = getDb().client;
+      }
+      expect(switched).toBe(true);
+      const current = await f.db.sponsorCompTicket.findUniqueOrThrow({ where: { id: pass.id } });
+      expect(current.status).toBe("ALLOCATED");
+      expect(current.claimTokenHash === next.tokenHash).toBe(true);
+      await command(scope.eventId, pass.id);
+      const saved = await f.db.sponsorCompTicket.findUniqueOrThrow({ where: { id: pass.id } });
+      expect(saved.status).toBe(operation === "sent" ? "SENT" : "REVOKED");
+    });
+  }, 60_000);
+
+  it.each(["sent", "revoke"] as const)("keeps a committed claim ahead of %s", async operation => {
+    await withPasses(async ({ f, scope }) => {
+      const { token, tokenHash } = issueCompClaimToken();
+      const pass = await f.db.sponsorCompTicket.create({ data: {
+        ...scope, claimTokenHash: tokenHash, status: "ALLOCATED",
+      } });
+      let registrationId: string | undefined;
+      const email = f.email("first-claim");
+      state.client = f.db.$extends({ query: { sponsorCompTicket: {
+        async updateMany({ args, query }) {
+          if (args.data.status === "SENT" || args.data.status === "REVOKED") {
+            state.client = f.rival;
+            const claim = await claimCompTicket({
+              claimToken: token, eventSlug: f.id("event"), email, firstName: "Synthetic", lastName: "First",
+            });
+            registrationId = claim.registrationId;
+          }
+          return query(args);
+        },
+      } } }) as unknown as PrismaClient;
+      const command = operation === "sent" ? markCompTicketSent : revokeCompTicket;
+      try {
+        await expect(command(scope.eventId, pass.id).then(() => "changed")).rejects.toThrow(/not found/i);
+      } finally {
+        state.client = getDb().client;
+      }
+      expect(registrationId).toBeTruthy();
+      const row = await f.db.sponsorCompTicket.findUniqueOrThrow({ where: { id: pass.id } });
+      expect(row.status).toBe("CLAIMED");
+      expect(row.claimedByRegistrationId).toBe(registrationId);
+      expect(await f.db.registration.count({ where: { eventId: scope.eventId, email } })).toBe(1);
+    });
+  }, 60_000);
 
   it.each(["ALLOCATED", "SENT"] as const)("preserves a legacy %s link without inventing an assignee", async status => {
     await withPasses(async ({ f, scope }) => {
@@ -98,6 +266,32 @@ describeWithPostgres("sponsor pass recipient privacy (#878)", getDb => {
       });
       expect((await eraseDataSubject(db, f.input(subject))).alreadyErased).toBe(true);
       expect(await read()).toEqual(erased);
+    });
+  }, 60_000);
+
+  it("hides assignment presence and delivery from a different claimant (#882)", async () => {
+    await withPasses(async ({ f, scope }) => {
+      const claimant = f.email("claimant");
+      const recipient = f.email("recipient");
+      const sent = new Date("2026-01-01T12:30:00Z");
+      for (const assignment of [
+        { assigneeEmail: null, assigneeName: null, lastSentAt: null },
+        { assigneeEmail: recipient, assigneeName: null, lastSentAt: null },
+        { assigneeEmail: recipient, assigneeName: "Guest", lastSentAt: null },
+        { assigneeEmail: recipient, assigneeName: "Guest", lastSentAt: sent },
+      ]) {
+        await f.db.sponsorCompTicket.create({ data: {
+          ...scope, ...assignment, claimTokenHash: issueCompClaimToken().tokenHash,
+          status: "CLAIMED", claimedByEmail: claimant,
+        } });
+      }
+      const rows = (await exportDataSubject(f.wrap(f.db), f.input(claimant))).bundle.models.SponsorCompTicket;
+      expect(rows).toHaveLength(4);
+      for (const row of rows) {
+        expect(row).toMatchObject({
+          assigneeName: "[redacted]", assigneeEmail: "[redacted]", lastSentAt: null, claimedByEmail: claimant,
+        });
+      }
     });
   }, 60_000);
 

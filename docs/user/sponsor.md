@@ -164,6 +164,11 @@ trying again. A link does not reserve a seat in public registration.
 
 ## Claim a complimentary pass
 
+If your sponsor emailed a pass, use the newest link. A resend or change of
+recipient invalidates the earlier link. If the email is missing, ask your
+sponsor to check the address and resend the same pass. If you already
+registered, contact the organizer about changes.
+
 Open your private link and complete the required fields. For a training pass,
 choose a workshop if prompted. The event checks your sponsor's current
 allowance and available seats again when you submit. If the pass becomes

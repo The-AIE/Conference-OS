@@ -34,9 +34,14 @@ function fail(error: unknown): ActionResult {
   return sponsorshipActionFailure(error);
 }
 
-async function authorize(eventSponsorId: string) {
+async function authorize(eventSponsorId: string, passSession?: Awaited<ReturnType<typeof requireAuthOrDemoEventSponsor>>) {
   const user = await getCurrentUserOrTestIdentity();
   if (!user) throw appError('ERR_AUTH_001', { message: 'Sign in to manage your sponsorship.' });
+
+  if (passSession && (passSession.mode !== 'user' || passSession.readOnly !== false ||
+      !passSession.userId || passSession.userId !== user.id)) {
+    throw appError('ERR_AUTH_002', { message: 'Sign in again to manage passes.' });
+  }
 
   if (user.role === 'admin') {
     const es = await prisma.eventSponsor.findUnique({
@@ -44,6 +49,7 @@ async function authorize(eventSponsorId: string) {
       include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
     });
     if (!es) throw appError('ERR_API_001', { message: 'Sponsorship not found.' });
+    if (passSession) await assertNotDemoEvent(es.event.id);
     return { user, es };
   }
 
@@ -351,7 +357,7 @@ export async function allocateCompTicketsAction(
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId, portalAccess);
     let expiresAt: Date | null = null;
     if (input.expiryDays != null && input.expiryDays > 0) {
       expiresAt = new Date(Date.now() + input.expiryDays * 24 * 60 * 60 * 1000);
@@ -393,7 +399,7 @@ export async function revokeCompTicketAction(
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId, portalAccess);
     const seat = await prisma.sponsorCompTicket.findFirst({
       where: { id: compTicketId, eventSponsorId, eventId: es.event.id },
       select: { id: true },
@@ -422,7 +428,7 @@ export async function markCompTicketSentAction(
   }
 
   try {
-    const { es } = await authorize(eventSponsorId);
+    const { es } = await authorize(eventSponsorId, portalAccess);
     const seat = await prisma.sponsorCompTicket.findFirst({
       where: { id: compTicketId, eventSponsorId, eventId: es.event.id },
       select: { id: true },

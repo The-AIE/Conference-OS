@@ -9,7 +9,7 @@ import { appError, AppError } from '@/lib/errors';
 import { DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { sponsorshipActionFailure } from '@/lib/services/sponsorship-action-result';
 const m = vi.hoisted(() => ({ permission: vi.fn(), identity: vi.fn(), effect: vi.fn(), log: vi.fn(), read: vi.fn() }));
-vi.mock('@/lib/auth', () => ({ getCurrentUser: vi.fn(), requireAuthOrDemoEventSponsor: async () => ({ readOnly: false }) }));
+vi.mock('@/lib/auth', () => ({ getCurrentUser: vi.fn(), requireAuthOrDemoEventSponsor: async () => ({ mode: 'user', readOnly: false, userId: 'actor' }) }));
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: m.permission }));
 vi.mock('@/lib/test-mode-server', () => ({ getCurrentUserOrTestIdentity: m.identity }));
 vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: m.read }, eventSponsor: { findUnique: m.read } } }));
