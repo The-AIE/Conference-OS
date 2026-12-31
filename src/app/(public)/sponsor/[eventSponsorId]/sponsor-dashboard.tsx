@@ -348,6 +348,7 @@ export default function SponsorDashboard({
 
       {/* ── Private: passes & benefits (owner-only portal) ─ */}
       <SponsorPassesPanel
+        key={'passes-' + es.id}
         eventSponsorId={es.id}
         tierName={es.tier.name}
         passesPanel={passesPanel}
@@ -356,7 +357,6 @@ export default function SponsorDashboard({
         benefitsPanel={benefitsPanel}
         isPending={isPending}
         startTransition={startTransition}
-        run={run}
         setError={setError}
       />
     </main>
