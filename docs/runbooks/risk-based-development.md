@@ -47,10 +47,17 @@ neither of them can review the pull request until the commit is replaced by
 one that has it. A person's own commits need a trailer for the same reason;
 `Agent-Vendor: human` is fine.
 
+Three other things leave the author unknown even when every commit is tagged:
+GitHub could not return the commit list, the list does not end at the head
+being checked because a push landed mid-check, or the pull request has 250 or
+more commits. The first two clear on the next run. For the third, split the
+pull request or ask the Mac mini reviewer.
+
 The Mac mini reviewer is checked differently. It comments under its own
-account, so it is independent whenever that account neither opened the pull
-request nor wrote its head commit. It does not read trailers and can still
-review a pull request that has none.
+account, so it is independent whenever that account did not open the pull
+request and is neither the author nor the committer GitHub shows for its head
+commit. It does not read trailers and can still review a pull request that
+has none.
 
 The trailer goes in the last paragraph of the commit message, where the hook
 puts it. One commit needs none: the merge GitHub makes when an App asks it to
@@ -89,11 +96,12 @@ Rules for the reviewer:
   a new issue. It does not hold this merge.
 - **Do not add process.** A reviewer cannot require a step this file does not
   list.
-- **Three rounds at most.** A FAIL holds its head until the same reviewer
-  replaces it or the head changes; another reviewer's PASS on that head does
-  not clear it. If the third review still fails, the writer splits the change,
-  or pushes its answer to the finding and asks a different trusted reviewer to
-  review the new head. That verdict stands.
+- **Three rounds at most.** A FAIL holds until the same reviewer replaces it
+  or the reviewed content changes. Another reviewer's PASS does not clear it,
+  and neither does a rebase or a branch update that leaves the content the
+  same. If the third review still fails, the writer splits the change, or
+  pushes a change that answers the finding and asks a different trusted
+  reviewer to review the new head. That verdict stands.
 
 Rules for the writer:
 
