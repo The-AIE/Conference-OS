@@ -2370,6 +2370,22 @@ test("implementerVendorsFromCommits reads Agent-Vendor only from the final trail
     implementerVendorsFromCommits([commit("fix: x\r\n\r\nSigned-off-by: W <w@example.test>\r\nAgent-Vendor: claude\r\n\r\n")]),
     ["claude"]
   );
+  // A final paragraph that mixes prose with a quoted trailer is not a trailer block.
+  for (const message of [
+    "docs: x\n\nSigned-off-by: W <w@example.test>\n\nThe line below is an example:\nAgent-Vendor: claude\nDo not use it for attribution.",
+    "docs: x\n\nThe line below is an example:\nAgent-Vendor: claude",
+    "docs: x\n\nAgent-Vendor: claude\nand some prose after it",
+    "Agent-Vendor: claude\nsubject-only message with prose",
+  ]) {
+    assert.equal(implementerVendorsFromCommits([commit(message)]), null, message);
+  }
+  // A folded trailer value is still part of the block.
+  assert.deepEqual(
+    implementerVendorsFromCommits([
+      commit("fix: x\n\nReviewed-by: A Long Name\n  <a@example.test>\nAgent-Vendor: codex"),
+    ]),
+    ["codex"]
+  );
   // A credit in an earlier paragraph still adds its vendor.
   assert.deepEqual(
     implementerVendorsFromCommits([

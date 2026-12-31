@@ -358,6 +358,7 @@ function implementerSeparation(
 }
 
 const AGENT_VENDOR_TRAILER = /^Agent-Vendor:[ \t]+([a-z0-9][a-z0-9._-]{0,31})[ \t]*$/gim;
+const TRAILER_LINE = /^(?:[A-Za-z0-9][A-Za-z0-9-]*:[ \t]+\S.*|[ \t]+\S.*)$/;
 const AUTHOR_CREDIT_TRAILER = /^(?:Co-authored-by|Patch-Author):[ \t]+(.+)$/gim;
 const CREDITED_AGENT_VENDORS = ["claude", "codex", "grok", "cursor", "devin", "gemini"];
 // GitHub lists at most this many commits for a pull request. A longer history
@@ -371,8 +372,9 @@ export const PULL_REQUEST_COMMIT_LIMIT = 250;
  * trailers, for example when one agent applies another's patch. An agent named
  * in a `Co-authored-by` or `Patch-Author` line is counted as an author too.
  *
- * Only the commit message's final paragraph is its trailer block, so an
- * `Agent-Vendor` line quoted in the body names nobody. Credits are read from
+ * Only the commit message's final paragraph can be its trailer block, and only
+ * when every line of it is a trailer, so an `Agent-Vendor` line quoted in the
+ * body or among prose names nobody. Credits are read from
  * the whole message, because a credit can only add a vendor.
  *
  * One kind of commit is skipped: a merge whose committer is `web-flow` and
@@ -399,7 +401,15 @@ export function implementerVendorsFromCommits(commits) {
       continue;
     }
     const message = String(commit?.commit?.message ?? "");
-    const trailerBlock = message.trimEnd().split(/\r?\n[ \t]*\r?\n/).at(-1) ?? "";
+    const lastParagraph = message.trimEnd().split(/\r?\n[ \t]*\r?\n/).at(-1) ?? "";
+    // Stricter than git: the paragraph is a trailer block only when every line
+    // is a `Token: value` trailer or the indented continuation of one. A
+    // paragraph that mixes prose with a quoted trailer names nobody.
+    const trailerBlock = lastParagraph
+      .split(/\r?\n/)
+      .every((line) => TRAILER_LINE.test(line))
+      ? lastParagraph
+      : "";
     const found = [...trailerBlock.matchAll(AGENT_VENDOR_TRAILER)].map((match) =>
       normalize(match[1])
     );
