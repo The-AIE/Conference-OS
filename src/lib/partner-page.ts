@@ -65,9 +65,10 @@ async function authorizePartner(tx: Tx, actorId: string, eventSponsorId: string)
   if (!lockedTier.length) return null;
   const tier = await tx.sponsorTier.findUnique({
     where: { id: sponsor.tierId },
-    select: { name: true, price: true, kind: true },
+    select: { eventId: true, name: true, price: true, kind: true },
   });
-  if (!tier || !isCommunityPartnerTier(tier)) return null;
+  if (!tier || (tier.eventId !== null && tier.eventId !== sponsor.eventId) ||
+      !isCommunityPartnerTier(tier)) return null;
   const link = await readCommunityPartnerLink(tx, sponsor.eventId, sponsor.id);
   if (link.status !== 'typed' && link.status !== 'notes') return null;
   const org = await tx.$queryRaw<{ id: string }[]>`
@@ -75,6 +76,27 @@ async function authorizePartner(tx: Tx, actorId: string, eventSponsorId: string)
     WHERE id = ${link.affiliateOrganizationId} AND "eventId" = ${sponsor.eventId}
     FOR SHARE`;
   return org.length ? sponsor : null;
+}
+
+// The reader uses the same live event-specific grant and partner association
+// as writes. Do not substitute a company contact, site role or cached grant.
+export async function readPartnerPageEditor(actorId: string, sponsorId: string) {
+  const parsed = id.safeParse(sponsorId);
+  if (!actorId || !parsed.success) return null;
+  return withSerializableRetry(async (tx) => {
+    const sponsor = await authorizePartner(tx, actorId, parsed.data);
+    if (!sponsor) return null;
+    const page = await tx.partnerPage.findUnique({
+      where: { eventSponsorId_eventId: { eventSponsorId: sponsor.id, eventId: sponsor.eventId } },
+      select: { id: true, revision: true, publishedRevision: true, status: true, draft: true },
+    });
+    return {
+      eventId: sponsor.eventId, eventSponsorId: sponsor.id,
+      pageId: page?.id ?? null, revision: page?.revision ?? 0,
+      publishedRevision: page?.publishedRevision ?? null,
+      status: page?.status ?? 'DRAFT' as const, draft: page ? page.draft : {},
+    };
+  }, { classifier: 'driver' });
 }
 
 async function reservedPaths(tx: Tx, eventId: string, eventSlug: string, eventSponsorId: string) {

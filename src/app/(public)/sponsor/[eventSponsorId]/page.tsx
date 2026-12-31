@@ -46,6 +46,7 @@ import { companyEditor } from "@/lib/sponsor-company-access";
 import { isUploadThingConfigured } from "@/lib/uploadthing-cleanup";
 import CompanyContactsPanel from "./company-contacts-panel";
 import CompanyProfilePanel from "./company-profile-panel";
+import PartnerPagePanel from "./partner-page-panel";
 import { sponsorDeliverablesSelect } from "@/lib/sponsor-deliverables-read";
 import DeliverablesPanel from "./deliverables-panel";
 import type { PassAssignment } from "./sponsor-dashboard-types";
@@ -586,6 +587,9 @@ export default async function SponsorshipDetailPage({
         {grant && (
           <DeliverablesPanel items={es.deliverables} timeZone={es.event.timezone} />
         )}
+        {user && !demoPreview && !access.readOnly && es.reps?.length ? (
+          <PartnerPagePanel actorId={user.id} eventSponsorId={es.id} />
+        ) : null}
         <SponsorLeadsPanel
           leads={leadEnrichmentRows}
           exportSponsorId={user && !access.readOnly && es.event.demoMode === false ? es.id : undefined}

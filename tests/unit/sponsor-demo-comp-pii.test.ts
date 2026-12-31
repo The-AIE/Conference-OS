@@ -102,6 +102,7 @@ vi.mock(
 );
 
 import SponsorshipDetailPage from "../../src/app/(public)/sponsor/[eventSponsorId]/page";
+import PartnerPagePanel from "../../src/app/(public)/sponsor/[eventSponsorId]/partner-page-panel";
 import type { CompPassesPanel } from "@/lib/sponsor-comp-passes";
 
 const EVENT_SPONSOR_ID = "event-sponsor-real";
@@ -544,6 +545,28 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     mocks.access.mockResolvedValue({ mode: "demo", readOnly: true, userId: null });
     expect((await load())[0]).not.toHaveProperty("assignment");
     expect(mocks.compTicketFindMany.mock.calls.at(-1)![0].select).not.toHaveProperty("assigneeEmail");
+  });
+
+  it("mounts the authorized partner editor only for an explicit non-read-only membership", async () => {
+    const row = await mocks.eventSponsorFindUnique();
+    mocks.eventSponsorFindUnique.mockResolvedValue({
+      ...row, reps: [{ id: "active-admin" }], event: { ...row.event, demoMode: false },
+    });
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
+    const panel = async () => {
+      const page = await SponsorshipDetailPage(pageProps());
+      return page.props.children[1].props.children.find(
+        (child: ReactElement | null) => child?.type === PartnerPagePanel,
+      );
+    };
+    expect((await panel())?.props).toEqual({ actorId: "owner-user", eventSponsorId: EVENT_SPONSOR_ID });
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: true, userId: "owner-user" });
+    expect(await panel()).toBeUndefined();
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
+    mocks.eventSponsorFindUnique.mockResolvedValue({ ...row, reps: [] });
+    expect(await panel()).toBeUndefined();
+    mocks.access.mockResolvedValue({ mode: "demo", readOnly: true, userId: null });
+    expect(await panel()).toBeUndefined();
   });
 
   it("shows only the claimed attendee name to the owning sponsor", async () => {
