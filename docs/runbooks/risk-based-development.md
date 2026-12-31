@@ -50,7 +50,8 @@ one that has it. A person's own commits need a trailer for the same reason;
 Three other things leave the author unknown even when every commit is tagged:
 GitHub could not return the commit list, the list does not end at the head
 being checked because a push landed mid-check, or the pull request has 250 or
-more commits. The first two clear on the next run. For the third, split the
+more commits. For the first two, run the check again; it passes once GitHub
+returns a list that ends at the head being checked. For the third, split the
 pull request or ask the Mac mini reviewer.
 
 The Mac mini reviewer is checked differently. It comments under its own
@@ -96,17 +97,21 @@ Rules for the reviewer:
   a new issue. It does not hold this merge.
 - **Do not add process.** A reviewer cannot require a step this file does not
   list.
-- **Three rounds at most.** A FAIL holds until the same reviewer replaces it
-  or the reviewed content changes. Another reviewer's PASS does not clear it,
-  and neither does a rebase or a branch update that leaves the content the
-  same. If the third review still fails, the writer splits the change, or
-  pushes a change that answers the finding and asks a different trusted
-  reviewer to review the new head. That verdict stands.
+- **Three rounds at most.** If the third review still fails, the writer splits
+  the change, or pushes a change that answers the finding and asks a
+  different trusted reviewer to review the new head. That verdict stands.
 
 Rules for the writer:
 
 - Verify each finding against the code before acting. Fix real ones, answer
   wrong ones with what you traced.
+- Answer a FAIL; do not route around it. Do not ask a second reviewer to pass
+  the same code, and do not rebase or update the branch to shake a FAIL off.
+  A FAIL is cleared by the reviewer who gave it or by a change that answers
+  it. This is a rule for agents. What the gate itself does with an old
+  verdict when the head moves is narrower and differs by reviewer type;
+  `scripts/pr-review-evidence.mjs` and `scripts/pr-review-carryover.mjs` are
+  the authority on that.
 - A push needs a new review. Push fixes together, not one by one.
 - Mark the pull request ready as soon as checks are green. A draft says the
   work is unfinished and nothing else.
