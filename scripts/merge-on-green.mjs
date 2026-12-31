@@ -17,6 +17,7 @@ import {
   evaluateReviewEvidence,
   priorReviewedHeads,
   implementerVendorsFromCommits,
+  implementerVendorsFromCompare,
 } from "./pr-review-evidence.mjs";
 import {
   classifyPullRequestRisk,
@@ -944,6 +945,7 @@ async function evaluatePullRequestEvidence({
     });
     let equivalentHeads = [];
     let equivalentHeadActors = {};
+    let equivalentHeadVendors = {};
     if (candidateShas.length > 0) {
       const { equivalentHeads: eqHeads } = await resolveEquivalentHeads({
         baseRef: pullRequest?.base?.ref ?? "main",
@@ -975,6 +977,19 @@ async function evaluatePullRequestEvidence({
           })
         )
       );
+      equivalentHeadVendors = Object.fromEntries(
+        await Promise.all(
+          equivalentHeads.map(async (sha) => [
+            sha,
+            implementerVendorsFromCompare(
+              await ghJson(
+                `repos/${repo}/compare/${pullRequest?.base?.ref ?? "main"}...${sha}`
+              ).catch(() => null),
+              sha
+            ),
+          ])
+        )
+      );
     }
     return evaluateMergeReviewEvidence({
       headSha,
@@ -987,6 +1002,7 @@ async function evaluatePullRequestEvidence({
       pullRequestAuthor: pullRequest?.user?.login ?? null,
       equivalentHeads,
       equivalentHeadActors,
+      equivalentHeadVendors,
       implementerVendors,
     });
   } catch (error) {

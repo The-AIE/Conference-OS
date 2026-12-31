@@ -14,6 +14,7 @@ import {
   priorReviewedHeads,
   requireExpectedHead,
   implementerVendorsFromCommits,
+  implementerVendorsFromCompare,
   PULL_REQUEST_COMMIT_LIMIT,
 } from "./pr-review-evidence.mjs";
 
@@ -2392,5 +2393,149 @@ test("implementerVendorsFromCommits reads Agent-Vendor only from the final trail
       commit("fix: x\n\nCo-authored-by: Codex <c@example.test>\n\nSigned-off-by: W <w@example.test>\nAgent-Vendor: claude"),
     ]),
     ["claude", "codex"]
+  );
+});
+
+// Carried evidence: the review was posted on an earlier head whose content is
+// unchanged. Its independence is judged against who wrote that earlier head,
+// because rewriting commit trailers changes the head without changing content.
+const carriedArgs = async (overrides = {}) => ({
+  headSha: HEAD_SHA,
+  classification: ROUTINE,
+  ownerLogin: "mrhinkle",
+  trustConfig: JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8")),
+  pullRequestAuthor: "mrhinkle",
+  headCommitActors: ["claude"],
+  equivalentHeads: [STALE_SHA],
+  equivalentHeadActors: { [STALE_SHA]: ["claude"] },
+  ...overrides,
+});
+
+test("two-agent lane: a carried PASS counts only when both the reviewed and the current head are another vendor's", async () => {
+  const comments = [agentReview(CODEX_APP, { headSha: STALE_SHA })];
+  for (const [historical, current, expected] of [
+    [["claude"], ["claude"], true],
+    // The reviewer wrote the head it passed; retagging the commits afterwards
+    // must not turn that into an independent review.
+    [["codex"], ["claude"], false],
+    [["claude", "codex"], ["claude"], false],
+    [["claude"], ["codex"], false],
+    [["claude"], null, false],
+    [null, ["claude"], false],
+    [[], ["claude"], false],
+    [undefined, ["claude"], false],
+  ]) {
+    const result = evaluateReviewEvidence(
+      await carriedArgs({
+        comments,
+        implementerVendors: current,
+        equivalentHeadVendors:
+          historical === undefined ? {} : { [STALE_SHA]: historical },
+      })
+    );
+    assert.equal(
+      result.pass,
+      expected,
+      `${JSON.stringify(historical)} -> ${JSON.stringify(current)}: ${result.reason}`
+    );
+    if (expected) {
+      assert.equal(result.evidenceType, "trusted-comment-carried");
+      assert.equal(result.carriedFrom, STALE_SHA);
+    }
+  }
+});
+
+test("two-agent lane: a carried FAIL keeps blocking when the current head's trailers are rewritten", async () => {
+  // Codex failed Claude's head. The same content is pushed again with trailers
+  // that name Codex, and Claude then passes it on the new head.
+  const comments = [
+    agentReview(CODEX_APP, { headSha: STALE_SHA, result: "fail" }),
+    agentReview(CLAUDE_APP, { id: 201 }),
+  ];
+  for (const current of [["codex"], ["claude"], ["claude", "codex"], null]) {
+    const result = evaluateReviewEvidence(
+      await carriedArgs({
+        comments,
+        implementerVendors: current,
+        equivalentHeadVendors: { [STALE_SHA]: ["claude"] },
+      })
+    );
+    assert.equal(result.pass, false, JSON.stringify(current));
+    assert.equal(result.evidenceType, "trusted-rejection", JSON.stringify(current));
+    assert.match(result.reason, new RegExp(STALE_SHA));
+  }
+});
+
+test("two-agent lane: a carried FAIL with unresolved history fails closed", async () => {
+  const comments = [
+    agentReview(CODEX_APP, { headSha: STALE_SHA, result: "fail" }),
+    agentReview(CLAUDE_APP, { id: 201 }),
+  ];
+  for (const equivalentHeadVendors of [{}, { [STALE_SHA]: null }, { [STALE_SHA]: [] }]) {
+    const result = evaluateReviewEvidence(
+      await carriedArgs({
+        comments,
+        implementerVendors: ["codex"],
+        equivalentHeadVendors,
+      })
+    );
+    assert.equal(result.pass, false);
+    assert.equal(result.evidenceType, "trusted-rejection");
+  }
+});
+
+test("two-agent lane: a carried FAIL on the reviewer's own earlier work is still not evidence", async () => {
+  // Codex wrote the earlier head and failed it itself. Claude's exact-head PASS
+  // is a genuine review of Codex's work.
+  const result = evaluateReviewEvidence(
+    await carriedArgs({
+      comments: [
+        agentReview(CODEX_APP, { headSha: STALE_SHA, result: "fail" }),
+        agentReview(CLAUDE_APP, { id: 201 }),
+      ],
+      implementerVendors: ["codex"],
+      equivalentHeadVendors: { [STALE_SHA]: ["codex"] },
+    })
+  );
+  assert.equal(result.pass, true, result.reason);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("two-agent lane: an exact-head verdict replaces the same reviewer's carried one", async () => {
+  const result = evaluateReviewEvidence(
+    await carriedArgs({
+      comments: [
+        agentReview(CODEX_APP, { headSha: STALE_SHA, result: "fail" }),
+        agentReview(CODEX_APP, { id: 202 }),
+      ],
+      implementerVendors: ["claude"],
+      equivalentHeadVendors: { [STALE_SHA]: ["claude"] },
+    })
+  );
+  assert.equal(result.pass, true, result.reason);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("implementerVendorsFromCompare resolves a prior head only from a complete comparison that ends at it", () => {
+  const tagged = (sha, vendor) =>
+    commit(`fix: x\n\nSigned-off-by: W <w@example.test>\nAgent-Vendor: ${vendor}`, { sha });
+  const commits = [tagged("d".repeat(40), "claude"), tagged(STALE_SHA, "codex")];
+  assert.deepEqual(
+    implementerVendorsFromCompare({ total_commits: 2, commits }, STALE_SHA),
+    ["claude", "codex"]
+  );
+  // Truncated, mismatched, empty or missing payloads leave history unresolved.
+  assert.equal(implementerVendorsFromCompare({ total_commits: 3, commits }, STALE_SHA), null);
+  assert.equal(implementerVendorsFromCompare({ commits }, STALE_SHA), null);
+  assert.equal(implementerVendorsFromCompare({ total_commits: 2, commits }, HEAD_SHA), null);
+  assert.equal(implementerVendorsFromCompare({ total_commits: 0, commits: [] }, STALE_SHA), null);
+  assert.equal(implementerVendorsFromCompare(null, STALE_SHA), null);
+  // An untagged commit anywhere in the range leaves it unresolved.
+  assert.equal(
+    implementerVendorsFromCompare(
+      { total_commits: 2, commits: [commit("fix: y", { sha: "d".repeat(40) }), commits[1]] },
+      STALE_SHA
+    ),
+    null
   );
 });

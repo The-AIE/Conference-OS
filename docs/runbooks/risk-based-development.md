@@ -54,6 +54,10 @@ more commits. For the first two, run the check again; it passes once GitHub
 returns a list that ends at the head being checked. For the third, split the
 pull request or ask the Mac mini reviewer.
 
+Do not rewrite a commit's `Agent-Vendor` trailer after a review. A review that
+carries forward from an earlier head is judged against the commits that head
+had when it was reviewed, not against the trailers on the current head.
+
 The Mac mini reviewer is checked differently. It comments under its own
 account, so it is independent whenever that account did not open the pull
 request and is neither the author nor the committer GitHub shows for its head

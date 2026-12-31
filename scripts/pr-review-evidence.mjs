@@ -332,15 +332,41 @@ function latestTrustedDevinReview(
 // implementer unresolved, which never satisfies the gate.
 function implementerSeparation(
   provider,
-  { pullRequestAuthor, headCommitActors, reviewedHeadActors, implementerVendors }
+  {
+    pullRequestAuthor,
+    headCommitActors,
+    reviewedHeadActors,
+    implementerVendors,
+    // `undefined` when the evidence is for the exact current head. For carried
+    // evidence: the vendors that wrote the head the provider actually
+    // reviewed, or `null` when that history could not be resolved.
+    reviewedHeadVendors,
+    result,
+  }
 ) {
   if (typeof provider?.vendor === "string" && provider.vendor.length > 0) {
-    if (!Array.isArray(implementerVendors) || implementerVendors.length === 0) {
-      return "unresolved";
+    const vendor = normalize(provider.vendor);
+    const resolved = (vendors) =>
+      Array.isArray(vendors) && vendors.length > 0
+        ? vendors.map(normalize)
+        : null;
+    const current = resolved(implementerVendors);
+    if (reviewedHeadVendors === undefined) {
+      if (!current) return "unresolved";
+      return current.includes(vendor) ? "self" : "distinct";
     }
-    return implementerVendors.map(normalize).includes(normalize(provider.vendor))
-      ? "self"
-      : "distinct";
+    // Carried evidence is judged against who wrote the head it was posted on.
+    // The trailers of the current head can be rewritten without changing the
+    // reviewed content, so they alone must never turn a review of the
+    // provider's own work into an independent PASS, or an independent FAIL into
+    // a self-review that no longer counts.
+    const historical = resolved(reviewedHeadVendors);
+    if (!historical) return "unresolved";
+    if (historical.includes(vendor)) return "self";
+    if (result === "fail") return "distinct";
+    // A carried PASS must also be independent of the current head's authors.
+    if (!current) return "unresolved";
+    return current.includes(vendor) ? "self" : "distinct";
   }
   if (provider?.requireDistinctImplementer !== true) return "unenforced";
   // `null` means the caller could not resolve who produced the reviewed head, so
@@ -428,6 +454,19 @@ export function implementerVendorsFromCommits(commits) {
     }
   }
   return vendors.size > 0 ? [...vendors].sort() : null;
+}
+
+/**
+ * The vendors that wrote a prior head, from GitHub's `base...sha` comparison.
+ * Returns `null` unless the comparison lists every commit and ends at `sha`,
+ * so a truncated or mismatched payload leaves that history unresolved.
+ */
+export function implementerVendorsFromCompare(compare, sha) {
+  const commits = compare?.commits;
+  if (!Array.isArray(commits) || commits.length === 0) return null;
+  if (Number(compare?.total_commits) !== commits.length) return null;
+  if (normalize(commits.at(-1)?.sha) !== normalize(sha)) return null;
+  return implementerVendorsFromCommits(commits);
 }
 
 // GitHub's author_association is "OWNER" only when the commenter's account
@@ -570,6 +609,12 @@ export function evaluateReviewEvidence({
   // request (see `implementerVendorsFromCommits`). `null` means they could not
   // be resolved, and a vendor-bound provider then proves no independence.
   implementerVendors = null,
+  // `{ [sha]: string[] | null }` — the same vendors resolved for each
+  // equivalent head from the commits it carried when it was reviewed (see
+  // `implementerVendorsFromCompare`). A vendor-bound provider's carried
+  // evidence is judged against this history; a head missing from the map is
+  // unresolved.
+  equivalentHeadVendors = {},
   // The trusted-base CLI computes this from authenticated GitHub Actions
   // check runs on the exact current head. `null` preserves historical behavior
   // for pure-function callers that do not wire this signal.
@@ -670,6 +715,10 @@ export function evaluateReviewEvidence({
           pullRequestAuthor,
           headCommitActors,
           implementerVendors,
+          result: evidence.result,
+          reviewedHeadVendors: carried
+            ? (equivalentHeadVendors?.[reviewedHead] ?? null)
+            : undefined,
           reviewedHeadActors: carried
             ? Array.isArray(equivalentHeadActors?.[reviewedHead]) &&
                 equivalentHeadActors[reviewedHead].length > 0
@@ -681,8 +730,19 @@ export function evaluateReviewEvidence({
     });
   const independent = (evidence) =>
     evidence.separation === "unenforced" || evidence.separation === "distinct";
+  // A carried FAIL from a vendor-bound provider whose historical authorship
+  // cannot be resolved fails closed: it keeps blocking until the history
+  // resolves or the reviewer replaces the verdict on the current head.
+  const carriedFailUnresolved = (evidence) =>
+    evidence.result === "fail" &&
+    evidence.separation === "unresolved" &&
+    typeof evidence.provider?.vendor === "string" &&
+    evidence.provider.vendor.length > 0 &&
+    carriedFrom(evidence) !== null;
   const trustedRejection = trustedEvidence.find(
-    (evidence) => evidence.result === "fail" && independent(evidence)
+    (evidence) =>
+      evidence.result === "fail" &&
+      (independent(evidence) || carriedFailUnresolved(evidence))
   );
   // A result from a separation-bound provider on its own work is not
   // evidence, regardless of whether that result says PASS or FAIL. It never
@@ -1110,6 +1170,21 @@ async function main(argv) {
       })
     )
   );
+  // Which vendors wrote each of those heads, read from the commits the head
+  // carried when it was reviewed rather than from the current head's trailers.
+  const equivalentHeadVendors = Object.fromEntries(
+    await Promise.all(
+      equivalentHeads.map(async (sha) => [
+        sha,
+        implementerVendorsFromCompare(
+          await ghJson([
+            `repos/${args.repo}/compare/${pullRequest?.base?.ref}...${sha}`,
+          ]).catch(() => null),
+          sha
+        ),
+      ])
+    )
+  );
   const result = evaluateReviewEvidence({
     headSha,
     classification,
@@ -1123,6 +1198,7 @@ async function main(argv) {
     pullRequestAuthor: pullRequest?.user?.login ?? null,
     equivalentHeads,
     equivalentHeadActors,
+    equivalentHeadVendors,
     implementerVendors,
     ownerAttestationPrerequisites,
   });
