@@ -41,11 +41,16 @@ Every commit names its author in an `Agent-Vendor` trailer. The commit hook
 adds it. An agent that applies another agent's patch adds that agent's trailer
 too, or credits it with `Co-authored-by` or `Patch-Author`.
 
-The reviewer must be a vendor that appears on none of the pull request's
-commits. A commit with no trailer has an unknown author, so the pull request
-cannot use an agent review until the commit is replaced by one that has it. A
-person's own commits need a trailer for the same reason; `Agent-Vendor: human`
-is fine.
+A Claude or Codex review counts only when that vendor appears on none of the
+pull request's commits. A commit with no trailer has an unknown author, so
+neither of them can review the pull request until the commit is replaced by
+one that has it. A person's own commits need a trailer for the same reason;
+`Agent-Vendor: human` is fine.
+
+The Mac mini reviewer is checked differently. It comments under its own
+account, so it is independent whenever that account neither opened the pull
+request nor wrote its head commit. It does not read trailers and can still
+review a pull request that has none.
 
 The trailer goes in the last paragraph of the commit message, where the hook
 puts it. One commit needs none: the merge GitHub makes when an App asks it to
