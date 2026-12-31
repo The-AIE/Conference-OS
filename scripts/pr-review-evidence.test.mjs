@@ -2539,3 +2539,49 @@ test("implementerVendorsFromCompare resolves a prior head only from a complete c
     null
   );
 });
+
+test("two-agent lane: an exact-head FAIL blocks when the authors cannot be resolved", async () => {
+  // An untagged commit or a failed commit-list read leaves the vendors
+  // unresolved. The Mac mini reviewer does not read trailers, so its PASS must
+  // not outvote an agent reviewer's standing FAIL.
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const args = {
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  };
+  for (const app of [CODEX_APP, CLAUDE_APP]) {
+    for (const implementerVendors of [null, [], undefined]) {
+      const result = evaluateReviewEvidence({
+        ...args,
+        implementerVendors,
+        comments: [
+          agentReview(app, { result: "fail" }),
+          independentReviewComment({ id: 201 }),
+        ],
+      });
+      assert.equal(result.pass, false, JSON.stringify(implementerVendors));
+      assert.equal(result.evidenceType, "trusted-rejection");
+    }
+  }
+  // Without the FAIL, the Mac mini PASS still satisfies the same head.
+  const alone = evaluateReviewEvidence({
+    ...args,
+    implementerVendors: null,
+    comments: [independentReviewComment({ id: 201 })],
+  });
+  assert.equal(alone.pass, true, alone.reason);
+  // A FAIL the commits prove is the reviewer's own work is still set aside.
+  const self = evaluateReviewEvidence({
+    ...args,
+    implementerVendors: ["codex"],
+    comments: [
+      agentReview(CODEX_APP, { result: "fail" }),
+      independentReviewComment({ id: 201 }),
+    ],
+  });
+  assert.equal(self.pass, true, self.reason);
+});

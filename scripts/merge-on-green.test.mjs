@@ -2066,3 +2066,40 @@ test("two-agent lane: a FAIL verdict under a pass marker is not outvoted by anot
   });
   assert.equal(selfObjection.independentReview.pass, true);
 });
+
+test("two-agent lane: a FAIL verdict under a pass marker holds the head when authors are unresolved", () => {
+  for (const implementerVendors of [null, []]) {
+    const evidence = evaluateMergeReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: routineClassification(),
+      trustConfig: INDEPENDENT_TRUST,
+      comments: [
+        { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict: "FAIL" }), id: 957 },
+        independentComment(),
+      ],
+      pullRequestAuthor: "cos-agent-lanes[bot]",
+      headCommitActors: ["cos-agent-lanes[bot]"],
+      implementerVendors,
+    });
+    assert.equal(evidence.independentReview.pass, false);
+    assert.equal(
+      decide({ pullRequest: { labels: [{ name: "routine" }] }, evidence }).merge,
+      false
+    );
+  }
+  // A result: fail marker with unresolved authors fails the shared gate itself.
+  const rejected = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [
+      { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict: "FAIL", result: "fail" }), id: 958 },
+      independentComment(),
+    ],
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    implementerVendors: null,
+  });
+  assert.equal(rejected.pass, false);
+  assert.equal(rejected.evidenceType, "trusted-rejection");
+});

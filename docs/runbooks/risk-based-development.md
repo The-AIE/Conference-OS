@@ -43,8 +43,9 @@ too, or credits it with `Co-authored-by` or `Patch-Author`.
 
 A Claude or Codex review counts only when that vendor appears on none of the
 pull request's commits. A commit with no trailer has an unknown author, so
-neither of them can review the pull request until the commit is replaced by
-one that has it. A person's own commits need a trailer for the same reason;
+neither of them can pass the pull request until the commit is replaced by
+one that has it. A FAIL from either still blocks while the author is unknown.
+A person's own commits need a trailer for the same reason;
 `Agent-Vendor: human` is fine.
 
 Three other things leave the author unknown even when every commit is tagged:

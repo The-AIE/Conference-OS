@@ -730,19 +730,19 @@ export function evaluateReviewEvidence({
     });
   const independent = (evidence) =>
     evidence.separation === "unenforced" || evidence.separation === "distinct";
-  // A carried FAIL from a vendor-bound provider whose historical authorship
-  // cannot be resolved fails closed: it keeps blocking until the history
-  // resolves or the reviewer replaces the verdict on the current head.
-  const carriedFailUnresolved = (evidence) =>
+  // A FAIL from a vendor-bound provider fails closed when authorship cannot be
+  // resolved, on the exact head or carried: it is ignored only when the
+  // commits prove the reviewer wrote the work. Otherwise an untagged commit or
+  // a failed commit-list read would let another reviewer's PASS outvote it.
+  const vendorFailUnresolved = (evidence) =>
     evidence.result === "fail" &&
     evidence.separation === "unresolved" &&
     typeof evidence.provider?.vendor === "string" &&
-    evidence.provider.vendor.length > 0 &&
-    carriedFrom(evidence) !== null;
+    evidence.provider.vendor.length > 0;
   const trustedRejection = trustedEvidence.find(
     (evidence) =>
       evidence.result === "fail" &&
-      (independent(evidence) || carriedFailUnresolved(evidence))
+      (independent(evidence) || vendorFailUnresolved(evidence))
   );
   // A result from a separation-bound provider on its own work is not
   // evidence, regardless of whether that result says PASS or FAIL. It never
@@ -887,6 +887,7 @@ export function evaluateReviewEvidence({
       required: true,
       evidenceType: "provider-self-review-rejected",
       evidenceId: String(selfReview.item.id),
+      separation: selfReview.separation,
       reason:
         selfReview.separation === "unresolved"
           ? `evidence for ${normalizedHead} from ${normalize(selfReview.provider.actor)} cannot be trusted: the pull-request author, the current head commit, or the head this evidence actually reviewed did not resolve to any account, so this provider's independence from the implementer cannot be confirmed`

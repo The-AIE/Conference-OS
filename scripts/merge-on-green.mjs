@@ -112,11 +112,17 @@ export function evaluateMergeReviewEvidence(args) {
         independent.evidenceType === "trusted-comment" &&
         independent.separation === "distinct";
       const allPass = verdicts.every((match) => normalize(match[1]) === "pass");
+      // A reviewer whose independence could not be resolved (an untagged
+      // commit, an unreadable commit list) has not been shown to have written
+      // the work, so its contrary verdict still holds the head.
+      const unresolved =
+        independent.evidenceType === "provider-self-review-rejected" &&
+        independent.separation === "unresolved";
       return {
         pass: eligible && verdicts.length > 0 && allPass,
         // A review of the reviewer's own work is not evidence either way, so
-        // only a distinct reviewer's contrary verdict holds the head.
-        objects: eligible && verdicts.length > 0 && !allPass,
+        // only a proven self-review's contrary verdict is set aside.
+        objects: (eligible || unresolved) && verdicts.length > 0 && !allPass,
       };
     });
   const independentPass =
