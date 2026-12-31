@@ -82,10 +82,12 @@ export function evaluateMergeReviewEvidence(args) {
   // still be proven distinct from the implementer, by account or by vendor.
   // Each independent reviewer is evaluated on its own, so one reviewer's
   // incomplete or self-authored comment cannot hide another's valid review. A
-  // trusted FAIL is not lost by this: it already fails the shared gate above.
-  const independentPass = (args.trustConfig?.trustedCommentProviders ?? [])
+  // `result: fail` marker already fails the shared gate above. A reviewer whose
+  // marker says pass but whose verdict line says anything else has not passed
+  // the head either, and another reviewer's PASS must not outvote it.
+  const independentReviewers = (args.trustConfig?.trustedCommentProviders ?? [])
     .filter((provider) => provider.independentReviewer === true)
-    .some((provider) => {
+    .map((provider) => {
       const independent = evaluateReviewEvidence({
         ...args,
         checks: [],
@@ -104,14 +106,21 @@ export function evaluateMergeReviewEvidence(args) {
       const verdicts = [
         ...String(comment?.body ?? "").matchAll(/^\s*VERDICT:\s*([^\r\n]*)/gim),
       ];
-      return (
+      const eligible =
         independent.pass === true &&
         independent.evidenceType === "trusted-comment" &&
-        independent.separation === "distinct" &&
-        verdicts.length > 0 &&
-        verdicts.every((match) => normalize(match[1]) === "pass")
-      );
+        independent.separation === "distinct";
+      const allPass = verdicts.every((match) => normalize(match[1]) === "pass");
+      return {
+        pass: eligible && verdicts.length > 0 && allPass,
+        // A review of the reviewer's own work is not evidence either way, so
+        // only a distinct reviewer's contrary verdict holds the head.
+        objects: eligible && verdicts.length > 0 && !allPass,
+      };
     });
+  const independentPass =
+    independentReviewers.some((reviewer) => reviewer.pass) &&
+    !independentReviewers.some((reviewer) => reviewer.objects);
   return {
     ...evidence,
     independentReview: {

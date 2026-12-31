@@ -1978,7 +1978,11 @@ test("two-agent lane: a provider not marked independentReviewer cannot supply th
 
 test("two-agent lane: one reviewer's incomplete comment does not hide another's valid review", () => {
   // Codex comes first in the trust file and posted a pass marker with no verdict.
-  const markerOnly = { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict: "" }), id: 951 };
+  const markerOnly = {
+    ...agentIndependentComment(CODEX_REVIEW_APP),
+    id: 951,
+    body: `<!-- review-evidence:v1\nhead-sha: ${HEAD_SHA}\nresult: pass\n-->`,
+  };
   const evidence = evaluateMergeReviewEvidence({
     headSha: HEAD_SHA,
     classification: routineClassification(),
@@ -2024,4 +2028,41 @@ test("two-agent lane: a trusted FAIL still blocks when another reviewer passes t
     decide({ pullRequest: { labels: [{ name: "routine" }] }, evidence }).merge,
     false
   );
+});
+
+test("two-agent lane: a FAIL verdict under a pass marker is not outvoted by another reviewer", () => {
+  for (const verdict of ["FAIL", "REQUEST_CHANGES", "PASS\nVERDICT: FAIL"]) {
+    // Claude wrote nothing here, so both reviewers are distinct from the writer.
+    const evidence = evaluateMergeReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: routineClassification(),
+      trustConfig: INDEPENDENT_TRUST,
+      comments: [
+        { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict }), id: 954 },
+        { ...agentIndependentComment(CLAUDE_REVIEW_APP), id: 955 },
+      ],
+      pullRequestAuthor: "mrhinkle",
+      headCommitActors: ["mrhinkle"],
+      implementerVendors: ["grok"],
+    });
+    assert.equal(evidence.independentReview.pass, false, verdict);
+    assert.equal(
+      decide({ pullRequest: { labels: [{ name: "routine" }] }, evidence }).merge,
+      false
+    );
+  }
+  // The writer's own contrary verdict is not evidence and does not hold the head.
+  const selfObjection = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [
+      { ...agentIndependentComment(CLAUDE_REVIEW_APP, { verdict: "FAIL" }), id: 956 },
+      agentIndependentComment(CODEX_REVIEW_APP),
+    ],
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["claude"],
+    implementerVendors: ["claude"],
+  });
+  assert.equal(selfObjection.independentReview.pass, true);
 });
