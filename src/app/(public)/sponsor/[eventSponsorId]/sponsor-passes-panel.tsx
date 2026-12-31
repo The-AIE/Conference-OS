@@ -4,15 +4,16 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, type TransitionStartFunction } from 'react';
+import { useRef, useState, type TransitionStartFunction } from 'react';
 import { useRouter } from 'next/navigation';
 import { CheckSquare, Ticket, ShieldCheck } from 'lucide-react';
 import type { ClaimedBenefitsPanel, CompPassPartnerStatus } from '@/lib/sponsor-comp-passes';
-import { allocateCompTicketsAction, revokeCompTicketAction } from './actions';
+import PassControls, { type PassChange } from './pass-controls';
+import { changeSponsorPassAction } from './pass-actions';
+import { allocateCompTicketsAction } from './actions';
 import type {
   CompUsageView,
   DashboardPassesPanel,
-  RunPortalAction,
   TicketTypeOption,
 } from './sponsor-dashboard-types';
 
@@ -31,7 +32,6 @@ interface Props {
   /** Shared with the whole dashboard so every portal action disables together. */
   isPending: boolean;
   startTransition: TransitionStartFunction;
-  run: RunPortalAction;
   setError: (error: string | null) => void;
 }
 
@@ -45,19 +45,56 @@ export default function SponsorPassesPanel({
   benefitsPanel,
   isPending,
   startTransition,
-  run,
   setError,
 }: Props) {
   const router = useRouter();
   const [freshLinks, setFreshLinks] = useState<
-    Array<{ id: string; claimUrl: string }>
+    Array<{ id: string; claimUrl: string; source: DashboardPassesPanel }>
   >([]);
+  // Allow immediate copying before the first refresh. Once refreshed, show
+  // only links still belonging to unclaimed, unassigned seats in this panel.
+  const visibleLinks = freshLinks.filter(link => {
+    const seat = passesPanel.rows.find(row => row.id === link.id);
+    if (!seat) return link.source === passesPanel;
+    return seat.partnerStatus === 'unclaimed' && seat.assignment?.delivery === 'open' && !seat.assignment.expired;
+  });
   const [allocateCount, setAllocateCount] = useState('1');
   const [allocateTicketTypeId, setAllocateTicketTypeId] = useState(
     () => ticketTypes.find((t) => t.isComped)?.id || ticketTypes[0]?.id || ''
   );
   const [allocateExpiryDays, setAllocateExpiryDays] = useState('30');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const inFlight = useRef(false);
+  const [notice, setNotice] = useState('');
+  const [working, setWorking] = useState<string | null>(null);
+
+  function updateSeat(id: string, expectedVersion: number, change: PassChange) {
+    if (isPending || inFlight.current) return;
+    inFlight.current = true;
+    setWorking(id);
+    setError(null);
+    setNotice('');
+    setFreshLinks(links => links.filter(link => link.id !== id));
+    startTransition(async () => {
+      try {
+        const result = await changeSponsorPassAction(eventSponsorId, { id, expectedVersion, ...change });
+        if (result.success) {
+          setNotice(result.status === 'revoked' ? 'Pass revoked.' : 'Pass email sent.');
+        } else {
+          setError(result.error);
+          if (result.status === 'limited') return;
+        }
+        router.refresh();
+      } catch {
+        setError('Could not confirm this change. Check the pass before trying again.');
+        router.refresh();
+      } finally {
+        setWorking(null);
+        inFlight.current = false;
+      }
+    });
+  }
 
   const selected = ticketTypes.find(t => t.id === allocateTicketTypeId)
     ?? ticketTypes.find(t => t.isComped) ?? ticketTypes[0];
@@ -96,7 +133,7 @@ export default function SponsorPassesPanel({
         return;
       }
       setFreshLinks(
-        (result.seats || []).map((s) => ({ id: s.id, claimUrl: s.claimUrl }))
+        (result.seats || []).map((s) => ({ id: s.id, claimUrl: s.claimUrl, source: passesPanel }))
       );
       router.refresh();
     });
@@ -187,13 +224,13 @@ export default function SponsorPassesPanel({
             </div>
           )}
 
-          {freshLinks.length > 0 && (
+          {visibleLinks.length > 0 && (
             <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-3">
               <p className="text-xs font-medium text-emerald-900">
                 New claim links (copy now — shown only once)
               </p>
               <ul className="mt-2 space-y-2">
-                {freshLinks.map((link) => (
+                {visibleLinks.map((link) => (
                   <li key={link.id} className="flex items-start gap-2">
                     <code className="min-w-0 flex-1 break-all rounded bg-white px-2 py-1 text-[11px] text-gray-800">
                       {link.claimUrl}
@@ -218,6 +255,7 @@ export default function SponsorPassesPanel({
             </div>
           )}
 
+          {notice && <p role="status" className="mt-3 text-sm text-emerald-800">{notice}</p>}
           {passesPanel.rows.length === 0 ? (
             <p className="mt-4 text-sm text-gray-500">
               {compUsage.allotment === 0
@@ -231,29 +269,25 @@ export default function SponsorPassesPanel({
               </p>
               <ul className="mt-2 divide-y divide-gray-100">
                 {passesPanel.rows.map((pass) => (
-                  <li key={pass.id} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-900">
-                        {pass.attendeeName ?? (pass.partnerStatus === 'unclaimed' ? 'Not yet claimed' : 'Registered attendee')}
-                      </p>
-                      <p className="text-xs text-gray-600">
-                        {pass.ticketTypeName || 'Event pass'}
-                        {pass.checkInLabel ? ` · checked in ${pass.checkInLabel}` : ''}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
+                  <li key={pass.id} className="min-w-0 py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-gray-900">
+                          {pass.attendeeName ?? (pass.partnerStatus === 'unclaimed' ? 'Not yet claimed' : 'Registered attendee')}
+                        </p>
+                        <p className="text-xs text-gray-600">
+                          {pass.ticketTypeName || 'Event pass'}
+                          {pass.checkInLabel ? ` · checked in ${pass.checkInLabel}` : ''}
+                        </p>
+                      </div>
                       <PartnerPassStatusBadge status={pass.partnerStatus} />
-                      {pass.canRevoke && (
-                        <button
-                          type="button"
-                          disabled={isPending}
-                          onClick={() => run(() => revokeCompTicketAction(eventSponsorId, pass.id))}
-                          className="text-xs text-red-600 hover:underline disabled:opacity-50"
-                        >
-                          Revoke
-                        </button>
-                      )}
                     </div>
+                    {pass.partnerStatus === 'unclaimed' && pass.canRevoke && pass.assignment && (
+                      <PassControls key={pass.assignment.version} assignment={pass.assignment}
+                        busy={isPending || working !== null}
+                        change={input => updateSeat(pass.id, pass.assignment!.version, input)} />
+                    )}
+                    {working === pass.id && <p role="status" className="mt-2 text-xs text-gray-600">Updating pass…</p>}
                   </li>
                 ))}
               </ul>

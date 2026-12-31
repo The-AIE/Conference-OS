@@ -35,6 +35,13 @@ export type PickableBooth = DashboardBooth & {
   isFree: boolean;
 };
 
+export type PassAssignment = {
+  version: number;
+  recipient: string | null;
+  delivery: 'open' | 'unconfirmed' | 'sent';
+  expired: boolean;
+};
+
 export type DashboardPassesPanel = {
   issued: number;
   claimed: number;
@@ -52,6 +59,7 @@ export type DashboardPassesPanel = {
     checkInAt: string | null;
     checkInLabel: string | null;
     canRevoke: boolean;
+    assignment?: PassAssignment;
   }>;
 };
 

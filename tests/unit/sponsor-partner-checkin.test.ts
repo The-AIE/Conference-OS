@@ -170,7 +170,7 @@ describe("partner portal: claimed / checked-in passes", () => {
   it("reads passes for this sponsor only and never selects the attendee-entered email", async () => {
     await renderProps();
     const args = mocks.sponsorCompTicketFindMany.mock.calls[0][0];
-    expect(args.where).toEqual({ eventSponsorId: "es_echo" });
+    expect(args.where).toEqual({ eventSponsorId: "es_echo", eventId: "event_1" });
     expect(args.select).not.toHaveProperty("claimedByEmail");
   });
 

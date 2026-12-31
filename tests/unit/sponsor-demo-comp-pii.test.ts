@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type * as CompTickets from "@/lib/sponsor-comp-tickets";
+import type * as SponsorshipRead from "@/lib/services/sponsorship-read";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -44,7 +46,7 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/services/sponsorship", async () => {
   const { computeCompAllotmentUsage, resolveCompAllotment } = await vi.importActual<
-    typeof import("@/lib/sponsor-comp-tickets")
+    typeof CompTickets
   >("@/lib/sponsor-comp-tickets");
 
   return {
@@ -56,7 +58,7 @@ vi.mock("@/lib/services/sponsorship", async () => {
 
 vi.mock("@/lib/services/sponsorship-read", async (importOriginal) => {
   const actual = await importOriginal<
-    typeof import("@/lib/services/sponsorship-read")
+    typeof SponsorshipRead
   >();
 
   return {
@@ -506,6 +508,42 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     expect(mocks.availability).toHaveBeenCalledWith(expect.anything(),
       { eventId: "event-demo", eventSponsorId: EVENT_SPONSOR_ID }, OVERRIDE_ALLOTMENT - 1);
     expect(props.ticketTypes).toEqual([{ id: "ticket-real", name: "Sponsor pass", isComped: true, remaining: 2 }]);
+  });
+
+  it("restores only the open assignment and its delivery version on a fresh dashboard read", async () => {
+    mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
+    const es = await mocks.eventSponsorFindUnique();
+    mocks.eventSponsorFindUnique.mockResolvedValue({ ...es, event: { ...es.event, demoMode: false } });
+    const open = {
+      id: "seat", status: "ALLOCATED", ticketTypeId: "ticket-real", claimedByRegistrationId: null,
+      updatedAt: new Date(123), assigneeEmail: "guest@example.test", assigneeName: "Secret name",
+      lastSentAt: null, claimTokenExpiresAt: null, claimToken: "private-link", claimTokenHash: "private-hash",
+    };
+    const load = async () => passesFrom(await SponsorshipDetailPage(pageProps()) as SponsorPageElement).rows;
+    mocks.compTicketFindMany.mockResolvedValue([open]);
+    expect(await load()).toEqual([{
+      id: "seat", ticketTypeName: "Sponsor pass", partnerStatus: "unclaimed", attendeeName: null,
+      checkInAt: null, checkInLabel: null, canRevoke: true,
+      assignment: { version: 123, recipient: "guest@example.test", delivery: "unconfirmed", expired: false },
+    }]);
+    const query = mocks.compTicketFindMany.mock.calls[0][0];
+    expect(query.where).toEqual({ eventSponsorId: EVENT_SPONSOR_ID, eventId: es.eventId });
+    for (const key of ["claimedByEmail", "claimToken", "claimTokenHash", "assigneeName"]) {
+      expect(query.select).not.toHaveProperty(key);
+    }
+    mocks.compTicketFindMany.mockResolvedValue([{ ...open, status: "SENT", updatedAt: new Date(124), lastSentAt: new Date(123) }]);
+    expect(await load()).toMatchObject([{ assignment: { delivery: "sent", version: 124 } }]);
+    mocks.compTicketFindMany.mockResolvedValue([{ ...open, assigneeEmail: null, claimTokenExpiresAt: new Date(1) }]);
+    expect(await load()).toMatchObject([{ assignment: { delivery: "open", expired: true, recipient: null } }]);
+    mocks.compTicketFindMany.mockResolvedValue([{ ...open, status: "CLAIMED", claimedByEmail: ATTENDEE_EMAIL }]);
+    const claimed = await load();
+    expect(claimed[0]).toMatchObject({ canRevoke: false });
+    expect(claimed[0]).not.toHaveProperty("assignment");
+    expect(JSON.stringify(claimed)).not.toContain("guest@example.test");
+    mocks.compTicketFindMany.mockResolvedValue([open]);
+    mocks.access.mockResolvedValue({ mode: "demo", readOnly: true, userId: null });
+    expect((await load())[0]).not.toHaveProperty("assignment");
+    expect(mocks.compTicketFindMany.mock.calls.at(-1)![0].select).not.toHaveProperty("assigneeEmail");
   });
 
   it("shows only the claimed attendee name to the owning sponsor", async () => {

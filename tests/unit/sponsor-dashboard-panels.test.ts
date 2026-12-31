@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   disclose: vi.fn(),
   allocate: vi.fn(),
-  revoke: vi.fn(),
+  change: vi.fn(),
   hold: vi.fn(),
   confirm: vi.fn(),
   release: vi.fn(),
@@ -34,11 +34,12 @@ vi.mock('@/app/(public)/sponsor/[eventSponsorId]/actions', () => ({
   deleteAssetAction: vi.fn(),
   discloseConsenteeAttendeesAction: mocks.disclose,
   allocateCompTicketsAction: mocks.allocate,
-  revokeCompTicketAction: mocks.revoke,
+  revokeCompTicketAction: vi.fn(),
   holdBoothAction: mocks.hold,
   confirmBoothAction: mocks.confirm,
   releaseMyBoothAction: mocks.release,
 }));
+vi.mock('@/app/(public)/sponsor/[eventSponsorId]/pass-actions', () => ({ changeSponsorPassAction: mocks.change }));
 import SponsorDashboard from '@/app/(public)/sponsor/[eventSponsorId]/sponsor-dashboard';
 
 type Booth = { id: string; boothNumber: string; sizeLabel: string; status: string; heldUntil: Date | null };
@@ -74,7 +75,7 @@ function props(overrides: { myBooth?: Booth | null; boothIncluded?: boolean; pic
 
 const flush = () => act(async () => { await Promise.resolve(); });
 
-beforeEach(() => { vi.clearAllMocks(); });
+beforeEach(() => { vi.clearAllMocks(); mocks.change.mockReset(); });
 
 it.each(['denied', 'transport'])('clears the old consent list and audit summary during a %s retry', async failure => {
   const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
@@ -165,8 +166,8 @@ it('generates claim links for the sponsor, sharing pending state with the rest o
 });
 
 it('reports panel validation and action failures in the dashboard error banner', async () => {
-  mocks.revoke.mockResolvedValue({ success: false, error: 'revoke failed' });
-  render(createElement(SponsorDashboard, props()));
+  mocks.change.mockResolvedValue({ success: false, status: 'limited', error: 'revoke failed' });
+  render(createElement(SponsorDashboard, openSeat()));
   fireEvent.change(screen.getByLabelText('Number of claim links'), { target: { value: '0' } });
   fireEvent.click(screen.getByRole('button', { name: /Generate 0 links/ }));
   expect(screen.getByText('Enter how many claim links to generate (at least 1).')).toBeTruthy();
@@ -174,7 +175,7 @@ it('reports panel validation and action failures in the dashboard error banner',
 
   fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
   await flush();
-  expect(mocks.revoke).toHaveBeenCalledWith('es-1', 'c1');
+  expect(mocks.change).toHaveBeenCalledWith('es-1', { operation: 'revoke', id: 'c1', expectedVersion: 123 });
   expect(screen.getByText('revoke failed')).toBeTruthy();
   expect(mocks.refresh).not.toHaveBeenCalled();
 });
@@ -304,4 +305,102 @@ it('caps the selected type and drops stale choices after a refresh', async () =>
   fireEvent.click(screen.getByRole('button', { name: /Generate 2 links/ }));
   await flush();
   expect(mocks.allocate).toHaveBeenCalledWith('es-1', { ticketTypeId: 't1', count: 2, expiryDays: 30 });
+});
+
+function openSeat(recipient: string | null = null, version = 123, expired = false) {
+  const data = props();
+  const seat = { ...data.passesPanel.rows[0], partnerStatus: 'unclaimed' as const, attendeeName: null,
+    assignment: { recipient, version, expired, delivery: recipient ? 'unconfirmed' as const : 'open' as const } };
+  return { ...data, passesPanel: { ...data.passesPanel, rows: [seat] } };
+}
+
+it('keeps even inconsistent claimed rows read-only', () => {
+  const data = openSeat();
+  render(createElement(SponsorDashboard, { ...data, passesPanel: { ...data.passesPanel,
+    rows: [{ ...data.passesPanel.rows[0], partnerStatus: 'claimed', attendeeName: 'Ann' }] } }));
+  expect(screen.queryByRole('button', { name: /^(Assign|Revoke|Reassign|Resend)$/ })).toBeNull();
+});
+
+it('sends one scoped assignment and refreshes on a failed delivery even with no seats left', async () => {
+  let finish!: () => void;
+  mocks.change.mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve({ success: false, status: 'retry', error: 'Delivery was not confirmed.' });
+  }));
+  const data = openSeat();
+  data.compUsage.remaining = 0;
+  render(createElement(SponsorDashboard, data));
+  fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
+  fireEvent.change(screen.getByLabelText('Recipient email'), { target: { value: 'guest@example.test' } });
+  const button = screen.getByRole('button', { name: 'Assign and send' }) as HTMLButtonElement;
+  fireEvent.click(button);
+  fireEvent.submit(button.form!);
+  expect(button.disabled).toBe(true);
+  expect(screen.getByText('Updating pass…')).toBeTruthy();
+  expect(mocks.change.mock.calls).toEqual([['es-1',
+    { id: 'c1', expectedVersion: 123, operation: 'assign', email: 'guest@example.test', name: null }]]);
+  await act(async () => finish());
+  expect(screen.getByText('Delivery was not confirmed.')).toBeTruthy();
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  expect(mocks.allocate).not.toHaveBeenCalled();
+});
+
+it('resumes the same pass on reload and drops stale input when the recipient changes', async () => {
+  const view = render(createElement(SponsorDashboard, openSeat('first@example.test')));
+  expect(screen.getByText(/Delivery unconfirmed/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Reassign' }));
+  fireEvent.change(screen.getByLabelText('Recipient email'), { target: { value: 'stale@example.test' } });
+  view.rerender(createElement(SponsorDashboard, openSeat('next@example.test', 124)));
+  expect(screen.queryByDisplayValue('stale@example.test')).toBeNull();
+  expect(screen.queryByText(/first@example.test/)).toBeNull();
+  mocks.change.mockResolvedValueOnce({ success: false, status: 'conflict', error: 'Check the pass.' });
+  fireEvent.click(screen.getByRole('button', { name: 'Resend' }));
+  await flush();
+  expect(mocks.change.mock.calls).toEqual([['es-1', { id: 'c1', expectedVersion: 124, operation: 'resend' }]]);
+  expect(screen.getByText('Check the pass.')).toBeTruthy();
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  view.rerender(createElement(SponsorDashboard, props()));
+  expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+  expect(screen.queryByText(/next@example.test/)).toBeNull();
+});
+
+it('reassigns without allocating and clears a replaced link even before refresh returns', async () => {
+  mocks.allocate.mockResolvedValueOnce({ success: true, seats: [{ id: 'c1', claimUrl: 'https://example.test/old' }] });
+  mocks.change.mockResolvedValueOnce({ success: true, status: 'sent' });
+  const view = render(createElement(SponsorDashboard, openSeat()));
+  fireEvent.click(screen.getByRole('button', { name: /Generate 1 link/ }));
+  await flush();
+  expect(screen.getByText('https://example.test/old')).toBeTruthy();
+  view.rerender(createElement(SponsorDashboard, openSeat('first@example.test', 125)));
+  expect(screen.queryByText('https://example.test/old')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Reassign' }));
+  fireEvent.change(screen.getByLabelText('Recipient email'), { target: { value: 'replacement@example.test' } });
+  fireEvent.change(screen.getByLabelText('Recipient name (optional)'), { target: { value: ' New Guest ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Reassign and send' }));
+  await flush();
+  expect(mocks.change.mock.calls).toEqual([['es-1', { operation: 'reassign', id: 'c1',
+    expectedVersion: 125, email: 'replacement@example.test', name: 'New Guest' }]]);
+  expect(screen.getByText('Pass email sent.')).toBeTruthy();
+  expect(mocks.allocate).toHaveBeenCalledTimes(1);
+  expect(mocks.refresh).toHaveBeenCalledTimes(2);
+});
+
+it('offers only revocation on an expired pass and handles a lost receipt privately', async () => {
+  const view = render(createElement(SponsorDashboard, openSeat('former@example.test', 129, true)));
+  expect(screen.queryByRole('button', { name: /^(Resend|Reassign|Assign)$/ })).toBeNull();
+  mocks.change.mockRejectedValueOnce(new Error('sensitive-detail'));
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+  await flush();
+  expect(screen.getByText(/Could not confirm this change/)).toBeTruthy();
+  expect(screen.queryByText(/sensitive-detail/)).toBeNull();
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  mocks.change.mockResolvedValueOnce({ success: true, status: 'revoked' });
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+  await flush();
+  expect(screen.getByText('Pass revoked.')).toBeTruthy();
+  const changed = openSeat();
+  changed.eventSponsor.id = 'different';
+  view.rerender(createElement(SponsorDashboard, changed));
+  expect(screen.queryByText('Pass revoked.')).toBeNull();
+  expect(screen.queryByText(/former@example.test/)).toBeNull();
 });

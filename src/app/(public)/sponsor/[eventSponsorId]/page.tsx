@@ -48,6 +48,7 @@ import CompanyContactsPanel from "./company-contacts-panel";
 import CompanyProfilePanel from "./company-profile-panel";
 import { sponsorDeliverablesSelect } from "@/lib/sponsor-deliverables-read";
 import DeliverablesPanel from "./deliverables-panel";
+import type { PassAssignment } from "./sponsor-dashboard-types";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
   type SponsorLeadEnrichmentRow,
@@ -61,6 +62,28 @@ export const metadata = {
 interface PageProps {
   params: Promise<{ eventSponsorId: string }>;
   searchParams: Promise<{ leadsPage?: string }>;
+}
+
+async function readDashboardPasses(eventSponsorId: string, eventId: string, managePasses: boolean, demoPreview: boolean) {
+  const scope = {
+    where: { eventSponsorId, eventId },
+    orderBy: { createdAt: "asc" },
+  } as const;
+  const baseFields = { id: true, status: true, ticketTypeId: true } as const;
+  const editablePasses = managePasses
+    ? await prisma.sponsorCompTicket.findMany({
+        ...scope,
+        select: {
+          ...baseFields, claimedByRegistrationId: true,
+          updatedAt: true, assigneeEmail: true, lastSentAt: true, claimTokenExpiresAt: true,
+        },
+      })
+    : null;
+  const rawPasses = editablePasses ?? await prisma.sponsorCompTicket.findMany({
+    ...scope,
+    select: demoPreview ? baseFields : { ...baseFields, claimedByRegistrationId: true },
+  });
+  return { rawPasses, editablePasses, nowMs: Date.now() };
 }
 
 export default async function SponsorshipDetailPage({
@@ -214,22 +237,9 @@ export default async function SponsorshipDetailPage({
   // to the public booth page. Demo preview proves no sponsor ownership, so it
   // may receive pass counts/statuses but must not even select claimed-attendee
   // identity from the database (#476).
-  const rawPasses = await prisma.sponsorCompTicket.findMany({
-    where: { eventSponsorId: es.id },
-    orderBy: { createdAt: "asc" },
-    select: demoPreview
-      ? {
-          id: true,
-          status: true,
-          ticketTypeId: true,
-        }
-      : {
-          id: true,
-          status: true,
-          claimedByRegistrationId: true,
-          ticketTypeId: true,
-        },
-  });
+  const managePasses = access.mode === "user" && access.readOnly === false &&
+    !!user && user.id === access.userId && es.event.demoMode === false;
+  const { rawPasses, editablePasses, nowMs } = await readDashboardPasses(es.id, es.eventId, managePasses, demoPreview);
 
   // Normalize the two query shapes into the private dashboard view model.
   // The explicit demo nulls are defense in depth for tests or future data
@@ -302,6 +312,17 @@ export default async function SponsorshipDetailPage({
   const passesPanel = shapeCompPasses(passes, registrationFacts, ticketTypeNames, {
     timeZone: es.event.timezone,
   });
+  const assignments = new Map<string, PassAssignment>();
+  for (const row of editablePasses ?? []) {
+    if (!(row.updatedAt instanceof Date) || row.claimedByRegistrationId !== null || (row.status !== "ALLOCATED" && row.status !== "SENT")) continue;
+    assignments.set(row.id, {
+      version: row.updatedAt.getTime(),
+      recipient: row.assigneeEmail,
+      delivery: row.assigneeEmail === null ? "open" :
+        row.status === "SENT" && row.lastSentAt ? "sent" : "unconfirmed",
+      expired: !row.ticketTypeId || (row.claimTokenExpiresAt !== null && row.claimTokenExpiresAt.getTime() <= nowMs),
+    });
+  }
   const dashboardPassesPanel = {
     issued: passesPanel.issued,
     claimed: passesPanel.claimed,
@@ -318,7 +339,8 @@ export default async function SponsorshipDetailPage({
       attendeeName: pass.attendeeName,
       checkInAt: pass.checkInAt,
       checkInLabel: pass.checkInLabel,
-      canRevoke: pass.canRevoke,
+      canRevoke: pass.canRevoke && assignments.has(pass.id),
+      ...(assignments.has(pass.id) ? { assignment: assignments.get(pass.id) } : {}),
     })),
   };
 

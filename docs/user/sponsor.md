@@ -162,6 +162,27 @@ separate limits and share your overall allotment. Other sponsors may also
 be issuing links. If availability changes, check the updated counts before
 trying again. A link does not reserve a seat in public registration.
 
+## Send or change a guest pass
+
+In **Your passes & benefits**, choose **Assign** on an unclaimed pass.
+Enter the recipient's email and optionally their name. Choose **Assign and
+send**. The recipient gets a new private link for that seat.
+
+- **Delivery unconfirmed** means the address was saved but delivery could
+  not be confirmed. Check the address and choose **Resend** on the same
+  pass, even if you have no seats left to issue.
+- Choose **Reassign** to change the recipient. Each send replaces the old
+  link. Only the newest link works.
+- **Revoke** releases an unused seat and invalidates the link. If delivery
+  is unavailable, ask the organizer about eligibility before issuing a
+  replacement.
+- If another administrator changes the pass or a guest claims it, check
+  the refreshed list before trying again. Claimed passes have no delivery
+  or revocation controls.
+
+The address shown for an open pass is the one your team entered. The
+guest's registration email stays private.
+
 ## Claim a complimentary pass
 
 If your sponsor emailed a pass, use the newest link. A resend or change of
