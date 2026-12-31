@@ -104,7 +104,7 @@ revision. If another administrator saved first, your unsaved text remains
 visible; copy any edits you want to retain before choosing **Discard edits
 and reload**. Removing your administrator assignment ends this access. Your
 first save records the address your page already had, however long the
-partner name is, so existing links keep pointing to you after a rename.
+partner name is, and holds it for you so a later partner cannot take it.
 
 ## Manage company contacts
 
