@@ -90,6 +90,48 @@ and obtain owner approval of the reviewed revision before release.
    succeed. Rehearse physical rollback only on disposable databases with
    the table empty.
 
+## Long legacy partner paths (#886 follow-up, 2026-12-31)
+
+This change adds two nullable columns to `PartnerPage`, `legacyLongSlug` and
+`legacyLongSlugKey`, one unique index and one check. It performs no backfill
+and changes no existing column, check or index. It lifts the bounded scope
+recorded below: a legacy name path longer than 80 characters is now stored
+on the first save instead of refusing the record.
+
+### What the database guarantees
+
+- A record has a short legacy path in `legacySlug`, a long one in
+  `legacyLongSlug`, or neither. Never both. The two cannot collide with each
+  other because their lengths are disjoint: 80 or fewer, and more than 80.
+- `legacyLongSlug` is stored verbatim with no upper bound and follows the
+  same format as the other two path columns, including the CUID-shape
+  refusal.
+- `legacyLongSlugKey` is always the SHA-256 of the stored text. The unique
+  index is on `(eventId, legacyLongSlugKey)`, so the text never has to fit
+  an index entry and the same path can be used in another event.
+- `slug` and `legacySlug` keep their 80-character limit.
+
+### What readers and writers must do
+
+- Hash in application code with `partnerPageLongSlugKey` and pass the bytes.
+  `convert_to` is STABLE, so a key computed in SQL is planned as a filter
+  rather than an index condition.
+- After a lookup by key, compare the stored text with the requested
+  segment and treat a mismatch as not found.
+- Reserve a long legacy path exactly like a short one. A later partner whose
+  name produces the same path gets a suffixed canonical slug and no legacy
+  alias. Withdrawal keeps the reservation.
+- Never rewrite either legacy column after creation.
+
+A first save that was refused before this change left no record, so a path
+lost to a rename in that window cannot be recovered from the database.
+
+### Rollback
+
+Roll back code with the columns intact. The previous client selects neither
+column and preserves both on rows it edits. Drop the columns only on a
+disposable database, and only while no record has a long path.
+
 ## Partner page records (#886, 2026-12-25)
 
 This change adds one empty table, `PartnerPage`, and the
@@ -113,11 +155,10 @@ render exactly as before until a later change reads the table.
   follows the same format. Null means the partner had no name path.
   **Bounded scope:** the legacy name path generator has no length limit, and
   names up to 200 characters can produce segments up to 399 characters. This
-  change stores legacy paths of 80 characters or fewer only. An 81-character
-  path is refused, and must not be truncated, replaced by an ID or stored as
-  null, since each of those loses the old link. Storing longer paths is a
-  separate additive follow-up that must land before any change creates page
-  records.
+  column stores legacy paths of 80 characters or fewer only. A longer path
+  must not be truncated, replaced by an ID or stored as null, since each of
+  those loses the old link. It is stored in `legacyLongSlug`; see the
+  follow-up section above.
 - `draft` and `published` are separate JSON objects. `revision` starts at 1
   and counts draft saves. `publishedRevision` can never exceed it.
 - DRAFT has no snapshot. PUBLISHED always has `published`,

@@ -4,7 +4,7 @@
  */
 
 import type { Prisma } from '@prisma/client';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { encodeCommunityPartnerNotes } from '@/lib/community-partners-core';
 import { describeWithPostgres } from '../helpers/postgres-harness';
@@ -27,7 +27,9 @@ import {
   publishPartnerPageAction,
   savePartnerPageAction,
 } from '@/app/(public)/sponsor/[eventSponsorId]/partner-page-actions';
-import { publishPartnerPage, readPartnerPageEditor, savePartnerPageDraft } from '@/lib/partner-page';
+import {
+  partnerPageLongSlugKey, publishPartnerPage, readPartnerPageEditor, savePartnerPageDraft,
+} from '@/lib/partner-page';
 
 const draft = {
   name: 'Guild', logoUrl: null, website: null, socialLinks: [], description: null, callToAction: null,
@@ -388,18 +390,143 @@ describeWithPostgres('partner page save and publish (#889)', getDb => {
     expect(await audits()).toHaveLength(1);
   });
 
-  it('does not create a page record when the legacy name path is longer than 80 characters', async () => {
-    const { db, a, one, read } = await fixture();
-    const longName = 'A'.repeat(81);
-    await db.sponsor.update({
-      where: { id: one.sponsorship.sponsorId },
-      data: { companyName: longName },
+  async function laterPartner(
+    f: Awaited<ReturnType<typeof fixture>>, companyName: string,
+  ) {
+    const sponsor = await f.db.sponsor.create({ data: {
+      companyName, contactName: 'Synthetic', contactEmail: 'later@example.test',
+    } });
+    const org = await f.db.affiliateOrganization.create({ data: {
+      eventId: f.one.event.id, name: 'Later fixture ' + randomUUID().slice(0, 8), quota: 1,
+    } });
+    const later = await f.db.eventSponsor.create({ data: {
+      eventId: f.one.event.id, tierId: f.one.sponsorship.tierId, sponsorId: sponsor.id,
+      affiliateOrganizationId: org.id,
+    } });
+    await f.db.eventSponsorRep.create({ data: {
+      eventSponsorId: later.id, clerkUserId: f.a, isSponsorAdmin: true,
+    } });
+    return later;
+  }
+  const rename = (f: Awaited<ReturnType<typeof fixture>>, companyName: string) =>
+    f.db.sponsor.update({ where: { id: f.one.sponsorship.sponsorId }, data: { companyName } });
+  const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest();
+
+  it.each([81, 200, 399])('records a %i-character legacy name path in full on the first save', async (length) => {
+    const f = await fixture();
+    const path = 'r'.repeat(length);
+    await rename(f, path.toUpperCase());
+    expect(await savePartnerPageDraft(f.a, {
+      eventSponsorId: f.one.sponsorship.id, revision: 0, draft: { ...draft, name: 'Long Path' },
+    })).toMatchObject({ ok: true, revision: 1 });
+    const page = await f.read();
+    expect(page).toMatchObject({ slug: 'r'.repeat(80), legacySlug: null, legacyLongSlug: path });
+    expect(Buffer.from(page!.legacyLongSlugKey!).equals(sha(path))).toBe(true);
+    expect(Buffer.from(page!.legacyLongSlugKey!).equals(partnerPageLongSlugKey(path))).toBe(true);
+    expect(await f.audits()).toHaveLength(1);
+    // A reader finds the record by key, then confirms the full text.
+    const found = await f.db.partnerPage.findUnique({
+      where: { eventId_legacyLongSlugKey: { eventId: f.one.event.id, legacyLongSlugKey: partnerPageLongSlugKey(path) } },
     });
-    expect(await savePartnerPageDraft(a, {
-      eventSponsorId: one.sponsorship.id, revision: 0, draft: { ...draft, name: 'Long Path' },
-    })).toEqual({ ok: false, reason: 'legacy-path' });
-    expect(await read()).toBeNull();
-    expect(await db.partnerPage.count({ where: { eventId: one.event.id } })).toBe(0);
+    expect(found?.legacyLongSlug).toBe(path);
+    expect(await f.db.partnerPage.findUnique({
+      where: { eventId_legacyLongSlugKey: { eventId: f.one.event.id, legacyLongSlugKey: partnerPageLongSlugKey(path + 'r') } },
+    })).toBeNull();
+  });
+
+  it.each([80, 81])(
+    'keeps a %i-character original path with its first owner through a rename, a same-name peer and withdrawal',
+    async (length) => {
+      const f = await fixture();
+      const path = 'r'.repeat(length);
+      await rename(f, path);
+      expect(await savePartnerPageDraft(f.a, {
+        eventSponsorId: f.one.sponsorship.id, revision: 0, draft,
+      })).toMatchObject({ ok: true, revision: 1 });
+      const original = await f.read();
+      const alias = length > 80
+        ? { legacySlug: null, legacyLongSlug: path }
+        : { legacySlug: path, legacyLongSlug: null };
+      expect(original).toMatchObject({ slug: 'r'.repeat(80), ...alias });
+
+      await rename(f, 'Renamed Guild');
+      const later = await laterPartner(f, path);
+      expect(await savePartnerPageDraft(f.a, {
+        eventSponsorId: later.id, revision: 0, draft,
+      })).toMatchObject({ ok: true, revision: 1 });
+      const laterPage = await f.read(later.id);
+      // The old URL is not reassigned: the peer gets no legacy alias and a different canonical slug.
+      expect(laterPage).toMatchObject({ legacySlug: null, legacyLongSlug: null, legacyLongSlugKey: null });
+      expect(laterPage!.slug).not.toBe(original!.slug);
+      expect(await f.read()).toMatchObject({ slug: original!.slug, ...alias });
+
+      await f.db.partnerPage.update({ where: { id: original!.id }, data: {
+        status: 'WITHDRAWN', withdrawnAt: new Date(), withdrawnBy: 'user_organizer',
+      } });
+      await f.db.sponsor.update({ where: { id: later.sponsorId }, data: { companyName: 'Later Renamed' } });
+      const third = await laterPartner(f, path);
+      // The name is unique again, but the withdrawn record still holds the path.
+      expect(await savePartnerPageDraft(f.a, {
+        eventSponsorId: third.id, revision: 0, draft,
+      })).toMatchObject({ ok: true, revision: 1 });
+      expect(await f.read(third.id)).toMatchObject({ legacySlug: null, legacyLongSlug: null });
+      expect(await f.read()).toMatchObject({ status: 'WITHDRAWN', slug: original!.slug, ...alias });
+      const holders = await f.db.partnerPage.findMany({ where: {
+        eventId: f.one.event.id, OR: [{ legacySlug: path }, { legacyLongSlug: path }, { slug: path }],
+      } });
+      expect(holders.map((row) => row.id)).toEqual([original!.id]);
+    },
+  );
+
+  it('does not hand a long path to a peer whose page was created while the owner had no record', async () => {
+    const f = await fixture();
+    const path = 'r'.repeat(81);
+    await rename(f, path);
+    const peer = await laterPartner(f, 'Peer Guild');
+    expect(await savePartnerPageDraft(f.a, { eventSponsorId: peer.id, revision: 0, draft }))
+      .toMatchObject({ ok: true });
+    // The owner has no record yet, so its current name path is reserved for it.
+    expect(await f.read(peer.id)).toMatchObject({ slug: 'peer-guild', legacySlug: 'peer-guild', legacyLongSlug: null });
+    expect(await savePartnerPageDraft(f.a, { eventSponsorId: f.one.sponsorship.id, revision: 0, draft }))
+      .toMatchObject({ ok: true });
+    expect(await f.read()).toMatchObject({ legacyLongSlug: path });
+  });
+
+  it('stores two long paths that share their first 80 characters without merging them', async () => {
+    const f = await fixture();
+    const first = 'r'.repeat(80) + 'a';
+    const second = 'r'.repeat(80) + 'b';
+    await rename(f, first);
+    const peer = await laterPartner(f, second);
+    for (const eventSponsorId of [f.one.sponsorship.id, peer.id]) {
+      expect(await savePartnerPageDraft(f.a, { eventSponsorId, revision: 0, draft }))
+        .toMatchObject({ ok: true, revision: 1 });
+    }
+    const [mine, theirs] = [await f.read(), await f.read(peer.id)];
+    expect(mine).toMatchObject({ slug: 'r'.repeat(80), legacyLongSlug: first });
+    expect(theirs).toMatchObject({ slug: 'r'.repeat(78) + '-2', legacyLongSlug: second });
+    expect(Buffer.from(mine!.legacyLongSlugKey!).equals(Buffer.from(theirs!.legacyLongSlugKey!))).toBe(false);
+    // Renaming both leaves each original path with its first owner.
+    await rename(f, 'Renamed One');
+    await f.db.sponsor.update({ where: { id: peer.sponsorId }, data: { companyName: 'Renamed Two' } });
+    const taker = await laterPartner(f, first);
+    expect(await savePartnerPageDraft(f.a, { eventSponsorId: taker.id, revision: 0, draft }))
+      .toMatchObject({ ok: true });
+    expect(await f.read(taker.id)).toMatchObject({ legacySlug: null, legacyLongSlug: null });
+    expect(await f.read()).toMatchObject({ legacyLongSlug: first });
+    expect(await f.read(peer.id)).toMatchObject({ legacyLongSlug: second });
+  });
+
+  it('lets exactly one of two concurrent first saves record the long path', async () => {
+    const f = await fixture();
+    const path = 'r'.repeat(120);
+    await rename(f, path);
+    const results = await Promise.all([f.a, f.b].map((actor) => savePartnerPageDraft(actor, {
+      eventSponsorId: f.one.sponsorship.id, revision: 0, draft,
+    })));
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(await f.db.partnerPage.count({ where: { eventId: f.one.event.id } })).toBe(1);
+    expect(await f.read()).toMatchObject({ legacyLongSlug: path, revision: 1 });
   });
 
   it('binds save and publish actions to the signed-in actor', async () => {
