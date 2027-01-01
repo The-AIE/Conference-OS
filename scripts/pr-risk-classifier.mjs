@@ -69,6 +69,13 @@ const TIER_C_DELEGATED_CONTROL_FILES = new Set([
 // scripts/pr-risk-workflow-scripts.test.mjs.
 const WORKFLOW_CONTROL_ROOTS = [".github/workflows/", ".github/actions/"];
 const WORKFLOW_INVOKED_SCRIPT_FILES = new Set(WORKFLOW_INVOKED_SCRIPTS);
+// Files the owner merges by hand (#953): everything on the control list above,
+// every workflow and local action, and the rest of the review machinery and
+// its written rule. `merge-on-green` never merges a head that touches one.
+const OWNER_MERGE_FILES = new Set([
+  "docs/runbooks/risk-based-development.md",
+  "scripts/pr-review-carryover.mjs",
+]);
 const SCHEMA_GATE_LABEL = "owner-gate-schema";
 const TIER_C_GATE_LABEL = "owner-gate-tierc";
 const OWNER_REQUIRED_GATE_LABEL = "owner-gate-sensitive";
@@ -167,6 +174,12 @@ export function classifyPullRequestRisk(files, metadata = {}) {
         WORKFLOW_CONTROL_ROOTS.some((root) => file.startsWith(root)) ||
         TIER_C_DELEGATED_PATTERNS.some((pattern) => pattern.test(file)))
   );
+  const ownerMergeFiles = normalized.filter(
+    (file) =>
+      controlFiles.includes(file) ||
+      OWNER_MERGE_FILES.has(file) ||
+      WORKFLOW_CONTROL_ROOTS.some((root) => file.startsWith(root))
+  );
   const tierCFiles = normalized.filter(
     (file) =>
       tierCSensitiveFiles.includes(file) || tierCDelegatedFiles.includes(file)
@@ -213,6 +226,7 @@ export function classifyPullRequestRisk(files, metadata = {}) {
     tierCFiles,
     tierCSensitiveFiles,
     tierCDelegatedFiles,
+    ownerMergeFiles,
     gateLabels: gateLabels.filter(
       (label) =>
         label === SCHEMA_GATE_LABEL ||

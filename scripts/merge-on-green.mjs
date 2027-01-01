@@ -16,6 +16,8 @@ import {
   evaluateOwnerAttestationPrerequisites,
   evaluateReviewEvidence,
   priorReviewedHeads,
+  implementerVendorsFromCommits,
+  implementerVendorsFromCompare,
 } from "./pr-review-evidence.mjs";
 import {
   classifyPullRequestRisk,
@@ -74,35 +76,62 @@ export function evaluateMergeReviewEvidence(args) {
     }),
   });
   // Keep the shared gate intact. This additional merge-only evaluation must
-  // authenticate the independent app through the same evaluator and policy,
+  // authenticate an independent reviewer through the same evaluator and policy,
   // without another provider, owner attestation, or carried head satisfying it.
-  const independent = evaluateReviewEvidence({
-    ...args,
-    checks: [],
-    reviews: [],
-    reviewComments: [],
-    ownerLogin: null,
-    equivalentHeads: [],
-    equivalentHeadActors: {},
-    trustConfig: {
-      trustedCommentProviders: (args.trustConfig?.trustedCommentProviders ?? [])
-        .filter((provider) => provider.actor === "aie-independent-review[bot]"),
-    },
-  });
-  const comment = (args.comments ?? []).find(
-    (item) => String(item.id) === independent.evidenceId
-  );
-  // The existing publisher includes a verdict per reviewer. Every explicit
-  // verdict must pass; a pass marker alone does not establish that verdict.
-  const verdicts = [...String(comment?.body ?? "").matchAll(/^\s*VERDICT:\s*([^\r\n]*)/gim)];
+  // Any comment provider marked `independentReviewer` in the trust file may
+  // supply it, so one reviewer being offline does not stop the queue. Each must
+  // still be proven distinct from the implementer, by account or by vendor.
+  // Each independent reviewer is evaluated on its own, so one reviewer's
+  // incomplete or self-authored comment cannot hide another's valid review. A
+  // `result: fail` marker already fails the shared gate above. A reviewer whose
+  // marker says pass but whose verdict line says anything else has not passed
+  // the head either, and another reviewer's PASS must not outvote it.
+  const independentReviewers = (args.trustConfig?.trustedCommentProviders ?? [])
+    .filter((provider) => provider.independentReviewer === true)
+    .map((provider) => {
+      const independent = evaluateReviewEvidence({
+        ...args,
+        checks: [],
+        reviews: [],
+        reviewComments: [],
+        ownerLogin: null,
+        equivalentHeads: [],
+        equivalentHeadActors: {},
+        trustConfig: { trustedCommentProviders: [provider] },
+      });
+      const comment = (args.comments ?? []).find(
+        (item) => String(item.id) === independent.evidenceId
+      );
+      // The existing publisher includes a verdict per reviewer. Every explicit
+      // verdict must pass; a pass marker alone does not establish that verdict.
+      const verdicts = [
+        ...String(comment?.body ?? "").matchAll(/^\s*VERDICT:\s*([^\r\n]*)/gim),
+      ];
+      const eligible =
+        independent.pass === true &&
+        independent.evidenceType === "trusted-comment" &&
+        independent.separation === "distinct";
+      const allPass = verdicts.every((match) => normalize(match[1]) === "pass");
+      // A reviewer whose independence could not be resolved (an untagged
+      // commit, an unreadable commit list) has not been shown to have written
+      // the work, so its contrary verdict still holds the head.
+      const unresolved =
+        independent.evidenceType === "provider-self-review-rejected" &&
+        independent.separation === "unresolved";
+      return {
+        pass: eligible && verdicts.length > 0 && allPass,
+        // A review of the reviewer's own work is not evidence either way, so
+        // only a proven self-review's contrary verdict is set aside.
+        objects: (eligible || unresolved) && verdicts.length > 0 && !allPass,
+      };
+    });
+  const independentPass =
+    independentReviewers.some((reviewer) => reviewer.pass) &&
+    !independentReviewers.some((reviewer) => reviewer.objects);
   return {
     ...evidence,
     independentReview: {
-      pass: independent.pass === true &&
-        independent.evidenceType === "trusted-comment" &&
-        independent.separation === "distinct" &&
-        verdicts.length > 0 &&
-        verdicts.every((match) => normalize(match[1]) === "pass"),
+      pass: independentPass,
       headSha: normalize(args.headSha),
     },
   };
@@ -574,6 +603,20 @@ export function decideMerge({
   if (!classification) {
     return block("risk could not be recomputed from the changed files");
   }
+  // #953: the owner merges changes to the review and merge controls, the
+  // agent rule files and every CI workflow by hand. Review evidence is still
+  // required on these heads by branch protection; this captain just never
+  // merges them, whatever evidence they carry.
+  if (!Array.isArray(classification.ownerMergeFiles)) {
+    return block("owner-merge files could not be recomputed from the changed files");
+  }
+  if (classification.ownerMergeFiles.length > 0) {
+    const shown = classification.ownerMergeFiles.slice(0, 3).join(", ");
+    const more = classification.ownerMergeFiles.length - 3;
+    return block(
+      `the owner merges this by hand: it changes review controls, agent rules or CI workflows (${shown}${more > 0 ? `, and ${more} more` : ""})`
+    );
+  }
   if (majorBumps === null) {
     return block(
       `dependency severity could not be proven from ${MANIFEST_PATH} at the pinned SHAs`
@@ -670,7 +713,7 @@ export function decideMerge({
     evidence.independentReview.headSha !== headSha
   ) {
     return block(
-      `independent review requires authenticated aie-independent-review[bot] VERDICT: PASS for the exact current head ${headSha}`
+      `independent review requires an authenticated VERDICT: PASS for the exact current head ${headSha} from a trusted reviewer that did not write the change`
     );
   }
   if (
@@ -885,13 +928,26 @@ async function evaluatePullRequestEvidence({
   );
   const requiredCheckWorkflowPath = fileURLToPath(REQUIRED_CHECK_WORKFLOW_PATH);
   try {
-    const [trustConfig, comments, headCommit, requiredCheckWorkflow] =
-      await Promise.all([
-        readFile(trustConfigPath, "utf8").then(JSON.parse),
-        ghPaginated(`repos/${repo}/issues/${pullNumber}/comments?per_page=100`),
-        ghJson(`repos/${repo}/commits/${headSha}`),
-        readFile(requiredCheckWorkflowPath, "utf8"),
-      ]);
+    const [
+      trustConfig,
+      comments,
+      headCommit,
+      requiredCheckWorkflow,
+      pullRequestCommits,
+    ] = await Promise.all([
+      readFile(trustConfigPath, "utf8").then(JSON.parse),
+      ghPaginated(`repos/${repo}/issues/${pullNumber}/comments?per_page=100`),
+      ghJson(`repos/${repo}/commits/${headSha}`),
+      readFile(requiredCheckWorkflowPath, "utf8"),
+      ghPaginated(`repos/${repo}/pulls/${pullNumber}/commits?per_page=100`).catch(
+        () => null
+      ),
+    ]);
+    // Only a list ending at the evaluated head describes its implementers.
+    const implementerVendors =
+      normalize(pullRequestCommits?.at(-1)?.sha) === normalize(headSha)
+        ? implementerVendorsFromCommits(pullRequestCommits)
+        : null;
     const ownerLogin = ownerLoginFromRequiredCheckWorkflow(
       requiredCheckWorkflow
     );
@@ -909,6 +965,7 @@ async function evaluatePullRequestEvidence({
     });
     let equivalentHeads = [];
     let equivalentHeadActors = {};
+    let equivalentHeadVendors = {};
     if (candidateShas.length > 0) {
       const { equivalentHeads: eqHeads } = await resolveEquivalentHeads({
         baseRef: pullRequest?.base?.ref ?? "main",
@@ -940,6 +997,19 @@ async function evaluatePullRequestEvidence({
           })
         )
       );
+      equivalentHeadVendors = Object.fromEntries(
+        await Promise.all(
+          equivalentHeads.map(async (sha) => [
+            sha,
+            implementerVendorsFromCompare(
+              await ghJson(
+                `repos/${repo}/compare/${pullRequest?.base?.ref ?? "main"}...${sha}`
+              ).catch(() => null),
+              sha
+            ),
+          ])
+        )
+      );
     }
     return evaluateMergeReviewEvidence({
       headSha,
@@ -952,6 +1022,8 @@ async function evaluatePullRequestEvidence({
       pullRequestAuthor: pullRequest?.user?.login ?? null,
       equivalentHeads,
       equivalentHeadActors,
+      equivalentHeadVendors,
+      implementerVendors,
     });
   } catch (error) {
     return {

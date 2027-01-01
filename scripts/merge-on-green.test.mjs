@@ -84,6 +84,7 @@ function routineClassification(overrides = {}) {
     tierCSensitive: false,
     ownerRequired: false,
     delegated: false,
+    ownerMergeFiles: [],
     ...overrides,
   };
 }
@@ -1897,4 +1898,232 @@ test("#645 app verdict requires the configured trust policy and implementer sepa
     assert.equal(evidence.independentReview.pass, false);
     assert.equal(decide({ evidence }).merge, false);
   }
+});
+
+// Two-agent review lane: either frontier agent may supply the merge-time
+// independent review for the other's work, so the queue does not depend on one
+// reviewer being online.
+function agentIndependentComment(app, { verdict = "PASS", head = HEAD_SHA, result = "pass" } = {}) {
+  return {
+    id: 950,
+    user: { login: "mrhinkle" },
+    author_association: "OWNER",
+    performed_via_github_app: app,
+    body: `Review\nVERDICT: ${verdict}\n<!-- review-evidence:v1\nhead-sha: ${head}\nresult: ${result}\n-->`,
+  };
+}
+const CODEX_REVIEW_APP = { id: 1144995, slug: "chatgpt-codex-connector" };
+const CLAUDE_REVIEW_APP = { id: 1236702, slug: "claude" };
+
+for (const [risk, flags, label] of [
+  ["routine", {}, "routine"],
+  ["schema", { schema: true, ownerGated: true }, "owner-gate-schema"],
+  ["tier-c", { tierC: true, ownerGated: true }, "owner-gate-tierc"],
+]) {
+  for (const [scenario, app, vendors, options, expected] of [
+    ["Codex PASS on Claude's work", CODEX_REVIEW_APP, ["claude"], {}, true],
+    ["Claude PASS on Codex's work", CLAUDE_REVIEW_APP, ["codex"], {}, true],
+    ["Codex PASS on its own work", CODEX_REVIEW_APP, ["codex"], {}, false],
+    ["Claude PASS on its own work", CLAUDE_REVIEW_APP, ["claude"], {}, false],
+    ["PASS on work both wrote", CODEX_REVIEW_APP, ["claude", "codex"], {}, false],
+    ["PASS with an untagged commit", CODEX_REVIEW_APP, null, {}, false],
+    ["marker without a verdict line", CODEX_REVIEW_APP, ["claude"], { verdict: "" }, false],
+    ["REQUEST_CHANGES verdict", CODEX_REVIEW_APP, ["claude"], { verdict: "REQUEST_CHANGES" }, false],
+    ["PASS for an older head", CODEX_REVIEW_APP, ["claude"], { head: BASE_SHA }, false],
+    ["PASS from the wrong App", { id: 7, slug: "claude" }, ["codex"], {}, false],
+  ]) {
+    test(`two-agent lane ${risk}: ${scenario}`, () => {
+      const classification = routineClassification({ risk, ...flags });
+      const evidence = evaluateMergeReviewEvidence({
+        headSha: HEAD_SHA,
+        classification,
+        trustConfig: INDEPENDENT_TRUST,
+        comments: [agentIndependentComment(app, options)],
+        pullRequestAuthor: "mrhinkle",
+        headCommitActors: ["claude"],
+        implementerVendors: vendors,
+        equivalentHeads: [BASE_SHA],
+        equivalentHeadActors: { [BASE_SHA]: ["claude"] },
+      });
+      const decision = decide({
+        classification,
+        pullRequest: { labels: [{ name: label }] },
+        evidence,
+      });
+      assert.equal(decision.merge, expected, decision.reason);
+      assert.equal(evidence.independentReview.pass, expected);
+    });
+  }
+}
+
+test("two-agent lane: a provider not marked independentReviewer cannot supply the merge-time review", () => {
+  const trustConfig = {
+    trustedCommentProviders: INDEPENDENT_TRUST.trustedCommentProviders.map(
+      ({ independentReviewer, ...provider }) => provider
+    ),
+  };
+  for (const comment of [independentComment(), agentIndependentComment(CODEX_REVIEW_APP)]) {
+    const evidence = evaluateMergeReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: routineClassification(),
+      trustConfig,
+      comments: [comment],
+      pullRequestAuthor: "cos-agent-lanes[bot]",
+      headCommitActors: ["cos-agent-lanes[bot]"],
+      implementerVendors: ["claude"],
+    });
+    assert.equal(evidence.independentReview.pass, false);
+    assert.equal(decide({ evidence }).merge, false);
+  }
+});
+
+test("two-agent lane: one reviewer's incomplete comment does not hide another's valid review", () => {
+  // Codex comes first in the trust file and posted a pass marker with no verdict.
+  const markerOnly = {
+    ...agentIndependentComment(CODEX_REVIEW_APP),
+    id: 951,
+    body: `<!-- review-evidence:v1\nhead-sha: ${HEAD_SHA}\nresult: pass\n-->`,
+  };
+  const evidence = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [markerOnly, independentComment()],
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    implementerVendors: ["claude"],
+  });
+  assert.equal(evidence.independentReview.pass, true);
+
+  // A self-authored review from one agent does not hide the other agent's review.
+  const both = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [
+      { ...agentIndependentComment(CLAUDE_REVIEW_APP), id: 952 },
+      agentIndependentComment(CODEX_REVIEW_APP),
+    ],
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["claude"],
+    implementerVendors: ["claude"],
+  });
+  assert.equal(both.independentReview.pass, true);
+});
+
+test("two-agent lane: a trusted FAIL still blocks when another reviewer passes the same head", () => {
+  const evidence = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [
+      { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict: "FAIL", result: "fail" }), id: 953 },
+      independentComment(),
+    ],
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    implementerVendors: ["claude"],
+  });
+  assert.equal(evidence.pass, false);
+  assert.equal(
+    decide({ pullRequest: { labels: [{ name: "routine" }] }, evidence }).merge,
+    false
+  );
+});
+
+test("two-agent lane: a FAIL verdict under a pass marker is not outvoted by another reviewer", () => {
+  for (const verdict of ["FAIL", "REQUEST_CHANGES", "PASS\nVERDICT: FAIL"]) {
+    // Claude wrote nothing here, so both reviewers are distinct from the writer.
+    const evidence = evaluateMergeReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: routineClassification(),
+      trustConfig: INDEPENDENT_TRUST,
+      comments: [
+        { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict }), id: 954 },
+        { ...agentIndependentComment(CLAUDE_REVIEW_APP), id: 955 },
+      ],
+      pullRequestAuthor: "mrhinkle",
+      headCommitActors: ["mrhinkle"],
+      implementerVendors: ["grok"],
+    });
+    assert.equal(evidence.independentReview.pass, false, verdict);
+    assert.equal(
+      decide({ pullRequest: { labels: [{ name: "routine" }] }, evidence }).merge,
+      false
+    );
+  }
+  // The writer's own contrary verdict is not evidence and does not hold the head.
+  const selfObjection = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [
+      { ...agentIndependentComment(CLAUDE_REVIEW_APP, { verdict: "FAIL" }), id: 956 },
+      agentIndependentComment(CODEX_REVIEW_APP),
+    ],
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["claude"],
+    implementerVendors: ["claude"],
+  });
+  assert.equal(selfObjection.independentReview.pass, true);
+});
+
+test("two-agent lane: a FAIL verdict under a pass marker holds the head when authors are unresolved", () => {
+  for (const implementerVendors of [null, []]) {
+    const evidence = evaluateMergeReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: routineClassification(),
+      trustConfig: INDEPENDENT_TRUST,
+      comments: [
+        { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict: "FAIL" }), id: 957 },
+        independentComment(),
+      ],
+      pullRequestAuthor: "cos-agent-lanes[bot]",
+      headCommitActors: ["cos-agent-lanes[bot]"],
+      implementerVendors,
+    });
+    assert.equal(evidence.independentReview.pass, false);
+    assert.equal(
+      decide({ pullRequest: { labels: [{ name: "routine" }] }, evidence }).merge,
+      false
+    );
+  }
+  // A result: fail marker with unresolved authors fails the shared gate itself.
+  const rejected = evaluateMergeReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: routineClassification(),
+    trustConfig: INDEPENDENT_TRUST,
+    comments: [
+      { ...agentIndependentComment(CODEX_REVIEW_APP, { verdict: "FAIL", result: "fail" }), id: 958 },
+      independentComment(),
+    ],
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    implementerVendors: null,
+  });
+  assert.equal(rejected.pass, false);
+  assert.equal(rejected.evidenceType, "trusted-rejection");
+});
+
+test("#953 the captain never merges a head that changes review controls, agent rules or CI workflows", () => {
+  for (const ownerMergeFiles of [
+    [".github/workflows/ci.yml"],
+    [".github/actions/setup/action.yml"],
+    [".github/review-evidence-trust.json"],
+    ["scripts/merge-on-green.mjs", "scripts/pr-review-evidence.mjs", "AGENTS.md", "CLAUDE.md"],
+    ["docs/runbooks/risk-based-development.md"],
+  ]) {
+    const decision = decide({
+      classification: routineClassification({ ownerMergeFiles }),
+    });
+    assert.equal(decision.merge, false, ownerMergeFiles.join(","));
+    assert.match(decision.reason, /owner merges this by hand/);
+    assert.match(decision.reason, new RegExp(ownerMergeFiles[0].replaceAll(".", "\\.")));
+  }
+  // The same otherwise-eligible head merges when it touches none of them.
+  assert.equal(decide().merge, true);
+  // A classification that does not say which files are owner-merge is a block.
+  const unknown = routineClassification();
+  delete unknown.ownerMergeFiles;
+  assert.equal(decide({ classification: unknown }).merge, false);
 });

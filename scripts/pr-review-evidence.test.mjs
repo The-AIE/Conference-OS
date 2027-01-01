@@ -13,6 +13,9 @@ import {
   evaluateReviewEvidence,
   priorReviewedHeads,
   requireExpectedHead,
+  implementerVendorsFromCommits,
+  implementerVendorsFromCompare,
+  PULL_REQUEST_COMMIT_LIMIT,
 } from "./pr-review-evidence.mjs";
 
 const HEAD_SHA = "a".repeat(40);
@@ -585,6 +588,16 @@ test("accepts the configured connector's observed actor and GitHub App identity"
       appId: 1144995,
       appSlug: "chatgpt-codex-connector",
       actor: "mrhinkle",
+      vendor: "codex",
+      independentReviewer: true,
+      capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+    {
+      appId: 1236702,
+      appSlug: "claude",
+      actor: "mrhinkle",
+      vendor: "claude",
+      independentReviewer: true,
       capabilities: ["routine", "schema", "tier-c-delegated"],
     },
     {
@@ -592,6 +605,7 @@ test("accepts the configured connector's observed actor and GitHub App identity"
       appSlug: "aie-independent-review",
       actor: "aie-independent-review[bot]",
       requireDistinctImplementer: true,
+      independentReviewer: true,
       capabilities: ["routine", "tier-c-delegated", "schema"],
     },
   ]);
@@ -608,6 +622,7 @@ test("accepts the configured connector's observed actor and GitHub App identity"
     ],
     ownerLogin: "mrhinkle",
     trustConfig,
+    implementerVendors: ["claude"],
   });
 
   assert.equal(result.pass, true);
@@ -1107,7 +1122,7 @@ test("a Devin self-review FAIL is rejected as self-review when no independent ev
   assert.match(result.reason, /cannot review its own work/);
 });
 
-test("the connector keeps passing on owner-authored work it did not implement", async () => {
+test("the connector keeps passing on owner-account work another vendor wrote", async () => {
   const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
 
   const result = evaluateReviewEvidence({
@@ -1124,6 +1139,7 @@ test("the connector keeps passing on owner-authored work it did not implement", 
     trustConfig,
     pullRequestAuthor: "mrhinkle",
     headCommitActors: ["mrhinkle"],
+    implementerVendors: ["claude"],
   });
 
   assert.equal(result.pass, true);
@@ -2110,6 +2126,7 @@ test("#2139 a provider whose capabilities cover the risk still passes it", async
     ],
     ownerLogin: "mrhinkle",
     trustConfig,
+    implementerVendors: ["claude"],
   });
   assert.equal(result.pass, true);
   assert.equal(result.evidenceType, "trusted-comment");
@@ -2125,4 +2142,446 @@ test("#2139 providerCapabilitiesCover maps classifications to required capabilit
   assert.equal(providerCapabilitiesCover(all, DELEGATED_TIER_C), true);
   assert.equal(providerCapabilitiesCover({}, DELEGATED_TIER_C), true);
   assert.equal(providerCapabilitiesCover({ capabilities: "routine" }, ROUTINE), false);
+});
+
+// Two-agent review lane: Claude and Codex both comment as the owner through
+// their own GitHub Apps, so independence is by vendor, not by account.
+const CODEX_APP = { id: 1144995, slug: "chatgpt-codex-connector" };
+const CLAUDE_APP = { id: 1236702, slug: "claude" };
+const agentReview = (app, overrides = {}) =>
+  evidenceComment({ actor: "mrhinkle", association: "OWNER", app, ...overrides });
+const commit = (message, extra = {}) => ({
+  sha: "c".repeat(40),
+  parents: [{ sha: "p".repeat(40) }],
+  commit: { message },
+  ...extra,
+});
+
+for (const [name, app, vendors, expected, reason] of [
+  ["Codex reviews Claude's work", CODEX_APP, ["claude"], true, null],
+  ["Claude reviews Codex's work", CLAUDE_APP, ["codex"], true, null],
+  ["Codex reviews its own work", CODEX_APP, ["codex"], false, /own work|cannot be trusted|distinct/i],
+  ["Claude reviews its own work", CLAUDE_APP, ["claude"], false, /own work|cannot be trusted|distinct/i],
+  ["Codex reviews work both vendors wrote", CODEX_APP, ["claude", "codex"], false, /./],
+  ["Claude reviews work both vendors wrote", CLAUDE_APP, ["claude", "codex"], false, /./],
+  ["a commit names no vendor", CODEX_APP, null, false, /./],
+  ["no vendor was resolved", CLAUDE_APP, [], false, /./],
+]) {
+  test(`two-agent lane: ${name}`, async () => {
+    const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+    for (const classification of [ROUTINE, DELEGATED_TIER_C]) {
+      const result = evaluateReviewEvidence({
+        headSha: HEAD_SHA,
+        classification,
+        comments: [agentReview(app)],
+        ownerLogin: "mrhinkle",
+        trustConfig,
+        pullRequestAuthor: "mrhinkle",
+        headCommitActors: ["claude"],
+        implementerVendors: vendors,
+      });
+      assert.equal(result.pass, expected, result.reason);
+      if (expected) {
+        assert.equal(result.evidenceType, "trusted-comment");
+        assert.equal(result.separation, "distinct");
+      } else {
+        assert.match(result.reason, reason);
+      }
+    }
+  });
+}
+
+test("two-agent lane: the caller omitting vendors never passes a vendor-bound reviewer", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  for (const app of [CODEX_APP, CLAUDE_APP]) {
+    const result = evaluateReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: ROUTINE,
+      comments: [agentReview(app)],
+      ownerLogin: "mrhinkle",
+      trustConfig,
+    });
+    assert.equal(result.pass, false);
+  }
+});
+
+test("two-agent lane: the other vendor's FAIL blocks, and a self FAIL or PASS is ignored", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const args = {
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    implementerVendors: ["claude"],
+  };
+  const rejected = evaluateReviewEvidence({
+    ...args,
+    comments: [agentReview(CODEX_APP, { result: "fail" }), agentReview(CLAUDE_APP, { id: 201 })],
+  });
+  assert.equal(rejected.pass, false);
+  assert.equal(rejected.status, "failure");
+
+  const selfFailIgnored = evaluateReviewEvidence({
+    ...args,
+    comments: [agentReview(CODEX_APP), agentReview(CLAUDE_APP, { id: 201, result: "fail" })],
+  });
+  assert.equal(selfFailIgnored.pass, true, selfFailIgnored.reason);
+});
+
+test("two-agent lane: a comment from the wrong App cannot borrow a vendor", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  for (const app of [null, { id: 1, slug: "claude" }, { id: 1236702, slug: "other" }]) {
+    const result = evaluateReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: ROUTINE,
+      comments: [agentReview(app)],
+      ownerLogin: "mrhinkle",
+      trustConfig,
+      implementerVendors: ["codex"],
+    });
+    assert.equal(result.pass, false);
+  }
+});
+
+test("implementerVendorsFromCommits reads every commit and fails closed", () => {
+  const claude = commit("feat: a\n\nSigned-off-by: Claude <noreply@anthropic.com>\nAgent-Vendor: claude");
+  const codex = commit("fix: b\n\nAgent-Vendor: Codex\nSigned-off-by: X <x@example.test>");
+  assert.deepEqual(implementerVendorsFromCommits([claude]), ["claude"]);
+  assert.deepEqual(implementerVendorsFromCommits([claude, codex]), ["claude", "codex"]);
+  // One agent applying the other's patch records both.
+  assert.deepEqual(
+    implementerVendorsFromCommits([commit("fix: c\n\nAgent-Vendor: claude\nAgent-Vendor: codex")]),
+    ["claude", "codex"]
+  );
+  // Any commit without a trailer leaves the whole pull request unresolved.
+  assert.equal(implementerVendorsFromCommits([claude, commit("fix: untagged")]), null);
+  assert.equal(implementerVendorsFromCommits([commit("Agent-Vendor: not a valid vendor!")]), null);
+  assert.equal(implementerVendorsFromCommits([commit("mentions Agent-Vendor: claude inline")]), null);
+  assert.equal(implementerVendorsFromCommits([]), null);
+  assert.equal(implementerVendorsFromCommits(null), null);
+  assert.equal(
+    implementerVendorsFromCommits(Array.from({ length: PULL_REQUEST_COMMIT_LIMIT }, () => claude)),
+    null
+  );
+});
+
+test("implementerVendorsFromCommits skips only GitHub's own update-branch merges", () => {
+  const claude = commit("feat: a\n\nAgent-Vendor: claude");
+  const two = [{ sha: "1".repeat(40) }, { sha: "2".repeat(40) }];
+  const githubMerge = commit("Merge branch 'main' into feat/x", {
+    parents: two,
+    author: { login: "aie-merge-captain[bot]", type: "Bot" },
+    committer: { login: "web-flow" },
+  });
+  // A person can resolve a conflict in the web editor, which also commits as
+  // web-flow and can carry new content. That merge must name its vendor.
+  for (const author of [{ login: "mrhinkle", type: "User" }, null, undefined]) {
+    const webResolution = commit("Merge branch 'main' into feat/x", {
+      parents: two,
+      author,
+      committer: { login: "web-flow" },
+    });
+    assert.equal(implementerVendorsFromCommits([claude, webResolution]), null);
+  }
+  assert.deepEqual(
+    implementerVendorsFromCommits([
+      claude,
+      commit("Merge branch 'main' into feat/x\n\nAgent-Vendor: codex", {
+        parents: two,
+        author: { login: "mrhinkle", type: "User" },
+        committer: { login: "web-flow" },
+      }),
+    ]),
+    ["claude", "codex"]
+  );
+  assert.deepEqual(implementerVendorsFromCommits([claude, githubMerge]), ["claude"]);
+  // A hand-made merge can carry conflict resolutions, so it must name its vendor.
+  const handMerge = commit("Merge branch 'main' into feat/x", {
+    parents: two,
+    committer: { login: "mrhinkle" },
+  });
+  assert.equal(implementerVendorsFromCommits([claude, handMerge]), null);
+  // web-flow as committer of an ordinary commit (a web edit) is not skipped.
+  assert.equal(
+    implementerVendorsFromCommits([claude, commit("docs: web edit", { committer: { login: "web-flow" } })]),
+    null
+  );
+  // Only merges were listed: nothing names an implementer.
+  assert.equal(implementerVendorsFromCommits([githubMerge]), null);
+});
+
+test("implementerVendorsFromCommits counts a credited agent as an author", () => {
+  const applied = commit(
+    "fix: apply patch\n\nCo-authored-by: Codex <codex@example.test>\nSigned-off-by: Claude <noreply@anthropic.com>\nAgent-Vendor: claude"
+  );
+  assert.deepEqual(implementerVendorsFromCommits([applied]), ["claude", "codex"]);
+  assert.deepEqual(
+    implementerVendorsFromCommits([commit("fix: x\n\nPatch-Author: Codex\nAgent-Vendor: claude")]),
+    ["claude", "codex"]
+  );
+  assert.deepEqual(
+    implementerVendorsFromCommits([
+      commit("fix: x\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nAgent-Vendor: codex"),
+    ]),
+    ["claude", "codex"]
+  );
+  // A person or a bot account in a credit line adds no vendor.
+  assert.deepEqual(
+    implementerVendorsFromCommits([
+      commit("fix: x\n\nCo-authored-by: Mark Hinkle <m@example.test>\nCo-authored-by: Claudette Codexson <c@example.test>\nAgent-Vendor: claude"),
+    ]),
+    ["claude"]
+  );
+  // A credit never replaces the required trailer.
+  assert.equal(
+    implementerVendorsFromCommits([commit("fix: x\n\nCo-authored-by: Codex <codex@example.test>")]),
+    null
+  );
+});
+
+test("two-agent lane: a reviewer credited on the patch cannot pass it", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const vendors = implementerVendorsFromCommits([
+    commit("fix: apply patch\n\nPatch-Author: Codex\nAgent-Vendor: claude"),
+  ]);
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [agentReview(CODEX_APP)],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    implementerVendors: vendors,
+  });
+  assert.equal(result.pass, false);
+});
+
+test("implementerVendorsFromCommits reads Agent-Vendor only from the final trailer block", () => {
+  // The body quotes the trailer as an example. The real trailer block names no vendor.
+  const quoted = commit(
+    "docs: explain commit attribution\n\nExample:\nAgent-Vendor: claude\n\nThe example above illustrates the format.\n\nSigned-off-by: Writer <writer@example.test>"
+  );
+  assert.equal(implementerVendorsFromCommits([quoted]), null);
+  // The same body with a real trailer resolves to the real one only.
+  const real = commit(
+    "docs: explain commit attribution\n\nExample:\nAgent-Vendor: claude\n\nSigned-off-by: Writer <writer@example.test>\nAgent-Vendor: codex\n"
+  );
+  assert.deepEqual(implementerVendorsFromCommits([real]), ["codex"]);
+  // Windows line endings and trailing blank lines do not hide the block.
+  assert.deepEqual(
+    implementerVendorsFromCommits([commit("fix: x\r\n\r\nSigned-off-by: W <w@example.test>\r\nAgent-Vendor: claude\r\n\r\n")]),
+    ["claude"]
+  );
+  // A final paragraph that mixes prose with a quoted trailer is not a trailer block.
+  for (const message of [
+    "docs: x\n\nSigned-off-by: W <w@example.test>\n\nThe line below is an example:\nAgent-Vendor: claude\nDo not use it for attribution.",
+    "docs: x\n\nThe line below is an example:\nAgent-Vendor: claude",
+    "docs: x\n\nAgent-Vendor: claude\nand some prose after it",
+    "Agent-Vendor: claude\nsubject-only message with prose",
+  ]) {
+    assert.equal(implementerVendorsFromCommits([commit(message)]), null, message);
+  }
+  // A folded trailer value is still part of the block.
+  assert.deepEqual(
+    implementerVendorsFromCommits([
+      commit("fix: x\n\nReviewed-by: A Long Name\n  <a@example.test>\nAgent-Vendor: codex"),
+    ]),
+    ["codex"]
+  );
+  // A credit in an earlier paragraph still adds its vendor.
+  assert.deepEqual(
+    implementerVendorsFromCommits([
+      commit("fix: x\n\nCo-authored-by: Codex <c@example.test>\n\nSigned-off-by: W <w@example.test>\nAgent-Vendor: claude"),
+    ]),
+    ["claude", "codex"]
+  );
+});
+
+// Carried evidence: the review was posted on an earlier head whose content is
+// unchanged. Its independence is judged against who wrote that earlier head,
+// because rewriting commit trailers changes the head without changing content.
+const carriedArgs = async (overrides = {}) => ({
+  headSha: HEAD_SHA,
+  classification: ROUTINE,
+  ownerLogin: "mrhinkle",
+  trustConfig: JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8")),
+  pullRequestAuthor: "mrhinkle",
+  headCommitActors: ["claude"],
+  equivalentHeads: [STALE_SHA],
+  equivalentHeadActors: { [STALE_SHA]: ["claude"] },
+  ...overrides,
+});
+
+test("two-agent lane: a carried PASS counts only when both the reviewed and the current head are another vendor's", async () => {
+  const comments = [agentReview(CODEX_APP, { headSha: STALE_SHA })];
+  for (const [historical, current, expected] of [
+    [["claude"], ["claude"], true],
+    // The reviewer wrote the head it passed; retagging the commits afterwards
+    // must not turn that into an independent review.
+    [["codex"], ["claude"], false],
+    [["claude", "codex"], ["claude"], false],
+    [["claude"], ["codex"], false],
+    [["claude"], null, false],
+    [null, ["claude"], false],
+    [[], ["claude"], false],
+    [undefined, ["claude"], false],
+  ]) {
+    const result = evaluateReviewEvidence(
+      await carriedArgs({
+        comments,
+        implementerVendors: current,
+        equivalentHeadVendors:
+          historical === undefined ? {} : { [STALE_SHA]: historical },
+      })
+    );
+    assert.equal(
+      result.pass,
+      expected,
+      `${JSON.stringify(historical)} -> ${JSON.stringify(current)}: ${result.reason}`
+    );
+    if (expected) {
+      assert.equal(result.evidenceType, "trusted-comment-carried");
+      assert.equal(result.carriedFrom, STALE_SHA);
+    }
+  }
+});
+
+test("two-agent lane: a carried FAIL keeps blocking when the current head's trailers are rewritten", async () => {
+  // Codex failed Claude's head. The same content is pushed again with trailers
+  // that name Codex, and Claude then passes it on the new head.
+  const comments = [
+    agentReview(CODEX_APP, { headSha: STALE_SHA, result: "fail" }),
+    agentReview(CLAUDE_APP, { id: 201 }),
+  ];
+  for (const current of [["codex"], ["claude"], ["claude", "codex"], null]) {
+    const result = evaluateReviewEvidence(
+      await carriedArgs({
+        comments,
+        implementerVendors: current,
+        equivalentHeadVendors: { [STALE_SHA]: ["claude"] },
+      })
+    );
+    assert.equal(result.pass, false, JSON.stringify(current));
+    assert.equal(result.evidenceType, "trusted-rejection", JSON.stringify(current));
+    assert.match(result.reason, new RegExp(STALE_SHA));
+  }
+});
+
+test("two-agent lane: a carried FAIL with unresolved history fails closed", async () => {
+  const comments = [
+    agentReview(CODEX_APP, { headSha: STALE_SHA, result: "fail" }),
+    agentReview(CLAUDE_APP, { id: 201 }),
+  ];
+  for (const equivalentHeadVendors of [{}, { [STALE_SHA]: null }, { [STALE_SHA]: [] }]) {
+    const result = evaluateReviewEvidence(
+      await carriedArgs({
+        comments,
+        implementerVendors: ["codex"],
+        equivalentHeadVendors,
+      })
+    );
+    assert.equal(result.pass, false);
+    assert.equal(result.evidenceType, "trusted-rejection");
+  }
+});
+
+test("two-agent lane: a carried FAIL on the reviewer's own earlier work is still not evidence", async () => {
+  // Codex wrote the earlier head and failed it itself. Claude's exact-head PASS
+  // is a genuine review of Codex's work.
+  const result = evaluateReviewEvidence(
+    await carriedArgs({
+      comments: [
+        agentReview(CODEX_APP, { headSha: STALE_SHA, result: "fail" }),
+        agentReview(CLAUDE_APP, { id: 201 }),
+      ],
+      implementerVendors: ["codex"],
+      equivalentHeadVendors: { [STALE_SHA]: ["codex"] },
+    })
+  );
+  assert.equal(result.pass, true, result.reason);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("two-agent lane: an exact-head verdict replaces the same reviewer's carried one", async () => {
+  const result = evaluateReviewEvidence(
+    await carriedArgs({
+      comments: [
+        agentReview(CODEX_APP, { headSha: STALE_SHA, result: "fail" }),
+        agentReview(CODEX_APP, { id: 202 }),
+      ],
+      implementerVendors: ["claude"],
+      equivalentHeadVendors: { [STALE_SHA]: ["claude"] },
+    })
+  );
+  assert.equal(result.pass, true, result.reason);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("implementerVendorsFromCompare resolves a prior head only from a complete comparison that ends at it", () => {
+  const tagged = (sha, vendor) =>
+    commit(`fix: x\n\nSigned-off-by: W <w@example.test>\nAgent-Vendor: ${vendor}`, { sha });
+  const commits = [tagged("d".repeat(40), "claude"), tagged(STALE_SHA, "codex")];
+  assert.deepEqual(
+    implementerVendorsFromCompare({ total_commits: 2, commits }, STALE_SHA),
+    ["claude", "codex"]
+  );
+  // Truncated, mismatched, empty or missing payloads leave history unresolved.
+  assert.equal(implementerVendorsFromCompare({ total_commits: 3, commits }, STALE_SHA), null);
+  assert.equal(implementerVendorsFromCompare({ commits }, STALE_SHA), null);
+  assert.equal(implementerVendorsFromCompare({ total_commits: 2, commits }, HEAD_SHA), null);
+  assert.equal(implementerVendorsFromCompare({ total_commits: 0, commits: [] }, STALE_SHA), null);
+  assert.equal(implementerVendorsFromCompare(null, STALE_SHA), null);
+  // An untagged commit anywhere in the range leaves it unresolved.
+  assert.equal(
+    implementerVendorsFromCompare(
+      { total_commits: 2, commits: [commit("fix: y", { sha: "d".repeat(40) }), commits[1]] },
+      STALE_SHA
+    ),
+    null
+  );
+});
+
+test("two-agent lane: an exact-head FAIL blocks when the authors cannot be resolved", async () => {
+  // An untagged commit or a failed commit-list read leaves the vendors
+  // unresolved. The Mac mini reviewer does not read trailers, so its PASS must
+  // not outvote an agent reviewer's standing FAIL.
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const args = {
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  };
+  for (const app of [CODEX_APP, CLAUDE_APP]) {
+    for (const implementerVendors of [null, [], undefined]) {
+      const result = evaluateReviewEvidence({
+        ...args,
+        implementerVendors,
+        comments: [
+          agentReview(app, { result: "fail" }),
+          independentReviewComment({ id: 201 }),
+        ],
+      });
+      assert.equal(result.pass, false, JSON.stringify(implementerVendors));
+      assert.equal(result.evidenceType, "trusted-rejection");
+    }
+  }
+  // Without the FAIL, the Mac mini PASS still satisfies the same head.
+  const alone = evaluateReviewEvidence({
+    ...args,
+    implementerVendors: null,
+    comments: [independentReviewComment({ id: 201 })],
+  });
+  assert.equal(alone.pass, true, alone.reason);
+  // A FAIL the commits prove is the reviewer's own work is still set aside.
+  const self = evaluateReviewEvidence({
+    ...args,
+    implementerVendors: ["codex"],
+    comments: [
+      agentReview(CODEX_APP, { result: "fail" }),
+      independentReviewComment({ id: 201 }),
+    ],
+  });
+  assert.equal(self.pass, true, self.reason);
 });
