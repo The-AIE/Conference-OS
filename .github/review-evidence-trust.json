@@ -29,6 +29,20 @@
       "appId": 1144995,
       "appSlug": "chatgpt-codex-connector",
       "actor": "mrhinkle",
+      "vendor": "codex",
+      "independentReviewer": true,
+      "capabilities": [
+        "routine",
+        "schema",
+        "tier-c-delegated"
+      ]
+    },
+    {
+      "appId": 1236702,
+      "appSlug": "claude",
+      "actor": "mrhinkle",
+      "vendor": "claude",
+      "independentReviewer": true,
       "capabilities": [
         "routine",
         "schema",
@@ -40,6 +54,7 @@
       "appSlug": "aie-independent-review",
       "actor": "aie-independent-review[bot]",
       "requireDistinctImplementer": true,
+      "independentReviewer": true,
       "capabilities": [
         "routine",
         "tier-c-delegated",
