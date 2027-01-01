@@ -603,6 +603,20 @@ export function decideMerge({
   if (!classification) {
     return block("risk could not be recomputed from the changed files");
   }
+  // #953: the owner merges changes to the review and merge controls, the
+  // agent rule files and every CI workflow by hand. Review evidence is still
+  // required on these heads by branch protection; this captain just never
+  // merges them, whatever evidence they carry.
+  if (!Array.isArray(classification.ownerMergeFiles)) {
+    return block("owner-merge files could not be recomputed from the changed files");
+  }
+  if (classification.ownerMergeFiles.length > 0) {
+    const shown = classification.ownerMergeFiles.slice(0, 3).join(", ");
+    const more = classification.ownerMergeFiles.length - 3;
+    return block(
+      `the owner merges this by hand: it changes review controls, agent rules or CI workflows (${shown}${more > 0 ? `, and ${more} more` : ""})`
+    );
+  }
   if (majorBumps === null) {
     return block(
       `dependency severity could not be proven from ${MANIFEST_PATH} at the pinned SHAs`
