@@ -509,6 +509,37 @@ describeWithPostgres("community partner approval (#888)", getDb => {
       .toMatchObject({ ok: true, createdPartner: true });
   }, 120_000);
 
+  it("retries the whole approval when the budget check meets a serialization conflict", async () => {
+    const f = await fixture();
+    const application = await f.apply(f.a.id, "River Guild", 2);
+    // The budget check is the only step of the transaction that lists affiliate organizations.
+    let conflicts = 0;
+    let attempts = 0;
+    const real = f.db.$transaction.bind(f.db);
+    const spy = vi.spyOn(f.db, "$transaction").mockImplementation(((work: unknown, options: unknown) =>
+      real(async (tx: Record<string, unknown>) => {
+        attempts += 1;
+        const wrapped = new Proxy(tx, { get(target, key, receiver) {
+          if (key !== "affiliateOrganization") return Reflect.get(target, key, receiver);
+          return new Proxy(target[key] as object, { get(model, method, inner) {
+            const original = Reflect.get(model, method, inner) as (...args: unknown[]) => unknown;
+            if (method !== "findMany" || conflicts > 0) return original;
+            return () => {
+              conflicts += 1;
+              throw Object.assign(new Error("could not serialize access due to concurrent update"), { code: "P2034" });
+            };
+          } });
+        } });
+        return (work as (client: unknown) => Promise<unknown>)(wrapped);
+      }, options as never)) as never);
+    const result = await as(f.owner, () => approveApplication({ eventId: f.a.id, applicationId: application.id, match: fresh() }));
+    spy.mockRestore();
+    expect(conflicts).toBe(1);
+    expect(attempts).toBe(2);
+    expect(result).toMatchObject({ ok: true, createdPartner: true });
+    expect(await f.db.eventSponsor.count({ where: { eventId: f.a.id } })).toBe(1);
+  }, 120_000);
+
   it("approves a group whose name is longer than a page name allows", async () => {
     const f = await fixture();
     const groupName = "Long Community Group ".repeat(9).slice(0, 179) + "X";
