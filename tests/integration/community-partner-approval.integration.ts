@@ -28,6 +28,7 @@ vi.mock("@/lib/auth", () => ({
 
 import { declineApplication } from "@/lib/community-partner-application-review";
 import { approveApplication } from "@/lib/community-partner-provision";
+import { assertDiscountUsable } from "@/lib/discount-usage";
 import { createCommunityPartner } from "@/lib/community-partners";
 import { isPartnerDiscountCodePublished, readPartnerDiscountCodeId } from "@/lib/partner-discount-code";
 import { setPartnerDiscountCode } from "@/lib/partner-discount-code-server";
@@ -64,7 +65,7 @@ describeWithPostgres("community partner approval (#888)", getDb => {
       include: { organizers: { orderBy: { createdAt: "asc" } } },
     });
     const code = (eventId: string, data = {}) => db.discountCode.create({
-      data: { eventId, code: randomUUID(), discountPercent: 10, ...data },
+      data: { eventId, code: randomUUID().toUpperCase(), discountPercent: 10, ...data },
     });
     return { db, a, b, demo, owner, ownerGrant, admin, reviewer, outsider, apply, code };
   }
@@ -260,6 +261,24 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     expect(await snapshot(f.db)).toEqual(before);
   }, 120_000);
 
+  it("denies a manager whose grant is withdrawn after the first check but before the claim", async () => {
+    const f = await fixture();
+    const application = await f.apply(f.a.id, "River Guild");
+    // The removal commits after approveApplication's first authorization and before its transaction.
+    const real = f.db.$transaction.bind(f.db);
+    const spy = vi.spyOn(f.db, "$transaction").mockImplementation((async (work: unknown, options: unknown) => {
+      await f.db.eventMember.update({ where: { id: f.ownerGrant.id }, data: { status: "REMOVED" } });
+      return real(work as never, options as never);
+    }) as never);
+    const result = await as(f.owner, () => approveApplication({ eventId: f.a.id, applicationId: application.id, match: fresh() }));
+    spy.mockRestore();
+    expect(result).toEqual({ ok: false, reason: "forbidden" });
+    expect(await f.db.communityPartnerApplication.findUniqueOrThrow({ where: { id: application.id } }))
+      .toMatchObject({ status: "PENDING", reviewedBy: null, eventSponsorId: null });
+    expect(await f.db.eventSponsor.count({ where: { eventId: f.a.id } })).toBe(0);
+    expect(await f.db.affiliateOrganization.count({ where: { eventId: f.a.id } })).toBe(0);
+  }, 120_000);
+
   it("never merges by name: a taken name is refused and the application stays pending", async () => {
     const f = await fixture();
     await createCommunityPartner(f.a.id, {
@@ -320,7 +339,7 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     expect(after.sponsorships).toEqual(before.sponsorships);
     const sponsorship = after.sponsorships.find(row => row.id === existing.id)!;
     expect(readPartnerDiscountCodeId(sponsorship.customBenefits)).toBe(memberCode.id);
-    expect(isPartnerDiscountCodePublished(sponsorship.customBenefits)).toBe(false);
+    expect(isPartnerDiscountCodePublished(sponsorship)).toBe(false);
     for (const where of [{ sponsorId: sponsorship.sponsorId }, { affiliateOrganizationId: organizationId }]) {
       const contacts = await f.db.orgPartnerContact.findMany({ where });
       expect(contacts.map(c => c.email).sort())
@@ -359,9 +378,16 @@ describeWithPostgres("community partner approval (#888)", getDb => {
       companyName: "Paying Sponsor", contactName: "Buyer", contactEmail: "buyer@example.test",
     } });
     const paid = await f.db.eventSponsor.create({ data: { eventId: f.a.id, sponsorId: company.id, tierId: paidTier.id } });
+    // A linked pair whose sponsorship sits on a tier that is not the community partner tier.
+    const { id: movedOrg } = await createCommunityPartner(f.a.id, {
+      name: "Moved Group", quota: 2, logoUrl: null, website: null, notes: null,
+      contactName: "Lead", contactEmail: "moved@example.test",
+    });
+    const moved = await f.db.eventSponsor.findFirstOrThrow({ where: { affiliateOrganizationId: movedOrg } });
+    await f.db.eventSponsor.update({ where: { id: moved.id }, data: { tierId: paidTier.id } });
     const application = await f.apply(f.a.id, "River Guild");
     const before = await snapshot(f.db);
-    for (const eventSponsorId of [foreign.id, paid.id]) {
+    for (const eventSponsorId of [foreign.id, paid.id, moved.id]) {
       expect(await as(f.owner, () => approveApplication({
         eventId: f.a.id, applicationId: application.id, match: { kind: "existing", eventSponsorId },
       }))).toEqual({ ok: false, reason: "match_not_found" });
@@ -414,10 +440,23 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     const sponsorship = await f.db.eventSponsor.findUniqueOrThrow({ where: { id: result.eventSponsorId } });
     expect(readPartnerDiscountCodeId(sponsorship.customBenefits)).toBe(good.id);
     // Linking is not publishing: the public opt-in stays separate and off.
-    expect(isPartnerDiscountCodePublished(sponsorship.customBenefits)).toBe(false);
+    expect(isPartnerDiscountCodePublished(sponsorship)).toBe(false);
     expect(readPartnerDiscountCodeId(
       (await f.db.eventSponsor.findUniqueOrThrow({ where: { id: holder.id } })).customBenefits,
     )).toBe(held.id);
+
+    // The linked code is usable at checkout under the existing rules, and only in its own event.
+    expect(await assertDiscountUsable(f.db, { eventId: f.a.id, discountCodeId: good.id }))
+      .toMatchObject({ id: good.id, eventId: f.a.id, discountPercent: 10 });
+    expect(await assertDiscountUsable(f.db, { eventId: f.a.id, code: good.code.toLowerCase() }))
+      .toMatchObject({ id: good.id });
+    await expect(assertDiscountUsable(f.db, { eventId: f.b.id, discountCodeId: good.id }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(assertDiscountUsable(f.db, { eventId: f.b.id, code: good.code }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    await f.db.discountCode.update({ where: { id: good.id }, data: { expiresAt: new Date("2020-01-01T00:00:00Z") } });
+    await expect(assertDiscountUsable(f.db, { eventId: f.a.id, discountCodeId: good.id }))
+      .rejects.toMatchObject({ code: "EXPIRED" });
   }, 120_000);
 
   it("rolls back every write when a late step fails, and the retry then succeeds", async () => {

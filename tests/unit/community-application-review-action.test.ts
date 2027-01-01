@@ -7,7 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
-  access: vi.fn(), findEvent: vi.fn(), decline: vi.fn(), revalidate: vi.fn(), logError: vi.fn(), order: [] as string[],
+  access: vi.fn(), findEvent: vi.fn(), decline: vi.fn(), approve: vi.fn(), revalidate: vi.fn(), logError: vi.fn(),
+  order: [] as string[],
   groupBy: vi.fn(), findMany: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: m.revalidate }));
@@ -33,6 +34,10 @@ vi.mock("@/lib/db", () => ({ prisma: {
 vi.mock("@/lib/community-partner-application-review", async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   declineApplication: (...args: unknown[]) => { m.order.push("decline"); return m.decline(...args); },
+}));
+
+vi.mock("@/lib/community-partner-provision", () => ({
+  approveApplication: (...args: unknown[]) => { m.order.push("approve"); return m.approve(...args); },
 }));
 
 import * as actions from "@/app/(admin)/organizer/events/[slug]/community-applications/actions";
@@ -115,9 +120,74 @@ describe("declineCommunityApplicationAction", () => {
     expect(JSON.stringify(m.logError.mock.calls)).not.toContain("example.test");
   });
 
-  it("exposes no approval action or review function before #888", () => {
-    expect(Object.keys(actions)).toEqual(["declineCommunityApplicationAction"]);
+  it("exposes exactly the decline and approve actions, and keeps approval out of the review module", () => {
+    expect(Object.keys(actions).sort()).toEqual(["approveCommunityApplicationAction", "declineCommunityApplicationAction"]);
     expect(Object.keys(review).filter(name => /approv/i.test(name))).toEqual([]);
+  });
+});
+
+describe("approveCommunityApplicationAction", () => {
+  const approve = (input: unknown = { match: "new", quota: 5 }) =>
+    actions.approveCommunityApplicationAction("summit", "event-1", "app-1", input as actions.ApproveActionInput);
+
+  it("authorizes event management on the supplied event before any read, then approves once", async () => {
+    m.approve.mockResolvedValue({ ok: true, application: { id: "app-1" }, eventSponsorId: "es-1", createdPartner: true });
+    expect(await approve({ match: "new", quota: 5, discountCodeId: "code-1" }))
+      .toEqual({ success: true, status: "APPROVED", createdPartner: true });
+    expect(m.order).toEqual(["authorize", "event", "approve"]);
+    expect(m.access).toHaveBeenCalledWith("event-1", "event:manage", { linkIdentity: false });
+    expect(m.approve).toHaveBeenCalledWith({
+      eventId: "event-1", applicationId: "app-1", match: { kind: "new", quota: 5 }, discountCodeId: "code-1",
+    });
+    expect(m.revalidate).toHaveBeenCalledWith("/organizer/events/summit/community-applications");
+  });
+
+  it("passes an explicit existing match and no code through unchanged", async () => {
+    m.approve.mockResolvedValue({ ok: true, application: { id: "app-1" }, eventSponsorId: "es-9", createdPartner: false });
+    expect(await approve({ match: "existing", eventSponsorId: "es-9", discountCodeId: "" }))
+      .toEqual({ success: true, status: "APPROVED", createdPartner: false });
+    expect(m.approve).toHaveBeenCalledWith({
+      eventId: "event-1", applicationId: "app-1", match: { kind: "existing", eventSponsorId: "es-9" }, discountCodeId: null,
+    });
+  });
+
+  it("refuses an unauthorized caller, a mismatched event and a malformed choice without approving", async () => {
+    m.access.mockResolvedValueOnce(null);
+    expect(await approve()).toEqual({ success: false, error: "Not authorized for this event" });
+    m.findEvent.mockResolvedValueOnce({ id: "another-event" });
+    expect(await approve()).toEqual({ success: false, error: "Application not found" });
+    for (const input of [null, {}, { match: "new" }, { match: "new", quota: "5" }, { match: "existing" },
+      { match: "existing", eventSponsorId: 7 }, { match: "merge", eventSponsorId: "es-1" }]) {
+      expect(await approve(input)).toMatchObject({ success: false, error: expect.stringContaining("Check the pass limit") });
+    }
+    expect(m.approve).not.toHaveBeenCalled();
+    expect(m.revalidate).not.toHaveBeenCalled();
+  });
+
+  it("reports each refusal in plain words and says nothing changed", async () => {
+    for (const [reason, text] of [
+      ["name_taken", "already has this name"], ["match_not_found", "not a community partner of this event"],
+      ["contact_conflict", "nothing was changed"], ["budget_conflict", "Nothing was changed"],
+      ["page_conflict", "Nothing was changed"], ["code_unavailable", "Nothing was changed"],
+      ["demo", "Demo Mode"], ["forbidden", "Not authorized"], ["not_found", "not found"],
+    ] as const) {
+      m.approve.mockResolvedValueOnce({ ok: false, reason });
+      expect(await approve()).toEqual({ success: false, error: expect.stringContaining(text) });
+    }
+    m.approve.mockResolvedValueOnce({ ok: false, reason: "already_decided", status: "DECLINED" });
+    expect(await approve()).toEqual({
+      success: false, status: "DECLINED", error: "This application was already decided. Nothing changed.",
+    });
+    m.approve.mockResolvedValueOnce({ ok: false, reason: "already_decided", status: "APPROVED" });
+    expect(await approve()).toMatchObject({ status: "APPROVED", error: "This application was already approved. Nothing changed." });
+  });
+
+  it("reports a thrown failure without applicant details in the log", async () => {
+    m.approve.mockRejectedValueOnce(new Error("River Guild ada@example.test"));
+    expect(await approve()).toEqual({
+      success: false, error: "Could not approve the application. Nothing was changed. Try again.",
+    });
+    expect(JSON.stringify(m.logError.mock.calls)).not.toMatch(/River Guild|ada@example/);
   });
 });
 
@@ -192,23 +262,25 @@ describe("CommunityApplicationsClient", () => {
     }));
   const button = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0];
 
-  it("shows every proposed organizer and keeps approval disabled while decline is offered", () => {
+  it("shows every proposed organizer and offers both decisions on a pending application", () => {
     const html = render();
     for (const organizer of row.organizers) {
       expect(html).toContain(organizer.name);
       expect(html).toContain(organizer.email);
     }
-    expect(button(html, "Approve")).toContain('disabled=""');
+    expect(button(html, "Approve")).not.toContain('disabled=""');
     expect(button(html, "Decline")).not.toContain('disabled=""');
-    expect(html).toContain("Approval is not available yet.");
+    // The approval choices stay closed until Approve is pressed.
+    expect(html).not.toContain("Confirm approval");
+    expect(html).toContain("Approving sends no invitations.");
     expect(html).not.toContain('href="javascript:');
   });
 
-  it("offers no decline to a read-only viewer or on a decided application, and approval stays disabled", () => {
+  it("offers neither decision to a read-only viewer or on a decided application", () => {
     for (const html of [render({ canDecide: false }), render({ selected: { ...row, status: "DECLINED" } }),
       render({ selected: { ...row, status: "APPROVED" } })]) {
       expect(button(html, "Decline")).toBeUndefined();
-      expect(button(html, "Approve")).toContain('disabled=""');
+      expect(button(html, "Approve")).toBeUndefined();
     }
   });
 

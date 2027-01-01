@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ApplicationStatus, ApplicationStatusFilter } from '@/lib/community-partner-application-review';
-import { declineCommunityApplicationAction } from './actions';
+import { approveCommunityApplicationAction, declineCommunityApplicationAction } from './actions';
 
 export type ApplicationRow = {
   id: string;
@@ -55,6 +55,10 @@ export default function CommunityApplicationsClient(props: {
   pageCount: number;
   selected: ApplicationRow | null;
   selectedMissing: boolean;
+  /** Community partners already in this event, for an explicit match. Empty unless deciding. */
+  partners?: { eventSponsorId: string; name: string }[];
+  /** Member discount codes of this event. `linkedTo` names the partner that already holds one. */
+  codes?: { id: string; code: string; linkedTo: string | null }[];
 }) {
   const { eventId, eventSlug, status, applications, counts, selected } = props;
   const router = useRouter();
@@ -62,6 +66,13 @@ export default function CommunityApplicationsClient(props: {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const partners = props.partners ?? [];
+  const codes = (props.codes ?? []).filter(code => code.linkedTo === null);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [matchKind, setMatchKind] = useState<'new' | 'existing'>('new');
+  const [quota, setQuota] = useState('0');
+  const [existingId, setExistingId] = useState('');
+  const [codeId, setCodeId] = useState('');
   const selectedId = selected?.id ?? null;
   // Arming Decline lasts only while that application stays open. Closing it, or opening
   // another, disarms it, so reopening always needs a fresh Decline.
@@ -69,7 +80,17 @@ export default function CommunityApplicationsClient(props: {
   if (shownId !== selectedId) {
     setShownId(selectedId);
     setConfirmingId(null);
+    setApprovingId(null);
+    setMatchKind('new');
+    setQuota('0');
+    setExistingId('');
+    setCodeId('');
   }
+  const approving = selectedId !== null && approvingId === selectedId && shownId === selectedId;
+  const quotaValue = /^[0-9]{1,6}$/.test(quota.trim()) ? Number(quota.trim()) : null;
+  const approvalReady = matchKind === 'new'
+    ? quotaValue !== null && quotaValue <= 100_000
+    : existingId !== '';
   const confirming = selectedId !== null && confirmingId === selectedId && shownId === selectedId;
 
   const base = `/organizer/events/${eventSlug}/community-applications`;
@@ -104,13 +125,36 @@ export default function CommunityApplicationsClient(props: {
     });
   };
 
+  const approve = (application: ApplicationRow) => {
+    setMessage(null);
+    setError(null);
+    startTransition(async () => {
+      const result = await approveCommunityApplicationAction(eventSlug, eventId, application.id, {
+        match: matchKind,
+        quota: quotaValue ?? undefined,
+        eventSponsorId: existingId || undefined,
+        discountCodeId: codeId || null,
+      });
+      if (result.success) {
+        setApprovingId(current => (current === application.id ? null : current));
+        setMessage(result.createdPartner
+          ? `Approved ${application.groupName}. A new partner was created. No invitations have been sent yet.`
+          : `Approved ${application.groupName} and attached it to the partner you chose. No invitations have been sent yet.`);
+      } else {
+        setError(`${application.groupName}: ${result.error}`);
+      }
+      router.refresh();
+    });
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-white">Partner applications</h1>
         <p className="mt-1 text-sm text-slate-400">
-          Community groups that applied to partner with {props.eventName}. Declining creates no partner and sends
-          nothing to the applicants.
+          Community groups that applied to partner with {props.eventName}. Approving creates one partner, or
+          attaches the group to a partner you choose. Declining creates no partner. Neither sends anything to the
+          applicants.
         </p>
       </div>
 
@@ -212,15 +256,20 @@ export default function CommunityApplicationsClient(props: {
               </dl>
 
               <div className="mt-5 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled
-                  aria-describedby="approve-unavailable"
-                  className="rounded-lg bg-nebula-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                >
-                  Approve
-                </button>
-                {selected.status === 'PENDING' && props.canDecide ? (
+                {selected.status === 'PENDING' && props.canDecide && !approving ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmingId(null);
+                      setApprovingId(selected.id);
+                    }}
+                    disabled={isPending}
+                    className="rounded-lg bg-nebula-600 px-3 py-2 text-sm font-semibold text-white hover:bg-nebula-700 disabled:opacity-50"
+                  >
+                    Approve
+                  </button>
+                ) : null}
+                {selected.status === 'PENDING' && props.canDecide && !approving ? (
                   confirming ? (
                     <>
                       <button
@@ -257,8 +306,108 @@ export default function CommunityApplicationsClient(props: {
                   Close
                 </Link>
               </div>
-              <p id="approve-unavailable" className="mt-2 text-xs text-slate-400">
-                Approval is not available yet. A decline cannot be undone here.
+              {approving ? (
+                <form
+                  className="mt-4 space-y-4 rounded-lg border border-slate-700 bg-slate-950/40 p-4"
+                  aria-labelledby="approve-heading"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    if (approvingId === selected.id && approvalReady) approve(selected);
+                  }}
+                >
+                  <h3 id="approve-heading" className="text-sm font-semibold text-white">Approve {selected.groupName}</h3>
+                  <fieldset className="space-y-3">
+                    <legend className="text-sm font-medium text-slate-300">Partner</legend>
+                    <label className="flex items-start gap-2 text-sm text-slate-200">
+                      <input
+                        type="radio" name="approve-match" value="new" className="mt-1"
+                        checked={matchKind === 'new'} onChange={() => setMatchKind('new')}
+                      />
+                      <span>Create a new partner named {selected.groupName}</span>
+                    </label>
+                    {matchKind === 'new' ? (
+                      <div className="ml-6">
+                        <label htmlFor="approve-quota" className="block text-sm text-slate-300">Pass limit</label>
+                        <input
+                          id="approve-quota" type="number" inputMode="numeric" min={0} max={100000} step={1} required
+                          value={quota} onChange={event => setQuota(event.target.value)}
+                          aria-describedby="approve-quota-help"
+                          className="mt-1 w-32 rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"
+                        />
+                        <p id="approve-quota-help" className="mt-1 text-xs text-slate-400">
+                          Free passes this partner may give out. You can change it later under Partners.
+                        </p>
+                      </div>
+                    ) : null}
+                    <label className="flex items-start gap-2 text-sm text-slate-200">
+                      <input
+                        type="radio" name="approve-match" value="existing" className="mt-1"
+                        checked={matchKind === 'existing'} onChange={() => setMatchKind('existing')}
+                        disabled={partners.length === 0}
+                      />
+                      <span>
+                        Attach to a partner already in this event
+                        {partners.length === 0 ? <span className="text-slate-400"> (none yet)</span> : null}
+                      </span>
+                    </label>
+                    {matchKind === 'existing' ? (
+                      <div className="ml-6">
+                        <label htmlFor="approve-existing" className="block text-sm text-slate-300">Existing partner</label>
+                        <select
+                          id="approve-existing" required value={existingId}
+                          onChange={event => setExistingId(event.target.value)}
+                          aria-describedby="approve-existing-help"
+                          className="mt-1 w-full max-w-md rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"
+                        >
+                          <option value="">Choose a partner</option>
+                          {partners.map(partner => (
+                            <option key={partner.eventSponsorId} value={partner.eventSponsorId}>{partner.name}</option>
+                          ))}
+                        </select>
+                        <p id="approve-existing-help" className="mt-1 text-xs text-slate-400">
+                          Its page, pass limit, issued passes and discount code stay as they are. The organizers
+                          above are added to its contacts.
+                        </p>
+                      </div>
+                    ) : null}
+                  </fieldset>
+                  {codes.length > 0 && matchKind === 'new' ? (
+                    <div>
+                      <label htmlFor="approve-code" className="block text-sm font-medium text-slate-300">
+                        Member discount code (optional)
+                      </label>
+                      <select
+                        id="approve-code" value={codeId} onChange={event => setCodeId(event.target.value)}
+                        aria-describedby="approve-code-help"
+                        className="mt-1 w-full max-w-md rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"
+                      >
+                        <option value="">No code</option>
+                        {codes.map(code => <option key={code.id} value={code.id}>{code.code}</option>)}
+                      </select>
+                      <p id="approve-code-help" className="mt-1 text-xs text-slate-400">
+                        The partner sees this code in its portal. It is not shown on the public page unless you
+                        publish it separately.
+                      </p>
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit" disabled={isPending || !approvalReady}
+                      className="rounded-lg bg-nebula-600 px-3 py-2 text-sm font-semibold text-white hover:bg-nebula-700 disabled:opacity-50"
+                    >
+                      {isPending ? 'Approving…' : 'Confirm approval'}
+                    </button>
+                    <button
+                      type="button" onClick={() => setApprovingId(null)} disabled={isPending}
+                      className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+              <p className="mt-2 text-xs text-slate-400">
+                A decision cannot be undone here. Approving sends no invitations.
               </p>
             </section>
           ) : null}
