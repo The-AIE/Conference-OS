@@ -25,6 +25,7 @@ test("classifies ordinary application and documentation paths as routine", () =>
       tierCFiles: [],
       tierCSensitiveFiles: [],
       tierCDelegatedFiles: [],
+      ownerMergeFiles: [],
       gateLabels: [],
     }
   );
@@ -351,4 +352,35 @@ test("a renamed schema keeps its original risk, and a proven empty diff stays em
   const empty = { ...revision, count: 0 };
   assert.deepEqual(verifyRiskPaths(empty, empty, [], new Set()), []);
   assert.throws(() => verifyRiskPaths(empty, empty, [], null), /immutable/);
+});
+
+test("#953 names the files the owner merges by hand", () => {
+  const ownerMerge = [
+    "AGENTS.md",
+    "docs/CLAUDE.md",
+    ".agents/gate.json",
+    ".codex/config.toml",
+    ".github/review-evidence-trust.json",
+    ".github/workflows/ci.yml",
+    ".github/workflows/dependabot-risk-triage.yml",
+    ".github/actions/setup/action.yml",
+    "scripts/merge-on-green.mjs",
+    "scripts/pr-review-evidence.mjs",
+    "scripts/pr-review-carryover.mjs",
+    "scripts/pr-risk-classifier.mjs",
+    "docs/runbooks/risk-based-development.md",
+  ];
+  const others = [
+    "src/app/page.tsx",
+    "src/lib/stripe.ts",
+    "prisma/schema.prisma",
+    "package.json",
+    "docs/runbooks/merge-cadence.md",
+    "scripts/merge-on-green.test.mjs",
+  ];
+  assert.deepEqual(
+    classifyPullRequestRisk([...others, ...ownerMerge]).ownerMergeFiles,
+    ownerMerge
+  );
+  assert.deepEqual(classifyPullRequestRisk(others).ownerMergeFiles, []);
 });

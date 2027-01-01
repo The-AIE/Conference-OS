@@ -148,9 +148,10 @@ Agents prepare these completely and then ask once. They never do them alone.
 - Anything that cannot be undone
 - Changes to this file, `AGENTS.md`, `.github/review-evidence-trust.json`,
   the review and merge scripts, and every CI workflow under `.github/`. The
-  owner merges those by hand. `merge-on-green` does not enforce this yet, so
-  agents hold these changes for the owner themselves. Whether the machine
-  should enforce it is open in #953.
+  owner merges those by hand, and `merge-on-green` refuses to merge a pull
+  request that touches any of them (#953). They still need a passing review
+  first. `scripts/pr-risk-classifier.mjs` holds the exact file list in
+  `ownerMergeFiles`.
 
 ## Reporting
 

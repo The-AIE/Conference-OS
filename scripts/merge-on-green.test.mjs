@@ -84,6 +84,7 @@ function routineClassification(overrides = {}) {
     tierCSensitive: false,
     ownerRequired: false,
     delegated: false,
+    ownerMergeFiles: [],
     ...overrides,
   };
 }
@@ -2102,4 +2103,27 @@ test("two-agent lane: a FAIL verdict under a pass marker holds the head when aut
   });
   assert.equal(rejected.pass, false);
   assert.equal(rejected.evidenceType, "trusted-rejection");
+});
+
+test("#953 the captain never merges a head that changes review controls, agent rules or CI workflows", () => {
+  for (const ownerMergeFiles of [
+    [".github/workflows/ci.yml"],
+    [".github/actions/setup/action.yml"],
+    [".github/review-evidence-trust.json"],
+    ["scripts/merge-on-green.mjs", "scripts/pr-review-evidence.mjs", "AGENTS.md", "CLAUDE.md"],
+    ["docs/runbooks/risk-based-development.md"],
+  ]) {
+    const decision = decide({
+      classification: routineClassification({ ownerMergeFiles }),
+    });
+    assert.equal(decision.merge, false, ownerMergeFiles.join(","));
+    assert.match(decision.reason, /owner merges this by hand/);
+    assert.match(decision.reason, new RegExp(ownerMergeFiles[0].replaceAll(".", "\\.")));
+  }
+  // The same otherwise-eligible head merges when it touches none of them.
+  assert.equal(decide().merge, true);
+  // A classification that does not say which files are owner-merge is a block.
+  const unknown = routineClassification();
+  delete unknown.ownerMergeFiles;
+  assert.equal(decide({ classification: unknown }).merge, false);
 });
