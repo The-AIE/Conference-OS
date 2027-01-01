@@ -233,7 +233,8 @@ Approving does all of this at once or none of it:
 - Adds every proposed organizer as a contact. Contacts already on an
   existing partner are kept, and its primary contact stays primary.
 - Starts a draft partner page. A group name longer than 120 characters is
-  cut to fit the page name, which you or the partner can edit. An existing
+  cut to fit the page name, and characters a page name cannot hold (such as
+  `<` and `>`) are left out. You or the partner can edit the page name. An existing
   partner's page, draft or published, is left exactly as it is.
 - Sets the pass limit for a new partner. An existing partner keeps its
   limit, its issued passes and its discount code.

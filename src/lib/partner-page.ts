@@ -15,7 +15,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { readCommunityPartnerLink } from '@/lib/community-partner-link';
 import { isCommunityPartnerTier } from '@/lib/community-partners-core';
-import { partnerPageContent, type PartnerPageContent } from '@/lib/partner-page-content';
+import { PAGE_TEXT_DISALLOWED, partnerPageContent, type PartnerPageContent } from '@/lib/partner-page-content';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import { looksLikeCuid, uniquePartnerPaths } from '@/lib/sponsor-public-path';
 import { slugify } from '@/lib/slug';
@@ -207,6 +207,21 @@ async function createPage(
 const PAGE_NAME_MAX = 120;
 
 /**
+ * The part of a partner name a page name can hold: whole characters only, never
+ * half of a surrogate pair, without the characters page text refuses, and no
+ * longer than the page-name limit.
+ */
+export function draftPageName(companyName: string): string {
+  let name = '';
+  for (const character of companyName.trim()) {
+    if (PAGE_TEXT_DISALLOWED.test(character)) continue;
+    if (name.length + character.length > PAGE_NAME_MAX) break;
+    name += character;
+  }
+  return name.trim();
+}
+
+/**
  * Give an approved partner its page record inside the caller's serializable
  * approval transaction (#888). An existing record is returned untouched: its
  * draft, published content, status and paths are never rewritten here. The
@@ -227,10 +242,11 @@ export async function ensurePartnerPageInTransaction(
   if (sponsor.partnerPage) return { ok: true, pageId: sponsor.partnerPage.id, created: false };
   // The first draft starts from what the organizer already holds. A website the
   // page rules would refuse is left out rather than blocking the approval.
-  // A group name may be longer than a page name. The draft starts with the part
-  // that fits; the partner's own name is unchanged and the editor can reword it.
+  // A group name may be longer than a page name, or hold characters a page name
+  // may not. The draft starts with the part that fits; the partner's own name is
+  // unchanged and the editor can reword it.
   const blank = {
-    name: sponsor.sponsor.companyName.trim().slice(0, PAGE_NAME_MAX).trim(),
+    name: draftPageName(sponsor.sponsor.companyName),
     logoUrl: null, description: null, socialLinks: [], callToAction: null,
   };
   const draft = partnerPageContent.safeParse({ ...blank, website: sponsor.sponsor.website ?? null });

@@ -528,6 +528,21 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     expect(sponsorship.partnerPage).toMatchObject({ status: "DRAFT", publishedRevision: null });
   }, 120_000);
 
+  it.each([
+    ["an emoji across the page-name limit", "A".repeat(119) + "\u{1F600} Group", "A".repeat(119)],
+    ["characters a page name refuses", "Makers <North> Guild", "Makers North Guild"],
+  ])("approves a group whose name has %s", async (_label, groupName, pageName) => {
+    const f = await fixture();
+    const application = await f.apply(f.a.id, groupName);
+    const result = await as(f.owner, () => approveApplication({ eventId: f.a.id, applicationId: application.id, match: fresh() }));
+    if (!result.ok) throw new Error(`expected approval, got ${result.reason}`);
+    const sponsorship = await f.db.eventSponsor.findUniqueOrThrow({
+      where: { id: result.eventSponsorId }, include: { sponsor: true, partnerPage: true },
+    });
+    expect(sponsorship.sponsor.companyName).toBe(groupName);
+    expect((sponsorship.partnerPage!.draft as { name: string }).name).toBe(pageName);
+  }, 120_000);
+
   it("keeps a second group's path apart from the first and gives each exactly one page", async () => {
     const f = await fixture();
     const first = await f.apply(f.a.id, "River Guild!");
