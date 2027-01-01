@@ -205,6 +205,7 @@ async function createPage(
 
 /** The page content schema's limit for `name`. */
 const PAGE_NAME_MAX = 120;
+const DRAFT_PAGE_NAME_PLACEHOLDER = 'Community partner';
 
 /**
  * The part of a partner name a page name can hold: whole characters only, never
@@ -215,6 +216,8 @@ export function draftPageName(companyName: string): string {
   let name = '';
   for (const character of companyName.trim()) {
     if (PAGE_TEXT_DISALLOWED.test(character)) continue;
+    // Space left in front once a refused character is gone must not use up the limit.
+    if (name === '' && character.trim() === '') continue;
     if (name.length + character.length > PAGE_NAME_MAX) break;
     name += character;
   }
@@ -245,8 +248,11 @@ export async function ensurePartnerPageInTransaction(
   // A group name may be longer than a page name, or hold characters a page name
   // may not. The draft starts with the part that fits; the partner's own name is
   // unchanged and the editor can reword it.
+  // A name with nothing a page name can hold still gets a draft, under a plain
+  // placeholder, so a valid application is never refused over its first page name.
+  const fitted = draftPageName(sponsor.sponsor.companyName);
   const blank = {
-    name: draftPageName(sponsor.sponsor.companyName),
+    name: partnerPageContent.shape.name.safeParse(fitted).success ? fitted : DRAFT_PAGE_NAME_PLACEHOLDER,
     logoUrl: null, description: null, socialLinks: [], callToAction: null,
   };
   const draft = partnerPageContent.safeParse({ ...blank, website: sponsor.sponsor.website ?? null });

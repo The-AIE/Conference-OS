@@ -562,6 +562,8 @@ describeWithPostgres("community partner approval (#888)", getDb => {
   it.each([
     ["an emoji across the page-name limit", "A".repeat(119) + "\u{1F600} Group", "A".repeat(119)],
     ["characters a page name refuses", "Makers <North> Guild", "Makers North Guild"],
+    ["a refused character and then more space than a page name holds", "<" + " ".repeat(120) + "Guild", "Guild"],
+    ["nothing a page name can hold", "<>", "Community partner"],
   ])("approves a group whose name has %s", async (_label, groupName, pageName) => {
     const f = await fixture();
     const application = await f.apply(f.a.id, groupName);
