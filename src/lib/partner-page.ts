@@ -203,6 +203,9 @@ async function createPage(
   }
 }
 
+/** The page content schema's limit for `name`. */
+const PAGE_NAME_MAX = 120;
+
 /**
  * Give an approved partner its page record inside the caller's serializable
  * approval transaction (#888). An existing record is returned untouched: its
@@ -224,9 +227,11 @@ export async function ensurePartnerPageInTransaction(
   if (sponsor.partnerPage) return { ok: true, pageId: sponsor.partnerPage.id, created: false };
   // The first draft starts from what the organizer already holds. A website the
   // page rules would refuse is left out rather than blocking the approval.
+  // A group name may be longer than a page name. The draft starts with the part
+  // that fits; the partner's own name is unchanged and the editor can reword it.
   const blank = {
-    name: sponsor.sponsor.companyName, logoUrl: null, description: null,
-    socialLinks: [], callToAction: null,
+    name: sponsor.sponsor.companyName.trim().slice(0, PAGE_NAME_MAX).trim(),
+    logoUrl: null, description: null, socialLinks: [], callToAction: null,
   };
   const draft = partnerPageContent.safeParse({ ...blank, website: sponsor.sponsor.website ?? null });
   const fallback = draft.success ? draft : partnerPageContent.safeParse({ ...blank, website: null });

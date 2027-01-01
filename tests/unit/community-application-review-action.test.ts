@@ -157,7 +157,10 @@ describe("approveCommunityApplicationAction", () => {
     m.findEvent.mockResolvedValueOnce({ id: "another-event" });
     expect(await approve()).toEqual({ success: false, error: "Application not found" });
     for (const input of [null, {}, { match: "new" }, { match: "new", quota: "5" }, { match: "existing" },
-      { match: "existing", eventSponsorId: 7 }, { match: "merge", eventSponsorId: "es-1" }]) {
+      { match: "existing", eventSponsorId: 7 }, { match: "merge", eventSponsorId: "es-1" },
+      // A malformed code is not read as "no code", and an existing partner never takes a code here.
+      { match: "new", quota: 5, discountCodeId: 42 }, { match: "new", quota: 5, discountCodeId: {} },
+      { match: "existing", eventSponsorId: "es-1", discountCodeId: "code-1" }]) {
       expect(await approve(input)).toMatchObject({ success: false, error: expect.stringContaining("Check the pass limit") });
     }
     expect(m.approve).not.toHaveBeenCalled();

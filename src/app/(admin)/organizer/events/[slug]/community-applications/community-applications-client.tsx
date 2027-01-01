@@ -129,12 +129,19 @@ export default function CommunityApplicationsClient(props: {
     setMessage(null);
     setError(null);
     startTransition(async () => {
-      const result = await approveCommunityApplicationAction(eventSlug, eventId, application.id, {
-        match: matchKind,
-        quota: quotaValue ?? undefined,
-        eventSponsorId: existingId || undefined,
-        discountCodeId: codeId || null,
-      });
+      let result: Awaited<ReturnType<typeof approveCommunityApplicationAction>>;
+      try {
+        result = await approveCommunityApplicationAction(eventSlug, eventId, application.id, matchKind === 'new'
+          ? { match: 'new', quota: quotaValue ?? undefined, discountCodeId: codeId || null }
+          // An existing partner keeps its own code. A code picked earlier for a new partner is not sent.
+          : { match: 'existing', eventSponsorId: existingId || undefined, discountCodeId: null });
+      } catch {
+        // The request did not return, so the decision may or may not have been saved.
+        setError(`${application.groupName}: The request did not finish, so the result is unknown. ` +
+          'Check the status shown here before you try again.');
+        router.refresh();
+        return;
+      }
       if (result.success) {
         setApprovingId(current => (current === application.id ? null : current));
         setMessage(result.createdPartner
@@ -260,6 +267,7 @@ export default function CommunityApplicationsClient(props: {
                   <button
                     type="button"
                     onClick={() => {
+                      setError(null);
                       setConfirmingId(null);
                       setApprovingId(selected.id);
                     }}
@@ -306,7 +314,7 @@ export default function CommunityApplicationsClient(props: {
                   Close
                 </Link>
               </div>
-              {approving ? (
+              {approving && selected.status === 'PENDING' && props.canDecide ? (
                 <form
                   className="mt-4 space-y-4 rounded-lg border border-slate-700 bg-slate-950/40 p-4"
                   aria-labelledby="approve-heading"

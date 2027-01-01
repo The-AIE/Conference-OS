@@ -232,20 +232,25 @@ Approving does all of this at once or none of it:
 - Creates the partner, or attaches the group to the one you chose.
 - Adds every proposed organizer as a contact. Contacts already on an
   existing partner are kept, and its primary contact stays primary.
-- Starts a draft partner page. An existing partner's page, draft or
-  published, is left exactly as it is.
+- Starts a draft partner page. A group name longer than 120 characters is
+  cut to fit the page name, which you or the partner can edit. An existing
+  partner's page, draft or published, is left exactly as it is.
 - Sets the pass limit for a new partner. An existing partner keeps its
   limit, its issued passes and its discount code.
 - Links the member code you picked. The partner sees it in its portal. It
   does not appear on the public page unless you publish it separately.
 
 Approving sends no invitations and creates no accounts. Each organizer is
-queued, and invitations go out afterwards.
+recorded as waiting for an invitation, and nothing is sent to them by this
+step. Contact the organizers yourself until invitation sending is available
+for your event.
 
 An approval is refused, with nothing changed, when:
 
-- Another partner or affiliate organization in the event already has the
-  group's name. Attach the group to that partner instead, or rename it first.
+- Another community partner or affiliate organization in the event already
+  has the group's name. If it is a community partner, attach the group to it
+  instead. An affiliate organization cannot be picked here, so rename one of
+  the two first.
 - The partner you chose already has a signed-in account or a live
   invitation and the application adds a new address. Adding it would widen
   that account's access. Add the contact from the partner's own record.

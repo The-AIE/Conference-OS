@@ -27,7 +27,7 @@ import {
   DENIED, reviewerFor, reviewSelect, stillAuthorized,
   type ApplicationForReview, type ApplicationStatus, type ReviewFailure,
 } from "@/lib/community-partner-application-review";
-import { ensureApprovalPassBudget } from "@/lib/community-partner-approval-budget";
+import { ApprovalBudgetError, ensureApprovalPassBudget } from "@/lib/community-partner-approval-budget";
 import { planApprovalSponsorContacts } from "@/lib/community-partner-approval-contact-plan";
 import { readCommunityPartnerLink } from "@/lib/community-partner-link";
 import { createCommunityPartnerInTransaction } from "@/lib/community-partners";
@@ -203,6 +203,8 @@ export async function approveApplication(input: {
   if (discountCodeId !== null && (typeof discountCodeId !== "string" || !discountCodeId)) {
     return { ok: false, reason: "invalid" };
   }
+  // A code is linked only to a partner this approval creates. An existing partner keeps its own.
+  if (discountCodeId !== null && match.kind === "existing") return { ok: false, reason: "invalid" };
   const now = input.now ?? new Date();
 
   try {
@@ -240,8 +242,12 @@ export async function approveApplication(input: {
       if (bound.count !== 1) return abort("invalid");
 
       // Reads both budget views and fails unless they agree. It writes no quota and no seat.
+      // Only its own refusal becomes a result. A serialization conflict must reach the retry.
       await ensureApprovalPassBudget(tx, { eventId, applicationId, reviewedBy, ...partner })
-        .catch(() => abort("budget_conflict"));
+        .catch(error => {
+          if (error instanceof ApprovalBudgetError) return abort("budget_conflict");
+          throw error;
+        });
 
       const page = await ensurePartnerPageInTransaction(tx, reviewedBy, eventId, partner.eventSponsorId);
       if (!page.ok) return abort("page_conflict");

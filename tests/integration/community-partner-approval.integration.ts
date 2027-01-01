@@ -228,13 +228,14 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     const application = await f.apply(f.a.id, "River Guild");
     const foreign = await f.apply(f.b.id, "Other Event Group");
     const inDemo = await f.apply(f.demo.id, "Demo Group");
-    const before = await snapshot(f.db);
     const attempt = (actor: Actor | null, eventId: string, applicationId: string, match: unknown = fresh()) =>
       as(actor, () => approveApplication({ eventId, applicationId, match: match as ReturnType<typeof fresh> }));
 
     for (const actor of [f.reviewer, f.outsider, person("stranger"), null]) {
       expect(await attempt(actor, f.a.id, application.id)).toEqual({ ok: false, reason: "forbidden" });
     }
+    const unused = await f.code(f.a.id);
+    const before = await snapshot(f.db);
     expect(await attempt(f.owner, f.b.id, foreign.id)).toEqual({ ok: false, reason: "forbidden" });
     expect(await attempt(f.owner, f.a.id, foreign.id)).toEqual({ ok: false, reason: "not_found" });
     expect(await attempt(f.owner, f.a.id, "missing")).toEqual({ ok: false, reason: "not_found" });
@@ -248,6 +249,16 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     }
     expect(await attempt(f.owner, f.a.id, application.id, { kind: "existing", eventSponsorId: "missing" }))
       .toEqual({ ok: false, reason: "match_not_found" });
+    // A code is never linked to an existing partner, and a malformed code is not read as "no code".
+    const anyCode = unused;
+    for (const [match, discountCodeId] of [
+      [{ kind: "existing", eventSponsorId: "missing" }, anyCode.id], [fresh(), 42], [fresh(), ""], [fresh(), {}],
+    ] as const) {
+      expect(await as(f.owner, () => approveApplication({
+        eventId: f.a.id, applicationId: application.id, match: match as ReturnType<typeof fresh>,
+        discountCodeId: discountCodeId as string,
+      }))).toEqual({ ok: false, reason: "invalid" });
+    }
     expect(await snapshot(f.db)).toEqual(before);
   }, 120_000);
 
@@ -463,17 +474,26 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     const f = await fixture();
     const application = await f.apply(f.a.id, "River Guild", 2);
     const before = await snapshot(f.db);
-    // The last two writes of the transaction. Each failure happens after the partner, contacts,
-    // budget markers and page already exist inside it.
+    // The last two writes of the transaction: queuing delivery, then the approval's own audit
+    // entry. Each failure happens after the partner, contacts, page and its audit entry exist.
     for (const failing of ["communityPartnerOrganizer", "auditLog"] as const) {
       const failOnce = vi.fn(() => { throw new Error("synthetic failure"); });
+      const passed: string[] = [];
       const real = f.db.$transaction.bind(f.db);
       const spy = vi.spyOn(f.db, "$transaction").mockImplementation(((work: unknown, options: unknown) =>
         real(async (tx: Record<string, unknown>) => {
           const wrapped = new Proxy(tx, { get(target, key, receiver) {
             if (key !== failing) return Reflect.get(target, key, receiver);
             return new Proxy(target[key] as object, { get(model, method, inner) {
-              return method === "updateMany" || method === "create" ? failOnce : Reflect.get(model, method, inner);
+              const original = Reflect.get(model, method, inner) as (...args: unknown[]) => unknown;
+              if (failing === "communityPartnerOrganizer") return method === "updateMany" ? failOnce : original;
+              if (method !== "create") return original;
+              // Only the approval's own entry fails. The page entry written earlier goes through.
+              return (args: { data: { action: string } }) => {
+                if (args.data.action === "COMMUNITY_PARTNER_APPLICATION_APPROVED") return failOnce();
+                passed.push(args.data.action);
+                return original.call(model, args);
+              };
             } });
           } });
           return (work as (client: unknown) => Promise<unknown>)(wrapped);
@@ -482,10 +502,30 @@ describeWithPostgres("community partner approval (#888)", getDb => {
         .rejects.toThrow("synthetic failure");
       spy.mockRestore();
       expect(failOnce).toHaveBeenCalledTimes(1);
+      if (failing === "auditLog") expect(passed).toEqual(["PARTNER_PAGE_CREATED_ON_APPROVAL"]);
       expect(await snapshot(f.db)).toEqual(before);
     }
     expect(await as(f.owner, () => approveApplication({ eventId: f.a.id, applicationId: application.id, match: fresh() })))
       .toMatchObject({ ok: true, createdPartner: true });
+  }, 120_000);
+
+  it("approves a group whose name is longer than a page name allows", async () => {
+    const f = await fixture();
+    const groupName = "Long Community Group ".repeat(9).slice(0, 179) + "X";
+    expect(groupName).toHaveLength(180);
+    const application = await f.apply(f.a.id, groupName);
+    const result = await as(f.owner, () => approveApplication({ eventId: f.a.id, applicationId: application.id, match: fresh() }));
+    if (!result.ok) throw new Error(`expected approval, got ${result.reason}`);
+    const sponsorship = await f.db.eventSponsor.findUniqueOrThrow({
+      where: { id: result.eventSponsorId }, include: { sponsor: true, partnerPage: true, affiliateOrganization: true },
+    });
+    // The partner keeps its whole name. Only the editable draft page name is cut to fit.
+    expect(sponsorship.sponsor.companyName).toBe(groupName);
+    expect(sponsorship.affiliateOrganization!.name).toBe(groupName);
+    const draft = sponsorship.partnerPage!.draft as { name: string };
+    expect(draft.name).toBe(groupName.slice(0, 120).trim());
+    expect(draft.name.length).toBeLessThanOrEqual(120);
+    expect(sponsorship.partnerPage).toMatchObject({ status: "DRAFT", publishedRevision: null });
   }, 120_000);
 
   it("keeps a second group's path apart from the first and gives each exactly one page", async () => {

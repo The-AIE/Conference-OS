@@ -90,14 +90,14 @@ export type ApproveActionResult =
 
 const APPROVE_MESSAGES: Record<Exclude<ApproveFailure, 'already_decided'>, string> = {
   ...MESSAGES,
-  invalid: 'Check the pass limit and the partner you chose, then try again.',
+  invalid: 'Check the pass limit, the partner and the discount code you chose, then try again.',
   name_taken:
     'A partner or affiliate organization in this event already has this name. Choose that partner explicitly, or rename it first.',
   match_not_found: 'That partner is not a community partner of this event.',
   contact_conflict:
     'That partner already has a signed-in account or a live invitation. Adding these organizers would widen its access, so nothing was changed.',
   budget_conflict: 'The pass limit for that partner could not be verified. Nothing was changed.',
-  page_conflict: 'A page address could not be reserved for this partner. Nothing was changed.',
+  page_conflict: 'A page could not be started for this partner. Nothing was changed.',
   code_unavailable: 'That discount code cannot be linked to this partner. Nothing was changed.',
 };
 
@@ -128,8 +128,15 @@ export async function approveCommunityApplicationAction(
     } else {
       return { success: false, error: APPROVE_MESSAGES.invalid };
     }
-    const discountCodeId = typeof input.discountCodeId === 'string' && input.discountCodeId
-      ? input.discountCodeId : null;
+    const requestedCode = input.discountCodeId;
+    if (requestedCode != null && typeof requestedCode !== 'string') {
+      return { success: false, error: APPROVE_MESSAGES.invalid };
+    }
+    // A code is chosen only for a new partner. An existing partner keeps whatever it has.
+    if (match.kind === 'existing' && requestedCode) {
+      return { success: false, error: APPROVE_MESSAGES.invalid };
+    }
+    const discountCodeId = requestedCode || null;
 
     const result = await approveApplication({ eventId: event.id, applicationId, match, discountCodeId });
     if (result.ok) {

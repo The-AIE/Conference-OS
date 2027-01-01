@@ -18,8 +18,11 @@ type Match = {
   affiliateOrganizationId: string;
 };
 
+/** The only refusal this step raises itself. Database errors pass through unchanged. */
+export class ApprovalBudgetError extends Error {}
+
 function conflict(): never {
-  throw new Error("Community partner budget could not be verified.");
+  throw new ApprovalBudgetError("Community partner budget could not be verified.");
 }
 
 function linksIn(notes: string | null) {
