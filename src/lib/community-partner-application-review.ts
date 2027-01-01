@@ -16,7 +16,7 @@
  * administrator's role lives with the identity provider and cannot be locked;
  * it is checked again immediately before the query, which narrows that window
  * without closing it. Declining creates no partner, no invitation and no
- * message. Approval is not implemented here. See #888.
+ * message. Approval lives in `community-partner-provision.ts` (#888).
  *
  * Never log applicant names, addresses or group details from this module.
  */
@@ -53,7 +53,7 @@ export type DeclineResult =
   /** `status` is set only for `already_decided`: the decision that stands. */
   | { ok: false; reason: DeclineFailure; status?: ApplicationStatus };
 
-const reviewSelect = {
+export const reviewSelect = {
   id: true, groupName: true, website: true, description: true, status: true,
   createdAt: true, reviewedBy: true, reviewedAt: true,
   organizers: { select: { id: true, name: true, email: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
@@ -75,13 +75,31 @@ export function safeApplicationWebsite(website: string | null): string | null {
 }
 
 /** The reviewer's access, or null. Denied attempts write nothing. */
-async function reviewerFor(eventId: string): Promise<EventMemberAccess | null> {
+export async function reviewerFor(eventId: string): Promise<EventMemberAccess | null> {
   if (typeof eventId !== "string" || !eventId) return null;
   const access = await requireEventMemberAction(eventId, "event:manage", { linkIdentity: false });
   return access?.clerkUserId?.trim() ? access : null;
 }
 
-const DENIED = Symbol("denied");
+export const DENIED = Symbol("denied");
+
+/**
+ * Lock the reviewer's grant and authorize again inside `tx`. See `whileAuthorized`. Approval
+ * (#888) calls this as the first statement of its own serializable transaction.
+ */
+export async function stillAuthorized(
+  tx: Prisma.TransactionClient, eventId: string, access: EventMemberAccess,
+): Promise<boolean> {
+  if (access.kind === "member") {
+    await tx.$queryRaw`
+      SELECT "id" FROM "EventMember" WHERE "id" = ${access.memberId} AND "eventId" = ${eventId} FOR SHARE`;
+    const current = await reviewerFor(eventId);
+    return current?.kind === "member" && current.memberId === access.memberId;
+  }
+  // Site-admin is a Clerk role, not an EventMember row. Recheck it immediately before the query.
+  const current = await reviewerFor(eventId);
+  return current?.kind === "global_admin" && current.clerkUserId === access.clerkUserId;
+}
 
 /**
  * Run `work` only while `access` still stands, in one transaction.
@@ -99,16 +117,7 @@ async function whileAuthorized<T>(
   work: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T | typeof DENIED> {
   return prisma.$transaction(async tx => {
-    if (access.kind === "member") {
-      await tx.$queryRaw`
-        SELECT "id" FROM "EventMember" WHERE "id" = ${access.memberId} AND "eventId" = ${eventId} FOR SHARE`;
-      const current = await reviewerFor(eventId);
-      if (current?.kind !== "member" || current.memberId !== access.memberId) return DENIED;
-    } else {
-      // Site-admin is a Clerk role, not an EventMember row. Recheck it immediately before the query.
-      const current = await reviewerFor(eventId);
-      if (current?.kind !== "global_admin" || current.clerkUserId !== access.clerkUserId) return DENIED;
-    }
+    if (!(await stillAuthorized(tx, eventId, access))) return DENIED;
     return work(tx);
   }, { maxWait: 5_000, timeout: 10_000 });
 }

@@ -203,6 +203,40 @@ async function createPage(
   }
 }
 
+/**
+ * Give an approved partner its page record inside the caller's serializable
+ * approval transaction (#888). An existing record is returned untouched: its
+ * draft, published content, status and paths are never rewritten here. The
+ * caller has already authorized the organizer; this does no access check and
+ * publishes nothing.
+ */
+export async function ensurePartnerPageInTransaction(
+  tx: Tx, actorId: string, eventId: string, eventSponsorId: string,
+): Promise<{ ok: true; pageId: string; created: boolean } | { ok: false; reason: 'not_found' | 'conflict' }> {
+  const sponsor = await tx.eventSponsor.findFirst({
+    where: { id: eventSponsorId, eventId },
+    select: {
+      id: true, eventId: true, event: { select: { slug: true } }, partnerPage: { select: { id: true } },
+      sponsor: { select: { companyName: true, website: true } },
+    },
+  });
+  if (!sponsor) return { ok: false, reason: 'not_found' };
+  if (sponsor.partnerPage) return { ok: true, pageId: sponsor.partnerPage.id, created: false };
+  // The first draft starts from what the organizer already holds. A website the
+  // page rules would refuse is left out rather than blocking the approval.
+  const blank = {
+    name: sponsor.sponsor.companyName, logoUrl: null, description: null,
+    socialLinks: [], callToAction: null,
+  };
+  const draft = partnerPageContent.safeParse({ ...blank, website: sponsor.sponsor.website ?? null });
+  const fallback = draft.success ? draft : partnerPageContent.safeParse({ ...blank, website: null });
+  if (!fallback.success) return { ok: false, reason: 'conflict' };
+  const created = await createPage(tx, actorId, sponsor, fallback.data);
+  if (!created.ok) return { ok: false, reason: 'conflict' };
+  await audit(tx, actorId, created.pageId, 'PARTNER_PAGE_CREATED_ON_APPROVAL', { revision: created.revision });
+  return { ok: true, pageId: created.pageId, created: true };
+}
+
 async function audit(
   tx: Tx, actorId: string, pageId: string, action: string,
   diff: Prisma.InputJsonValue,
