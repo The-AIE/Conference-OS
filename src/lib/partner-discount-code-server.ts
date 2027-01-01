@@ -23,6 +23,7 @@ import { occupyingInventoryWhere } from "@/app/(public)/events/[eventSlug]/regis
 import {
   EventSponsorCustomBenefitsNotFoundError,
   updateEventSponsorCustomBenefits,
+  updateEventSponsorCustomBenefitsInTransaction,
 } from "@/lib/event-sponsor-custom-benefits";
 import {
   DEFAULT_PARTNER_DISCOUNT_PERCENT,
@@ -151,31 +152,7 @@ export async function setPartnerDiscountCode(
         }
 
         if (discountCodeId) {
-          const code = await tx.discountCode.findFirst({
-            where: { id: discountCodeId, eventId, isScholarship: false },
-            select: { id: true },
-          });
-          if (!code) {
-            throw new PartnerDiscountLinkError(
-              "Discount code not found for this event.",
-            );
-          }
-          const holder = await tx.eventSponsor.findFirst({
-            where: {
-              eventId,
-              id: { not: es.id },
-              customBenefits: {
-                path: [PARTNER_DISCOUNT_CODE_KEY],
-                equals: discountCodeId,
-              },
-            },
-            select: { id: true },
-          });
-          if (holder) {
-            throw new PartnerDiscountLinkError(
-              "That discount code is already linked to another partner.",
-            );
-          }
+          await requireLinkablePartnerDiscountCode(tx, eventId, es.id, discountCodeId);
         }
 
         if (readPartnerDiscountCodeId(current) !== discountCodeId) {
@@ -198,6 +175,71 @@ export async function setPartnerDiscountCode(
     }
     throw error;
   }
+}
+
+async function requireLinkablePartnerDiscountCode(
+  tx: Prisma.TransactionClient,
+  eventId: string,
+  eventSponsorId: string,
+  discountCodeId: string,
+): Promise<void> {
+  const code = await tx.discountCode.findFirst({
+    where: { id: discountCodeId, eventId, isScholarship: false },
+    select: { id: true },
+  });
+  if (!code) {
+    throw new PartnerDiscountLinkError("Discount code not found for this event.");
+  }
+  const holder = await tx.eventSponsor.findFirst({
+    where: {
+      eventId,
+      id: { not: eventSponsorId },
+      customBenefits: { path: [PARTNER_DISCOUNT_CODE_KEY], equals: discountCodeId },
+    },
+    select: { id: true },
+  });
+  if (holder) {
+    throw new PartnerDiscountLinkError("That discount code is already linked to another partner.");
+  }
+}
+
+/**
+ * Initialize an optional member code inside the winning, authorized partner
+ * approval transaction. Never call the standalone organizer setter from that
+ * transaction. No selected code means leave existing state alone; a reused
+ * listing's code and public opt-in must not be replaced by approval.
+ */
+export async function initializePartnerDiscountCodeInTransaction(
+  tx: Prisma.TransactionClient,
+  eventId: string,
+  eventSponsorId: string,
+  discountCodeId: string | null,
+): Promise<void> {
+  if (discountCodeId == null) return;
+  await updateEventSponsorCustomBenefitsInTransaction<void>(
+    tx,
+    eventId,
+    eventSponsorId,
+    async ({ current, eventSponsor: es }) => {
+      if (!isCommunityPartnerTier(es.tier) ||
+          (es.tier.eventId !== null && es.tier.eventId !== eventId)) {
+        throw new PartnerDiscountLinkError("Community partner not found for this event.");
+      }
+      const existingId = readPartnerDiscountCodeId(current);
+      if (existingId && existingId !== discountCodeId) {
+        throw new PartnerDiscountLinkError("This partner already has a linked code. Keep it or choose another partner.");
+      }
+      await requireLinkablePartnerDiscountCode(tx, eventId, es.id, discountCodeId);
+      if (existingId === discountCodeId) {
+        return { unchanged: true, result: undefined };
+      }
+      await unpublishPartnerCode(tx, es.id);
+      return {
+        customBenefits: mergePartnerDiscountCodeId(current, discountCodeId),
+        result: undefined,
+      };
+    },
+  );
 }
 
 /**
