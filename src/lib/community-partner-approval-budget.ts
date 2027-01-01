@@ -68,7 +68,9 @@ export async function ensureApprovalPassBudget(tx: Prisma.TransactionClient, inp
   const org = await tx.affiliateOrganization.findFirst({
     where: { id: affiliateOrganizationId, eventId }, select: { notes: true },
   });
-  if (!company || !org || company.tier.eventId !== eventId || !isCommunityPartnerTier(company.tier)) return conflict();
+  // A shared tier with no event is accepted, as on the page and discount code paths.
+  if (!company || !org || (company.tier.eventId !== null && company.tier.eventId !== eventId) ||
+      !isCommunityPartnerTier(company.tier)) return conflict();
 
   // A prior one-way note can still account for issued seats. Do not hide
   // those grants by attaching a competing owner to the same allowance.

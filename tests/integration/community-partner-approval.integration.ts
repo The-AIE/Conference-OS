@@ -396,14 +396,47 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     });
     const moved = await f.db.eventSponsor.findFirstOrThrow({ where: { affiliateOrganizationId: movedOrg } });
     await f.db.eventSponsor.update({ where: { id: moved.id }, data: { tierId: paidTier.id } });
+    // A linked pair in this event whose community tier belongs to another event.
+    const { id: strayOrg } = await createCommunityPartner(f.a.id, {
+      name: "Stray Group", quota: 2, logoUrl: null, website: null, notes: null,
+      contactName: "Lead", contactEmail: "stray@example.test",
+    });
+    const stray = await f.db.eventSponsor.findFirstOrThrow({ where: { affiliateOrganizationId: strayOrg } });
+    await f.db.eventSponsor.update({ where: { id: stray.id }, data: { tierId: foreign.tierId } });
     const application = await f.apply(f.a.id, "River Guild");
     const before = await snapshot(f.db);
-    for (const eventSponsorId of [foreign.id, paid.id, moved.id]) {
+    for (const eventSponsorId of [foreign.id, paid.id, moved.id, stray.id]) {
       expect(await as(f.owner, () => approveApplication({
         eventId: f.a.id, applicationId: application.id, match: { kind: "existing", eventSponsorId },
       }))).toEqual({ ok: false, reason: "match_not_found" });
     }
     expect(await snapshot(f.db)).toEqual(before);
+  }, 120_000);
+
+  it("attaches a partner whose community tier is shared and belongs to no event", async () => {
+    const f = await fixture();
+    const { id: organizationId } = await createCommunityPartner(f.a.id, {
+      name: "River Guild", quota: 4, logoUrl: null, website: null, notes: null,
+      contactName: "Existing Lead", contactEmail: "lead@example.test",
+    });
+    const existing = await f.db.eventSponsor.findFirstOrThrow({
+      where: { affiliateOrganizationId: organizationId }, include: { tier: true },
+    });
+    const shared = await f.db.sponsorTier.create({ data: {
+      eventId: null, name: existing.tier.name, price: existing.tier.price, kind: existing.tier.kind,
+      benefits: {}, logoSize: existing.tier.logoSize,
+    } });
+    await f.db.eventSponsor.update({ where: { id: existing.id }, data: { tierId: shared.id } });
+    const application = await f.apply(f.a.id, "River Guild Chapter", 2);
+    const result = await as(f.owner, () => approveApplication({
+      eventId: f.a.id, applicationId: application.id, match: { kind: "existing", eventSponsorId: existing.id },
+    }));
+    expect(result).toMatchObject({ ok: true, createdPartner: false, eventSponsorId: existing.id });
+    const sponsorship = await f.db.eventSponsor.findUniqueOrThrow({ where: { id: existing.id }, include: { partnerPage: true } });
+    expect(sponsorship.tierId).toBe(shared.id);
+    expect(sponsorship.partnerPage).toMatchObject({ status: "DRAFT" });
+    expect(await f.db.communityPartnerApplication.findUniqueOrThrow({ where: { id: application.id } }))
+      .toMatchObject({ status: "APPROVED", eventSponsorId: existing.id });
   }, 120_000);
 
   it("refuses to add a new address to a partner whose account is already bound", async () => {

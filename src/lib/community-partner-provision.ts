@@ -136,7 +136,10 @@ async function attachExistingPartner(
       } },
     },
   });
-  if (!sponsorship || sponsorship.tier.eventId !== eventId || !isCommunityPartnerTier(sponsorship.tier)) {
+  // The sponsorship is already scoped to this event. Its tier may be this event's own or a
+  // shared one with no event, as the page and discount code paths accept; never another event's.
+  const tierEvent = sponsorship?.tier.eventId ?? null;
+  if (!sponsorship || (tierEvent !== null && tierEvent !== eventId) || !isCommunityPartnerTier(sponsorship.tier)) {
     return abort("match_not_found");
   }
   const link = await readCommunityPartnerLink(tx, eventId, sponsorship.id);
