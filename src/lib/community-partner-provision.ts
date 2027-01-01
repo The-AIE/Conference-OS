@@ -1,4 +1,8 @@
 /**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+/**
  * Approve a community partner application into exactly one partner (#888).
  *
  * One serializable transaction does all of it or none of it: authorize the
