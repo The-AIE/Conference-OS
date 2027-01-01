@@ -5369,6 +5369,10 @@ model PartnerPage {
   slug              String
   /// The unambiguous name path this partner had when the row was created, if any. Old links keep resolving.
   legacySlug        String?
+  /// The same name path when it is longer than 80 characters, stored in full. Never set together with legacySlug.
+  legacyLongSlug    String?
+  /// SHA-256 of legacyLongSlug. Look up by this key, then compare the full text.
+  legacyLongSlugKey Bytes?
   status            PartnerPageStatus @default(DRAFT)
   /// Draft edit counter for stale-write checks. Starts at 1.
   revision          Int               @default(1)
@@ -5389,6 +5393,7 @@ model PartnerPage {
   @@unique([eventSponsorId, eventId])
   @@unique([eventId, slug])
   @@unique([eventId, legacySlug])
+  @@unique([eventId, legacyLongSlugKey])
 }
 
 /// #1248: public "become a media partner" application (org-level, not #791

@@ -9,6 +9,7 @@
  */
 
 import 'server-only';
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -26,12 +27,26 @@ const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 export type PartnerPageWriteResult =
   | { ok: true; pageId: string; revision: number }
-  | { ok: false; reason: 'denied' | 'conflict' | 'invalid' | 'legacy-path' };
+  | { ok: false; reason: 'denied' | 'conflict' | 'invalid' };
 
 type Tx = Prisma.TransactionClient;
 
 function storedSlug(value: string) {
   return value.length >= 1 && value.length <= SLUG_MAX && SLUG_RE.test(value) && !looksLikeCuid(value);
+}
+
+/** A legacy name path too long for `legacySlug`. Stored in full, never truncated. */
+function storedLongSlug(value: string) {
+  return value.length > SLUG_MAX && SLUG_RE.test(value) && !looksLikeCuid(value);
+}
+
+/**
+ * Lookup key for a long legacy path. Hash here and pass the bytes: computing
+ * the key in SQL keeps the planner off the unique index. A reader must still
+ * compare the stored text with the requested segment after the lookup.
+ */
+export function partnerPageLongSlugKey(segment: string) {
+  return createHash('sha256').update(segment, 'utf8').digest();
 }
 
 function pathSegment(path: string) {
@@ -116,7 +131,7 @@ async function reservedPaths(tx: Tx, eventId: string, eventSlug: string, eventSp
     }),
     tx.partnerPage.findMany({
       where: { eventId },
-      select: { eventSponsorId: true, slug: true, legacySlug: true },
+      select: { eventSponsorId: true, slug: true, legacySlug: true, legacyLongSlug: true },
     }),
   ]);
   const rows = sponsors.map((row) => ({ id: row.id, companyName: row.sponsor.companyName }));
@@ -125,6 +140,7 @@ async function reservedPaths(tx: Tx, eventId: string, eventSlug: string, eventSp
   for (const page of pages) {
     taken.add(page.slug);
     if (page.legacySlug) taken.add(page.legacySlug);
+    if (page.legacyLongSlug) taken.add(page.legacyLongSlug);
   }
   const recorded = new Set(pages.map((page) => page.eventSponsorId));
   for (const row of rows) {
@@ -159,16 +175,21 @@ async function createPage(
   const { paths, taken, companyName } = await reservedPaths(tx, sponsor.eventId, sponsor.event.slug, sponsor.id);
   const segment = pathSegment(paths.get(sponsor.id) ?? '');
   const named = Boolean(segment && segment !== sponsor.id);
-  if (named && segment.length > SLUG_MAX) return { ok: false, reason: 'legacy-path' };
   // A stored page keeps its original path after a company rename. Do not
   // hand that reserved segment to a later partner whose name now matches.
-  const legacySlug = named && storedSlug(segment) && !taken.has(segment) ? segment : null;
+  const free = named && !taken.has(segment);
+  const legacySlug = free && storedSlug(segment) ? segment : null;
+  // A longer name path is recorded in full on this first save, before a
+  // rename can lose it. The canonical slug is a separate, shorter value.
+  const legacyLongSlug = free && storedLongSlug(segment) ? segment : null;
   const slug = legacySlug ?? nextSlug(slugify(companyName).slice(0, SLUG_MAX).replace(/-+$/g, ''), taken);
   if (!slug || taken.has(slug)) return { ok: false, reason: 'conflict' };
   try {
     const created = await tx.partnerPage.create({
       data: {
         eventId: sponsor.eventId, eventSponsorId: sponsor.id, slug, legacySlug,
+        legacyLongSlug,
+        legacyLongSlugKey: legacyLongSlug ? partnerPageLongSlugKey(legacyLongSlug) : null,
         draft, updatedBy: actorId,
       },
       select: { id: true, revision: true },

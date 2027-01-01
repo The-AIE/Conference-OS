@@ -24,10 +24,6 @@ const invalid = {
   success: false,
   error: 'Check the partner name, links and description.',
 } as const;
-const legacy = {
-  success: false,
-  error: 'This partner page cannot be created until its public path is shortened.',
-} as const;
 
 const eventSponsorId = z.string().trim().min(1).max(128);
 const revision = z.number().int().min(0).max(2147483646);
@@ -40,7 +36,7 @@ async function refresh(eventSponsorId: string) {
     select: {
       event: { select: { slug: true } },
       sponsor: { select: { companyName: true } },
-      partnerPage: { select: { slug: true, legacySlug: true } },
+      partnerPage: { select: { slug: true, legacySlug: true, legacyLongSlug: true } },
     },
   });
   if (!row) return;
@@ -48,6 +44,7 @@ async function refresh(eventSponsorId: string) {
   revalidatePath(base);
   for (const key of new Set([
     eventSponsorId, slugify(row.sponsor.companyName), row.partnerPage?.slug, row.partnerPage?.legacySlug,
+    row.partnerPage?.legacyLongSlug,
   ])) {
     if (key) revalidatePath(base + '/' + key);
   }
@@ -57,7 +54,6 @@ function respond(result: Awaited<ReturnType<typeof savePartnerPageDraft>>) {
   if (result.ok) return { success: true as const, revision: result.revision, pageId: result.pageId };
   if (result.reason === 'conflict') return conflict;
   if (result.reason === 'invalid') return invalid;
-  if (result.reason === 'legacy-path') return legacy;
   return unavailable;
 }
 

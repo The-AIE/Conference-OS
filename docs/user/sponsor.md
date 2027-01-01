@@ -102,8 +102,9 @@ change the published page. Choose **Preview** to check the public fields,
 **Save draft** to persist them and **Publish saved draft** to publish that
 revision. If another administrator saved first, your unsaved text remains
 visible; copy any edits you want to retain before choosing **Discard edits
-and reload**. Removing your administrator assignment ends this access. A public name path longer than 80 characters
-cannot start a page record; ask the organizer to shorten the partner name.
+and reload**. Removing your administrator assignment ends this access. Your
+first save records the address your page already had, however long the
+partner name is, and holds it for you so a later partner cannot take it.
 
 ## Manage company contacts
 

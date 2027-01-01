@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { expect, it } from "vitest";
 import { partnerPageVisibility } from "@/lib/partner-page-state";
@@ -251,5 +251,76 @@ describeWithPostgres("partner page storage (#886)", getDb => {
     // A rename of the company changes nothing about the withdrawn record.
     await db.sponsor.update({ where: { id: one.sponsorId }, data: { companyName: "Renamed" } });
     expect(partnerPageVisibility(await db.partnerPage.findUnique({ where: { eventSponsorId: one.id } }))).toBe("withdrawn");
+  }, 60_000);
+  it("stores a long legacy path in full under its SHA-256 key and refuses every malformed pair", async () => {
+    const { current, other, one, two, away } = await fixture();
+    const sha = (text: string) => createHash("sha256").update(text, "utf8").digest();
+    const insertLong =
+      'INSERT INTO "PartnerPage" (id, "eventId", "eventSponsorId", slug, "legacySlug", "legacyLongSlug", "legacyLongSlugKey", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, $7, now())';
+    const long = (eventId: string, eventSponsorId: string, slug: string, text: string | null, key: Buffer | null, legacy: string | null = null) =>
+      [randomUUID(), eventId, eventSponsorId, slug, legacy, text, key];
+    const alias = check("PartnerPage_long_alias");
+    const path81 = "r".repeat(81);
+    const expansion = Array.from({ length: 200 }, () => "a").join("-");
+    const huge = "segment-".repeat(625).slice(0, -1);
+    expect(expansion).toHaveLength(399);
+    expect(huge.length).toBeGreaterThanOrEqual(4999);
+
+    await withSql(async sql => {
+      const refused = async (text: string | null, key: Buffer | null, legacy: string | null = null) => {
+        await expect(sql.query(insertLong, long(current.id, one.id, "one", text, key, legacy)))
+          .rejects.toMatchObject(alias);
+      };
+      await refused(path81, sha(path81 + "x"));
+      await refused(path81, sha(path81).subarray(0, 16));
+      await refused(path81, null);
+      await refused(null, sha(path81));
+      await refused(path81, sha(path81), "short");
+      const exactly80 = "r".repeat(80);
+      await refused(exactly80, sha(exactly80));
+      for (const bad of [path81.toUpperCase(), "r".repeat(40) + "--" + "r".repeat(40), "ı".repeat(81), "c" + "0".repeat(90), "-" + path81, path81 + "-"]) {
+        await refused(bad, sha(bad));
+      }
+      // The short column and the canonical slug keep their 80-character limit.
+      await expect(sql.query(insertPage, page(current.id, one.id, "one", path81)))
+        .rejects.toMatchObject(check("PartnerPage_legacy_slug_format"));
+      await expect(sql.query(insertPage, page(current.id, one.id, path81)))
+        .rejects.toMatchObject(check("PartnerPage_slug_format"));
+
+      for (const text of [path81, expansion, huge]) {
+        await sql.query("BEGIN");
+        await sql.query(insertLong, long(current.id, one.id, "one", text, sha(text)));
+        // Look up by precomputed key, then compare the whole text.
+        const hit = await sql.query(
+          'SELECT "eventSponsorId", "legacyLongSlug" FROM "PartnerPage" WHERE "eventId" = $1 AND "legacyLongSlugKey" = $2',
+          [current.id, sha(text)],
+        );
+        expect(hit.rows).toEqual([{ eventSponsorId: one.id, legacyLongSlug: text }]);
+        const miss = await sql.query(
+          'SELECT 1 FROM "PartnerPage" WHERE "eventId" = $1 AND "legacyLongSlugKey" = $2', [current.id, sha(text + "x")],
+        );
+        expect(miss.rowCount).toBe(0);
+        await sql.query("ROLLBACK");
+      }
+
+      await sql.query(insertLong, long(current.id, one.id, "one", path81, sha(path81)));
+      // Another partner in the event cannot take the same long path. Another event can.
+      await expect(sql.query(insertLong, long(current.id, two.id, "two", path81, sha(path81))))
+        .rejects.toMatchObject(unique("PartnerPage_eventId_legacyLongSlugKey_key"));
+      await sql.query(insertLong, long(other.id, away.id, "away", path81, sha(path81)));
+      // A path sharing the first 80 characters is a different path.
+      const sibling = "r".repeat(80) + "s";
+      await sql.query(insertLong, long(current.id, two.id, "two", sibling, sha(sibling)));
+      // The key cannot be changed away from its text, and the text cannot be dropped alone.
+      await expect(sql.query('UPDATE "PartnerPage" SET "legacyLongSlugKey" = $2 WHERE "eventSponsorId" = $1', [one.id, sha(sibling)]))
+        .rejects.toMatchObject({ code: expect.stringMatching(/^(23514|23505)$/) });
+      await expect(sql.query('UPDATE "PartnerPage" SET "legacyLongSlug" = NULL WHERE "eventSponsorId" = $1', [one.id]))
+        .rejects.toMatchObject(alias);
+      // Withdrawal keeps the reservation.
+      await sql.query('UPDATE "PartnerPage" SET status = \'WITHDRAWN\', "withdrawnAt" = now() WHERE "eventSponsorId" = $1', [one.id]);
+      await sql.query('DELETE FROM "PartnerPage" WHERE "eventSponsorId" = $1', [two.id]);
+      await expect(sql.query(insertLong, long(current.id, two.id, "two", path81, sha(path81))))
+        .rejects.toMatchObject(unique("PartnerPage_eventId_legacyLongSlugKey_key"));
+    });
   }, 60_000);
 });
