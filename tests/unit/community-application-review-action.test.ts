@@ -170,7 +170,7 @@ describe("approveCommunityApplicationAction", () => {
   it("reports each refusal in plain words and says nothing changed", async () => {
     for (const [reason, text] of [
       ["name_taken", "already has this name"], ["match_not_found", "not a community partner of this event"],
-      ["contact_conflict", "nothing was changed"], ["budget_conflict", "Nothing was changed"],
+      ["contact_conflict", "Nothing was changed"], ["budget_conflict", "Nothing was changed"],
       ["page_conflict", "Nothing was changed"], ["code_unavailable", "Nothing was changed"],
       ["demo", "Demo Mode"], ["forbidden", "Not authorized"], ["not_found", "not found"],
     ] as const) {

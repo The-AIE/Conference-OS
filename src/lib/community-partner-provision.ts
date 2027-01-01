@@ -162,11 +162,19 @@ async function attachExistingPartner(
     where: { id: partner.id, eventId }, select: { contactName: true, contactEmail: true },
   });
   if (!organization) return abort("match_not_found");
-  if (organization.contactName && organization.contactEmail) {
-    // Keep the current primary as primary before any organizer is added beside it.
-    await ensurePrimaryFromEmbedded(
-      partner, { name: organization.contactName, email: organization.contactEmail }, tx,
+  // A partner with no contact rows still holds its primary in the embedded columns, and the
+  // first row added would take that place. Keep the stored primary as primary first. When it
+  // cannot be kept as a valid contact, refuse: approval never replaces a stored primary.
+  const listed = await tx.orgPartnerContact.findMany({
+    where: { affiliateOrganizationId: partner.id }, select: { email: true },
+  });
+  const known = new Set(listed.map(contact => normalizeContactEmail(contact.email)));
+  const adds = organizers.some(organizer => !known.has(normalizeContactEmail(organizer.email)));
+  if (adds && listed.length === 0 && (organization.contactName || organization.contactEmail)) {
+    const kept = await ensurePrimaryFromEmbedded(
+      partner, { name: organization.contactName ?? "", email: organization.contactEmail ?? "" }, tx,
     );
+    if (!kept) return abort("contact_conflict");
   }
   await addMissingContacts(tx, partner, organizers);
   return { eventSponsorId: sponsorship.id, affiliateOrganizationId: partner.id };

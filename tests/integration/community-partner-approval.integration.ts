@@ -422,6 +422,40 @@ describeWithPostgres("community partner approval (#888)", getDb => {
     expect(await snapshot(f.db)).toEqual(before);
   }, 120_000);
 
+  it.each([
+    ["has no name", null, false],
+    ["is a complete contact", "Legacy Lead", true],
+  ])("never replaces a partner's stored primary that %s and has no contact row", async (_label, contactName, approves) => {
+    const f = await fixture();
+    const { id: organizationId } = await createCommunityPartner(f.a.id, {
+      name: "River Guild", quota: 4, logoUrl: null, website: null, notes: null,
+      contactName: "Existing Lead", contactEmail: "lead@example.test",
+    });
+    const existing = await f.db.eventSponsor.findFirstOrThrow({ where: { affiliateOrganizationId: organizationId } });
+    // The state older partners are in: the primary lives only in the embedded columns.
+    await f.db.orgPartnerContact.deleteMany({ where: { affiliateOrganizationId: organizationId } });
+    await f.db.affiliateOrganization.update({
+      where: { id: organizationId }, data: { contactName, contactEmail: "legacy-primary@example.test" },
+    });
+    const application = await f.apply(f.a.id, "River Guild Chapter", 2);
+    const before = await snapshot(f.db);
+    const result = await as(f.owner, () => approveApplication({
+      eventId: f.a.id, applicationId: application.id, match: { kind: "existing", eventSponsorId: existing.id },
+    }));
+    if (!approves) {
+      expect(result).toEqual({ ok: false, reason: "contact_conflict" });
+      expect(await snapshot(f.db)).toEqual(before);
+      return;
+    }
+    expect(result).toMatchObject({ ok: true, createdPartner: false });
+    const organization = await f.db.affiliateOrganization.findUniqueOrThrow({ where: { id: organizationId } });
+    expect([organization.contactName, organization.contactEmail]).toEqual(["Legacy Lead", "legacy-primary@example.test"]);
+    const contacts = await f.db.orgPartnerContact.findMany({ where: { affiliateOrganizationId: organizationId } });
+    expect(contacts.filter(c => c.isPrimary).map(c => c.email)).toEqual(["legacy-primary@example.test"]);
+    expect(contacts.map(c => c.email).sort())
+      .toEqual(["legacy-primary@example.test", ...application.organizers.map(o => o.email)].sort());
+  }, 120_000);
+
   it("links one eligible member code and rolls the whole decision back when the code is not eligible", async () => {
     const f = await fixture();
     const good = await f.code(f.a.id);

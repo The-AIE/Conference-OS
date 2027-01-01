@@ -256,6 +256,10 @@ An approval is refused, with nothing changed, when:
 - The partner you chose already has a signed-in account or a live
   invitation and the application adds a new address. Adding it would widen
   that account's access. Add the contact from the partner's own record.
+- The partner you chose has a primary contact with no name or no valid
+  email address, no other contacts, and the application adds a new one.
+  Approving would replace that primary contact. Complete it on the partner's
+  own record first.
 - The discount code belongs to another event, is a scholarship code, or is
   already linked to another partner.
 

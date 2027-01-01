@@ -95,7 +95,7 @@ const APPROVE_MESSAGES: Record<Exclude<ApproveFailure, 'already_decided'>, strin
     'A partner or affiliate organization in this event already has this name. Choose that partner explicitly, or rename it first.',
   match_not_found: 'That partner is not a community partner of this event.',
   contact_conflict:
-    'That partner already has a signed-in account or a live invitation. Adding these organizers would widen its access, so nothing was changed.',
+    'These organizers could not be added safely: that partner already has a signed-in account or a live invitation, or its primary contact is incomplete. Nothing was changed.',
   budget_conflict: 'The pass limit for that partner could not be verified. Nothing was changed.',
   page_conflict: 'A page could not be started for this partner. Nothing was changed.',
   code_unavailable: 'That discount code cannot be linked to this partner. Nothing was changed.',
