@@ -6,7 +6,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveMcpAuth } from "@/lib/mcp-auth";
-import { validateJsonRpc, handleMcpRequest } from "@/lib/mcp-server";
+import { validateJsonRpc, handleMcpRequest, MCP_SERVER_VERSION } from "@/lib/mcp-server";
 import type { McpAuthContext } from "@/lib/mcp-acl";
 import {
   checkRateLimitPreset,
@@ -106,7 +106,7 @@ export async function GET(req?: NextRequest) {
     }
     return NextResponse.json({
       name: "Conference OS MCP Server",
-      version: "2.1.0",
+      version: MCP_SERVER_VERSION,
       description:
         "MCP endpoint for AI agent connectivity. JSON-RPC POST with dual auth: " +
         "API key Bearer (cos_…, scopes include mcp) or Clerk session/OAuth JWT " +

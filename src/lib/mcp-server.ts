@@ -13,6 +13,8 @@ export type { McpToolDefinition } from "./mcp-tools/_shared";
 export { MCP_TOOLS } from "./mcp-tools/registry";
 export { toolsForPrincipal, toolsForRole } from "./mcp-tools/registry";
 
+export const MCP_SERVER_VERSION = "2.1.0";
+
 interface JsonRpcRequest {
   jsonrpc: "2.0";
   method: string;
@@ -105,7 +107,7 @@ export function getMcpCapabilityManifest() {
   const grouped = groupMcpCapabilitiesByAccess(tools);
   return {
     name: "Conference OS MCP Server",
-    version: "2.1.0",
+    version: MCP_SERVER_VERSION,
     endpoint: "/api/mcp",
     auth: {
       type: "bearer",
@@ -187,7 +189,7 @@ export async function handleMcpRequest(
       result: {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "Conference OS MCP Server", version: "2.0.0" },
+        serverInfo: { name: "Conference OS MCP Server", version: MCP_SERVER_VERSION },
       },
     };
   }
