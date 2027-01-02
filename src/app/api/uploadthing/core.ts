@@ -53,8 +53,8 @@ import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
-import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { sponsorCompanyLogo } from './sponsor-company-logo';
+import { speakerHeadshot, speakerSlides } from './speaker-uploads';
 import { authorizePartnerLogoUpload } from '@/lib/partner-onboarding-server';
 
 const log = createLogger("api-uploadthing-core");
@@ -589,78 +589,8 @@ export const ourFileRouter = {
       };
     }),
 
-  /**
-   * Use the CFP identity resolver for speaker headshots so test identities can upload wherever they
-   * can submit, and deny missing Clerk configuration, resolver failures, or empty user IDs. Accept
-   * one PNG, JPEG, or WebP up to 4MB and return its URL for the owned submission; rejection cleanup
-   * skips fileKeys found in ProjectTaskAttachment only, not CFP or speaker references.
-   */
-  speakerHeadshot: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
-    .middleware(async ({ files }) => {
-      if (!isClerkConfigured) {
-        throw new UploadThingError('Unauthorized');
-      }
-      let user: { id?: string | null } | null;
-      try {
-        user = await getCurrentUserOrTestIdentity();
-      } catch {
-        throw new UploadThingError('Unauthorized');
-      }
-      if (!user?.id) {
-        throw new UploadThingError('Unauthorized');
-      }
-
-      const candidates = validateEventImageUploadCandidate(
-        files.map((file) => ({
-          name: file.name,
-          size: file.size,
-          type: file.type,
-        })),
-        'logo'
-      );
-      if (!candidates.ok) {
-        throw new UploadThingError(candidates.error);
-      }
-
-      return { userId: user.id };
-    })
-    .onUploadComplete(async ({ metadata, file }) => {
-      const contentType = file.type || 'application/octet-stream';
-      if (!isAllowedEventImageContentType(contentType)) {
-        log.error('Rejected speaker-headshot content type after upload', contentType);
-        return rejectUploadedFile(file.key, {
-          ok: false as const,
-          error: 'File type not allowed',
-        });
-      }
-      if (
-        !Number.isFinite(file.size) ||
-        file.size <= 0 ||
-        file.size > EVENT_IMAGE_LOGO_MAX_BYTES
-      ) {
-        return rejectUploadedFile(file.key, {
-          ok: false as const,
-          error: `File must be between 1 byte and ${EVENT_IMAGE_LOGO_MAX_BYTES} bytes`,
-        });
-      }
-
-      const url = file.ufsUrl || file.url;
-      if (!url || !isAllowedUploadThingUrl(url)) {
-        log.error('Rejected non-UploadThing speaker-headshot URL');
-        return rejectUploadedFile(file.key, {
-          ok: false as const,
-          error: 'Invalid file URL',
-        });
-      }
-
-      return {
-        ok: true as const,
-        url,
-        contentType,
-        sizeBytes: file.size,
-        userId: metadata.userId,
-      };
-    }),
+  speakerHeadshot,
+  speakerSlides,
 
   /**
    * Require the site-admin role used by updateAiAgent and signal failure with UploadThingError

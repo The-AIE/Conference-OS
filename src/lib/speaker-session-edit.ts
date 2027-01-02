@@ -18,7 +18,9 @@ import {
   speakerSessionEditSchema,
   type SpeakerSessionEditInput,
 } from '@/lib/speaker-session-edit-schema';
+import { speakerSlidesServeUrl } from '@/lib/speaker-slides-upload';
 import { boundTalkSession, linkedSessionUnresolved } from '@/lib/speaker-talk-identity';
+import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
 
 export { speakerSessionEditSchema, type SpeakerSessionEditInput };
 
@@ -200,6 +202,7 @@ export async function loadSpeakerSessionEditor(actor: SpeakerPortalActor, id: st
     eventName: row.event.name,
     status: row.status,
     title: row.session?.title ?? row.talkTitle,
+    sessionId: row.sessionId,
   };
   const reason = speakerSessionEditBlockReason(row.status, row.event, new Date());
   if (reason) return { ...summary, reason, editor: null };
@@ -329,7 +332,13 @@ export async function saveSpeakerSessionEdit(
     const blocked = speakerSessionEditBlockReason(row.status, event, new Date());
     if (blocked) return { ok: false, error: blocked };
 
-    const slidesUrl = fields.slidesUrl ? fields.slidesUrl : null;
+    const requestedSlidesUrl = fields.slidesUrl ? fields.slidesUrl : null;
+    const sessionServeUrl = row.sessionId ? speakerSlidesServeUrl(row.sessionId) : null;
+    const slidesUrl = requestedSlidesUrl;
+    const submissionSlidesUrl = sessionServeUrl && requestedSlidesUrl === sessionServeUrl
+      && row.slidesUrl && isAllowedUploadThingUrl(row.slidesUrl)
+      ? row.slidesUrl
+      : requestedSlidesUrl;
     const videoUrl = fields.videoUrl ? fields.videoUrl : null;
     const speakerNotes = fields.speakerNotes ? fields.speakerNotes : null;
     const avNeeds = fields.avNeeds ? fields.avNeeds : null;
@@ -348,7 +357,7 @@ export async function saveSpeakerSessionEdit(
       speakerNotes,
       avNeeds,
       videoUrl,
-      slidesUrl,
+      slidesUrl: submissionSlidesUrl,
     };
     const sessionData = session
       ? { title: fields.talkTitle, description, slidesUrl }

@@ -97,7 +97,9 @@ checklist, headshot upload, and response deadline when applicable. After the
 call for proposals closes, **Edit session** lets you update the title,
 abstract, description, format, level, organizer notes, AV needs, and slides
 or video URL for a talk you present, including a session you co-present
-when your account is linked on that session. Rejected or withdrawn talks
+when your account is linked on that session. After the talk is scheduled,
+you can also upload a PDF, PPTX, KEY, or ODP slides file up to 50 MB.
+Rejected or withdrawn talks
 stay closed. Proposal editing before the cutoff is unchanged. After the
 event has started, the portal no longer offers the invitation response.
 Opening the portal does not claim a submission. Claiming still happens on
@@ -133,10 +135,11 @@ event still follows the existing event unlock rules.
 ## Assets, slides, and recordings
 
 ConferenceOS includes organizer-managed speaker-card, slide, session, virtual,
-and recap tools. After the CFP cutoff, save a public slides URL from
-**Edit session** on `/speaker`. The exact delivery workflow still varies by
-event. Use only the links and deadlines provided by the organizer, and verify
-whether slides or recordings will be public.
+and recap tools. After the CFP cutoff, save a slides URL or upload a PDF,
+PPTX, KEY, or ODP file from **Edit session** on `/speaker`. Uploaded files
+are served through the session slides route. The exact delivery workflow
+still varies by event. Use only the links and deadlines provided by the
+organizer, and verify whether slides or recordings will be public.
 
 Virtual sessions are link-based by default: the event may send attendees to a
 provider registration, join, or recording URL rather than host a player inside

@@ -10,10 +10,16 @@ import { describeWithPostgres } from '../helpers/postgres-harness';
 import { editSpeakerSession } from '@/app/(public)/speaker/session-actions';
 import { editCfpSubmission } from '@/app/(public)/speaker/submission-actions';
 import { loadSpeakerSessionEditor } from '@/lib/speaker-session-edit';
+import {
+  persistSpeakerSlidesUpload,
+  speakerSlidesDownloadAllowed,
+} from '@/lib/speaker-slides-access';
+import { speakerSlidesServeUrl } from '@/lib/speaker-slides-upload';
 
 const state = vi.hoisted(() => ({ client: undefined as unknown, actor: vi.fn() }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
 vi.mock('@/lib/auth', () => ({ isClerkConfigured: true, requirePageActor: state.actor }));
+vi.mock('@/lib/event-member', () => ({ requireEventMemberAction: vi.fn(async () => null) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const profile = {
@@ -115,6 +121,27 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
       .toMatchObject({ talkTitle: profile.talkTitle });
     expect(await db.session.findUniqueOrThrow({ where: { id: session.id } }))
       .toMatchObject({ slidesUrl: null });
+  });
+
+  it('stores an uploaded slides file on the talk and denies another speaker', async () => {
+    const { db, session, submission } = await fixture('CONFIRMED');
+    const providerUrl = 'https://utfs.io/f/speaker-slides-deck';
+    const serveUrl = await persistSpeakerSlidesUpload({
+      submissionId: submission.id, sessionId: session.id, providerUrl,
+    });
+    expect(serveUrl).toBe(speakerSlidesServeUrl(session.id));
+    expect(await db.cfpSubmission.findUniqueOrThrow({ where: { id: submission.id } }))
+      .toMatchObject({ slidesUrl: providerUrl });
+    expect(await db.session.findUniqueOrThrow({ where: { id: session.id } }))
+      .toMatchObject({ slidesUrl: serveUrl });
+    expect(await speakerSlidesDownloadAllowed({
+      actor: { id: 'speaker', email: undefined, verifiedEmails: [] },
+      sessionId: session.id, eventId: session.eventId, submissionId: submission.id, published: false,
+    })).toBe(true);
+    expect(await speakerSlidesDownloadAllowed({
+      actor: { id: 'other-speaker', email: undefined, verifiedEmails: [] },
+      sessionId: session.id, eventId: session.eventId, submissionId: submission.id, published: false,
+    })).toBe(false);
   });
 
   it('keeps pre-cutoff proposal editing unchanged and refuses session edits while the CFP is open', async () => {

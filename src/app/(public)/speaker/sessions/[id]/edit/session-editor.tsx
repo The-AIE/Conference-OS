@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useForm, type FieldPath } from 'react-hook-form';
 import type { SpeakerSessionEditResult } from '@/lib/speaker-session-edit';
 import { speakerSessionEditSchema, type SpeakerSessionEditFields } from '@/lib/speaker-session-edit-schema';
+import { SpeakerSlidesUploader } from '../../../slides-uploader';
 import { editSpeakerSession } from '../../../session-actions';
 
 export type SessionEditorModel = {
@@ -43,13 +44,14 @@ export function SessionEditor({ editor }: { editor: SessionEditorModel }) {
   const [initial] = useState(editor);
   const [result, setResult] = useState<SpeakerSessionEditResult | null>(null);
   const [pending, setPending] = useState(false);
+  const [slidesUrl, setSlidesUrl] = useState(initial.fields.slidesUrl);
   const notice = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (result) notice.current?.focus();
   }, [result]);
 
-  const { register, handleSubmit, setError, clearErrors, formState: { errors } } =
+  const { register, handleSubmit, setError, clearErrors, setValue, formState: { errors } } =
     useForm<SessionEditorModel['fields']>({ defaultValues: initial.fields });
 
   function field(name: FieldName, label: string, { required, rows, options }: FieldOptions = {}) {
@@ -128,11 +130,20 @@ export function SessionEditor({ editor }: { editor: SessionEditorModel }) {
       </fieldset>
       <fieldset className={sectionClass} disabled={pending}>
         <legend className="px-1 text-lg font-semibold">Session materials</legend>
+        {initial.hasSession ? (
+          <SpeakerSlidesUploader
+            submissionId={initial.submissionId}
+            slidesUrl={slidesUrl}
+            onUploaded={(url) => {
+              setSlidesUrl(url);
+              setValue('slidesUrl', url, { shouldDirty: true });
+            }}
+          />
+        ) : null}
         {field('slidesUrl', 'Slides URL')}
         {field('videoUrl', 'Video URL')}
         <p className="text-sm text-gray-600">
-          Paste a public http or https link to your slides. ConferenceOS does not host a
-          speaker slide-file upload on this page.
+          Upload a PDF, PPTX, KEY, or ODP up to 50 MB, or paste a public http or https link.
         </p>
       </fieldset>
       {result && (
