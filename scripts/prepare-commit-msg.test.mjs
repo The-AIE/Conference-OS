@@ -74,6 +74,15 @@ test("prepare-commit-msg appends Signed-off-by when absent", () => {
   );
 });
 
+test("prepare-commit-msg keeps both trailers in one block for a message with no final newline", () => {
+  // `git merge -m "..."` writes the message without a trailing newline.
+  const result = runHook("Merge main into feat/x (#1)", { AGENT_VENDOR: "claude" });
+  assert.equal(
+    result,
+    "Merge main into feat/x (#1)\n\nSigned-off-by: Hook Tester <hook-tester@example.com>\nAgent-Vendor: claude\n"
+  );
+});
+
 test("prepare-commit-msg leaves an existing Signed-off-by alone", () => {
   const original =
     "fix: something\n\nSigned-off-by: Existing Person <existing@example.com>\n";
