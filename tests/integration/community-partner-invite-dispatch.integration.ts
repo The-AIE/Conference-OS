@@ -50,7 +50,8 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
 
   /** A provider double that records every effect it was asked for. */
   function provider(options: {
-    refuse?: string[]; silent?: string[]; accounts?: string[]; mailFails?: boolean; bucket?: boolean;
+    refuse?: string[]; silent?: string[]; serverError?: string[]; accounts?: string[]; mailFails?: boolean;
+    bucket?: boolean;
     during?: (email: string) => Promise<void>;
   } = {}) {
     const calls = { invitations: [] as string[], tokens: [] as string[], mails: [] as string[], revoked: [] as string[] };
@@ -67,6 +68,7 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
         async createInvitation(input) {
           if (options.refuse?.includes(input.email)) throw refusal();
           if (options.silent?.includes(input.email)) throw new Error("no answer");
+          if (options.serverError?.includes(input.email)) throw Object.assign(new Error("server error"), { status: 503 });
           await options.during?.(input.email);
           calls.invitations.push(input.email);
           return { id: "inv_" + randomUUID() };
@@ -245,6 +247,75 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     expect((await f.row(held.id)).deliveryState).toBe("SENDING");
     expect((await listDeliveryProgress(link.eventId, application.id)).find(entry => entry.organizerId === held.id))
       .toEqual({ organizerId: held.id, status: "attention", canRetry: false });
+  }, 120_000);
+
+  it("keeps the claim on a provider server error, which may follow an invitation that was created", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const email = f.address();
+    const { application, organizers } = await f.approved(link, [email]);
+    const { ports } = provider({ serverError: [email] });
+    expect(await deliverApprovedOrganizers(link.eventId, application.id, ports)).toMatchObject({ unknown: 1, failed: 0 });
+    expect(await f.row(organizers[0]!.id)).toMatchObject({ deliveryState: "SENDING" });
+    expect(await listDeliveryProgress(link.eventId, application.id))
+      .toEqual([{ organizerId: organizers[0]!.id, status: "sending", canRetry: false }]);
+  }, 120_000);
+
+  it("does not treat an invitation that was never issued as covering a second application", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const shared = f.address();
+    const one = await f.approved(link, [shared]);
+    const refused = provider({ refuse: [shared] });
+    expect(await deliverApprovedOrganizers(link.eventId, one.application.id, refused.ports)).toMatchObject({ failed: 1 });
+    // The first application holds a pending invitation with no provider copy. Nobody was invited.
+    const two = await f.approved(link, [shared]);
+    await f.age(shared, link.id);
+    const { ports, calls } = provider();
+    expect(await deliverApprovedOrganizers(link.eventId, two.application.id, ports)).toMatchObject({ sent: 1, covered: 0 });
+    expect(calls.invitations).toEqual([shared]);
+    expect(await listDeliveryProgress(link.eventId, two.application.id))
+      .toEqual([{ organizerId: two.organizers[0]!.id, status: "sent", canRetry: false }]);
+    // Now a real invitation stands, so retrying the first recipient issues nothing more.
+    await f.age(shared, link.id);
+    expect(await session.run(f.owner, () => retryOrganizerInvite(
+      { eventId: link.eventId, applicationId: one.application.id, organizerId: one.organizers[0]!.id }, f.owner.id, ports,
+    ))).toBe("covered");
+    expect(calls.invitations).toEqual([shared]);
+  }, 120_000);
+
+  it("recovers a retry interrupted before binding, an old unbound claim, and finds both from the sweep", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const [retried, old] = [f.address(), f.address()];
+    const first = await f.approved(link, [retried]);
+    await deliverApprovedOrganizers(link.eventId, first.application.id, provider({ refuse: [retried] }).ports);
+    await f.age(retried, link.id);
+    const long = new Date(Date.now() - INTERRUPTED_CLAIM_MS - 60_000);
+    // A manager's retry claimed the failed recipient and the worker died before it bound a new invitation.
+    await f.db.communityPartnerOrganizer.update({ where: { id: first.organizers[0]!.id }, data: {
+      deliveryState: "SENDING", deliveryClaimedAt: long,
+    } });
+    // A first delivery was claimed three days ago and never bound.
+    const second = await f.approved(link, [old]);
+    await f.db.communityPartnerOrganizer.update({ where: { id: second.organizers[0]!.id }, data: {
+      deliveryState: "SENDING", deliveryClaimedAt: new Date(Date.now() - 3 * 24 * 3600000),
+    } });
+    const waiting = (await listApplicationsAwaitingDelivery(500)).map(item => item.id);
+    expect(waiting).toEqual(expect.arrayContaining([first.application.id, second.application.id]));
+
+    const { ports, calls } = provider();
+    expect(await deliverApprovedOrganizers(link.eventId, second.application.id, ports)).toMatchObject({ sent: 1 });
+    expect(calls.invitations).toEqual([old]);
+    // The interrupted retry is failed again with the invitation it started with, and can be retried.
+    const back = await f.row(first.organizers[0]!.id);
+    expect(back).toMatchObject({ deliveryState: "FAILED", deliveryClaimedAt: null });
+    expect(await listDeliveryProgress(link.eventId, first.application.id))
+      .toEqual([{ organizerId: back.id, status: "failed", canRetry: true }]);
+    expect(await session.run(f.owner, () => retryOrganizerInvite(
+      { eventId: link.eventId, applicationId: first.application.id, organizerId: back.id }, f.owner.id, ports,
+    ))).toBe("sent");
+    expect(calls.invitations).toEqual([old, retried]);
   }, 120_000);
 
   it("issues one invitation when two applications name the same person for one partner", async () => {

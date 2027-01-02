@@ -37,10 +37,30 @@ export type DispatchOutcome = "sent" | "covered" | "failed" | "throttled" | "unk
 
 class ClaimLost extends Error {}
 
-/** A provider answer with a status is a definite refusal. No answer at all is not. */
+/**
+ * Only a client-error answer is a definite refusal. A server error, a timeout or no answer at
+ * all may follow an invitation the provider did create.
+ */
 function providerRefused(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" && status >= 400;
+  return typeof status === "number" && status >= 400 && status < 500;
+}
+
+/**
+ * An invitation that stands for this partner and mailbox: accepted, or pending with a provider
+ * copy. A pending row with no provider copy was never delivered and covers nobody.
+ */
+function standingInvite(email: string, link: { id: string; sponsorId: string }, now: Date) {
+  return {
+    email, sponsorId: link.sponsorId, eventSponsorId: link.id,
+    OR: [
+      { status: "REDEEMED" as const },
+      {
+        status: "PENDING" as const, revokedAt: null, expiresAt: { gt: now },
+        OR: [{ clerkInvitationId: { not: null } }, { clerkSignInTokenId: { not: null } }],
+      },
+    ],
+  };
 }
 
 /** Write under the exact claim only. Zero rows means the claim is no longer ours. */
@@ -92,11 +112,17 @@ export async function dispatchClaimedOrganizer(
 
       // One live invitation per partner and mailbox. A second application naming the same person
       // neither revokes that invitation nor issues another.
+      const others = row.inviteId ? { id: { not: row.inviteId } } : {};
       const live = await tx.partnerOnboardingInvite.findFirst({
+        where: { ...standingInvite(email, link, now), ...others }, select: { id: true },
+      });
+      // Another recipient row is sending to this mailbox right now and its outcome is not known
+      // yet. Issue nothing and decide on a later pass.
+      const inFlight = live ? null : await tx.partnerOnboardingInvite.findFirst({
         where: {
-          email, sponsorId: link.sponsorId, eventSponsorId: link.id,
-          ...(row.inviteId ? { id: { not: row.inviteId } } : {}),
-          OR: [{ status: "REDEEMED" }, { status: "PENDING", revokedAt: null, expiresAt: { gt: now } }],
+          email, sponsorId: link.sponsorId, eventSponsorId: link.id, ...others,
+          status: "PENDING", revokedAt: null, expiresAt: { gt: now },
+          communityPartnerOrganizer: { deliveryState: "SENDING" },
         },
         select: { id: true },
       });
@@ -109,6 +135,10 @@ export async function dispatchClaimedOrganizer(
       if (live) {
         await release("SENT");
         return { kind: "covered" as const };
+      }
+      if (inFlight) {
+        await release(unissued);
+        return { kind: "throttled" as const };
       }
       // The claim checked this limit. Another recipient row for the same mailbox may have issued since.
       const recent = await tx.partnerOnboardingInvite.findMany({
@@ -126,6 +156,8 @@ export async function dispatchClaimedOrganizer(
         data: {
           sponsorId: link.sponsorId, eventSponsorId: link.id, email, clerkKind,
           expiresAt: expiresAtFrom(now), issuedByUserId,
+          // Strictly after the claim, so recovery can tell this invitation from the one a retry started with.
+          createdAt: new Date(Math.max(now.getTime(), row.deliveryClaimedAt!.getTime() + 1)),
         },
         select: { id: true },
       });
@@ -231,23 +263,34 @@ export async function dispatchClaimedOrganizer(
 }
 
 /**
- * Return claims that were interrupted before an invitation was bound to the queue. Binding comes
- * before every provider call, so such a claim never reached the provider. A claim that holds an
- * invitation is left alone: the provider may have acted and a person has to check it.
+ * Recover claims that were interrupted before an invitation was bound under them. Binding comes
+ * before every provider call, so such a claim never reached the provider. A first delivery goes
+ * back to the queue. A retry, which still holds the invitation it started with, goes back to
+ * failed so it can be retried. A claim that bound its own invitation is left alone: the provider
+ * may have acted and a person has to check it.
  */
 export async function requeueInterruptedClaims(eventId: string, now: Date = new Date()) {
-  const done = await prisma.communityPartnerOrganizer.updateMany({
+  const stale = await prisma.communityPartnerOrganizer.findMany({
     where: {
-      deliveryState: "SENDING", inviteId: null,
-      deliveryClaimedAt: {
-        lt: new Date(now.getTime() - INTERRUPTED_CLAIM_MS),
-        gt: new Date(now.getTime() - PARTNER_ONBOARDING_TTL_MS),
-      },
+      deliveryState: "SENDING",
+      deliveryClaimedAt: { lt: new Date(now.getTime() - INTERRUPTED_CLAIM_MS) },
       application: { eventId, status: "APPROVED" },
     },
-    data: { deliveryState: "QUEUED", deliveryClaimedAt: null },
+    select: deliverySelect,
   });
-  return done.count;
+  let recovered = 0;
+  for (const row of stale) {
+    const invite = row.inviteId
+      ? await prisma.partnerOnboardingInvite.findUnique({ where: { id: row.inviteId }, select: { createdAt: true } })
+      : null;
+    if (row.inviteId && (!invite || !row.deliveryClaimedAt || invite.createdAt > row.deliveryClaimedAt)) continue;
+    const done = await prisma.communityPartnerOrganizer.updateMany({
+      where: deliveryFence(row),
+      data: { deliveryState: row.inviteId ? "FAILED" : "QUEUED", deliveryClaimedAt: null },
+    });
+    recovered += done.count;
+  }
+  return recovered;
 }
 
 /**
@@ -285,10 +328,17 @@ export async function deliverApprovedOrganizers(
   return tally;
 }
 
-/** Applications of one event that still hold queued recipients, oldest decision first. */
-export async function listApplicationsAwaitingDelivery(take = 50) {
+/** Applications that still hold recipients to send or recover, oldest decision first. */
+export async function listApplicationsAwaitingDelivery(take = 50, now: Date = new Date()) {
   return prisma.communityPartnerApplication.findMany({
-    where: { status: "APPROVED", event: { demoMode: false }, organizers: { some: { deliveryState: "QUEUED" } } },
+    where: {
+      status: "APPROVED", event: { demoMode: false },
+      // Queued recipients, and claims old enough to have been interrupted, which delivery recovers first.
+      organizers: { some: { OR: [
+        { deliveryState: "QUEUED" },
+        { deliveryState: "SENDING", deliveryClaimedAt: { lt: new Date(now.getTime() - INTERRUPTED_CLAIM_MS) } },
+      ] } },
+    },
     select: { id: true, eventId: true }, orderBy: [{ reviewedAt: "asc" }, { id: "asc" }], take,
   });
 }
@@ -340,11 +390,7 @@ export async function listDeliveryProgress(eventId: string, applicationId: strin
       // Settled without an invitation of its own: the person already holds one for this partner.
       const link = row.application.eventSponsor;
       const held = await prisma.partnerOnboardingInvite.findFirst({
-        where: {
-          email: row.email, sponsorId: link.sponsorId, eventSponsorId: link.id,
-          OR: [{ status: "REDEEMED" }, { status: "PENDING", revokedAt: null, expiresAt: { gt: now } }],
-        },
-        select: { id: true },
+        where: standingInvite(row.email, link, now), select: { id: true },
       });
       if (held) status = "covered";
     }
