@@ -20,6 +20,7 @@ import {
 } from '@/lib/speaker-slides-access';
 import {
   isAllowedSpeakerSlidesSize,
+  readSpeakerSlidesBytes,
   sniffSpeakerSlides,
   SPEAKER_SLIDES_UPLOADTHING_ROUTES,
   speakerSlidesStorageKey,
@@ -98,7 +99,10 @@ export const speakerHeadshot = f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
   });
 
 export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
-  .input(z.object({ submissionId: z.string().trim().min(1).max(200) }).strict())
+  .input(z.object({
+    submissionId: z.string().trim().min(1).max(200),
+    expectedUpdatedAt: z.iso.datetime({ precision: 3 }),
+  }).strict())
   .middleware(async ({ input, files }) => {
     const user = await requireSpeakerUploader();
     const candidates = validateSpeakerSlidesCandidate(
@@ -106,12 +110,17 @@ export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
     );
     if (!candidates.ok) throw new UploadThingError(candidates.error);
     const target = await authorizeSpeakerSlidesUpload(user, input.submissionId);
-    if (!target) throw new UploadThingError('Unauthorized');
+    if (!target || target.updatedAt !== input.expectedUpdatedAt) {
+      throw new UploadThingError('Unauthorized');
+    }
     return {
       userId: user.id,
+      email: user.email,
+      verifiedEmails: user.verifiedEmails ?? [],
       submissionId: target.submissionId,
       sessionId: target.sessionId,
       eventId: target.eventId,
+      expectedUpdatedAt: target.updatedAt,
       [UTFiles]: files.map((file) => ({
         ...file,
         customId: speakerSlidesStorageKey(target.sessionId, user.id),
@@ -119,8 +128,12 @@ export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
     };
   })
   .onUploadComplete(async ({ metadata, file }) => {
-    const actor = await getCurrentUserOrTestIdentity().catch(() => null);
-    const target = actor?.id === metadata.userId
+    const actor = {
+      id: metadata.userId,
+      email: metadata.email,
+      verifiedEmails: metadata.verifiedEmails ?? [],
+    };
+    const target = actor.id
       ? await authorizeSpeakerSlidesUpload(actor, metadata.submissionId)
       : null;
     if (!target || target.sessionId !== metadata.sessionId) {
@@ -142,7 +155,11 @@ export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
       if (!response.ok) {
         return rejectUploadedFile(file.key, { ok: false as const, error: 'Could not read the uploaded file' });
       }
-      bytes = new Uint8Array(await response.arrayBuffer());
+      const read = await readSpeakerSlidesBytes(response);
+      if (!read) {
+        return rejectUploadedFile(file.key, { ok: false as const, error: 'Could not read the uploaded file' });
+      }
+      bytes = read;
     } catch {
       return rejectUploadedFile(file.key, { ok: false as const, error: 'Could not read the uploaded file' });
     }
@@ -150,14 +167,19 @@ export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
     if (!sniffed.ok) {
       return rejectUploadedFile(file.key, { ok: false as const, error: sniffed.error });
     }
-    const serveUrl = await persistSpeakerSlidesUpload({
+    const saved = await persistSpeakerSlidesUpload({
       submissionId: metadata.submissionId,
       sessionId: metadata.sessionId,
       providerUrl: url,
+      expectedUpdatedAt: metadata.expectedUpdatedAt,
     });
+    if (!saved) {
+      return rejectUploadedFile(file.key, { ok: false as const, error: 'This talk changed. Reload and try again.' });
+    }
     return {
       ok: true as const,
-      url: serveUrl,
+      url: saved.serveUrl,
+      updatedAt: saved.updatedAt,
       contentType: sniffed.contentType,
       sizeBytes: file.size,
       userId: metadata.userId,

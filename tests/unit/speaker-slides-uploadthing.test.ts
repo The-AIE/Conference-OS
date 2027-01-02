@@ -44,13 +44,23 @@ const SPEAKER = {
   role: 'attendee',
 };
 
+const UPDATED_AT = '2027-01-02T12:00:00.000Z';
+
 type MiddlewareFn = (args: {
-  input: { submissionId: string };
+  input: { submissionId: string; expectedUpdatedAt: string };
   files: Array<{ name: string; size: number; type: string }>;
 }) => Promise<Record<string, unknown>>;
 
 type CompleteFn = (args: {
-  metadata: { userId: string; submissionId: string; sessionId: string; eventId: string };
+  metadata: {
+    userId: string;
+    email?: string;
+    verifiedEmails?: string[];
+    submissionId: string;
+    sessionId: string;
+    eventId: string;
+    expectedUpdatedAt: string;
+  };
   file: { key: string; name: string; size: number; type: string; url: string; ufsUrl: string };
 }) => Promise<Record<string, unknown>>;
 
@@ -62,6 +72,15 @@ function onUploadComplete(): CompleteFn {
 }
 
 const PDF = new TextEncoder().encode('%PDF-1.4 slides');
+const metadata = {
+  userId: SPEAKER.id,
+  email: SPEAKER.email,
+  verifiedEmails: SPEAKER.verifiedEmails,
+  submissionId: 'talk-1',
+  sessionId: 'session-1',
+  eventId: 'event-1',
+  expectedUpdatedAt: UPDATED_AT,
+};
 
 describe('speakerSlides UploadThing route', () => {
   beforeEach(() => {
@@ -69,9 +88,12 @@ describe('speakerSlides UploadThing route', () => {
     mocks.isClerkConfigured = true;
     mocks.getCurrentUserOrTestIdentity.mockResolvedValue(SPEAKER);
     mocks.authorizeSpeakerSlidesUpload.mockResolvedValue({
-      submissionId: 'talk-1', sessionId: 'session-1', eventId: 'event-1',
+      submissionId: 'talk-1', sessionId: 'session-1', eventId: 'event-1', updatedAt: UPDATED_AT,
     });
-    mocks.persistSpeakerSlidesUpload.mockResolvedValue('http://localhost:3000/api/speaker/sessions/session-1/slides');
+    mocks.persistSpeakerSlidesUpload.mockResolvedValue({
+      serveUrl: 'http://localhost:3000/api/speaker/sessions/session-1/slides',
+      updatedAt: '2027-01-02T12:00:00.001Z',
+    });
     mocks.attachmentFindUnique.mockResolvedValue(null);
     mocks.deleteUploadThingFiles.mockResolvedValue({ attempted: 1, deleted: true, orphanedKeys: [] });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(PDF, { status: 200 })));
@@ -79,14 +101,14 @@ describe('speakerSlides UploadThing route', () => {
 
   it('lets a non-admin owner start and finish a slides upload', async () => {
     const meta = await middleware()({
-      input: { submissionId: 'talk-1' },
+      input: { submissionId: 'talk-1', expectedUpdatedAt: UPDATED_AT },
       files: [{ name: 'deck.pdf', size: 2048, type: 'application/pdf' }],
     });
     expect(meta).toEqual(expect.objectContaining({
       userId: SPEAKER.id, submissionId: 'talk-1', sessionId: 'session-1',
     }));
     const result = await onUploadComplete()({
-      metadata: { userId: SPEAKER.id, submissionId: 'talk-1', sessionId: 'session-1', eventId: 'event-1' },
+      metadata,
       file: {
         key: 'ut_slides_ok', name: 'deck.pdf', size: PDF.length, type: 'application/pdf',
         url: 'https://utfs.io/f/ut_slides_ok', ufsUrl: 'https://utfs.io/f/ut_slides_ok',
@@ -95,23 +117,44 @@ describe('speakerSlides UploadThing route', () => {
     expect(result).toMatchObject({
       ok: true,
       url: 'http://localhost:3000/api/speaker/sessions/session-1/slides',
+      updatedAt: '2027-01-02T12:00:00.001Z',
     });
     expect(mocks.persistSpeakerSlidesUpload).toHaveBeenCalledWith({
-      submissionId: 'talk-1', sessionId: 'session-1', providerUrl: 'https://utfs.io/f/ut_slides_ok',
+      submissionId: 'talk-1',
+      sessionId: 'session-1',
+      providerUrl: 'https://utfs.io/f/ut_slides_ok',
+      expectedUpdatedAt: UPDATED_AT,
     });
+  });
+
+  it('finishes a valid upload when the completion webhook has no browser session', async () => {
+    mocks.getCurrentUserOrTestIdentity.mockResolvedValue(null);
+    const result = await onUploadComplete()({
+      metadata,
+      file: {
+        key: 'ut_slides_webhook', name: 'deck.pdf', size: PDF.length, type: 'application/pdf',
+        url: 'https://utfs.io/f/ut_slides_webhook', ufsUrl: 'https://utfs.io/f/ut_slides_webhook',
+      },
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(mocks.authorizeSpeakerSlidesUpload).toHaveBeenCalledWith(
+      { id: SPEAKER.id, email: SPEAKER.email, verifiedEmails: SPEAKER.verifiedEmails },
+      'talk-1',
+    );
+    expect(mocks.persistSpeakerSlidesUpload).toHaveBeenCalled();
   });
 
   it('denies a cross-speaker upload before presign', async () => {
     mocks.authorizeSpeakerSlidesUpload.mockResolvedValue(null);
     await expect(middleware()({
-      input: { submissionId: 'talk-other' },
+      input: { submissionId: 'talk-other', expectedUpdatedAt: UPDATED_AT },
       files: [{ name: 'deck.pdf', size: 2048, type: 'application/pdf' }],
     })).rejects.toThrow(/Unauthorized/i);
   });
 
   it('rejects an oversized file before presign', async () => {
     await expect(middleware()({
-      input: { submissionId: 'talk-1' },
+      input: { submissionId: 'talk-1', expectedUpdatedAt: UPDATED_AT },
       files: [{ name: 'deck.pdf', size: SPEAKER_SLIDES_MAX_BYTES + 1, type: 'application/pdf' }],
     })).rejects.toThrow(/byte/i);
     expect(mocks.authorizeSpeakerSlidesUpload).not.toHaveBeenCalled();
@@ -120,7 +163,7 @@ describe('speakerSlides UploadThing route', () => {
   it('rejects a bad file type after sniffing and deletes the provider file', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('MZ executable', { status: 200 })));
     const result = await onUploadComplete()({
-      metadata: { userId: SPEAKER.id, submissionId: 'talk-1', sessionId: 'session-1', eventId: 'event-1' },
+      metadata,
       file: {
         key: 'ut_slides_bad', name: 'deck.pdf', size: 12, type: 'application/pdf',
         url: 'https://utfs.io/f/ut_slides_bad', ufsUrl: 'https://utfs.io/f/ut_slides_bad',

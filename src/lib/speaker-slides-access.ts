@@ -31,6 +31,7 @@ export async function authorizeSpeakerSlidesUpload(
       sessionId: true,
       eventId: true,
       status: true,
+      updatedAt: true,
       event: {
         select: {
           cfpOpen: true, cfpCloseDate: true, endDate: true, status: true, demoMode: true,
@@ -40,26 +41,41 @@ export async function authorizeSpeakerSlidesUpload(
   });
   if (!row?.sessionId) return null;
   if (speakerSessionEditBlockReason(row.status, row.event, new Date())) return null;
-  return { submissionId: row.id, sessionId: row.sessionId, eventId: row.eventId };
+  return {
+    submissionId: row.id,
+    sessionId: row.sessionId,
+    eventId: row.eventId,
+    updatedAt: row.updatedAt.toISOString(),
+  };
 }
 
 export async function persistSpeakerSlidesUpload(input: {
   submissionId: string;
   sessionId: string;
   providerUrl: string;
+  expectedUpdatedAt: string;
 }) {
   const serveUrl = speakerSlidesServeUrl(input.sessionId);
-  await prisma.$transaction([
-    prisma.cfpSubmission.update({
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Session" WHERE id = ${input.sessionId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "CfpSubmission" WHERE id = ${input.submissionId} FOR UPDATE`;
+    const row = await tx.cfpSubmission.findUnique({
       where: { id: input.submissionId },
-      data: { slidesUrl: input.providerUrl },
-    }),
-    prisma.session.update({
+      select: { sessionId: true, updatedAt: true },
+    });
+    if (!row || row.sessionId !== input.sessionId) return null;
+    if (row.updatedAt.toISOString() !== input.expectedUpdatedAt) return null;
+    const updatedAt = new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1));
+    await tx.session.update({
       where: { id: input.sessionId },
       data: { slidesUrl: serveUrl },
-    }),
-  ]);
-  return serveUrl;
+    });
+    await tx.cfpSubmission.update({
+      where: { id: input.submissionId },
+      data: { slidesUrl: input.providerUrl, updatedAt },
+    });
+    return { serveUrl, updatedAt: updatedAt.toISOString() };
+  });
 }
 
 export async function loadSpeakerSlidesFile(sessionId: string) {
@@ -80,6 +96,7 @@ export async function loadSpeakerSlidesFile(sessionId: string) {
   return {
     sessionId: session.id,
     eventId: session.eventId,
+    eventSlug: session.event.slug,
     submissionId: session.cfpSubmission.id,
     providerUrl,
     fileKey: uploadThingKeyFromUrl(providerUrl),
@@ -94,12 +111,11 @@ export async function speakerSlidesDownloadAllowed(input: {
   submissionId: string;
   published: boolean;
 }): Promise<boolean> {
-  if (input.published) return true;
   if (input.actor?.id) {
     const editor = await loadSpeakerSessionEditor(input.actor, input.submissionId);
     if (editor) return true;
     const organizer = await requireEventMemberAction(input.eventId, 'event:manage');
     if (organizer) return true;
   }
-  return false;
+  return input.published;
 }

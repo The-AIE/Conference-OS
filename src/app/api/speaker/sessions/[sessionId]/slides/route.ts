@@ -3,18 +3,20 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { NextRequest } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
+import { requirePublicEventAccess } from '@/lib/public-event-access';
 import {
   loadSpeakerSlidesFile,
   speakerSlidesDownloadAllowed,
 } from '@/lib/speaker-slides-access';
-import { sniffSpeakerSlides } from '@/lib/speaker-slides-upload';
+import { readSpeakerSlidesBytes, sniffSpeakerSlides } from '@/lib/speaker-slides-upload';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(
-  _request: Request,
+  request: NextRequest,
   context: { params: Promise<{ sessionId: string }> },
 ) {
   try {
@@ -23,21 +25,29 @@ export async function GET(
     const file = await loadSpeakerSlidesFile(sessionId);
     if (!file) return errorResponse('ERR_API_002');
     const user = await getCurrentUser();
-    const allowed = await speakerSlidesDownloadAllowed({
-      actor: user ? { id: user.id, email: user.email, verifiedEmails: user.verifiedEmails } : null,
+    const actor = user
+      ? { id: user.id, email: user.email, verifiedEmails: user.verifiedEmails }
+      : null;
+    const privileged = await speakerSlidesDownloadAllowed({
+      actor,
       sessionId: file.sessionId,
       eventId: file.eventId,
       submissionId: file.submissionId,
-      published: file.published,
+      published: false,
     });
-    if (!allowed) return errorResponse('ERR_API_002');
+    if (!privileged) {
+      if (!file.published) return errorResponse('ERR_API_002');
+      const access = await requirePublicEventAccess(request, file.eventSlug);
+      if (!access.ok) return access.response;
+    }
 
     const upstream = await fetch(file.providerUrl);
     if (!upstream.ok) return errorResponse('ERR_API_002');
-    const bytes = new Uint8Array(await upstream.arrayBuffer());
+    const bytes = await readSpeakerSlidesBytes(upstream);
+    if (!bytes) return errorResponse('ERR_API_002');
     const sniffed = sniffSpeakerSlides(bytes);
     if (!sniffed.ok) return errorResponse('ERR_API_002');
-    return new Response(bytes, {
+    return new Response(Buffer.from(bytes), {
       headers: {
         'Content-Type': sniffed.contentType,
         'Content-Disposition': `attachment; filename="slides.${sniffed.kind}"`,

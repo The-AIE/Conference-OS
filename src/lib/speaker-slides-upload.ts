@@ -69,52 +69,97 @@ function isZip(bytes: Uint8Array): boolean {
     || startsWith(bytes, [0x50, 0x4b, 0x07, 0x08]);
 }
 
-function zipEntryNames(bytes: Uint8Array): string[] {
-  const names: string[] = [];
+function u16(bytes: Uint8Array, offset: number): number {
+  return bytes[offset]! | (bytes[offset + 1]! << 8);
+}
+
+function u32(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset]!
+    | (bytes[offset + 1]! << 8)
+    | (bytes[offset + 2]! << 16)
+    | (bytes[offset + 3]! << 24)) >>> 0;
+}
+
+type ZipEntry = { name: string; method: number; compressed: number; localOffset: number };
+
+function findEocd(bytes: Uint8Array): number {
+  const min = Math.max(0, bytes.length - 22 - 0xffff);
+  for (let index = bytes.length - 22; index >= min; index -= 1) {
+    if (bytes[index] === 0x50 && bytes[index + 1] === 0x4b
+      && bytes[index + 2] === 0x05 && bytes[index + 3] === 0x06
+      && index + 22 + u16(bytes, index + 20) === bytes.length) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function zipCentralEntries(bytes: Uint8Array): ZipEntry[] | null {
+  const eocd = findEocd(bytes);
+  if (eocd < 0) return null;
+  const count = u16(bytes, eocd + 10);
+  let offset = u32(bytes, eocd + 16);
+  const entries: ZipEntry[] = [];
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 46 > bytes.length) return null;
+    if (!(bytes[offset] === 0x50 && bytes[offset + 1] === 0x4b
+      && bytes[offset + 2] === 0x01 && bytes[offset + 3] === 0x02)) {
+      return null;
+    }
+    const nameLen = u16(bytes, offset + 28);
+    const extraLen = u16(bytes, offset + 30);
+    const commentLen = u16(bytes, offset + 32);
+    const nameStart = offset + 46;
+    if (nameStart + nameLen > bytes.length) return null;
+    entries.push({
+      name: new TextDecoder().decode(bytes.subarray(nameStart, nameStart + nameLen)),
+      method: u16(bytes, offset + 10),
+      compressed: u32(bytes, offset + 20),
+      localOffset: u32(bytes, offset + 42),
+    });
+    offset = nameStart + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+function zipLocalEntries(bytes: Uint8Array): ZipEntry[] {
+  const entries: ZipEntry[] = [];
   let offset = 0;
   while (offset + 30 <= bytes.length) {
     if (!(bytes[offset] === 0x50 && bytes[offset + 1] === 0x4b
       && bytes[offset + 2] === 0x03 && bytes[offset + 3] === 0x04)) {
       break;
     }
-    const nameLen = bytes[offset + 26]! | (bytes[offset + 27]! << 8);
-    const extraLen = bytes[offset + 28]! | (bytes[offset + 29]! << 8);
-    const compressed = bytes[offset + 18]!
-      | (bytes[offset + 19]! << 8)
-      | (bytes[offset + 20]! << 16)
-      | (bytes[offset + 21]! << 24);
+    const nameLen = u16(bytes, offset + 26);
+    const extraLen = u16(bytes, offset + 28);
+    const compressed = u32(bytes, offset + 18);
     const nameStart = offset + 30;
-    const nameEnd = nameStart + nameLen;
-    if (nameEnd > bytes.length) break;
-    names.push(new TextDecoder().decode(bytes.subarray(nameStart, nameEnd)));
-    offset = nameEnd + extraLen + (compressed >>> 0);
+    if (nameStart + nameLen > bytes.length) break;
+    entries.push({
+      name: new TextDecoder().decode(bytes.subarray(nameStart, nameStart + nameLen)),
+      method: u16(bytes, offset + 8),
+      compressed,
+      localOffset: offset,
+    });
+    offset = nameStart + nameLen + extraLen + compressed;
   }
-  return names;
+  return entries;
+}
+
+function zipEntries(bytes: Uint8Array): ZipEntry[] {
+  return zipCentralEntries(bytes) ?? zipLocalEntries(bytes);
 }
 
 function zipStoredText(bytes: Uint8Array, entryName: string): string | null {
-  let offset = 0;
-  while (offset + 30 <= bytes.length) {
-    if (!(bytes[offset] === 0x50 && bytes[offset + 1] === 0x4b
-      && bytes[offset + 2] === 0x03 && bytes[offset + 3] === 0x04)) {
-      break;
-    }
-    const method = bytes[offset + 8]! | (bytes[offset + 9]! << 8);
-    const nameLen = bytes[offset + 26]! | (bytes[offset + 27]! << 8);
-    const extraLen = bytes[offset + 28]! | (bytes[offset + 29]! << 8);
-    const compressed = (bytes[offset + 18]!
-      | (bytes[offset + 19]! << 8)
-      | (bytes[offset + 20]! << 16)
-      | (bytes[offset + 21]! << 24)) >>> 0;
-    const nameStart = offset + 30;
-    const dataStart = nameStart + nameLen + extraLen;
-    const name = new TextDecoder().decode(bytes.subarray(nameStart, nameStart + nameLen));
-    if (name === entryName && method === 0 && dataStart + compressed <= bytes.length) {
-      return new TextDecoder().decode(bytes.subarray(dataStart, dataStart + compressed));
-    }
-    offset = dataStart + compressed;
-  }
-  return null;
+  const entry = zipEntries(bytes).find((item) => item.name === entryName);
+  if (!entry || entry.method !== 0) return null;
+  const local = entry.localOffset;
+  if (local + 30 > bytes.length) return null;
+  const nameLen = u16(bytes, local + 26);
+  const extraLen = u16(bytes, local + 28);
+  const dataStart = local + 30 + nameLen + extraLen;
+  if (dataStart + entry.compressed > bytes.length) return null;
+  return new TextDecoder().decode(bytes.subarray(dataStart, dataStart + entry.compressed));
 }
 
 export function sniffSpeakerSlides(bytes: Uint8Array): SpeakerSlidesSniff {
@@ -124,7 +169,7 @@ export function sniffSpeakerSlides(bytes: Uint8Array): SpeakerSlidesSniff {
   if (!isZip(bytes)) {
     return { ok: false, error: 'File type not allowed' };
   }
-  const names = zipEntryNames(bytes);
+  const names = zipEntries(bytes).map((entry) => entry.name);
   const mimetype = zipStoredText(bytes, 'mimetype')?.trim();
   if (mimetype === KIND_CONTENT_TYPE.odp || names.includes('content.xml') && mimetype?.includes('opendocument.presentation')) {
     return { ok: true, kind: 'odp', contentType: KIND_CONTENT_TYPE.odp };
@@ -136,6 +181,39 @@ export function sniffSpeakerSlides(bytes: Uint8Array): SpeakerSlidesSniff {
     return { ok: true, kind: 'key', contentType: KIND_CONTENT_TYPE.key };
   }
   return { ok: false, error: 'File type not allowed' };
+}
+
+export async function readSpeakerSlidesBytes(response: Response): Promise<Uint8Array | null> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > SPEAKER_SLIDES_MAX_BYTES) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return bytes.length > 0 && bytes.length <= SPEAKER_SLIDES_MAX_BYTES ? bytes : null;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > SPEAKER_SLIDES_MAX_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  if (total === 0) return null;
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 
 export function speakerSlidesStorageKey(sessionId: string, speakerId: string): string {

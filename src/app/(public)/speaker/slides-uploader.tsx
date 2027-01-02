@@ -10,12 +10,14 @@ import { UploadButton } from '@/lib/uploadthing';
 
 export function SpeakerSlidesUploader({
   submissionId,
+  expectedUpdatedAt,
   slidesUrl,
   onUploaded,
 }: {
   submissionId: string;
+  expectedUpdatedAt: string;
   slidesUrl: string;
-  onUploaded: (url: string) => void;
+  onUploaded: (url: string, updatedAt: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -33,7 +35,7 @@ export function SpeakerSlidesUploader({
       <div className={pending ? 'pointer-events-none opacity-50' : '[&_label]:cursor-pointer'}>
         <UploadButton
           endpoint="speakerSlides"
-          input={{ submissionId }}
+          input={{ submissionId, expectedUpdatedAt }}
           onUploadBegin={() => {
             setPending(true);
             setError(null);
@@ -46,13 +48,16 @@ export function SpeakerSlidesUploader({
               return;
             }
             const first = res?.[0];
-            const serverData = first?.serverData as { ok?: boolean; url?: string } | undefined;
+            const serverData = first?.serverData as {
+              ok?: boolean; url?: string; updatedAt?: string;
+            } | undefined;
             const url = (serverData?.ok !== false && serverData?.url) || first?.ufsUrl || first?.url;
-            if (!url || typeof url !== 'string') {
+            const updatedAt = serverData?.updatedAt;
+            if (!url || typeof url !== 'string' || !updatedAt) {
               setError('Upload completed but no URL was returned');
               return;
             }
-            onUploaded(url);
+            onUploaded(url, updatedAt);
           }}
           onUploadError={(uploadError) => {
             setPending(false);

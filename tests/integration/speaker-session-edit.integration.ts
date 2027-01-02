@@ -68,6 +68,12 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
     const request = {
       submissionId: submission.id,
       expectedUpdatedAt: submission.updatedAt.toISOString(),
+      expectedSession: {
+        title: session.title,
+        description: session.description,
+        slidesUrl: session.slidesUrl,
+        sessionType: session.sessionType,
+      },
       fields,
     };
     return { db, event, session, submission, request };
@@ -83,7 +89,7 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
     });
     expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({
       title: fields.talkTitle, description: fields.description, slidesUrl: fields.slidesUrl,
-      speakerClerkUserId: 'speaker',
+      sessionType: 'WORKSHOP', speakerClerkUserId: 'speaker',
     });
     const audits = await db.auditLog.findMany({ where: { entityId: submission.id } });
     expect(audits).toHaveLength(1);
@@ -126,14 +132,15 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
   it('stores an uploaded slides file on the talk and denies another speaker', async () => {
     const { db, session, submission } = await fixture('CONFIRMED');
     const providerUrl = 'https://utfs.io/f/speaker-slides-deck';
-    const serveUrl = await persistSpeakerSlidesUpload({
+    const saved = await persistSpeakerSlidesUpload({
       submissionId: submission.id, sessionId: session.id, providerUrl,
+      expectedUpdatedAt: submission.updatedAt.toISOString(),
     });
-    expect(serveUrl).toBe(speakerSlidesServeUrl(session.id));
+    expect(saved?.serveUrl).toBe(speakerSlidesServeUrl(session.id));
     expect(await db.cfpSubmission.findUniqueOrThrow({ where: { id: submission.id } }))
       .toMatchObject({ slidesUrl: providerUrl });
     expect(await db.session.findUniqueOrThrow({ where: { id: session.id } }))
-      .toMatchObject({ slidesUrl: serveUrl });
+      .toMatchObject({ slidesUrl: saved?.serveUrl });
     expect(await speakerSlidesDownloadAllowed({
       actor: { id: 'speaker', email: undefined, verifiedEmails: [] },
       sessionId: session.id, eventId: session.eventId, submissionId: submission.id, published: false,
@@ -171,6 +178,7 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
     });
     expect(await editSpeakerSession({
       ...request, expectedUpdatedAt: accepted.updatedAt.toISOString(),
+      expectedSession: request.expectedSession,
     })).toMatchObject({ ok: false });
   });
 });

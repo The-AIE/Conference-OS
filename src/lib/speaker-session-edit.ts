@@ -18,6 +18,7 @@ import {
   speakerSessionEditSchema,
   type SpeakerSessionEditInput,
 } from '@/lib/speaker-session-edit-schema';
+import { sessionTypeForTalkFormat } from '@/lib/schedule-editor';
 import { speakerSlidesServeUrl } from '@/lib/speaker-slides-upload';
 import { boundTalkSession, linkedSessionUnresolved } from '@/lib/speaker-talk-identity';
 import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
@@ -47,12 +48,16 @@ class SessionEditConflict extends Error {
   readonly result = conflict;
 }
 
+type SessionAccessType =
+  | 'TALK' | 'KEYNOTE' | 'WORKSHOP' | 'PANEL' | 'BREAK' | 'LUNCH' | 'NETWORKING' | 'LIGHTNING';
+
 type SessionAccess = {
   id: string;
   eventId: string;
   title: string;
   description: string | null;
   slidesUrl: string | null;
+  sessionType: SessionAccessType;
   speakerName: string | null;
   speakerClerkUserId: string | null;
   speakers: { clerkUserId: string | null }[];
@@ -158,6 +163,7 @@ const talkSelect = {
       title: true,
       description: true,
       slidesUrl: true,
+      sessionType: true,
       speakerName: true,
       speakerClerkUserId: true,
       speakers: { select: { clerkUserId: true } },
@@ -218,11 +224,19 @@ export async function loadSpeakerSessionEditor(actor: SpeakerPortalActor, id: st
     editor: {
       submissionId: row.id,
       expectedUpdatedAt: row.updatedAt.toISOString(),
+      expectedSession: session
+        ? {
+          title: session.title,
+          description: session.description,
+          slidesUrl: session.slidesUrl,
+          sessionType: session.sessionType,
+        }
+        : null,
       hasSession: Boolean(session),
       fields: {
         talkTitle: session?.title ?? row.talkTitle,
         talkAbstract: row.talkAbstract,
-        description: session?.description ?? row.talkAbstract,
+        description: session ? (session.description ?? '') : row.talkAbstract,
         talkFormat: row.talkFormat,
         talkLevel: row.talkLevel,
         speakerNotes: row.speakerNotes ?? '',
@@ -300,7 +314,7 @@ export async function saveSpeakerSessionEdit(
   actor: SpeakerPortalActor,
   input: SpeakerSessionEditInput,
 ): Promise<SpeakerSessionEditResult> {
-  const { submissionId: id, fields, expectedUpdatedAt } = input;
+  const { submissionId: id, fields, expectedUpdatedAt, expectedSession } = input;
   const candidate = await loadTalkForActor(actor, id);
   if (!candidate) return denied;
   const { eventId } = candidate;
@@ -308,18 +322,19 @@ export async function saveSpeakerSessionEdit(
 
   return prisma.$transaction(async (tx): Promise<SpeakerSessionEditResult> => {
     await tx.$queryRaw`SELECT id FROM "Event" WHERE id = ${eventId} FOR SHARE`;
-    await tx.$queryRaw`SELECT id FROM "CfpSubmission"
-      WHERE id = ${id} AND "eventId" = ${eventId} FOR UPDATE`;
     if (candidate.sessionId) {
       await tx.$queryRaw`SELECT id FROM "Session"
         WHERE id = ${candidate.sessionId} AND "eventId" = ${eventId} FOR UPDATE`;
     }
+    await tx.$queryRaw`SELECT id FROM "CfpSubmission"
+      WHERE id = ${id} AND "eventId" = ${eventId} FOR UPDATE`;
 
     const row = await tx.cfpSubmission.findUnique({
       where: { id, eventId },
       select: talkSelect,
     });
     if (!row || !actorMayEditTalk(row, actor)) return denied;
+    if (row.sessionId !== candidate.sessionId) return conflict;
     if (row.updatedAt.toISOString() !== expectedUpdatedAt) return conflict;
 
     const event = await tx.event.findUniqueOrThrow({
@@ -348,6 +363,15 @@ export async function saveSpeakerSessionEdit(
       boundTalkSession({ ...row, clerkUserId: row.clerkUserId ?? actor.id }, row.session)
       || linkedOnSession(row.session, actor.id)
     ) ? row.session : null;
+    if (session) {
+      if (!expectedSession
+        || session.title !== expectedSession.title
+        || session.description !== expectedSession.description
+        || session.slidesUrl !== expectedSession.slidesUrl
+        || session.sessionType !== expectedSession.sessionType) {
+        return conflict;
+      }
+    }
 
     const submissionData = {
       talkTitle: fields.talkTitle,
@@ -360,7 +384,12 @@ export async function saveSpeakerSessionEdit(
       slidesUrl: submissionSlidesUrl,
     };
     const sessionData = session
-      ? { title: fields.talkTitle, description, slidesUrl }
+      ? {
+        title: fields.talkTitle,
+        description,
+        slidesUrl,
+        sessionType: sessionTypeForTalkFormat(fields.talkFormat),
+      }
       : null;
 
     const changedFields = [

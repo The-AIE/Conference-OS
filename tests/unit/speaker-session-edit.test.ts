@@ -70,6 +70,12 @@ const fields = {
 const input = {
   submissionId: 'talk-1',
   expectedUpdatedAt: now.toISOString(),
+  expectedSession: {
+    title: 'Original title here',
+    description: 'b'.repeat(100),
+    slidesUrl: null,
+    sessionType: 'TALK' as const,
+  },
   fields,
 };
 
@@ -98,6 +104,7 @@ const ownedTalk = {
     title: 'Original title here',
     description: 'b'.repeat(100),
     slidesUrl: null,
+    sessionType: 'TALK',
     speakerName: 'Ada Lovelace',
     speakerClerkUserId: 'speaker',
     speakers: [{ clerkUserId: 'speaker' }],
@@ -202,8 +209,19 @@ describe('session edit ownership writes', () => {
         title: fields.talkTitle,
         description: fields.description,
         slidesUrl: fields.slidesUrl,
+        sessionType: 'TALK',
       }),
     }));
+  });
+
+  it('refuses a save when the linked session changed under the editor', async () => {
+    state.findUnique.mockResolvedValue({
+      ...ownedTalk,
+      session: { ...ownedTalk.session, description: 'Organizer rewrite' },
+    });
+    expect(await editSpeakerSession(input)).toMatchObject({ ok: false, code: 'CONFLICT' });
+    expect(state.updateMany).not.toHaveBeenCalled();
+    expect(state.sessionUpdateMany).not.toHaveBeenCalled();
   });
 
   it('denies another speaker without writing', async () => {

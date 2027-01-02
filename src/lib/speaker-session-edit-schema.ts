@@ -28,6 +28,12 @@ const optionalText = (maximum: number) =>
 export const speakerSessionEditSchema = z.strictObject({
   submissionId: z.string().trim().min(1).max(200),
   expectedUpdatedAt: z.iso.datetime({ precision: 3 }),
+  expectedSession: z.strictObject({
+    title: z.string().max(200),
+    description: z.string().max(20_000).nullable(),
+    slidesUrl: z.string().max(CFP_URL_MAX_LENGTH).nullable(),
+    sessionType: z.enum(['TALK', 'KEYNOTE', 'WORKSHOP', 'PANEL', 'BREAK', 'LUNCH', 'NETWORKING', 'LIGHTNING']),
+  }).nullable(),
   fields: z.strictObject({
     talkTitle: requiredText(5, 200, 'Talk title must be 5 to 200 characters'),
     talkAbstract: requiredText(100, 20_000, 'Abstract must be 100 to 20,000 characters'),

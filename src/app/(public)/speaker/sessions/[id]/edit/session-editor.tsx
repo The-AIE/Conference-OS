@@ -15,6 +15,12 @@ import { editSpeakerSession } from '../../../session-actions';
 export type SessionEditorModel = {
   submissionId: string;
   expectedUpdatedAt: string;
+  expectedSession: {
+    title: string;
+    description: string | null;
+    slidesUrl: string | null;
+    sessionType: 'TALK' | 'KEYNOTE' | 'WORKSHOP' | 'PANEL' | 'BREAK' | 'LUNCH' | 'NETWORKING' | 'LIGHTNING';
+  } | null;
   hasSession: boolean;
   fields: {
     talkTitle: string;
@@ -45,6 +51,8 @@ export function SessionEditor({ editor }: { editor: SessionEditorModel }) {
   const [result, setResult] = useState<SpeakerSessionEditResult | null>(null);
   const [pending, setPending] = useState(false);
   const [slidesUrl, setSlidesUrl] = useState(initial.fields.slidesUrl);
+  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState(initial.expectedUpdatedAt);
+  const [expectedSession, setExpectedSession] = useState(initial.expectedSession);
   const notice = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -86,11 +94,14 @@ export function SessionEditor({ editor }: { editor: SessionEditorModel }) {
     }
     setPending(true);
     try {
-      setResult(await editSpeakerSession({
+      const saved = await editSpeakerSession({
         submissionId: initial.submissionId,
-        expectedUpdatedAt: initial.expectedUpdatedAt,
+        expectedUpdatedAt,
+        expectedSession,
         fields: values,
-      }));
+      });
+      setResult(saved);
+      if (saved.ok) setExpectedUpdatedAt(saved.updatedAt);
     } catch {
       setResult({ ok: false, error: 'Could not save this session. Try again.' });
     } finally {
@@ -133,9 +144,12 @@ export function SessionEditor({ editor }: { editor: SessionEditorModel }) {
         {initial.hasSession ? (
           <SpeakerSlidesUploader
             submissionId={initial.submissionId}
+            expectedUpdatedAt={expectedUpdatedAt}
             slidesUrl={slidesUrl}
-            onUploaded={(url) => {
+            onUploaded={(url, updatedAt) => {
               setSlidesUrl(url);
+              setExpectedUpdatedAt(updatedAt);
+              setExpectedSession((current) => current ? { ...current, slidesUrl: url } : current);
               setValue('slidesUrl', url, { shouldDirty: true });
             }}
           />
