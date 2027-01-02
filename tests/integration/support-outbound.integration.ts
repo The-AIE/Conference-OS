@@ -25,6 +25,7 @@ describeWithPostgres('Support reply delivery outcomes through the real Resend ad
     // These proofs exercise the real adapter against a mocked fetch. Production
     // delivery is the path that still calls Resend.
     vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('MAIL_CAPTURE_MODE', '');
     const event = await db.event.create({ data: {
       slug: randomUUID(), name: 'Reply proof', startDate: new Date(), endDate: new Date(),
     } });

@@ -29,6 +29,7 @@ describeWithPostgres("CFP decision atomicity and delivery (#483)", getDb => {
     // These proofs exercise the mocked provider adapter. Production delivery
     // is the path that still calls Resend; capture coverage lives in unit tests.
     vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("MAIL_CAPTURE_MODE", "");
     const event = await db.event.create({ data: {
       slug: randomUUID(), name: "Decision proof", startDate: new Date(), endDate: new Date(),
     } });

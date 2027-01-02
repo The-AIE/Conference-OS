@@ -69,6 +69,7 @@ describeWithPostgres("sponsor pass assignment (#882)", getDb => {
       // Preview must not deliver to the assignee. Redirect keeps the mocked
       // provider in the loop while rewriting the recipient.
       vi.stubEnv("MAIL_CAPTURE_TO", "sink@example-mail.org");
+      vi.stubEnv("MAIL_CAPTURE_MODE", "");
       inbox.send.mockReset().mockResolvedValue({ data: { id: "accepted" }, error: null });
       inbox.wait.mockReset();
       const { eventId, eventSponsorId } = f.scope;

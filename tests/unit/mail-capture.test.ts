@@ -18,7 +18,7 @@ vi.mock('@/lib/resend-rate-limit', () => ({
 }));
 
 import { sendRegistrationConfirmationEmail } from '@/lib/registration-confirmation-email';
-import { sendEmail } from '@/lib/resend';
+import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { deliverSponsorPass } from '@/lib/services/sponsor-pass-delivery';
 import {
   listCapturedMail,
@@ -96,6 +96,34 @@ describe('non-production mail capture policy', () => {
   });
 });
 
+describe('readiness follows the same policy as default-sender delivery', () => {
+  it.each([
+    ['preview without sink', { VERCEL_ENV: 'preview' }, false],
+    ['preview invalid redirect', { VERCEL_ENV: 'preview', MAIL_CAPTURE_TO: 'bad-address' }, false],
+    ['local without sink', { VERCEL_ENV: undefined }, false],
+    ['production typo', { VERCEL_ENV: 'production', MAIL_CAPTURE_MODE: 'caputre' }, false],
+    ['preview typo', { MAIL_CAPTURE_MODE: 'redirect', MAIL_CAPTURE_TO: 'sink@example-mail.org' }, false],
+    ['capture without key or sender', { MAIL_CAPTURE_MODE: 'capture', RESEND_API_KEY: '', RESEND_FROM_EMAIL: '' }, true],
+    ['production capture', { VERCEL_ENV: 'production', MAIL_CAPTURE_MODE: 'capture' }, true],
+    ['valid redirect', { MAIL_CAPTURE_TO: 'sink@example-mail.org' }, true],
+    ['redirect without key', { MAIL_CAPTURE_TO: 'sink@example-mail.org', RESEND_API_KEY: '' }, false],
+    ['production delivery', { VERCEL_ENV: 'production' }, true],
+    ['production no sender', { VERCEL_ENV: 'production', RESEND_FROM_EMAIL: '' }, false],
+  ] as const)('%s', async (_label, overrides, expected) => {
+    stubNonProduction(overrides);
+    expect(isResendConfigured()).toBe(expected);
+    const result = await sendEmail({ to: REAL_RECIPIENT, subject: 'Synthetic', html: '<p>Hi</p>' });
+    expect(result.success).toBe(expected);
+    const policy = resolveMailDeliveryPolicy();
+    expect(delivery.send).toHaveBeenCalledTimes(
+      expected && (policy.action === 'send' || policy.action === 'redirect') ? 1 : 0
+    );
+    expect(listCapturedMail()).toHaveLength(
+      expected && (policy.action === 'capture' || policy.action === 'redirect') ? 1 : 0
+    );
+  });
+});
+
 describe('non-production sendEmail sink', () => {
   it('fails closed outside production when neither capture nor redirect is configured', async () => {
     stubNonProduction();
@@ -107,7 +135,7 @@ describe('non-production sendEmail sink', () => {
   });
 
   it('does not treat a missing-key skip as a capture', async () => {
-    stubNonProduction({ RESEND_API_KEY: '' });
+    stubNonProduction({ RESEND_API_KEY: '', MAIL_CAPTURE_TO: 'sink@example-mail.org' });
     const result = await sendEmail({
       to: REAL_RECIPIENT,
       subject: 'Registration confirmed',

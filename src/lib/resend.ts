@@ -7,7 +7,6 @@ import { safeEmailFromName } from '@/lib/broadcasts';
 import { ERROR_CODES } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
 import {
-  isMailCaptureStoreEnabled,
   recordCapturedMail,
   resolveMailDeliveryPolicy,
 } from '@/lib/mail-capture';
@@ -21,11 +20,15 @@ export function isResendConfigured(env: {
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   MAIL_CAPTURE_MODE?: string;
+  MAIL_CAPTURE_TO?: string;
   VERCEL_ENV?: string;
 } = process.env): boolean {
-  // Capture mode can accept a send without a provider key so preview and tests
-  // still exercise confirmation, ticket, speaker, and sponsor mail paths.
-  if (isMailCaptureStoreEnabled(env)) return true;
+  // Readiness must match the same policy sendEmail applies. Capture can
+  // accept a send without a provider key. Fail-closed environments are not
+  // ready even when a key and sender are present.
+  const policy = resolveMailDeliveryPolicy(env);
+  if (policy.action === 'capture') return true;
+  if (policy.action === 'fail_closed') return false;
   return Boolean(env.RESEND_API_KEY?.trim()) && isUsableSender(env.RESEND_FROM_EMAIL ?? "");
 }
 
