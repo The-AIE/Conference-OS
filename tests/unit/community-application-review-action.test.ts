@@ -304,7 +304,7 @@ describe("CommunityApplicationsClient", () => {
     expect(button(html, "Decline")).not.toContain('disabled=""');
     // The approval choices stay closed until Approve is pressed.
     expect(html).not.toContain("Confirm approval");
-    expect(html).toContain("Approving sends each proposed organizer an invitation once the decision is saved.");
+    expect(html).toContain("Approving starts invitation delivery to eligible organizers once the decision is saved. Progress is on the application.");
     expect(html).not.toContain("sends no invitations");
     expect(html).not.toContain('href="javascript:');
   });
