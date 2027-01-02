@@ -190,8 +190,10 @@ describe("Group Stripe checkout", () => {
     expect(response.headers.get("location")).toBe(
       "https://checkout.stripe.test/group-new",
     );
+    expect(mocks.sessionCreate.mock.calls[0][0]).not.toHaveProperty("payment_method_types");
     expect(mocks.sessionCreate).toHaveBeenCalledWith(
       expect.objectContaining({
+        allowed_payment_method_types: ["card"],
         automatic_tax: { enabled: true },
         metadata: {
           groupOrderId: "group-order-1",

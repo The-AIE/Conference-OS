@@ -7,6 +7,7 @@ import { effectiveInventoryExpiresAt, runInventoryTransactionWithClient } from "
 import { createLogger } from "@/lib/logger";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import type Stripe from "stripe";
 import { z } from "zod";
 import { isNextControlFlowError, parseQuery } from "@/lib/api-validation";
 import { prisma } from "@/lib/db";
@@ -193,7 +194,7 @@ export async function GET(request: NextRequest) {
     const stableIdempotencyKey = `conference-os-group-${order.id}`;
     const sessionParams = {
       mode: "payment",
-      payment_method_types: ["card"],
+      allowed_payment_method_types: ["card"],
       customer_email: order.purchaserEmail,
       // Enable Stripe Tax calculation; each organizer must register the applicable jurisdictions before
       // going live.
@@ -221,7 +222,7 @@ export async function GET(request: NextRequest) {
       expires_at: expiresAt,
       success_url: `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
       cancel_url: `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
-    };
+    } satisfies Stripe.Checkout.SessionCreateParams;
     let session;
     try {
       session = await stripe.checkout.sessions.create(sessionParams, {
