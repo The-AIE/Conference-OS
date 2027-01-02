@@ -640,13 +640,13 @@ export async function loadEventFeaturedKeynotes(input: {
   });
 }
 
-const eventSponsorInclude = {
-  sponsor: true,
-  tier: true,
-} satisfies Prisma.EventSponsorInclude;
+const eventSponsorPreviewSelect = {
+  id: true, logoUrl: true, tier: true,
+  sponsor: { select: { companyName: true, logoUrl: true, website: true } },
+} satisfies Prisma.EventSponsorSelect;
 
 export type EventSponsorPreviewRow = Prisma.EventSponsorGetPayload<{
-  include: typeof eventSponsorInclude;
+  select: typeof eventSponsorPreviewSelect;
 }>;
 
 function publicEventSponsorPreviewWhere(
@@ -682,7 +682,7 @@ export async function loadEventPaidSponsors(
     async (tx) => {
       const organizing = await tx.eventSponsor.findMany({
         where: paidEventSponsorWhere(eventId, 'ORGANIZING'),
-        include: eventSponsorInclude,
+        select: eventSponsorPreviewSelect,
         orderBy: paidSponsorsOrderBy(),
         take: budget,
       });
@@ -691,7 +691,7 @@ export async function loadEventPaidSponsors(
       const remaining = budget - organizing.length;
       const others = await tx.eventSponsor.findMany({
         where: paidEventSponsorWhere(eventId, { not: 'ORGANIZING' }),
-        include: eventSponsorInclude,
+        select: eventSponsorPreviewSelect,
         orderBy: paidSponsorsOrderBy(),
         take: remaining,
       });
@@ -709,7 +709,7 @@ export async function loadEventCommunityPartners(
       eventId,
       tier: communityPartnerTierWhere(),
     }),
-    include: eventSponsorInclude,
+    select: eventSponsorPreviewSelect,
     orderBy: [{ sponsor: { companyName: 'asc' } }, { id: 'asc' }],
     take: PUBLIC_PREVIEW_BUDGETS.communityPartners.fetched,
   });

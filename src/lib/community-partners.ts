@@ -29,6 +29,7 @@ import {
   type OrgPartnerContactView,
 } from '@/lib/org-partner-contacts';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
+import { isMissingColumnError } from '@/lib/event-sponsor-rollout-read';
 import { readPartnerDiscountCodeId } from '@/lib/partner-discount-code';
 import { readAffiliatePartnerPassBudgetsForEvent } from '@/lib/partner-pass-budget-event';
 
@@ -174,16 +175,30 @@ export async function listPublicCommunityPartners(eventId: string): Promise<
   const cpTierIds = tiers.filter(isCommunityPartnerTier).map((t) => t.id);
   if (cpTierIds.length === 0) return [];
 
-  const rows = await prisma.eventSponsor.findMany({
-    where: {
-      eventId,
-      tierId: { in: cpTierIds },
-      // Exclude unpaid PROSPECT deals from public partner listings.
-      ...publicEventSponsorWhere(),
-    },
-    include: { sponsor: true },
-    orderBy: { createdAt: 'asc' },
-  });
+  let rows: Array<{
+    id: string;
+    logoUrl: string | null;
+    sponsor: { companyName: string; logoUrl: string | null; website: string | null };
+  }>;
+  try {
+    rows = await prisma.eventSponsor.findMany({
+      where: {
+        eventId,
+        tierId: { in: cpTierIds },
+        // Exclude unpaid PROSPECT deals from public partner listings.
+        ...publicEventSponsorWhere(),
+      },
+      select: {
+        id: true,
+        logoUrl: true,
+        sponsor: { select: { companyName: true, logoUrl: true, website: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+  } catch (error) {
+    if (!isMissingColumnError(error)) throw error;
+    return [];
+  }
 
   return rows.map((es) => ({
     id: es.id,
@@ -224,16 +239,32 @@ export async function listPublicPartnersByKind(eventId: string): Promise<
   }
   if (kindByTierId.size === 0) return empty;
 
-  const rows = await prisma.eventSponsor.findMany({
-    where: {
-      eventId,
-      tierId: { in: [...kindByTierId.keys()] },
-      // Exclude unpaid PROSPECT deals from public partner listings.
-      ...publicEventSponsorWhere(),
-    },
-    include: { sponsor: true },
-    orderBy: { createdAt: 'asc' },
-  });
+  let rows: Array<{
+    id: string;
+    tierId: string;
+    logoUrl: string | null;
+    sponsor: { companyName: string; logoUrl: string | null; website: string | null };
+  }>;
+  try {
+    rows = await prisma.eventSponsor.findMany({
+      where: {
+        eventId,
+        tierId: { in: [...kindByTierId.keys()] },
+        // Exclude unpaid PROSPECT deals from public partner listings.
+        ...publicEventSponsorWhere(),
+      },
+      select: {
+        id: true,
+        tierId: true,
+        logoUrl: true,
+        sponsor: { select: { companyName: true, logoUrl: true, website: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+  } catch (error) {
+    if (!isMissingColumnError(error)) throw error;
+    return empty;
+  }
 
   const grouped = Object.fromEntries(
     PARTNER_KINDS.map((kind) => [kind, [] as Array<{
