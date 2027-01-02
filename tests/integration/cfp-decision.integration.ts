@@ -26,6 +26,10 @@ describeWithPostgres("CFP decision atomicity and delivery (#483)", getDb => {
     state.send.mockReset().mockResolvedValue({ data: { id: "delivery-test" }, error: null });
     vi.stubEnv("RESEND_API_KEY", "test-key");
     vi.stubEnv("RESEND_FROM_EMAIL", "Conference OS <support@example-mail.org>");
+    // These proofs exercise the mocked provider adapter. Production delivery
+    // is the path that still calls Resend; capture coverage lives in unit tests.
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("MAIL_CAPTURE_MODE", "");
     const event = await db.event.create({ data: {
       slug: randomUUID(), name: "Decision proof", startDate: new Date(), endDate: new Date(),
     } });

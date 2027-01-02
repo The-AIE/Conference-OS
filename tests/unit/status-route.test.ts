@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest"; import { resendConfigCases }
   $queryRaw: vi.fn().mockResolvedValue([{ value: 1 }]),
   domainEvent: { findFirst: vi.fn().mockResolvedValue({ createdAt: new Date() }) },
 } })); import { GET, HEAD } from "@/app/api/status/route"; import { isResendConfigured } from "@/lib/resend"; afterEach(() => vi.unstubAllEnvs()); it.each(resendConfigCases)("public status agrees with delivery for %s", async (_label, key, sender, expected) => {
+  vi.stubEnv("VERCEL_ENV", "production"); vi.stubEnv("MAIL_CAPTURE_MODE", ""); vi.stubEnv("MAIL_CAPTURE_TO", "");
   for (const name of ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY", "STRIPE_SECRET_KEY", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "INNGEST_EVENT_KEY", "INNGEST_SIGNING_KEY"]) {
     vi.stubEnv(name, "test-value");
   } for (const name of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_MESSAGING_SERVICE_SID", "TWILIO_PHONE_NUMBER", "TWILIO_FROM_NUMBER", "VERCEL_GIT_COMMIT_SHA", "npm_package_version"]) {

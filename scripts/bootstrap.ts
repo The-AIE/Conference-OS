@@ -25,6 +25,7 @@ export { vercelSuppliesPublicAppUrl };
 import template from '../config/install-database-map.json';
 import { resolveOperatorIdentifiers } from './lib/operator-identifiers.mjs';
 import { isUsableSender } from '../src/lib/resend';
+import { isAllowlistedCaptureMailbox } from '../src/lib/mail-capture';
 let databaseChecks: typeof import('../src/lib/database-url') | undefined;
 import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from '../src/lib/analytics-ids';
 import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
@@ -176,6 +177,12 @@ const CHECKS: Check[] = [
   { key: 'RESEND_FROM_EMAIL', level: 'feature', feature: 'Transactional email',
     hint: 'Required for default-sender email with RESEND_API_KEY; explicit event/support senders can send without it. Use a verified non-reserved domain.',
     validate: v => isUsableSender(v) ? null : 'must be a usable sender on a non-reserved domain' },
+  { key: 'MAIL_CAPTURE_MODE', level: 'feature', feature: 'Non-production mail capture',
+    hint: 'Set to capture outside production, or to force the in-memory sink. Unset with no MAIL_CAPTURE_TO fails closed when the runtime is not production.',
+    validate: v => v.trim().toLowerCase() === 'capture' ? null : 'must be capture when set' },
+  { key: 'MAIL_CAPTURE_TO', level: 'feature', feature: 'Non-production mail redirect',
+    hint: 'Allowlisted test inbox. Outside production, sendEmail rewrites every recipient to this mailbox when MAIL_CAPTURE_MODE is unset.',
+    validate: v => isAllowlistedCaptureMailbox(v) ? null : 'must be a single mailbox address' },
   { key: 'RESEND_WEBHOOK_SECRET', level: 'feature', feature: 'Email bounce/complaint + support inbound',
     hint: 'resend.com → Webhooks → endpoints /api/webhooks/resend and /api/inbound-email; copy signing secret (#97 / #877).' },
   { key: 'SUPPORT_INBOUND_DOMAIN', level: 'feature', feature: 'Support desk inbound email',

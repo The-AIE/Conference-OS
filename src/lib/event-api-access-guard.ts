@@ -30,6 +30,7 @@ export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = Object.fromEn
     'src/app/api/integrations/linkedin/disconnect/route.ts', 'src/app/api/integrations/meta/connect/route.ts', 'src/app/api/integrations/meta/disconnect/route.ts',
   ],
   "Invoice capability authorizes this document.": ['src/app/api/invoices/[token]/pdf/route.ts'],
+  "Cron secret authorizes the non-production mail capture sink; no event records.": ['src/app/api/mail-capture/route.ts'],
   "MCP authenticates API key or identity and enforces operation permissions.": ['src/app/api/mcp/route.ts'],
   "Cron secret or admin authorization.": [ 'src/app/api/meetup/member-sync/route.ts', 'src/app/api/meetup/recordings-sync/route.ts', 'src/app/api/meetup/sync/route.ts', ],
   "Authenticated consent flow; no anonymous event content.": ['src/app/api/oauth/authorize/route.ts'],
@@ -53,9 +54,16 @@ export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = Object.fromEn
     'src/app/api/v1/events/[slug]/rooms/route.ts', 'src/app/api/v1/events/[slug]/route.ts', 'src/app/api/v1/events/[slug]/scholarships/route.ts',
     'src/app/api/v1/events/[slug]/stats/route.ts', 'src/app/api/v1/events/route.ts', ],
 }).flatMap(([reason, paths]) => paths.map((path) => [path, reason])));
+export function isListedEventApiException(
+  path: string,
+  exceptions: Record<string, string> = EVENT_API_ACCESS_EXCEPTIONS,
+): boolean {
+  if (Object.hasOwn(exceptions, path)) return true;
+  return false;
+}
 export function eventApiAccessViolations(sources: Record<string, string>, exceptions = EVENT_API_ACCESS_EXCEPTIONS, middleware = EVENT_API_MIDDLEWARE_ROUTES): string[] {
   return Object.keys(sources).filter((path) => { if (sourceHasMarker(sources[path], { text: 'requirePublicEventAccess', call: true }) ||
-    Object.hasOwn(exceptions, path) || Object.hasOwn(middleware, path)) return false; return true; });
+    isListedEventApiException(path, exceptions) || Object.hasOwn(middleware, path)) return false; return true; });
 }
 export function eventCapabilityAccessViolations(sources: Record<string, string>): string[] {
   return EVENT_CAPABILITY_ROUTES.filter(([, file, check]) => { if (sourceHasMarker(sources[file] ?? '', { text: check, call: true })) return false; return true; }).map(([, file]) => file);

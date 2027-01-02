@@ -30,6 +30,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 const fullyConfiguredEnv: StatusEnv = {
   DATABASE_URL: "postgres://local/test",
+  VERCEL_ENV: "production",
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_x",
   CLERK_SECRET_KEY: "sk_test_x",
   STRIPE_SECRET_KEY: "sk_test_x",
@@ -58,9 +59,12 @@ function component(
 describe("config helpers", () => {
   it.each(resendConfigCases)("agrees with delivery for %s", (_label, key, sender, expected) => {
     // Opposite ambient configuration must not override the explicit status bag.
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("MAIL_CAPTURE_MODE", "");
+    vi.stubEnv("MAIL_CAPTURE_TO", "");
     vi.stubEnv("RESEND_API_KEY", expected ? undefined : "test-key");
     vi.stubEnv("RESEND_FROM_EMAIL", expected ? undefined : "a@example-mail.org");
-    const configured = isResendEnvConfigured({ RESEND_API_KEY: key, RESEND_FROM_EMAIL: sender });
+    const configured = isResendEnvConfigured({ VERCEL_ENV: "production", RESEND_API_KEY: key, RESEND_FROM_EMAIL: sender });
     expect(configured).toBe(expected);
     vi.stubEnv("RESEND_API_KEY", key);
     vi.stubEnv("RESEND_FROM_EMAIL", sender);

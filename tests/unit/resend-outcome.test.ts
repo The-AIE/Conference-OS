@@ -11,6 +11,9 @@ import { sendEmail } from "@/lib/resend";
 beforeEach(() => {
   state.fetch.mockReset(); state.log.mockReset();
   vi.stubGlobal("fetch", state.fetch);
+  vi.stubEnv("VERCEL_ENV", "production");
+  vi.stubEnv("MAIL_CAPTURE_MODE", "");
+  vi.stubEnv("MAIL_CAPTURE_TO", "");
   vi.stubEnv("RESEND_API_KEY", "test-key");
   vi.stubEnv("RESEND_FROM_EMAIL", "Conference OS <support@example-mail.org>");
 });

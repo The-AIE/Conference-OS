@@ -8,6 +8,15 @@ record shapes to paste once Resend issues them.
 **Tracking:** GitHub #97 / backlog I-4.  
 **ESP in Conference OS:** [Resend](https://resend.com) (`RESEND_API_KEY`,
 `src/lib/resend.ts`).  
+**Non-production sink:** outside production (`VERCEL_ENV=production`,
+`NEXT_PUBLIC_APP_ENV=production`, or `NODE_ENV=production` except on
+Vercel preview/development), or whenever `MAIL_CAPTURE_MODE=capture`,
+`sendEmail` never delivers to the original recipient. Set `MAIL_CAPTURE_MODE=capture` to store the message in memory
+(readable by tests and `GET /api/mail-capture` with
+`Authorization: Bearer $CRON_SECRET`; the read returns the serving
+instance's in-memory captures), or set `MAIL_CAPTURE_TO` to one
+allowlisted test inbox. If neither is set outside production, the send fails
+closed. A missing `RESEND_API_KEY` skip is not a capture.  
 **Default From identity in code today:**
 `Conference OS <noreply@example.invalid>`, used only when nothing else is
 configured. A keyed install requires `RESEND_FROM_EMAIL` on a domain verified
@@ -147,6 +156,8 @@ Reference: [Resend DMARC docs](https://resend.com/docs/dashboard/domains/dmarc).
 |---|---|---|
 | `RESEND_API_KEY` | Vercel Production (`re_…`) | Required for prod (`npm run bootstrap -- --prod`) |
 | `RESEND_WEBHOOK_SECRET` | Vercel Production | Signing secret from Resend webhook details (`whsec_…` style) |
+| `MAIL_CAPTURE_MODE` | Preview / local / test | Exact value `capture` stores outbound mail in memory and never calls Resend |
+| `MAIL_CAPTURE_TO` | Preview / local / test | Allowlisted inbox; used when capture mode is unset and the runtime is not production |
 | Optional reply-to envs | Production | `RESEND_REPLY_TO`, `RESEND_REPLY_TO_*` (#48) |
 | Per-event From | Organizer → Integrations → Resend | `fromEmail` / `fromName` must use a **verified** domain |
 
@@ -264,6 +275,8 @@ Never “test” a new domain with a full attendee dump.
 | Path | Role |
 |---|---|
 | `src/lib/resend.ts` | Single outbound `sendEmail` adapter |
+| `src/lib/mail-capture.ts` | Non-production capture, redirect, and fail-closed policy |
+| `src/app/api/mail-capture/route.ts` | CRON_SECRET read of the in-memory capture sink |
 | `src/lib/reply-to.ts` | Role-based Reply-To resolution |
 | `src/lib/comm-preferences.ts` | `canSend`, opt-outs, email bounce/complaint suppression |
 | `src/app/api/webhooks/resend/route.ts` | Bounce / complaint webhook |

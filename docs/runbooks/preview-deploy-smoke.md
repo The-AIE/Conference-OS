@@ -6,7 +6,10 @@
 
 The only CI lane that executes the deployed app: public-route render assertions
 plus the Stripe TEST-mode checkout happy path, run against the Vercel Preview
-deployment. History: this lane was **blind for its entire life before
+deployment. Preview mail cannot reach a real recipient: set `MAIL_CAPTURE_MODE=capture`
+or `MAIL_CAPTURE_TO` on the Preview environment. With capture mode, smoke can
+read `GET /api/mail-capture` using `Authorization: Bearer $CRON_SECRET`.
+That endpoint returns only the serving instance's in-memory captures. History: this lane was **blind for its entire life before
 2026-08-15** because the bypass secret below was never provisioned — every run
 died at Vercel deployment protection before executing a single test.
 
