@@ -83,6 +83,10 @@ Unpaid invoice and group orders reserve seats for up to 60 minutes. The invoice 
 
 ## Verify contact details
 
+For a free ticket, registration is complete when the confirmation page appears.
+Open the verification link in your inbox to trigger the confirmation email.
+Save your confirmation ID so the organizer can help if the message does not arrive.
+
 Open your signed confirmation link to check verification status, resend an email
 or SMS, or submit a phone code. A registration ID alone does not authorize these
 actions. This works while signed out even if you registered with an account.

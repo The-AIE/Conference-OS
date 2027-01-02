@@ -22,6 +22,7 @@ interface ContactVerificationProps {
     phone: string | null;
     smsConsent: boolean;
     emailVerified: boolean;
+    confirmAfterVerification: boolean;
     phoneVerified: boolean;
     resendConfigured: boolean;
     twilioConfigured: boolean;
@@ -226,7 +227,9 @@ export default function ContactVerification({
                   )}
                   {resendConfigured && (
                     <p className="mt-2 text-sm text-gray-600">
-                      Check your inbox for a confirmation link, or resend below.
+                      {initial.confirmAfterVerification
+                        ? 'For a free ticket, verify your email to receive your confirmation message. Use the link in your inbox or request a new one below.'
+                        : 'Check your inbox for a verification link or request a new one below.'}
                     </p>
                   )}
                   <button
