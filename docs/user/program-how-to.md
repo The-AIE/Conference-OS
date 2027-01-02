@@ -123,6 +123,19 @@ The draft is the organizer work surface. The public schedule remains hidden or
 shows a coming-soon state until publication. That coming-soon state links to
 the save-the-date signup while the event is `COMING_SOON` or `PUBLISHED`.
 
+### Check published sessions with your staff agent
+
+Ask the program agent, “Which published sessions might double-book a speaker
+or room? Suggest a fix without changing the schedule.” Confirm the event ID
+and slug. The agent can compare overlapping times, primary speaker names and
+room labels using the existing schedule read. It can also flag sessions with
+no room or speaker listed.
+
+Open **Program → Schedule** to verify the suggested pairs. Two presenters
+can share a name. Check draft sessions and co-presenters separately, then
+confirm availability and response deadlines before changing anything. A
+partial or empty result does not establish that the schedule is ready.
+
 ### Add panelists or co-speakers
 
 A panel or a co-presented talk can list several speakers.
