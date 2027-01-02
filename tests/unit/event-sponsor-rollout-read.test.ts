@@ -269,6 +269,55 @@ describe('profile rollout preserves existing generated links', () => {
   });
 });
 
+describe('public sponsor query projection', () => {
+  const publicSponsorSelect = {
+    companyName: true,
+    website: true,
+    logoUrl: true,
+    description: true,
+    linkedinUrl: true,
+    xHandle: true,
+  };
+
+  function expectPublicProjection(query: Record<string, unknown>, legacy: boolean) {
+    expect(query).not.toHaveProperty('include');
+    expect(query).toHaveProperty('select.sponsor', { select: publicSponsorSelect });
+    for (const field of [
+      'profileDraft', 'profileStatus', 'profileVersion', 'publicSlug',
+      'compTickets', 'invoiceReference', 'invoiceSentDate',
+    ]) {
+      expect(query).not.toHaveProperty(`select.${field}`);
+    }
+    if (legacy) {
+      expect(query).not.toHaveProperty('select.publishCodeOnPartnerPage');
+    } else {
+      expect(query).toHaveProperty('select.publishCodeOnPartnerPage', true);
+    }
+  }
+
+  it('uses only the public sponsor projection for both detail attempts', async () => {
+    mocks.eventSponsorFindUnique
+      .mockRejectedValueOnce({ code: 'P2022' })
+      .mockResolvedValueOnce(detail());
+
+    await expect(resolvePublicEventSponsor(EVENT.slug, ES_ID)).resolves.toMatchObject({ id: ES_ID });
+    expect(mocks.eventSponsorFindUnique).toHaveBeenCalledTimes(2);
+    expectPublicProjection(mocks.eventSponsorFindUnique.mock.calls[0]![0], false);
+    expectPublicProjection(mocks.eventSponsorFindUnique.mock.calls[1]![0], true);
+  });
+
+  it('uses only the public sponsor projection for both list attempts', async () => {
+    mocks.eventSponsorFindMany
+      .mockRejectedValueOnce({ code: 'P2022' })
+      .mockResolvedValueOnce([detail()]);
+
+    await expect(resolvePublicEventSponsor(EVENT.slug, 'northwind')).resolves.toMatchObject({ id: ES_ID });
+    expect(mocks.eventSponsorFindMany).toHaveBeenCalledTimes(2);
+    expectPublicProjection(mocks.eventSponsorFindMany.mock.calls[0]![0], false);
+    expectPublicProjection(mocks.eventSponsorFindMany.mock.calls[1]![0], true);
+  });
+});
+
 describe('readEventSponsorOrLegacy', () => {
   it('returns the legacy result after P2022 and rethrows other errors', async () => {
     await expect(
