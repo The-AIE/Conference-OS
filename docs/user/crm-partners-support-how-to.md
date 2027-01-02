@@ -211,17 +211,64 @@ partner with the event. You need to manage that event to see the queue.
    and **Newer** to reach the rest.
 2. Select a group name to open its application. Check the website, the
    description, and every proposed organizer.
-3. Choose **Decline**, then **Confirm decline**. The application records who
-   declined it and when. Closing the application or opening another cancels
-   an unconfirmed decline.
+3. Decide:
+   - **Approve** opens the approval choices. Pick one, then choose
+     **Confirm approval**.
+     - **Create a new partner** makes a community partner with the group's
+       name. Enter its **Pass limit**, the number of free passes it may give
+       out. You can change the limit later under **Community Partners**.
+     - **Attach to a partner already in this event** adds the group to a
+       partner you pick from the list. Use this when the group is already a
+       partner here. Nothing is ever matched by name for you.
+     - **Member discount code** is optional and appears for a new partner
+       when the event has codes that no other partner holds.
+   - **Decline**, then **Confirm decline**.
+
+   The application records who decided it and when. Closing the application
+   or opening another cancels an unconfirmed decision.
+
+Approving does all of this at once or none of it:
+
+- Creates the partner, or attaches the group to the one you chose.
+- Adds every proposed organizer as a contact. Contacts already on an
+  existing partner are kept, and its primary contact stays primary.
+- Starts a draft partner page. A group name longer than 120 characters is
+  cut to fit the page name, and characters a page name cannot hold (such as
+  `<` and `>`) are left out. If nothing usable is left, the draft is named
+  "Community partner". You or the partner can edit the page name. An existing
+  partner's page, draft or published, is left exactly as it is.
+- Sets the pass limit for a new partner. An existing partner keeps its
+  limit, its issued passes and its discount code.
+- Links the member code you picked. The partner sees it in its portal. It
+  does not appear on the public page unless you publish it separately.
+
+Approving sends no invitations and creates no accounts. Each organizer is
+recorded as waiting for an invitation, and nothing is sent to them by this
+step. Contact the organizers yourself until invitation sending is available
+for your event.
+
+An approval is refused, with nothing changed, when:
+
+- Another community partner or affiliate organization in the event already
+  has the group's name. If it is a community partner, attach the group to it
+  instead. An affiliate organization cannot be picked here, so rename one of
+  the two first.
+- The partner you chose already has a signed-in account or a live
+  invitation and the application adds a new address. Adding it would widen
+  that account's access. Add the contact from the partner's own record.
+- The partner you chose has a primary contact with no name or no valid
+  email address, no other contacts, and the application adds a new one.
+  Approving would replace that primary contact. Complete it on the partner's
+  own record first.
+- The discount code belongs to another event, is a scholarship code, or is
+  already linked to another partner.
 
 Declining creates no partner and no portal access, and it sends nothing to
-the applicants. Contact them yourself if they should hear back. A decline
-cannot be undone from this page.
+the applicants. Contact them yourself if they should hear back.
 
-**Approve** is shown but not yet available. If another organizer decides
-the same application first, your decline is refused and nothing changes.
-Decisions are not saved while an event is in Demo Mode.
+A decision cannot be undone from this page. If another organizer decides
+the same application first, yours is refused and nothing changes. Decisions
+are not saved while an event is in Demo Mode.
 
 ### Community partner codes, passes, and portal
 
