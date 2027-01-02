@@ -35,6 +35,9 @@ contact channel.
 1. Open **Program → CFP** in the event workspace.
 2. Configure the public instructions, open and close dates, formats, tracks,
    levels, and rubric used by the event.
+   The CFP close date is the last day proposals are accepted: the form stays
+   open through 11:59 PM that day in the event's timezone, and the public CFP
+   pages show the same day.
 3. Keep the CFP closed until the public copy and required fields are complete.
 4. Open `/events/<event-slug>/cfp` signed out and submit an organizer-approved
    test proposal.

@@ -220,6 +220,7 @@ export default async function SpeakersPage({
     cfpCloseDate: event.cfpCloseDate,
     status: event.status,
     endDate: event.endDate,
+    timezone: event.timezone,
     now,
   });
   const copy = presentation.featureOff ? null : presentation.copy;

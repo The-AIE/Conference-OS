@@ -166,6 +166,7 @@ export const EVENT_METADATA_SELECT = {
   slug: true,
   cfpOpen: true,
   cfpCloseDate: true,
+  timezone: true,
   status: true,
   eventType: true,
   description: true,

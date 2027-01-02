@@ -5,6 +5,7 @@
  */
 
 import { captureClientError } from "@/lib/client-errors";
+import { cfpCloseDateInputValue, cfpCloseInstantFromInput } from '@/lib/cfp-close-date';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, Track, Room } from '@prisma/client';
@@ -29,7 +30,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
   const [cfpOpen, setCfpOpen] = useState(event.cfpOpen);
   const [scholarshipOpen, setScholarshipOpen] = useState(event.scholarshipOpen);
   const [cfpCloseDate, setCfpCloseDate] = useState(
-    event.cfpCloseDate ? event.cfpCloseDate.toISOString().split('T')[0] : ''
+    cfpCloseDateInputValue(event.cfpCloseDate, event.timezone)
   );
 
   const [showCreateTrack, setShowCreateTrack] = useState(false);
@@ -44,7 +45,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
     try {
       await updateCfpConfig(event.id, {
         cfpOpen,
-        cfpCloseDate: cfpCloseDate ? new Date(cfpCloseDate) : null,
+        cfpCloseDate: cfpCloseDate ? cfpCloseInstantFromInput(cfpCloseDate, event.timezone) : null,
         scholarshipOpen,
       });
       toast.success('CFP configuration updated');

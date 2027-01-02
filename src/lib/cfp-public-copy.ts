@@ -3,14 +3,16 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { cfpLastAcceptedInstant } from '@/lib/cfp-close-date';
 import { resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import { normalizeOptionalDate } from '@/lib/optional-date';
 
 /**
  * Derive CFP tense from shared eligibility rather than treating cfpOpen as a date: a closed flag
  * before its future deadline means not yet open, while deadlines and terminal events override an
- * open flag. Compare injected instants directly and format close dates in UTC to avoid shifting
- * midnight values into the previous local day.
+ * open flag. Compare injected instants directly. Given the event timezone, the close date shown is
+ * the event-local day of the last accepted instant, so the page names the last day the form takes
+ * proposals. Callers that pass no timezone keep the earlier UTC day of the stored instant.
  */
 
 export type CfpPublicState = 'not-open-yet' | 'open' | 'closed';
@@ -27,13 +29,23 @@ export type CfpPublicCopy = {
 
 const PAST_TENSE = /\bclosed\b/i;
 
-export function formatCfpCloseDate(date: Date): string {
+export function formatCfpCloseDate(date: Date, timeZone?: string | null): string {
+  const zone = timeZone?.trim() ? validTimeZoneOrNull(timeZone) : null;
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
+    timeZone: zone ?? 'UTC',
+  }).format(zone ? cfpLastAcceptedInstant(date) : date);
+}
+
+function validTimeZoneOrNull(timeZone: string): string | null {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone }).format(0);
+    return timeZone;
+  } catch {
+    return null;
+  }
 }
 
 export type ResolveCfpPublicCopyInput = {
@@ -43,6 +55,8 @@ export type ResolveCfpPublicCopyInput = {
   /** Treat omitted status and end date as neutral when resolving eligibility. */
   status?: string | null;
   endDate?: Date | string | null;
+  /** Event IANA timezone; the close date is shown as a day in this zone. */
+  timezone?: string | null;
 };
 
 export type CfpPublicPresentation =
@@ -65,7 +79,7 @@ export function cfpPublicRevalidationPaths(slug: string): string[] {
 
 export function resolveCfpPublicCopy(input: ResolveCfpPublicCopyInput): CfpPublicCopy {
   const closeDate = normalizeOptionalDate(input.cfpCloseDate);
-  const closeLabel = closeDate ? formatCfpCloseDate(closeDate) : null;
+  const closeLabel = closeDate ? formatCfpCloseDate(closeDate, input.timezone) : null;
   const eligibility = resolveCfpEligibility({
     cfpOpen: input.cfpOpen,
     cfpCloseDate: closeDate,
@@ -191,23 +205,18 @@ function zonedYmd(
   return { year: value('year'), month: value('month'), day: value('day') };
 }
 
-/** Last instant still accepted: the millisecond before the stored close. */
-function lastAcceptedInstant(closeDate: Date): Date {
-  return new Date(closeDate.getTime() - 1);
-}
-
 /** Calendar month of the last accepted millisecond, in the event timezone. */
 function throughMonthYear(closeDate: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-US', {
     month: 'long',
     year: 'numeric',
     timeZone,
-  }).format(lastAcceptedInstant(closeDate));
+  }).format(cfpLastAcceptedInstant(closeDate));
 }
 
 /** Next civil day after lastAccepted. 1 January → "the first of the year". */
 function selectionsAfterLabel(closeDate: Date, timeZone: string): string {
-  const { year, month, day } = zonedYmd(lastAcceptedInstant(closeDate), timeZone);
+  const { year, month, day } = zonedYmd(cfpLastAcceptedInstant(closeDate), timeZone);
   const next = new Date(Date.UTC(year, month - 1, day + 1));
   if (next.getUTCMonth() === 0 && next.getUTCDate() === 1) {
     return 'the first of the year';
