@@ -48,7 +48,9 @@ function providerRefused(error: unknown): boolean {
 
 /**
  * An invitation that stands for this partner and mailbox: accepted, or pending with a provider
- * copy. A pending row with no provider copy was never delivered and covers nobody.
+ * copy. A pending row with no provider copy was never delivered and covers nobody. A sign-in
+ * token is stored before its email is sent, so a token alone is not proof of delivery: it covers
+ * nobody while the recipient row that owns it is still sending or has failed.
  */
 function standingInvite(email: string, link: { id: string; sponsorId: string }, now: Date) {
   return {
@@ -57,7 +59,16 @@ function standingInvite(email: string, link: { id: string; sponsorId: string }, 
       { status: "REDEEMED" as const },
       {
         status: "PENDING" as const, revokedAt: null, expiresAt: { gt: now },
-        OR: [{ clerkInvitationId: { not: null } }, { clerkSignInTokenId: { not: null } }],
+        OR: [
+          { clerkInvitationId: { not: null } },
+          {
+            clerkSignInTokenId: { not: null },
+            OR: [
+              { communityPartnerOrganizer: { is: null } },
+              { communityPartnerOrganizer: { deliveryState: { notIn: ["SENDING" as const, "FAILED" as const] } } },
+            ],
+          },
+        ],
       },
     ],
   };
@@ -339,13 +350,31 @@ export async function deliverApprovedOrganizers(
   return tally;
 }
 
-/** Applications that still hold queued recipients, oldest decision first. */
-export async function listApplicationsAwaitingDelivery(take = 50) {
+/**
+ * Applications that still hold queued recipients, oldest decision first. Pass the last row of one
+ * page as `after` to read the next, so applications that stay queued behind an issue limit cannot
+ * keep later ones out of a sweep.
+ */
+export async function listApplicationsAwaitingDelivery(
+  take = 50,
+  after?: { id: string; reviewedAt: Date | null },
+) {
+  // Ascending order puts a missing decision time last.
+  const later = !after ? {} : after.reviewedAt === null
+    ? { reviewedAt: null, id: { gt: after.id } }
+    : { OR: [
+      { reviewedAt: { gt: after.reviewedAt } },
+      { reviewedAt: after.reviewedAt, id: { gt: after.id } },
+      { reviewedAt: null },
+    ] };
   return prisma.communityPartnerApplication.findMany({
     // Queued recipients only. The sweep recovers interrupted claims into the queue first, and a
     // claim waiting for a person never holds a place in this batch.
-    where: { status: "APPROVED", event: { demoMode: false }, organizers: { some: { deliveryState: "QUEUED" } } },
-    select: { id: true, eventId: true }, orderBy: [{ reviewedAt: "asc" }, { id: "asc" }], take,
+    where: {
+      status: "APPROVED", event: { demoMode: false }, organizers: { some: { deliveryState: "QUEUED" } },
+      ...later,
+    },
+    select: { id: true, eventId: true, reviewedAt: true }, orderBy: [{ reviewedAt: "asc" }, { id: "asc" }], take,
   });
 }
 

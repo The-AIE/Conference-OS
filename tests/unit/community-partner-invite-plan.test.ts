@@ -135,6 +135,21 @@ it("rechecks approval, demo, contact eligibility and tier", () => {
   expect(plan(row)).toBe("blocked");
 });
 
+it("does not call a fresh claim busy when its invitation was revoked, accepted or is out of scope", () => {
+  const row = recipient();
+  row.deliveryState = "SENDING";
+  row.deliveryClaimedAt = now;
+  expect(plan(row)).toBe("busy");
+  row.invite!.revokedAt = now;
+  expect(plan(row)).toBe("revoked");
+  row.invite!.revokedAt = null;
+  row.invite!.status = "REDEEMED";
+  expect(plan(row)).toBe("redeemed");
+  row.invite!.status = "PENDING";
+  row.invite!.eventSponsorId = "other-link";
+  expect(plan(row)).toBe("blocked");
+});
+
 it("fences another retry, a replacement link and erasure independently", () => {
   const row = recipient();
   const first = deliveryFence(row);

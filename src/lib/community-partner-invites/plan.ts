@@ -54,15 +54,20 @@ export function deliveryPlan(row: Recipient, scope: DeliveryScope, now: Date, st
       (row.deliveryState === "SENDING") !== (row.deliveryClaimedAt !== null) ||
       !Number.isFinite(now.getTime())) return "blocked";
 
-  if (row.deliveryState === "SENDING" && row.deliveryClaimedAt &&
-      !(row.deliveryClaimedAt < staleBefore && staleBefore < now)) return "busy";
-
+  // Scope, revocation and redemption come before "busy". A retry claim holds the invitation it
+  // started with, and that invitation can be revoked or accepted while the claim is fresh.
   if (invite) {
     if (invite.eventSponsorId !== link.id || invite.sponsorId !== link.sponsorId ||
         invite.email !== row.email) return "blocked";
     if (invite.revokedAt || invite.status === "REVOKED") return "revoked";
     if (invite.redeemedAt || invite.status === "REDEEMED" || invite.completedAt ||
         invite.clerkUserId !== null || invite.wizardStep === "complete") return "redeemed";
+  }
+
+  if (row.deliveryState === "SENDING" && row.deliveryClaimedAt &&
+      !(row.deliveryClaimedAt < staleBefore && staleBefore < now)) return "busy";
+
+  if (invite) {
     if (row.deliveryState === "SENDING") return "reconcile";
     if (row.deliveryState === "QUEUED") return "blocked";
     if (invite.status === "EXPIRED" || invite.expiresAt <= now) return "retry";

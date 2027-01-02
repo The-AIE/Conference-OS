@@ -254,7 +254,7 @@ Open the approved application. Each organizer shows one status:
 
 | Status | Meaning |
 |---|---|
-| Invitation waiting to be sent | Queued. It is sent within about 15 minutes. |
+| Invitation waiting to be sent | Queued. The queue is checked every 15 minutes. An address that has reached its invitation limit waits until the limit allows another. |
 | Sending invitation | Being sent now. |
 | Invitation sent | Sent and not yet accepted. It is valid for 24 hours. |
 | Invitation accepted | The organizer has signed in. |
@@ -262,7 +262,7 @@ Open the approved application. Each organizer shows one status:
 | Invitation expired | It was not accepted within 24 hours. You can retry. |
 | Invitation revoked | It was withdrawn. It is not sent again from here. |
 | Already invited for this partner | Another application named the same person for the same partner, and that invitation stands. No second one is sent. |
-| Needs checking before it can be resent | The sign-in service did not answer, so it is not known whether an invitation went out. It is not resent automatically. Ask the organizer whether one arrived, or contact support. |
+| Needs checking before it can be resent | Sending was interrupted or got no clear answer, so it is not known whether an invitation went out. It is not resent automatically. Ask the organizer whether one arrived, or contact support. |
 
 Select **Retry invitation** beside a failed or expired invitation to send a
 new one. The old invitation stops working. A retry is refused, with nothing

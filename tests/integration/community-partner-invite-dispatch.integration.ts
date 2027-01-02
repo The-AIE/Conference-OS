@@ -390,6 +390,90 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     expect(statuses.sort()).toEqual([["covered", false], ["sent", false]]);
   }, 120_000);
 
+  it("does not count a sign-in link that was stored but not delivered as covering a second application", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const shared = f.address();
+    const one = await f.approved(link, [shared]);
+    const oneScope = { eventId: link.eventId, applicationId: one.application.id, organizerId: one.organizers[0]!.id };
+    // A worker claimed the first recipient, stored a sign-in token on its invitation and stopped
+    // before the email went out.
+    const claimed = await claimQueuedOrganizer(oneScope);
+    expect(claimed).not.toBeNull();
+    const stored = await f.db.partnerOnboardingInvite.create({ data: {
+      sponsorId: f.sponsorId, eventSponsorId: link.id, email: shared, clerkKind: "SIGN_IN_TOKEN",
+      clerkSignInTokenId: "tok_" + randomUUID(), expiresAt: new Date(Date.now() + 60 * 60 * 1000), issuedByUserId: f.owner.id,
+      createdAt: new Date(Date.now() - 20 * 60 * 1000),
+    } });
+    await f.db.communityPartnerOrganizer.update({ where: { id: oneScope.organizerId }, data: { inviteId: stored.id } });
+
+    const two = await f.approved(link, [shared]);
+    const { ports, calls } = provider({ accounts: [shared] });
+    // While the first delivery is unresolved, the second recipient waits. Nothing is issued and
+    // it is not marked sent.
+    expect(await deliverApprovedOrganizers(link.eventId, two.application.id, ports))
+      .toMatchObject({ covered: 0, sent: 0, throttled: 1 });
+    expect(await f.row(two.organizers[0]!.id)).toMatchObject({ deliveryState: "QUEUED", inviteId: null });
+    expect(calls.tokens).toEqual([]);
+    expect(calls.mails).toEqual([]);
+
+    // The first delivery is then confirmed failed with its token still stored. That token was
+    // never delivered, so the second recipient gets a link of its own.
+    await f.db.communityPartnerOrganizer.update({
+      where: { id: oneScope.organizerId }, data: { deliveryState: "FAILED", deliveryClaimedAt: null },
+    });
+    expect(await deliverApprovedOrganizers(link.eventId, two.application.id, ports)).toMatchObject({ sent: 1, covered: 0 });
+    expect(calls.mails).toEqual([shared]);
+
+    // A delivered sign-in link still covers a third application: its recipient row is sent.
+    const three = await f.approved(link, [shared]);
+    await f.age(shared, link.id);
+    expect(await deliverApprovedOrganizers(link.eventId, three.application.id, ports)).toMatchObject({ covered: 1, sent: 0 });
+    expect(calls.mails).toEqual([shared]);
+  }, 120_000);
+
+  it("counts a sign-in link issued outside the queue as standing", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const email = f.address();
+    // Issued by the partner onboarding flow, so no recipient row owns it.
+    await f.db.partnerOnboardingInvite.create({ data: {
+      sponsorId: f.sponsorId, eventSponsorId: link.id, email, clerkKind: "SIGN_IN_TOKEN",
+      clerkSignInTokenId: "tok_" + randomUUID(), expiresAt: new Date(Date.now() + 60 * 60 * 1000), issuedByUserId: f.owner.id,
+      createdAt: new Date(Date.now() - 20 * 60 * 1000),
+    } });
+    const { application } = await f.approved(link, [email]);
+    const { ports, calls } = provider({ accounts: [email] });
+    expect(await deliverApprovedOrganizers(link.eventId, application.id, ports)).toMatchObject({ covered: 1, sent: 0 });
+    expect(calls.tokens).toEqual([]);
+  }, 120_000);
+
+  it("pages through waiting applications so blocked ones do not hide later ones", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const ids: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const { application } = await f.approved(link, [f.address()]);
+      await f.db.communityPartnerApplication.update({
+        where: { id: application.id }, data: { reviewedAt: new Date(Date.UTC(2026, 0, 1, 0, index < 2 ? 0 : 1)) },
+      });
+      ids.push(application.id);
+    }
+    // The first two share a decision time, so the id breaks the tie.
+    const expected = [...ids.slice(0, 2).sort(), ids[2]!];
+    const mine = (rows: { id: string }[]) => rows.filter(row => ids.includes(row.id)).map(row => row.id);
+    const seen: string[] = [];
+    let after: { id: string; reviewedAt: Date | null } | undefined;
+    for (let page = 0; page < 500; page += 1) {
+      const rows = await listApplicationsAwaitingDelivery(1, after);
+      if (rows.length === 0) break;
+      seen.push(...mine(rows));
+      after = rows[0];
+    }
+    // Every application is reached once, in decision order, although none of them left the queue.
+    expect(seen).toEqual(expected);
+  }, 120_000);
+
   it("issues nothing when the shared limit refuses, and leaves the recipient queued", async () => {
     const f = await fixture();
     const link = await f.event();

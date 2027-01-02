@@ -24,6 +24,9 @@ const log = createLogger("community-partner-invite-delivery");
 
 export const COMMUNITY_PARTNER_APPROVED_EVENT = "partners/application.approved";
 export const COMMUNITY_PARTNER_INVITE_SWEEP_CRON_ID = "community-partner-invite-sweep";
+/** One sweep reads at most this many applications: 20 pages of 50. */
+const SWEEP_PAGE_SIZE = 50;
+const SWEEP_MAX_PAGES = 20;
 
 /** One delivery request per application. Inngest drops a repeat of the same id for 24 hours. */
 export function communityPartnerApprovedEventId(applicationId: string) {
@@ -59,18 +62,27 @@ export async function runCommunityPartnerDelivery(data: unknown) {
 export async function runCommunityPartnerSweep() {
   // Interrupted claims of every event go back to the queue first, so their applications are selected below.
   await requeueInterruptedClaims();
-  const waiting = await listApplicationsAwaitingDelivery();
   let sent = 0;
-  for (const application of waiting) {
-    try {
-      sent += (await deliverApprovedOrganizers(application.eventId, application.id)).sent;
-    } catch (error) {
-      log.error("Community partner sweep stopped for one application", undefined, {
-        name: error instanceof Error ? error.name : "unknown",
-      });
+  let applications = 0;
+  let after: { id: string; reviewedAt: Date | null } | undefined;
+  // Page by decision time. An application that stays queued behind an issue limit is passed over
+  // on the next page instead of filling the first one on every sweep.
+  for (let page = 0; page < SWEEP_MAX_PAGES; page += 1) {
+    const waiting = await listApplicationsAwaitingDelivery(SWEEP_PAGE_SIZE, after);
+    for (const application of waiting) {
+      applications += 1;
+      try {
+        sent += (await deliverApprovedOrganizers(application.eventId, application.id)).sent;
+      } catch (error) {
+        log.error("Community partner sweep stopped for one application", undefined, {
+          name: error instanceof Error ? error.name : "unknown",
+        });
+      }
     }
+    if (waiting.length < SWEEP_PAGE_SIZE) break;
+    after = waiting[waiting.length - 1];
   }
-  return { applications: waiting.length, sent };
+  return { applications, sent };
 }
 
 export const communityPartnerInviteDelivery = inngest.createFunction(
