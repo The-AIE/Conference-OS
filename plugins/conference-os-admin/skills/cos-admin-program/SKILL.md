@@ -40,6 +40,34 @@ cos-admin-messaging, cos-admin-reports. Lifecycle: cos-run-cfp, cos-run-schedule
    then write. `created: false` means that person is already listed.
 10. Report the actual tool result after each write; never fabricate audit proof.
 
+## Check the published schedule without making changes
+
+For “Which published talks might conflict?”, confirm the event ID and slug.
+In hosts that can run the bundled JavaScript, use the connected MCP client.
+
+```js
+import { checkPublishedProgram } from './check-published.mjs';
+const report = await checkPublishedProgram(client, { eventId, slug });
+```
+
+The helper checks `tools/list`, confirms the event with `get_event_info`, and
+calls `list_sessions` without track or day filters. If scripts are unavailable,
+perform the same reads and checks manually. Stop if the event cannot be
+confirmed or a read is unavailable. Never infer an empty schedule from a failed read.
+
+- Link to `href` on the connected organizer site. Identify sessions by ID.
+  `published-only` covers returned published sessions. `empty` means no published
+  rows. For `partial`, report skipped rows or a truncated list (first 100 pairs).
+- For overlapping intervals, flag matching primary speaker names and matching
+  room names unless known floors differ. Consecutive slots do not overlap.
+  Verify identities on the board. Shared names can refer to different people.
+- For a speaker clash, propose another time. For a room clash alone, propose
+  another room. Verify availability on the board before naming a replacement.
+  Show sessions with missing room or speaker labels as questions for staff.
+- Always check drafts, co-presenters, travel time, response deadlines and
+  confirmations in the organizer UI. The tool omits these. Do not publish,
+  move sessions, send messages or change CFP status during this check.
+
 ## Guardrails
 
 - Confirm the target event ID before every write.
