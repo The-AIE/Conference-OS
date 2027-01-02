@@ -176,6 +176,7 @@ describe("public booth page isolation guard", () => {
     source(
       "src/app/(public)/events/[eventSlug]/sponsors/[eventSponsorId]/sponsor-detail-view.tsx"
     ),
+    source("src/lib/event-sponsor-rollout-read.ts"),
   ].join("\n");
 
   it("builds props via toPublicSponsorBoothView (public-safe projection)", () => {
