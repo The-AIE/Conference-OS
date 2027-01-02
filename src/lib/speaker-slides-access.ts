@@ -54,6 +54,7 @@ export async function persistSpeakerSlidesUpload(input: {
   sessionId: string;
   providerUrl: string;
   expectedUpdatedAt: string;
+  expectedSessionSlidesUrl: string | null;
 }) {
   const serveUrl = speakerSlidesServeUrl(input.sessionId);
   return prisma.$transaction(async (tx) => {
@@ -63,8 +64,13 @@ export async function persistSpeakerSlidesUpload(input: {
       where: { id: input.submissionId },
       select: { sessionId: true, updatedAt: true },
     });
-    if (!row || row.sessionId !== input.sessionId) return null;
+    const session = await tx.session.findUnique({
+      where: { id: input.sessionId },
+      select: { slidesUrl: true },
+    });
+    if (!row || row.sessionId !== input.sessionId || !session) return null;
     if (row.updatedAt.toISOString() !== input.expectedUpdatedAt) return null;
+    if (session.slidesUrl !== input.expectedSessionSlidesUrl) return null;
     const updatedAt = new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1));
     await tx.session.update({
       where: { id: input.sessionId },

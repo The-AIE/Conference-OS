@@ -11,11 +11,13 @@ import { UploadButton } from '@/lib/uploadthing';
 export function SpeakerSlidesUploader({
   submissionId,
   expectedUpdatedAt,
+  expectedSessionSlidesUrl,
   slidesUrl,
   onUploaded,
 }: {
   submissionId: string;
   expectedUpdatedAt: string;
+  expectedSessionSlidesUrl: string | null;
   slidesUrl: string;
   onUploaded: (url: string, updatedAt: string) => void;
 }) {
@@ -35,7 +37,7 @@ export function SpeakerSlidesUploader({
       <div className={pending ? 'pointer-events-none opacity-50' : '[&_label]:cursor-pointer'}>
         <UploadButton
           endpoint="speakerSlides"
-          input={{ submissionId, expectedUpdatedAt }}
+          input={{ submissionId, expectedUpdatedAt, expectedSessionSlidesUrl }}
           onUploadBegin={() => {
             setPending(true);
             setError(null);

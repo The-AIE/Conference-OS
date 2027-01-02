@@ -388,7 +388,9 @@ export async function saveSpeakerSessionEdit(
         title: fields.talkTitle,
         description,
         slidesUrl,
-        sessionType: sessionTypeForTalkFormat(fields.talkFormat),
+        sessionType: fields.talkFormat !== row.talkFormat
+          ? sessionTypeForTalkFormat(fields.talkFormat)
+          : session.sessionType,
       }
       : null;
 

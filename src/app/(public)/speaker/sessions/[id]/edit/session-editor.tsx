@@ -145,6 +145,7 @@ export function SessionEditor({ editor }: { editor: SessionEditorModel }) {
           <SpeakerSlidesUploader
             submissionId={initial.submissionId}
             expectedUpdatedAt={expectedUpdatedAt}
+            expectedSessionSlidesUrl={expectedSession?.slidesUrl ?? null}
             slidesUrl={slidesUrl}
             onUploaded={(url, updatedAt) => {
               setSlidesUrl(url);

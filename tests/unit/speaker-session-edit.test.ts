@@ -214,6 +214,25 @@ describe('session edit ownership writes', () => {
     }));
   });
 
+  it('keeps an organizer session type when the speaker does not change format', async () => {
+    state.findFirst.mockResolvedValue({
+      ...ownedTalk,
+      session: { ...ownedTalk.session, sessionType: 'KEYNOTE' },
+    });
+    state.findUnique.mockResolvedValue({
+      ...ownedTalk,
+      session: { ...ownedTalk.session, sessionType: 'KEYNOTE' },
+    });
+    const result = await editSpeakerSession({
+      ...input,
+      expectedSession: { ...input.expectedSession, sessionType: 'KEYNOTE' },
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(state.sessionUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sessionType: 'KEYNOTE' }),
+    }));
+  });
+
   it('refuses a save when the linked session changed under the editor', async () => {
     state.findUnique.mockResolvedValue({
       ...ownedTalk,

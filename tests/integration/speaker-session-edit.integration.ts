@@ -91,6 +91,21 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
       title: fields.talkTitle, description: fields.description, slidesUrl: fields.slidesUrl,
       sessionType: 'WORKSHOP', speakerClerkUserId: 'speaker',
     });
+    const preserved = await fixture('CONFIRMED', 'format-speaker');
+    await preserved.db.session.update({
+      where: { id: preserved.session.id },
+      data: { sessionType: 'KEYNOTE' },
+    });
+    state.actor.mockResolvedValue({
+      id: 'format-speaker', email: undefined, verifiedEmails: [], role: 'attendee',
+    });
+    expect(await editSpeakerSession({
+      ...preserved.request,
+      expectedSession: { ...preserved.request.expectedSession, sessionType: 'KEYNOTE' },
+      fields: { ...preserved.request.fields, talkFormat: 'SESSION' },
+    })).toMatchObject({ ok: true });
+    expect(await preserved.db.session.findUniqueOrThrow({ where: { id: preserved.session.id } }))
+      .toMatchObject({ sessionType: 'KEYNOTE' });
     const audits = await db.auditLog.findMany({ where: { entityId: submission.id } });
     expect(audits).toHaveLength(1);
     expect(audits[0]).toMatchObject({ action: 'SPEAKER_SESSION_EDIT', actorId: 'speaker' });
@@ -135,6 +150,7 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
     const saved = await persistSpeakerSlidesUpload({
       submissionId: submission.id, sessionId: session.id, providerUrl,
       expectedUpdatedAt: submission.updatedAt.toISOString(),
+      expectedSessionSlidesUrl: session.slidesUrl,
     });
     expect(saved?.serveUrl).toBe(speakerSlidesServeUrl(session.id));
     expect(await db.cfpSubmission.findUniqueOrThrow({ where: { id: submission.id } }))
@@ -149,6 +165,20 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
       actor: { id: 'other-speaker', email: undefined, verifiedEmails: [] },
       sessionId: session.id, eventId: session.eventId, submissionId: submission.id, published: false,
     })).toBe(false);
+    const other = await fixture('CONFIRMED', 'other-speaker');
+    await other.db.session.update({
+      where: { id: other.session.id },
+      data: { slidesUrl: 'https://cdn.example/organizer-deck.pdf' },
+    });
+    expect(await persistSpeakerSlidesUpload({
+      submissionId: other.submission.id,
+      sessionId: other.session.id,
+      providerUrl: 'https://utfs.io/f/speaker-slides-late',
+      expectedUpdatedAt: other.submission.updatedAt.toISOString(),
+      expectedSessionSlidesUrl: other.session.slidesUrl,
+    })).toBeNull();
+    expect(await other.db.session.findUniqueOrThrow({ where: { id: other.session.id } }))
+      .toMatchObject({ slidesUrl: 'https://cdn.example/organizer-deck.pdf' });
   });
 
   it('keeps pre-cutoff proposal editing unchanged and refuses session edits while the CFP is open', async () => {

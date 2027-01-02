@@ -47,7 +47,7 @@ const SPEAKER = {
 const UPDATED_AT = '2027-01-02T12:00:00.000Z';
 
 type MiddlewareFn = (args: {
-  input: { submissionId: string; expectedUpdatedAt: string };
+  input: { submissionId: string; expectedUpdatedAt: string; expectedSessionSlidesUrl: string | null };
   files: Array<{ name: string; size: number; type: string }>;
 }) => Promise<Record<string, unknown>>;
 
@@ -60,6 +60,7 @@ type CompleteFn = (args: {
     sessionId: string;
     eventId: string;
     expectedUpdatedAt: string;
+    expectedSessionSlidesUrl: string | null;
   };
   file: { key: string; name: string; size: number; type: string; url: string; ufsUrl: string };
 }) => Promise<Record<string, unknown>>;
@@ -80,6 +81,7 @@ const metadata = {
   sessionId: 'session-1',
   eventId: 'event-1',
   expectedUpdatedAt: UPDATED_AT,
+  expectedSessionSlidesUrl: null,
 };
 
 describe('speakerSlides UploadThing route', () => {
@@ -101,7 +103,7 @@ describe('speakerSlides UploadThing route', () => {
 
   it('lets a non-admin owner start and finish a slides upload', async () => {
     const meta = await middleware()({
-      input: { submissionId: 'talk-1', expectedUpdatedAt: UPDATED_AT },
+      input: { submissionId: 'talk-1', expectedUpdatedAt: UPDATED_AT, expectedSessionSlidesUrl: null },
       files: [{ name: 'deck.pdf', size: 2048, type: 'application/pdf' }],
     });
     expect(meta).toEqual(expect.objectContaining({
@@ -124,6 +126,7 @@ describe('speakerSlides UploadThing route', () => {
       sessionId: 'session-1',
       providerUrl: 'https://utfs.io/f/ut_slides_ok',
       expectedUpdatedAt: UPDATED_AT,
+      expectedSessionSlidesUrl: null,
     });
   });
 
@@ -147,14 +150,14 @@ describe('speakerSlides UploadThing route', () => {
   it('denies a cross-speaker upload before presign', async () => {
     mocks.authorizeSpeakerSlidesUpload.mockResolvedValue(null);
     await expect(middleware()({
-      input: { submissionId: 'talk-other', expectedUpdatedAt: UPDATED_AT },
+      input: { submissionId: 'talk-other', expectedUpdatedAt: UPDATED_AT, expectedSessionSlidesUrl: null },
       files: [{ name: 'deck.pdf', size: 2048, type: 'application/pdf' }],
     })).rejects.toThrow(/Unauthorized/i);
   });
 
   it('rejects an oversized file before presign', async () => {
     await expect(middleware()({
-      input: { submissionId: 'talk-1', expectedUpdatedAt: UPDATED_AT },
+      input: { submissionId: 'talk-1', expectedUpdatedAt: UPDATED_AT, expectedSessionSlidesUrl: null },
       files: [{ name: 'deck.pdf', size: SPEAKER_SLIDES_MAX_BYTES + 1, type: 'application/pdf' }],
     })).rejects.toThrow(/byte/i);
     expect(mocks.authorizeSpeakerSlidesUpload).not.toHaveBeenCalled();

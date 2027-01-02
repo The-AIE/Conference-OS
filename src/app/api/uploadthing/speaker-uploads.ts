@@ -102,6 +102,7 @@ export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
   .input(z.object({
     submissionId: z.string().trim().min(1).max(200),
     expectedUpdatedAt: z.iso.datetime({ precision: 3 }),
+    expectedSessionSlidesUrl: z.string().max(2_048).nullable(),
   }).strict())
   .middleware(async ({ input, files }) => {
     const user = await requireSpeakerUploader();
@@ -121,6 +122,7 @@ export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
       sessionId: target.sessionId,
       eventId: target.eventId,
       expectedUpdatedAt: target.updatedAt,
+      expectedSessionSlidesUrl: input.expectedSessionSlidesUrl,
       [UTFiles]: files.map((file) => ({
         ...file,
         customId: speakerSlidesStorageKey(target.sessionId, user.id),
@@ -172,6 +174,7 @@ export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
       sessionId: metadata.sessionId,
       providerUrl: url,
       expectedUpdatedAt: metadata.expectedUpdatedAt,
+      expectedSessionSlidesUrl: metadata.expectedSessionSlidesUrl,
     });
     if (!saved) {
       return rejectUploadedFile(file.key, { ok: false as const, error: 'This talk changed. Reload and try again.' });
