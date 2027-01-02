@@ -32,6 +32,8 @@ const PRE_APPLY_PRISMA = "model Fixture { id String @id }\n";
 type Case = {
   name: string;
   expected: boolean;
+  applyExpected?: boolean;
+  restoreError?: RegExp;
   sameHistory?: boolean;
   clean?: boolean;
   mutateCapture?: (dir: string) => void;
@@ -154,6 +156,31 @@ describeWithPostgres("neon rehearsal restore-ledger full-row", (getDb) => {
             }),
         },
         {
+          name: "post-delete fingerprint drift rolls back deletion and trigger write",
+          expected: false,
+          applyExpected: true,
+          restoreError: /preexisting ledger row removed or changed/,
+          mutate: async (q) => {
+            await q(`
+              CREATE FUNCTION pg_temp.mutate_ledger_baseline_after_delete()
+              RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN
+                UPDATE public."_prisma_migrations"
+                SET logs = 'synthetic trigger mutation'
+                WHERE id = '${id(1)}';
+                RETURN OLD;
+              END;
+              $$
+            `);
+            await q(`
+              CREATE TRIGGER mutate_ledger_baseline_after_delete
+              AFTER DELETE ON public."_prisma_migrations"
+              FOR EACH ROW WHEN (OLD.id = '${id(10)}')
+              EXECUTE FUNCTION pg_temp.mutate_ledger_baseline_after_delete()
+            `);
+          },
+        },
+        {
           name: "inconsistent captured applied-name set",
           expected: false,
           mutateCapture: (dir) =>
@@ -225,11 +252,16 @@ describeWithPostgres("neon rehearsal restore-ledger full-row", (getDb) => {
           }
           expect(await snapshot()).toEqual(preRestore);
           let restoredSucceeded = false;
+          let restoreFailure: unknown;
           try {
             await runRestoreLedger(args);
             restoredSucceeded = true;
-          } catch {
-            restoredSucceeded = false;
+          } catch (error) {
+            restoreFailure = error;
+          }
+          if (testCase.restoreError) {
+            expect(restoreFailure).toBeInstanceOf(Error);
+            expect((restoreFailure as Error).message).toMatch(testCase.restoreError);
           }
           const after = await snapshot();
           expect({
@@ -241,7 +273,7 @@ describeWithPostgres("neon rehearsal restore-ledger full-row", (getDb) => {
             ),
           }).toEqual({
             name: testCase.name,
-            appliedSucceeded: testCase.expected,
+            appliedSucceeded: testCase.applyExpected ?? testCase.expected,
             restoredSucceeded: testCase.expected,
             preserved: true,
           });
