@@ -4,7 +4,7 @@
  */
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Loader2, MailWarning, XCircle } from 'lucide-react';
 import type { VerifyOutcome } from '@/lib/registration-verify';
@@ -55,12 +55,17 @@ export default function VerifyEmailClient({
       : { status: 'done', outcome: 'invalid', message: NO_TOKEN_MESSAGE }
   );
 
+  // Strict Mode can replay the mount effect. Both subscriptions must observe
+  // the same one-use action, while a separate visit gets its own request.
+  const verification = useRef<ReturnType<typeof verifyEmailTokenAction> | null>(null);
+
   useEffect(() => {
     // Skip requests with no token: they cannot succeed and should not consume a rate-limit slot or
     // BotID check.
     if (!token) return;
     let cancelled = false;
-    verifyEmailTokenAction({ eventSlug, token })
+    verification.current ??= verifyEmailTokenAction({ eventSlug, token });
+    verification.current
       .then((result) => {
         if (!cancelled) setState({ status: 'done', ...result });
       })
