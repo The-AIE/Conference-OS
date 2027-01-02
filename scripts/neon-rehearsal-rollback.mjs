@@ -3147,7 +3147,16 @@ export async function runRestoreLedger(input) {
     pending
   );
 
+  // Both independently persisted views must describe the same pre-apply ledger
+  // before any write. In particular, a shape-valid but contradictory applied
+  // name set must not be discovered only after the restore commits.
+  assertAppliedSetEquals(
+    baselineSnapshot.filter((row) => row.finished && !row.rolledBack).map((row) => row.name),
+    baselineApplied,
+    "pre-apply applied set"
+  );
   let deleted = 0;
+  let liveApplied = [];
   try {
     deleted = await withLedgerTransaction(input.query, async () => {
       const liveSnapshot = await readFullLedgerSnapshot(
@@ -3169,6 +3178,11 @@ export async function runRestoreLedger(input) {
         env.DATABASE_URL ?? ""
       );
       assertRestoredFullLedger(baselineSnapshot, restoredSnapshot);
+      liveApplied = await readAppliedMigrationNames(
+        input.query,
+        env.DATABASE_URL ?? ""
+      );
+      assertAppliedSetEquals(liveApplied, baselineApplied, "pre-apply applied set");
       return newIds.length;
     });
   } catch (error) {
@@ -3177,17 +3191,6 @@ export async function runRestoreLedger(input) {
     throw error;
   }
   log(`NEON_REHEARSAL_LEDGER_RESTORE_DELETED=${deleted}`);
-  const liveApplied = await readAppliedMigrationNames(
-    input.query,
-    env.DATABASE_URL ?? ""
-  );
-  try {
-    assertAppliedSetEquals(liveApplied, baselineApplied, "pre-apply applied set");
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    emitError(log, message);
-    throw error;
-  }
   log("NEON_REHEARSAL_LEDGER_RESTORED_OK");
   log("NEON_REHEARSAL_LEDGER_RESTORE_END");
   return { pending, liveApplied };

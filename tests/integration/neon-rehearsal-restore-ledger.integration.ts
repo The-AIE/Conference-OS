@@ -15,6 +15,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { expect, it } from "vitest";
 import {
+  LEDGER_BASELINE_APPLIED_FILE,
   runAssertLedgerApplied,
   runAttestPendingLedger,
   runRestoreLedger,
@@ -33,6 +34,7 @@ type Case = {
   expected: boolean;
   sameHistory?: boolean;
   clean?: boolean;
+  mutateCapture?: (dir: string) => void;
   mutate?: (query: (sql: string, args?: unknown[]) => Promise<{ rows: unknown[] }>) => Promise<void>;
 };
 
@@ -151,6 +153,12 @@ describeWithPostgres("neon rehearsal restore-ledger full-row", (getDb) => {
               rolledBack: true,
             }),
         },
+        {
+          name: "inconsistent captured applied-name set",
+          expected: false,
+          mutateCapture: (dir) =>
+            writeFileSync(join(dir, LEDGER_BASELINE_APPLIED_FILE), "[]\n"),
+        },
       ];
 
       let passed = 0;
@@ -204,22 +212,37 @@ describeWithPostgres("neon rehearsal restore-ledger full-row", (getDb) => {
           expect(persisted).not.toMatch(/synthetic prior failed attempt/);
           await insertRow(10, NEXT);
           if (testCase.mutate) await testCase.mutate(query);
+          testCase.mutateCapture?.(dir);
           const preRestore = await snapshot();
-          let succeeded = false;
+
+          // Exercise both commands independently, even when the first refuses.
+          let appliedSucceeded = false;
           try {
             await runAssertLedgerApplied(args);
-            await runRestoreLedger(args);
-            succeeded = true;
+            appliedSucceeded = true;
           } catch {
-            succeeded = false;
+            appliedSucceeded = false;
+          }
+          expect(await snapshot()).toEqual(preRestore);
+          let restoredSucceeded = false;
+          try {
+            await runRestoreLedger(args);
+            restoredSucceeded = true;
+          } catch {
+            restoredSucceeded = false;
           }
           const after = await snapshot();
-          const preserved = succeeded
-            ? JSON.stringify(after) === JSON.stringify(baseline)
-            : JSON.stringify(after) === JSON.stringify(preRestore);
-          expect({ name: testCase.name, succeeded, preserved }).toEqual({
+          expect({
             name: testCase.name,
-            succeeded: testCase.expected,
+            appliedSucceeded,
+            restoredSucceeded,
+            preserved: JSON.stringify(after) === JSON.stringify(
+              testCase.expected ? baseline : preRestore
+            ),
+          }).toEqual({
+            name: testCase.name,
+            appliedSucceeded: testCase.expected,
+            restoredSucceeded: testCase.expected,
             preserved: true,
           });
           if (testCase.sameHistory) {
