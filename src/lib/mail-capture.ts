@@ -90,6 +90,9 @@ export function isMailCaptureStoreEnabled(env: MailCaptureEnv = process.env): bo
 }
 
 export function resolveMailDeliveryPolicy(env: MailCaptureEnv = process.env): MailDeliveryPolicy {
+  const mode = envToken(env.MAIL_CAPTURE_MODE);
+  // A typo such as "caputre" must not fall through to production delivery.
+  if (mode && mode !== MAIL_CAPTURE_MODE_CAPTURE) return { action: 'fail_closed' };
   if (!isMailCaptureRequired(env)) return { action: 'send' };
   if (isMailCaptureModeEnabled(env)) return { action: 'capture' };
   const redirectTo = resolveMailCaptureRedirect(env);

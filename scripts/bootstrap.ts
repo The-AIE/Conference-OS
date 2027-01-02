@@ -25,6 +25,7 @@ export { vercelSuppliesPublicAppUrl };
 import template from '../config/install-database-map.json';
 import { resolveOperatorIdentifiers } from './lib/operator-identifiers.mjs';
 import { isUsableSender } from '../src/lib/resend';
+import { isAllowlistedCaptureMailbox } from '../src/lib/mail-capture';
 let databaseChecks: typeof import('../src/lib/database-url') | undefined;
 import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from '../src/lib/analytics-ids';
 import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
@@ -181,7 +182,7 @@ const CHECKS: Check[] = [
     validate: v => v.trim().toLowerCase() === 'capture' ? null : 'must be capture when set' },
   { key: 'MAIL_CAPTURE_TO', level: 'feature', feature: 'Non-production mail redirect',
     hint: 'Allowlisted test inbox. Outside production, sendEmail rewrites every recipient to this mailbox when MAIL_CAPTURE_MODE is not capture.',
-    validate: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()) ? null : 'must be a single mailbox address' },
+    validate: v => isAllowlistedCaptureMailbox(v) ? null : 'must be a single mailbox address' },
   { key: 'RESEND_WEBHOOK_SECRET', level: 'feature', feature: 'Email bounce/complaint + support inbound',
     hint: 'resend.com → Webhooks → endpoints /api/webhooks/resend and /api/inbound-email; copy signing secret (#97 / #877).' },
   { key: 'SUPPORT_INBOUND_DOMAIN', level: 'feature', feature: 'Support desk inbound email',

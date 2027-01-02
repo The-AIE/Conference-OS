@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { isNextControlFlowError } from '@/lib/api-validation';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
+import { timingSafeCompare } from '@/lib/hmac-signing-secret';
 import { isMailCaptureReadable, listCapturedMail } from '@/lib/mail-capture';
 
 /**
@@ -23,8 +23,7 @@ function verifyCronSecret(
   if (!provided || !expected) return false;
   const prefix = 'Bearer ';
   const token = provided.startsWith(prefix) ? provided.slice(prefix.length) : provided;
-  if (token.length !== expected.length) return false;
-  return timingSafeEqual(Buffer.from(token), Buffer.from(expected));
+  return timingSafeCompare(token, expected);
 }
 
 export async function GET(request: Request) {

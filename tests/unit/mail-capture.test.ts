@@ -65,6 +65,15 @@ describe('non-production mail capture policy', () => {
     ).toEqual({ action: 'capture' });
   });
 
+  it('fails closed when MAIL_CAPTURE_MODE is set to an unknown value', () => {
+    expect(
+      resolveMailDeliveryPolicy({ VERCEL_ENV: 'production', MAIL_CAPTURE_MODE: 'caputre' })
+    ).toEqual({ action: 'fail_closed' });
+    expect(
+      resolveMailDeliveryPolicy({ VERCEL_ENV: 'preview', MAIL_CAPTURE_MODE: 'redirect' })
+    ).toEqual({ action: 'fail_closed' });
+  });
+
   it('redirects only to a single allowlisted MAIL_CAPTURE_TO mailbox', () => {
     expect(
       resolveMailDeliveryPolicy({
@@ -76,6 +85,12 @@ describe('non-production mail capture policy', () => {
       resolveMailDeliveryPolicy({
         VERCEL_ENV: 'preview',
         MAIL_CAPTURE_TO: 'not-an-email',
+      })
+    ).toEqual({ action: 'fail_closed' });
+    expect(
+      resolveMailDeliveryPolicy({
+        VERCEL_ENV: 'preview',
+        MAIL_CAPTURE_TO: 'sink@-example.com',
       })
     ).toEqual({ action: 'fail_closed' });
   });

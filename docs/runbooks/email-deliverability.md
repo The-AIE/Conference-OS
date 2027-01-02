@@ -12,7 +12,8 @@ record shapes to paste once Resend issues them.
 `MAIL_CAPTURE_MODE=capture`, `sendEmail` never delivers to the original
 recipient. Set `MAIL_CAPTURE_MODE=capture` to store the message in memory
 (readable by tests and `GET /api/mail-capture` with
-`Authorization: Bearer $CRON_SECRET`), or set `MAIL_CAPTURE_TO` to one
+`Authorization: Bearer $CRON_SECRET`; the read returns the serving
+instance's in-memory captures), or set `MAIL_CAPTURE_TO` to one
 allowlisted test inbox. If neither is set outside production, the send fails
 closed. A missing `RESEND_API_KEY` skip is not a capture.  
 **Default From identity in code today:**

@@ -51,6 +51,15 @@ it('refuses an unauthenticated capture read', async () => {
   expect(response.status).toBe(401);
 });
 
+it('returns 401 when the bearer token has the same character length but a different byte length', async () => {
+  const response = await GET(
+    new Request('http://localhost/api/mail-capture', {
+      headers: { authorization: `Bearer ${'é'.repeat(SECRET.length)}` },
+    })
+  );
+  expect(response.status).toBe(401);
+});
+
 it('hides the capture sink in production unless capture mode is explicit', async () => {
   vi.stubEnv('VERCEL_ENV', 'production');
   vi.stubEnv('MAIL_CAPTURE_MODE', '');
