@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   requirePageActor: vi.fn(),
   loadSpeakerPortalTalks: vi.fn(),
   loadSpeakerSubmissions: vi.fn(),
+  loadSpeakerSessionEditLinks: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -24,6 +25,10 @@ vi.mock('@/lib/speaker-submissions', () => ({
 
 vi.mock('@/lib/speaker-portal', () => ({
   loadSpeakerPortalTalks: mocks.loadSpeakerPortalTalks,
+}));
+
+vi.mock('@/lib/speaker-session-edit', () => ({
+  loadSpeakerSessionEditLinks: mocks.loadSpeakerSessionEditLinks,
 }));
 
 vi.mock('@/app/(public)/speaker/headshot-uploader', () => ({
@@ -83,6 +88,7 @@ describe('speaker portal page (#818)', () => {
     vi.clearAllMocks();
     mocks.requirePageActor.mockResolvedValue(actor);
     mocks.loadSpeakerSubmissions.mockResolvedValue({ rows: [], partial: false });
+    mocks.loadSpeakerSessionEditLinks.mockResolvedValue([]);
   });
 
   it('lists editable and read-only proposals without giving them talk controls', async () => {
@@ -150,6 +156,24 @@ describe('speaker portal page (#818)', () => {
     expect(markup).toContain('speaker-checklist-talk-a');
     expect(markup).toContain('speaker-checklist-talk-b');
     expect(markup).toContain('Opening this page does not');
+    expect(markup).not.toContain('Edit session');
+  });
+
+  it('offers session editing after the CFP cutoff for owned and co-presented talks', async () => {
+    mocks.loadSpeakerPortalTalks.mockResolvedValue([
+      talk('talk-a', 'Harbor Forum', 'Harbor keynote', 'CONFIRMED'),
+    ]);
+    mocks.loadSpeakerSessionEditLinks.mockResolvedValue([
+      { id: 'talk-a', talkTitle: 'Harbor keynote', status: 'CONFIRMED',
+        eventName: 'Harbor Forum', canEdit: true, reason: null, ownedTalk: true },
+      { id: 'talk-c', talkTitle: 'Shared workshop', status: 'ACCEPTED',
+        eventName: 'Harbor Forum', canEdit: true, reason: null, ownedTalk: false },
+    ]);
+    const markup = renderToStaticMarkup(await SpeakerPage());
+    expect(markup).toContain('href="/speaker/sessions/talk-a/edit"');
+    expect(markup).toContain('Sessions you co-present');
+    expect(markup).toContain('Shared workshop');
+    expect(markup).toContain('href="/speaker/sessions/talk-c/edit"');
   });
 
   it('explains a demo invitation without asking the speaker to verify email', async () => {

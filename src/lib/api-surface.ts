@@ -687,6 +687,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
       { method: "GET", summary: "Public VAPID key for web-push", auth: "none" },
     ],
   },
+  { path: "/api/speaker/sessions/{sessionId}/slides", source: "src/app/api/speaker/sessions/[sessionId]/slides/route.ts", audience: "public", operations: [{ method: "GET", summary: "Download a session slides file", auth: "none" }] },
 
   // ── Status ──────────────────────────────────────────────────────────
   {
@@ -754,11 +755,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     source: "src/app/api/track/route.ts",
     audience: "public",
     operations: [
-      {
-        method: "POST",
-        summary: "Lightweight analytics event ingest",
-        auth: "rate_limited_public",
-      },
+      { method: "POST", summary: "Lightweight analytics event ingest", auth: "rate_limited_public" },
     ],
   },
   {

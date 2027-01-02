@@ -172,6 +172,7 @@ export const ROUTE_AUTH_INVENTORY: Record<string, RouteAuthGuardType> = {
   "src/app/api/public/session-card-data/route.ts": "event_password",
   "src/app/api/push/subscribe/route.ts": "clerk_session",
   "src/app/api/push/vapid-key/route.ts": "public",
+  "src/app/api/speaker/sessions/[sessionId]/slides/route.ts": "event_password",
   "src/app/api/status/route.ts": "public",
   "src/app/api/subscribe/route.ts": "public",
   "src/app/api/support/chat/route.ts": "event_password",

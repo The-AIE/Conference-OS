@@ -7,6 +7,7 @@ import { requirePageActor } from '@/lib/auth';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
 import { logError } from '@/lib/logger';
 import { loadSpeakerPortalTalks } from '@/lib/speaker-portal';
+import { loadSpeakerSessionEditLinks } from '@/lib/speaker-session-edit';
 import { loadSpeakerSubmissions } from '@/lib/speaker-submissions';
 import { SubmissionList, statusLabel } from './submission-list';
 import { SpeakerHeadshotUploader } from './headshot-uploader';
@@ -39,13 +40,19 @@ function invitationCopy(
 
 export default async function SpeakerPage() {
   const actor = await requirePageActor('/speaker');
-  const [talks, submissions] = await Promise.all([
+  const [talks, submissions, sessionEdits] = await Promise.all([
     loadSpeakerPortalTalks(actor),
     loadSpeakerSubmissions(actor).catch(error => {
       logError('Speaker portal submission list unavailable', error);
       return null;
     }),
+    loadSpeakerSessionEditLinks(actor).catch(error => {
+      logError('Speaker portal session edit list unavailable', error);
+      return [];
+    }),
   ]);
+  const sessionEditById = new Map(sessionEdits.map(link => [link.id, link]));
+  const coPresenterEdits = sessionEdits.filter(link => !link.ownedTalk);
 
   return (
     <main className="mx-auto w-full max-w-2xl px-4 py-10 sm:px-6">
@@ -114,6 +121,16 @@ export default async function SpeakerPage() {
                   {deadline ? (
                     <p className="mt-1 text-sm text-gray-700">{deadline}</p>
                   ) : null}
+                  {sessionEditById.get(talk.id)?.canEdit ? (
+                    <p className="mt-2">
+                      <Link
+                        href={`/speaker/sessions/${encodeURIComponent(talk.id)}/edit`}
+                        className="text-sm font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
+                      >
+                        Edit session<span className="sr-only"> for {talk.talkTitle}</span>
+                      </Link>
+                    </p>
+                  ) : null}
                   {talk.canRespond ? (
                     <p className="mt-2">
                       <Link
@@ -151,6 +168,34 @@ export default async function SpeakerPage() {
             );
           })}
         </ul>
+      )}
+      {coPresenterEdits.length > 0 && (
+        <>
+          <h2 className="mt-10 text-2xl font-bold tracking-tight text-gray-900">
+            Sessions you co-present
+          </h2>
+          <ul className="mt-6 space-y-4">
+            {coPresenterEdits.map(link => (
+              <li key={link.id} className="rounded-xl border border-gray-200 bg-white p-5">
+                <p className="text-sm font-medium text-gray-600">{link.eventName}</p>
+                <h3 className="mt-1 text-lg font-semibold text-gray-900 [overflow-wrap:anywhere]">
+                  {link.talkTitle}
+                </h3>
+                <p className="mt-2 text-sm text-gray-700">Status: {statusLabel(link.status)}</p>
+                {link.canEdit ? (
+                  <p className="mt-2">
+                    <Link
+                      href={`/speaker/sessions/${encodeURIComponent(link.id)}/edit`}
+                      className="text-sm font-medium text-[#0055FF] hover:underline"
+                    >
+                      Edit session<span className="sr-only"> for {link.talkTitle}</span>
+                    </Link>
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </main>
   );

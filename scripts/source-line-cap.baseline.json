@@ -141,7 +141,7 @@
   },
   {
     "path": "src/app/api/uploadthing/core.ts",
-    "lines": 774
+    "lines": 714
   },
   {
     "path": "src/app/api/webhooks/stripe/route.ts",
@@ -165,7 +165,7 @@
   },
   {
     "path": "src/lib/api-surface.ts",
-    "lines": 1022
+    "lines": 1019
   },
   {
     "path": "src/lib/attendee-messages.ts",
