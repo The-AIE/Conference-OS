@@ -80,6 +80,11 @@ test("a comment that is not an authenticated review of this head does not end th
     reviewerComment({ performed_via_github_app: null }),
     reviewerComment({ performed_via_github_app: { id: 1, slug: "aie-independent-review" } }),
     { user: { login: "coderabbitai[bot]" }, body: `head-sha: ${HEAD}` },
+    // Progress notes from the reviewer itself: no evidence block, no result, or no verdict.
+    reviewerComment({ body: `Reviewing now.\nhead-sha: ${HEAD}` }),
+    reviewerComment({ body: `VERDICT: PASS\nhead-sha: ${HEAD}` }),
+    reviewerComment({ body: `VERDICT: PASS\n<!-- review-evidence:v1\nhead-sha: ${HEAD}\nresult: pending\n-->` }),
+    reviewerComment({ body: `Started.\n<!-- review-evidence:v1\nhead-sha: ${HEAD}\nresult: pass\n-->` }),
   ]) {
     assert.equal(run([pull({ comments: [comment] })]).length, 1, JSON.stringify(comment.user));
     assert.equal(reviewedBy([comment], independentReviewers(TRUST), HEAD).length, 0);

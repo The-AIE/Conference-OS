@@ -934,14 +934,13 @@ async function compareResult(repo, baseSha, headSha) {
   };
 }
 
-async function evaluatePullRequestEvidence({
-  repo,
-  pullNumber,
-  headSha,
-  pullRequest,
-  classification,
-  checkRuns,
-}) {
+// `io` is the GitHub read seam: tests supply fixtures per endpoint so the
+// verdict can be shown to depend on each source the captain fetches.
+export async function evaluatePullRequestEvidence(
+  { repo, pullNumber, headSha, pullRequest, classification, checkRuns },
+  io = { ghJson, ghPaginated }
+) {
+  const { ghJson, ghPaginated } = io;
   const trustConfigPath = fileURLToPath(
     new URL("../.github/review-evidence-trust.json", import.meta.url)
   );

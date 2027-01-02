@@ -14,6 +14,7 @@ import {
   branchUpdateDecision,
   decideMerge,
   evaluateMergeReviewEvidence,
+  evaluatePullRequestEvidence,
   reviewEvidenceEndpoints,
   manifestMajorBumps,
   ownerLoginFromRequiredCheckWorkflow,
@@ -1467,11 +1468,77 @@ test("the captain reads the same review sources as the status job", () => {
     reviews: "repos/The-AIE/conference-os/pulls/968/reviews?per_page=100",
     reviewComments: "repos/The-AIE/conference-os/pulls/968/comments?per_page=100",
   });
-  // The evaluation must pass both on; naming the endpoints is not enough.
-  const source = readFileSync(new URL("./merge-on-green.mjs", import.meta.url), "utf8");
-  const call = source.slice(source.indexOf("return evaluateMergeReviewEvidence({"));
-  assert.match(call.slice(0, call.indexOf("});")), /\breviews,\s+reviewComments,/);
 });
+
+// The captain's own fetch-and-evaluate path, with GitHub replaced by fixtures
+// keyed on the endpoint, so a source that is not fetched or not forwarded
+// changes the verdict.
+async function captainEvidence({ reviews = [], reviewComments = [] } = {}) {
+  const endpoints = reviewEvidenceEndpoints(REPOSITORY, 1234);
+  const lists = {
+    [endpoints.comments]: [independentComment()],
+    [endpoints.reviews]: reviews,
+    [endpoints.reviewComments]: reviewComments,
+    [`repos/${REPOSITORY}/pulls/1234/commits?per_page=100`]: [
+      { sha: HEAD_SHA, commit: { message: "feat: x\n\nAgent-Vendor: claude" } },
+    ],
+  };
+  return evaluatePullRequestEvidence(
+    {
+      repo: REPOSITORY,
+      pullNumber: 1234,
+      headSha: HEAD_SHA,
+      pullRequest: routinePullRequest(),
+      classification: routineClassification(),
+      checkRuns: greenChecks(),
+    },
+    {
+      ghPaginated: async (path) => {
+        assert.ok(path in lists, `unexpected list read: ${path}`);
+        return lists[path];
+      },
+      ghJson: async (path) => {
+        assert.equal(path, `repos/${REPOSITORY}/commits/${HEAD_SHA}`);
+        return {
+          author: { login: "cos-agent-lanes[bot]" },
+          committer: { login: "cos-agent-lanes[bot]" },
+        };
+      },
+    }
+  );
+}
+
+test("the captain's verdict depends on pull-request reviews and inline review comments", async () => {
+  const baseline = await captainEvidence();
+  assert.equal(baseline.pass, true, baseline.reason);
+  assert.equal(baseline.independentReview.pass, true);
+
+  // Only a pull-request review says no.
+  const rejectedByReview = await captainEvidence({
+    reviews: [
+      { id: 701, user: { login: "coderabbitai[bot]", type: "Bot" }, state: "CHANGES_REQUESTED", commit_id: HEAD_SHA },
+    ],
+  });
+  assert.equal(rejectedByReview.pass, false);
+  assert.equal(rejectedByReview.evidenceType, "trusted-rejection");
+  assert.equal(rejectedByReview.evidenceId, "701");
+
+  // Only an inline review comment says no.
+  const rejectedInline = await captainEvidence({
+    reviewComments: [
+      {
+        id: 702,
+        user: { login: "devin-ai-integration[bot]", type: "Bot" },
+        performed_via_github_app: { id: 811515, slug: "devin-ai-integration" },
+        commit_id: HEAD_SHA,
+      },
+    ],
+  });
+  assert.equal(rejectedInline.pass, false);
+  assert.equal(rejectedInline.evidenceType, "trusted-rejection");
+  assert.equal(rejectedInline.evidenceId, "702");
+});
+
 
 test("checks and statuses belonging to another head are ignored", () => {
   const otherHead = "c".repeat(40);

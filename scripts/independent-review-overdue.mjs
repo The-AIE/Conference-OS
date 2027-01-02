@@ -34,16 +34,29 @@ export function independentReviewers(trustConfig) {
 }
 
 // A reviewer has answered this head when an authenticated comment of its own
-// names the head SHA in a review-evidence marker, whatever the verdict.
+// carries a review-evidence block for the head with a pass or fail result and
+// a VERDICT line. A progress note that only mentions the head is not an answer.
+const EVIDENCE_BLOCK = /<!--\s*review-evidence:v1\b([\s\S]*?)-->/gi;
+
+export function isVerdictFor(body, headSha) {
+  const text = String(body ?? "");
+  if (!/^\s*VERDICT:\s*\S+/im.test(text)) return false;
+  for (const match of text.matchAll(EVIDENCE_BLOCK)) {
+    const head = /^\s*head-sha:\s*([0-9a-f]{40})\s*$/im.exec(match[1]);
+    const result = /^\s*result:\s*(pass|fail)\s*$/im.exec(match[1]);
+    if (head && result && lower(head[1]) === lower(headSha)) return true;
+  }
+  return false;
+}
+
 export function reviewedBy(comments, reviewers, headSha) {
-  const marker = `head-sha: ${lower(headSha)}`;
   return reviewers.filter((provider) =>
     (comments ?? []).some(
       (comment) =>
         lower(comment?.user?.login) === lower(provider.actor) &&
         Number(comment?.performed_via_github_app?.id) === Number(provider.appId) &&
         comment?.performed_via_github_app?.slug === provider.appSlug &&
-        lower(comment?.body).includes(marker)
+        isVerdictFor(comment?.body, headSha)
     )
   );
 }
