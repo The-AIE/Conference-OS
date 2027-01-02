@@ -66,6 +66,9 @@ describeWithPostgres("sponsor pass assignment (#882)", getDb => {
       vi.stubEnv("VERCEL_URL", "preview.example.test");
       vi.stubEnv("RESEND_FROM_EMAIL", "fixture@sender.example.org.testunit");
       vi.stubEnv("RESEND_API_KEY", "synthetic-no-network");
+      // Preview must not deliver to the assignee. Redirect keeps the mocked
+      // provider in the loop while rewriting the recipient.
+      vi.stubEnv("MAIL_CAPTURE_TO", "sink@example-mail.org");
       inbox.send.mockReset().mockResolvedValue({ data: { id: "accepted" }, error: null });
       inbox.wait.mockReset();
       const { eventId, eventSponsorId } = f.scope;
@@ -94,7 +97,7 @@ describeWithPostgres("sponsor pass assignment (#882)", getDb => {
         expect(inbox.wait).toHaveBeenCalledTimes(2);
         expect(inbox.send).toHaveBeenCalledTimes(mode === "withdrawn" ? 1 : 2);
         const message = inbox.send.mock.calls.at(-1)![0];
-        expect(message.to).toBe(first.email);
+        expect(message.to).toBe("sink@example-mail.org");
         const link = message.text.split("\n").at(-1);
         expect(link.startsWith(origin + "/events/")).toBe(true);
         expect(message.html.includes('href="' + link + '"')).toBe(true);

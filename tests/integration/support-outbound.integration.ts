@@ -10,7 +10,7 @@ vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: async () => 'organizer-test' }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/resend-rate-limit', () => ({ waitForResendSendSlot: async () => undefined }));
-vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: state.log }) }));
+vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: state.log, warn: state.log }) }));
 import { sendSupportCaseReply } from '@/lib/support/outbound';
 import { replyToSupportCaseAction } from '@/app/(admin)/organizer/events/[slug]/support/actions/cases';
 
@@ -22,6 +22,9 @@ describeWithPostgres('Support reply delivery outcomes through the real Resend ad
     state.fetch.mockReset(); state.log.mockReset();
     vi.stubGlobal('fetch', state.fetch);
     vi.stubEnv('RESEND_API_KEY', 'test-key');
+    // These proofs exercise the real adapter against a mocked fetch. Production
+    // delivery is the path that still calls Resend.
+    vi.stubEnv('VERCEL_ENV', 'production');
     const event = await db.event.create({ data: {
       slug: randomUUID(), name: 'Reply proof', startDate: new Date(), endDate: new Date(),
     } });

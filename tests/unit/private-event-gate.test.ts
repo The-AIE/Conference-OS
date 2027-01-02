@@ -178,6 +178,9 @@ expect((await speaker(req)).status).toBe(200);expect(fetch.mock.calls[0][1].head
 if(slug.length>80)expect(name).not.toBe(`cos_evt_access_${slug}`);
 fetch.mockClear();req.cookies.delete(name);expect((await speaker(req)).status).toBe(502);expect(fetch.mock.calls[0][1].headers.cookie).toBe('');
 });
+it('exempts the cron-secret mail capture sink from the private event gate',()=>{
+expect(EVENT_API_ACCESS_EXCEPTIONS['src/app/api/mail-capture/route.ts']).toMatch(/Cron secret/);
+});
 it('keeps unsafe speaker slugs rejected while sharing sanitized cookie names',async()=>{
 expect(cookieName('unsafe.slug')).toBe('cos_evt_access_unsafe_slug');const fetch=mockCardFetch();
 expect((await speaker(requestFor('/api/og/speaker-card?eventSlug=unsafe.slug&sessionId=session'))).status).toBe(400);expect(fetch).not.toHaveBeenCalled();
