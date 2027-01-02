@@ -14,7 +14,9 @@ import { validateSafeFreeText } from '@/lib/input-security';
 import { resolvePublicSponsorLogoUrl } from '@/lib/sponsor-logo';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 
-const DISALLOWED = /[<>\p{Cc}\p{Cs}\p{Bidi_Control}]/u;
+/** Characters no page text may hold. */
+export const PAGE_TEXT_DISALLOWED = /[<>\p{Cc}\p{Cs}\p{Bidi_Control}]/u;
+const DISALLOWED = PAGE_TEXT_DISALLOWED;
 
 const text = (max: number, multiline = false) =>
   z.string().max(max)
