@@ -1,0 +1,308 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import "server-only";
+import { prisma } from "@/lib/db";
+import { createLogger } from "@/lib/logger";
+import {
+  deliveryFence, deliveryPlan, deliverySelect, type DeliveryScope,
+} from "@/lib/community-partner-invite-plan";
+import { claimOrganizerRetry, claimQueuedOrganizer } from "@/lib/community-partner-invites";
+import {
+  decideIssueThrottle, expiresAtFrom, invitationPublicMetadata, redeemPathForInvite,
+  PARTNER_ONBOARDING_MAX_ISSUES_PER_EMAIL_24H, PARTNER_ONBOARDING_TTL_MS,
+} from "@/lib/partner-onboarding-core";
+import { createPrismaPartnerOnboardingPorts, type PartnerOnboardingPorts } from "@/lib/partner-onboarding-server";
+import { withSerializableRetry } from "@/lib/prisma-retry";
+
+const log = createLogger("community-partner-invite-dispatch");
+
+/** A claim with no invitation bound after this long was interrupted before any provider call. */
+export const INTERRUPTED_CLAIM_MS = 10 * 60 * 1000;
+
+export type InviteDispatchPorts = Pick<
+  PartnerOnboardingPorts, "origin" | "clerk" | "checkIssueRateLimit" | "sendExistingUserEmail" | "recordIssued"
+>;
+type Claimed = NonNullable<Awaited<ReturnType<typeof claimQueuedOrganizer>>>;
+
+/**
+ * sent: the provider accepted the invitation. covered: the recipient already holds a live or
+ * redeemed invitation for this partner, so nothing new was issued. failed: the provider refused
+ * and nothing was issued. throttled: an issue limit applies; nothing was issued. unknown: the
+ * provider did not answer, so the claim is kept for a person to check. lost: the recipient row
+ * changed under the claim (erasure or a later decision) and nothing was written.
+ */
+export type DispatchOutcome = "sent" | "covered" | "failed" | "throttled" | "unknown" | "lost";
+
+class ClaimLost extends Error {}
+
+/** A provider answer with a status is a definite refusal. No answer at all is not. */
+function providerRefused(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" && status >= 400;
+}
+
+/** Write under the exact claim only. Zero rows means the claim is no longer ours. */
+async function finish(row: Claimed, deliveryState: "QUEUED" | "SENT" | "FAILED") {
+  const done = await prisma.communityPartnerOrganizer.updateMany({
+    where: deliveryFence(row), data: { deliveryState, deliveryClaimedAt: null },
+  });
+  return done.count === 1;
+}
+
+/**
+ * Deliver one claimed recipient. The order is fixed: limits, then bind an invitation to the
+ * recipient under the claim, then the provider. Nothing reaches the provider for a recipient
+ * that is not bound, and a stale worker cannot complete a row that was erased or reclaimed.
+ */
+export async function dispatchClaimedOrganizer(
+  claimed: Claimed,
+  scope: DeliveryScope,
+  action: "resume" | "retry",
+  issuedByUserId: string,
+  ports: InviteDispatchPorts = createPrismaPartnerOnboardingPorts(),
+): Promise<DispatchOutcome> {
+  // Where the recipient returns to when nothing was issued: a first delivery waits in the queue,
+  // a retry stays failed with the invitation it already had.
+  const unissued = action === "resume" ? "QUEUED" as const : "FAILED" as const;
+  const email = claimed.email;
+
+  let existingUser: Awaited<ReturnType<InviteDispatchPorts["clerk"]["findUserByEmail"]>>;
+  try {
+    existingUser = await ports.clerk.findUserByEmail(email);
+  } catch {
+    return await finish(claimed, unissued) ? "failed" : "lost";
+  }
+  // The shared bucket fails closed. A backend error counts as a refusal.
+  const allowed = await ports.checkIssueRateLimit(email, new Date()).catch(() => false);
+  if (!allowed) return await finish(claimed, unissued) ? "throttled" : "lost";
+
+  const clerkKind = existingUser ? "SIGN_IN_TOKEN" as const : "INVITATION" as const;
+  let bound;
+  try {
+    bound = await withSerializableRetry(async tx => {
+      const row = await tx.communityPartnerOrganizer.findFirst({
+        where: deliveryFence(claimed), select: deliverySelect,
+      });
+      const now = new Date();
+      // A fresh claim that is still eligible reads as busy. Anything else is not ours to send.
+      if (!row || deliveryPlan(row, scope, now, now) !== "busy") throw new ClaimLost();
+      const link = row.application.eventSponsor!;
+
+      // One live invitation per partner and mailbox. A second application naming the same person
+      // neither revokes that invitation nor issues another.
+      const live = await tx.partnerOnboardingInvite.findFirst({
+        where: {
+          email, sponsorId: link.sponsorId, eventSponsorId: link.id,
+          ...(row.inviteId ? { id: { not: row.inviteId } } : {}),
+          OR: [{ status: "REDEEMED" }, { status: "PENDING", revokedAt: null, expiresAt: { gt: now } }],
+        },
+        select: { id: true },
+      });
+      const release = async (deliveryState: "QUEUED" | "SENT" | "FAILED") => {
+        const done = await tx.communityPartnerOrganizer.updateMany({
+          where: deliveryFence(row), data: { deliveryState, deliveryClaimedAt: null },
+        });
+        if (done.count !== 1) throw new ClaimLost();
+      };
+      if (live) {
+        await release("SENT");
+        return { kind: "covered" as const };
+      }
+      // The claim checked this limit. Another recipient row for the same mailbox may have issued since.
+      const recent = await tx.partnerOnboardingInvite.findMany({
+        where: { email, createdAt: { gte: new Date(now.getTime() - PARTNER_ONBOARDING_TTL_MS) } },
+        select: { createdAt: true }, orderBy: { createdAt: "desc" }, take: PARTNER_ONBOARDING_MAX_ISSUES_PER_EMAIL_24H,
+      });
+      if (!decideIssueThrottle({
+        recentIssueCount24h: recent.length, lastIssuedAt: recent[0]?.createdAt ?? null, now,
+      }).ok) {
+        await release(unissued);
+        return { kind: "throttled" as const };
+      }
+
+      const invite = await tx.partnerOnboardingInvite.create({
+        data: {
+          sponsorId: link.sponsorId, eventSponsorId: link.id, email, clerkKind,
+          expiresAt: expiresAtFrom(now), issuedByUserId,
+        },
+        select: { id: true },
+      });
+      const previous = row.invite;
+      if (previous && previous.status === "PENDING") {
+        await tx.partnerOnboardingInvite.updateMany({
+          where: { id: previous.id, status: "PENDING" }, data: { status: "REVOKED", revokedAt: now },
+        });
+      }
+      const rebound = await tx.communityPartnerOrganizer.updateMany({
+        where: deliveryFence(row), data: { inviteId: invite.id },
+      });
+      if (rebound.count !== 1) throw new ClaimLost();
+      return {
+        kind: "bound" as const,
+        inviteId: invite.id,
+        eventId: row.application.eventId,
+        sponsorId: link.sponsorId,
+        previous: previous ? {
+          clerkInvitationId: previous.clerkInvitationId, clerkSignInTokenId: previous.clerkSignInTokenId,
+        } : null,
+        row: await tx.communityPartnerOrganizer.findUniqueOrThrow({ where: { id: row.id }, select: deliverySelect }),
+      };
+    }, { classifier: "driver" });
+  } catch (error) {
+    if (error instanceof ClaimLost) return "lost";
+    throw error;
+  }
+  if (bound.kind !== "bound") return bound.kind;
+
+  // The replaced invitation is already revoked in the database. Its provider copy is best effort.
+  if (bound.previous?.clerkInvitationId) {
+    await ports.clerk.revokeInvitation(bound.previous.clerkInvitationId).catch(() => undefined);
+  }
+  if (bound.previous?.clerkSignInTokenId) {
+    await ports.clerk.revokeSignInToken(bound.previous.clerkSignInTokenId).catch(() => undefined);
+  }
+
+  const sponsorship = await prisma.eventSponsor.findUnique({
+    where: { id: bound.row.application.eventSponsorId! },
+    select: { sponsor: { select: { companyName: true } }, event: { select: { name: true } } },
+  });
+  let issued: { clerkInvitationId: string } | { clerkSignInTokenId: string } | null = null;
+  try {
+    if (existingUser) {
+      const token = await ports.clerk.createSignInToken({
+        userId: existingUser.id, expiresInSeconds: Math.floor(PARTNER_ONBOARDING_TTL_MS / 1000),
+      });
+      issued = { clerkSignInTokenId: token.id };
+      await prisma.partnerOnboardingInvite.update({ where: { id: bound.inviteId }, data: issued });
+      const redeemUrl = new URL(redeemPathForInvite(bound.inviteId, "SIGN_IN_TOKEN"), ports.origin());
+      redeemUrl.searchParams.set("__clerk_ticket", token.token);
+      try {
+        await ports.sendExistingUserEmail({
+          inviteId: bound.inviteId, to: email,
+          companyName: sponsorship?.sponsor.companyName ?? "",
+          eventName: sponsorship?.event.name ?? null,
+          signInUrl: redeemUrl.toString(),
+        });
+      } catch {
+        // The link was never delivered. Withdraw it so a retry can issue a new one.
+        const withdrawn = await ports.clerk.revokeSignInToken(token.id).then(() => true, () => false);
+        if (withdrawn) {
+          await prisma.partnerOnboardingInvite.update({
+            where: { id: bound.inviteId }, data: { clerkSignInTokenId: null },
+          });
+        }
+        return await finish(bound.row, "FAILED") ? "failed" : "lost";
+      }
+    } else {
+      const invitation = await ports.clerk.createInvitation({
+        email, expiresInDays: 1,
+        redirectUrl: new URL(redeemPathForInvite(bound.inviteId, "INVITATION"), ports.origin()).toString(),
+        publicMetadata: invitationPublicMetadata({ inviteId: bound.inviteId, sponsorId: bound.sponsorId }),
+      });
+      issued = { clerkInvitationId: invitation.id };
+      await prisma.partnerOnboardingInvite.update({ where: { id: bound.inviteId }, data: issued });
+    }
+  } catch (error) {
+    // Recipient details never reach the log.
+    log.error("Community partner invitation was not issued", undefined, {
+      name: error instanceof Error ? error.name : "unknown", issued: issued !== null,
+    });
+    // A refusal before anything was issued is a confirmed failure. Every other case keeps the
+    // claim, because the provider may have acted.
+    if (!issued && providerRefused(error)) return await finish(bound.row, "FAILED") ? "failed" : "lost";
+    return "unknown";
+  }
+
+  if (!await finish(bound.row, "SENT")) {
+    // Erased or reclaimed while the provider was working. Withdraw what was just issued.
+    if ("clerkInvitationId" in issued) await ports.clerk.revokeInvitation(issued.clerkInvitationId).catch(() => undefined);
+    else await ports.clerk.revokeSignInToken(issued.clerkSignInTokenId).catch(() => undefined);
+    await prisma.partnerOnboardingInvite.updateMany({
+      where: { id: bound.inviteId, status: "PENDING" }, data: { status: "REVOKED", revokedAt: new Date() },
+    });
+    return "lost";
+  }
+  await ports.recordIssued({
+    eventId: bound.eventId, inviteId: bound.inviteId, sponsorId: bound.sponsorId, email,
+  }).catch(() => undefined);
+  return "sent";
+}
+
+/**
+ * Return claims that were interrupted before an invitation was bound to the queue. Binding comes
+ * before every provider call, so such a claim never reached the provider. A claim that holds an
+ * invitation is left alone: the provider may have acted and a person has to check it.
+ */
+export async function requeueInterruptedClaims(eventId: string, now: Date = new Date()) {
+  const done = await prisma.communityPartnerOrganizer.updateMany({
+    where: {
+      deliveryState: "SENDING", inviteId: null,
+      deliveryClaimedAt: {
+        lt: new Date(now.getTime() - INTERRUPTED_CLAIM_MS),
+        gt: new Date(now.getTime() - PARTNER_ONBOARDING_TTL_MS),
+      },
+      application: { eventId, status: "APPROVED" },
+    },
+    data: { deliveryState: "QUEUED", deliveryClaimedAt: null },
+  });
+  return done.count;
+}
+
+/**
+ * Worker entry point. Send every queued recipient of one approved application, each on its own
+ * claim. One recipient failing never stops the others.
+ */
+export async function deliverApprovedOrganizers(
+  eventId: string,
+  applicationId: string,
+  ports: InviteDispatchPorts = createPrismaPartnerOnboardingPorts(),
+): Promise<Record<DispatchOutcome | "skipped", number>> {
+  const tally = { sent: 0, covered: 0, failed: 0, throttled: 0, unknown: 0, lost: 0, skipped: 0 };
+  await requeueInterruptedClaims(eventId);
+  const application = await prisma.communityPartnerApplication.findFirst({
+    where: { id: applicationId, eventId, status: "APPROVED" },
+    select: {
+      reviewedBy: true,
+      organizers: { where: { deliveryState: "QUEUED" }, select: { id: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+    },
+  });
+  if (!application?.reviewedBy) return tally;
+  for (const organizer of application.organizers) {
+    const scope = { eventId, applicationId, organizerId: organizer.id };
+    try {
+      const claimed = await claimQueuedOrganizer(scope);
+      if (!claimed) { tally.skipped += 1; continue; }
+      tally[await dispatchClaimedOrganizer(claimed, scope, "resume", application.reviewedBy, ports)] += 1;
+    } catch (error) {
+      tally.unknown += 1;
+      log.error("Community partner delivery stopped for one recipient", undefined, {
+        name: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+  return tally;
+}
+
+/** Applications of one event that still hold queued recipients, oldest decision first. */
+export async function listApplicationsAwaitingDelivery(take = 50) {
+  return prisma.communityPartnerApplication.findMany({
+    where: { status: "APPROVED", event: { demoMode: false }, organizers: { some: { deliveryState: "QUEUED" } } },
+    select: { id: true, eventId: true }, orderBy: [{ reviewedAt: "asc" }, { id: "asc" }], take,
+  });
+}
+
+/**
+ * Manager entry point. The claim re-authorizes the signed-in manager against the event; the
+ * actor passed here is only recorded as the issuer.
+ */
+export async function retryOrganizerInvite(
+  scope: DeliveryScope,
+  issuedByUserId: string,
+  ports: InviteDispatchPorts = createPrismaPartnerOnboardingPorts(),
+): Promise<DispatchOutcome | "refused"> {
+  const claimed = await claimOrganizerRetry(scope);
+  if (!claimed) return "refused";
+  return dispatchClaimedOrganizer(claimed, scope, "retry", issuedByUserId, ports);
+}

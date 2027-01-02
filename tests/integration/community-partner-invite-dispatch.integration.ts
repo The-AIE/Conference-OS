@@ -1,0 +1,325 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { describeWithPostgres } from "../helpers/postgres-harness";
+
+// The retry entry point runs the real authorization path against EventMember rows in the
+// throwaway database. Only the signed-in identity and the provider ports are synthetic.
+type Actor = { id: string; role: string; email: string | null };
+const state = vi.hoisted(() => ({
+  client: null as unknown,
+  resolved: async (): Promise<unknown> => ({ status: "unauthenticated" }),
+}));
+const session = new AsyncLocalStorage<Actor | null>();
+state.resolved = async () => {
+  const actor = session.getStore();
+  return actor ? { status: "ok", subject: actor.id, actor } : { status: "unauthenticated" };
+};
+vi.mock("@/lib/identity/provider", () => ({
+  getIdentityProvider: () => ({ isConfigured: () => true, resolveFreshActor: () => state.resolved() }),
+}));
+vi.mock("@/lib/db", () => ({ get prisma() { return state.client; } }));
+vi.mock("@/lib/auth", () => ({
+  isIdentityProviderConfigured: () => true,
+  resolveCurrentIdentity: () => state.resolved(),
+  getCurrentUser: async () => null,
+  redirectFailClosed: () => { throw new Error("unexpected redirect"); },
+  redirectToDemoPreviewInterstitial: () => { throw new Error("unexpected redirect"); },
+}));
+
+import {
+  deliverApprovedOrganizers, dispatchClaimedOrganizer, requeueInterruptedClaims, retryOrganizerInvite,
+  INTERRUPTED_CLAIM_MS, type InviteDispatchPorts,
+} from "@/lib/community-partner-invite-dispatch";
+import { claimQueuedOrganizer } from "@/lib/community-partner-invites";
+
+const refusal = () => Object.assign(new Error("refused"), { status: 422 });
+
+describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
+  const cleanups: (() => Promise<void>)[] = [];
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+    state.client = null;
+  });
+
+  /** A provider double that records every effect it was asked for. */
+  function provider(options: {
+    refuse?: string[]; silent?: string[]; accounts?: string[]; mailFails?: boolean; bucket?: boolean;
+    during?: (email: string) => Promise<void>;
+  } = {}) {
+    const calls = { invitations: [] as string[], tokens: [] as string[], mails: [] as string[], revoked: [] as string[] };
+    const ports: InviteDispatchPorts = {
+      origin: () => "https://example.test",
+      checkIssueRateLimit: async () => options.bucket ?? true,
+      recordIssued: async () => undefined,
+      async sendExistingUserEmail(input) {
+        if (options.mailFails) throw new Error("mail unavailable");
+        calls.mails.push(input.to);
+      },
+      clerk: {
+        findUserByEmail: async email => options.accounts?.includes(email) ? { id: "user_" + email, email } : null,
+        async createInvitation(input) {
+          if (options.refuse?.includes(input.email)) throw refusal();
+          if (options.silent?.includes(input.email)) throw new Error("no answer");
+          await options.during?.(input.email);
+          calls.invitations.push(input.email);
+          return { id: "inv_" + randomUUID() };
+        },
+        async createSignInToken(input) {
+          calls.tokens.push(input.userId);
+          return { id: "tok_" + randomUUID(), token: "ticket" };
+        },
+        revokeInvitation: async id => { calls.revoked.push(id); },
+        revokeSignInToken: async id => { calls.revoked.push(id); },
+        ensureSponsorRole: async () => undefined,
+      },
+    };
+    return { ports, calls };
+  }
+
+  async function fixture() {
+    const db = getDb().client as PrismaClient;
+    state.client = db;
+    vi.stubEnv("PARTNER_ONBOARDING_WIZARD_ENABLED", "true");
+    const sponsorId = randomUUID();
+    const eventIds: string[] = [];
+    const owner: Actor = { id: randomUUID(), role: "attendee", email: randomUUID() + "@example.test" };
+    const address = () => randomUUID() + "@example.test";
+    await db.sponsor.create({ data: {
+      id: sponsorId, companyName: "Synthetic Guild", contactName: "Contact", contactEmail: address(),
+    } });
+    cleanups.push(async () => {
+      await db.communityPartnerApplication.deleteMany({ where: { eventId: { in: eventIds } } });
+      await db.partnerOnboardingInvite.deleteMany({ where: { sponsorId } });
+      await db.eventSponsor.deleteMany({ where: { sponsorId } });
+      await db.sponsor.deleteMany({ where: { id: sponsorId } });
+      await db.event.deleteMany({ where: { id: { in: eventIds } } });
+    });
+    async function event() {
+      const id = randomUUID();
+      eventIds.push(id);
+      await db.event.create({ data: {
+        id, slug: id, name: "Synthetic", startDate: new Date(), endDate: new Date(), demoMode: false,
+      } });
+      await db.eventMember.create({ data: { eventId: id, userId: owner.id, email: owner.email!, role: "OWNER" } });
+      const tier = await db.sponsorTier.create({ data: {
+        eventId: id, name: "Community Partner", logoSize: "small", benefits: [], price: 0,
+      } });
+      return db.eventSponsor.create({ data: { eventId: id, sponsorId, tierId: tier.id } });
+    }
+    /** An approved application whose organizers are contacts of the partner and wait in the queue. */
+    async function approved(link: { id: string; eventId: string }, emails: string[]) {
+      const application = await db.communityPartnerApplication.create({ data: {
+        eventId: link.eventId, retryKey: randomUUID(), groupName: "Synthetic", status: "APPROVED",
+        reviewedBy: owner.id, reviewedAt: new Date(), eventSponsorId: link.id,
+      } });
+      const organizers = [];
+      for (const email of emails) {
+        await db.orgPartnerContact.upsert({
+          where: { id: sponsorId + email }, update: {},
+          create: { id: sponsorId + email, sponsorId, name: "Organizer", email, role: "OTHER", isPrimary: false },
+        });
+        organizers.push(await db.communityPartnerOrganizer.create({ data: {
+          applicationId: application.id, name: "Organizer", email, deliveryState: "QUEUED",
+        } }));
+      }
+      return { application, organizers };
+    }
+    const row = (id: string) => db.communityPartnerOrganizer.findUniqueOrThrow({ where: { id }, include: { invite: true } });
+    /** Move every invitation of a mailbox outside the minimum interval between issuances. */
+    const age = (email: string, eventSponsorId: string) => db.partnerOnboardingInvite.updateMany({
+      where: { email, eventSponsorId }, data: { createdAt: new Date(Date.now() - 20 * 60 * 1000) },
+    });
+    return { db, sponsorId, owner, address, event, approved, row, age };
+  }
+
+  it("sends each organizer separately and one refusal does not stop the other", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const [good, bad] = [f.address(), f.address()];
+    const { application, organizers } = await f.approved(link, [bad, good]);
+    const { ports, calls } = provider({ refuse: [bad] });
+
+    expect(await deliverApprovedOrganizers(link.eventId, application.id, ports))
+      .toMatchObject({ sent: 1, failed: 1, unknown: 0, lost: 0 });
+    expect(calls.invitations).toEqual([good]);
+    const [failed, sent] = await Promise.all(organizers.map(o => f.row(o.id)));
+    expect(sent).toMatchObject({ deliveryState: "SENT", deliveryClaimedAt: null });
+    expect(sent.invite).toMatchObject({ status: "PENDING", email: good, eventSponsorId: link.id, issuedByUserId: f.owner.id });
+    expect(sent.invite!.clerkInvitationId).toMatch(/^inv_/);
+    // The refused recipient keeps a bound invitation with no provider copy, so a retry may replace it.
+    expect(failed).toMatchObject({ deliveryState: "FAILED", deliveryClaimedAt: null });
+    expect(failed.invite).toMatchObject({ status: "PENDING", clerkInvitationId: null, clerkSignInTokenId: null });
+
+    // A second worker pass finds nothing queued and sends nothing.
+    expect(await deliverApprovedOrganizers(link.eventId, application.id, ports)).toMatchObject({ sent: 0, failed: 0 });
+    expect(calls.invitations).toEqual([good]);
+  }, 120_000);
+
+  it("retries only a failed recipient, within the limits, and two retries issue once", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const other = await f.event();
+    const [good, bad] = [f.address(), f.address()];
+    const { application, organizers } = await f.approved(link, [good, bad]);
+    // The same partner and mailbox hold a pending invitation in another event.
+    const foreign = await f.db.partnerOnboardingInvite.create({ data: {
+      sponsorId: f.sponsorId, eventSponsorId: other.id, email: bad, issuedByUserId: f.owner.id, clerkKind: "INVITATION",
+      createdAt: new Date(Date.now() - 3 * 3600000), expiresAt: new Date(Date.now() + 3600000),
+    } });
+    const first = provider({ refuse: [bad] });
+    await deliverApprovedOrganizers(link.eventId, application.id, first.ports);
+    const scope = (organizerId: string) => ({ eventId: link.eventId, applicationId: application.id, organizerId });
+    const { ports, calls } = provider();
+    const retry = (organizerId: string) => session.run(f.owner, () => retryOrganizerInvite(scope(organizerId), f.owner.id, ports));
+
+    // Sent recipients are never resent.
+    expect(await retry(organizers[0]!.id)).toBe("refused");
+    // The failed attempt was seconds ago: the minimum interval between issuances still applies.
+    expect(await retry(organizers[1]!.id)).toBe("refused");
+    // A signed-out caller and a manager of another event are refused before anything is read.
+    expect(await retryOrganizerInvite(scope(organizers[1]!.id), f.owner.id, ports)).toBe("refused");
+    expect(await session.run(f.owner, () => retryOrganizerInvite(
+      { ...scope(organizers[1]!.id), eventId: other.eventId }, f.owner.id, ports,
+    ))).toBe("refused");
+    expect(calls.invitations).toEqual([]);
+
+    await f.age(bad, link.id);
+    const failedInvite = (await f.row(organizers[1]!.id)).invite!;
+    const results = await Promise.all([retry(organizers[1]!.id), retry(organizers[1]!.id)]);
+    expect(results.filter(result => result === "sent")).toHaveLength(1);
+    expect(results.filter(result => result === "refused")).toHaveLength(1);
+    expect(calls.invitations).toEqual([bad]);
+    const after = await f.row(organizers[1]!.id);
+    expect(after).toMatchObject({ deliveryState: "SENT", deliveryClaimedAt: null });
+    expect(after.invite!.id).not.toBe(failedInvite.id);
+    expect(await f.db.partnerOnboardingInvite.findUniqueOrThrow({ where: { id: failedInvite.id } }))
+      .toMatchObject({ status: "REVOKED" });
+    // The other event's invitation is exactly as it was.
+    expect(await f.db.partnerOnboardingInvite.findUniqueOrThrow({ where: { id: foreign.id } })).toEqual(foreign);
+    expect(await retry(organizers[1]!.id)).toBe("refused");
+  }, 120_000);
+
+  it("resumes a claim interrupted before binding and leaves an unanswered provider call alone", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const [interrupted, unanswered] = [f.address(), f.address()];
+    const { application, organizers } = await f.approved(link, [interrupted, unanswered]);
+    // A worker claimed the first recipient and died before it bound an invitation.
+    await f.db.communityPartnerOrganizer.update({ where: { id: organizers[0]!.id }, data: {
+      deliveryState: "SENDING", deliveryClaimedAt: new Date(Date.now() - INTERRUPTED_CLAIM_MS - 60_000),
+    } });
+    const { ports, calls } = provider({ silent: [unanswered] });
+    expect(await deliverApprovedOrganizers(link.eventId, application.id, ports))
+      .toMatchObject({ sent: 1, unknown: 1 });
+    expect(calls.invitations).toEqual([interrupted]);
+    expect(await f.row(organizers[0]!.id)).toMatchObject({ deliveryState: "SENT" });
+
+    // No answer from the provider: the claim and its bound invitation stay for a person to check.
+    const held = await f.row(organizers[1]!.id);
+    expect(held.deliveryState).toBe("SENDING");
+    expect(held.invite).toMatchObject({ status: "PENDING", clerkInvitationId: null });
+    await f.db.communityPartnerOrganizer.update({ where: { id: held.id }, data: {
+      deliveryClaimedAt: new Date(Date.now() - INTERRUPTED_CLAIM_MS - 60_000),
+    } });
+    expect(await requeueInterruptedClaims(link.eventId)).toBe(0);
+    const again = provider();
+    expect(await deliverApprovedOrganizers(link.eventId, application.id, again.ports)).toMatchObject({ sent: 0 });
+    expect(await session.run(f.owner, () => retryOrganizerInvite(
+      { eventId: link.eventId, applicationId: application.id, organizerId: held.id }, f.owner.id, again.ports,
+    ))).toBe("refused");
+    expect(again.calls.invitations).toEqual([]);
+    expect((await f.row(held.id)).deliveryState).toBe("SENDING");
+  }, 120_000);
+
+  it("issues one invitation when two applications name the same person for one partner", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const shared = f.address();
+    const one = await f.approved(link, [shared]);
+    const two = await f.approved(link, [shared]);
+    const { ports, calls } = provider();
+    const tallies = await Promise.all([
+      deliverApprovedOrganizers(link.eventId, one.application.id, ports),
+      deliverApprovedOrganizers(link.eventId, two.application.id, ports),
+    ]);
+    expect(tallies.reduce((sum, tally) => sum + tally.sent, 0)).toBe(1);
+    expect(tallies.reduce((sum, tally) => sum + tally.covered + tally.throttled + tally.skipped, 0)).toBe(1);
+    expect(calls.invitations).toEqual([shared]);
+    const invites = await f.db.partnerOnboardingInvite.findMany({ where: { email: shared } });
+    expect(invites).toHaveLength(1);
+    expect(invites[0]).toMatchObject({ status: "PENDING", revokedAt: null });
+    // Whichever row lost the race waits out the minimum interval, then is settled on a later
+    // pass as covered by the invitation that exists. No second invitation is issued.
+    await f.age(shared, link.id);
+    await deliverApprovedOrganizers(link.eventId, one.application.id, ports);
+    await deliverApprovedOrganizers(link.eventId, two.application.id, ports);
+    expect(calls.invitations).toEqual([shared]);
+    expect(await f.db.partnerOnboardingInvite.count({ where: { email: shared } })).toBe(1);
+    const rows = await Promise.all([one, two].map(item => f.row(item.organizers[0]!.id)));
+    expect(rows.map(item => item.deliveryState)).toEqual(["SENT", "SENT"]);
+    expect(rows.filter(item => item.inviteId).length).toBe(1);
+  }, 120_000);
+
+  it("issues nothing when the shared limit refuses, and leaves the recipient queued", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const { application, organizers } = await f.approved(link, [f.address()]);
+    const { ports, calls } = provider({ bucket: false });
+    expect(await deliverApprovedOrganizers(link.eventId, application.id, ports)).toMatchObject({ throttled: 1, sent: 0 });
+    expect(calls.invitations).toEqual([]);
+    expect(await f.row(organizers[0]!.id)).toMatchObject({ deliveryState: "QUEUED", deliveryClaimedAt: null, inviteId: null });
+    expect(await f.db.partnerOnboardingInvite.count({ where: { sponsorId: f.sponsorId } })).toBe(0);
+  }, 120_000);
+
+  it("withdraws a sign-in link whose email was not delivered so a retry can issue a new one", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const email = f.address();
+    const { application, organizers } = await f.approved(link, [email]);
+    const broken = provider({ accounts: [email], mailFails: true });
+    expect(await deliverApprovedOrganizers(link.eventId, application.id, broken.ports)).toMatchObject({ failed: 1 });
+    expect(broken.calls.tokens).toHaveLength(1);
+    expect(broken.calls.revoked).toHaveLength(1);
+    const failed = await f.row(organizers[0]!.id);
+    expect(failed).toMatchObject({ deliveryState: "FAILED" });
+    expect(failed.invite).toMatchObject({ clerkKind: "SIGN_IN_TOKEN", clerkSignInTokenId: null });
+
+    await f.age(email, link.id);
+    const working = provider({ accounts: [email] });
+    expect(await session.run(f.owner, () => retryOrganizerInvite(
+      { eventId: link.eventId, applicationId: application.id, organizerId: failed.id }, f.owner.id, working.ports,
+    ))).toBe("sent");
+    expect(working.calls.mails).toEqual([email]);
+    // An existing account gets a sign-in link. No second account is invited.
+    expect(working.calls.invitations).toEqual([]);
+    expect((await f.row(failed.id)).invite!.clerkSignInTokenId).toMatch(/^tok_/);
+  }, 120_000);
+
+  it("writes nothing over a recipient erased during the provider call and withdraws the invitation", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const email = f.address();
+    const { application, organizers } = await f.approved(link, [email]);
+    const scope = { eventId: link.eventId, applicationId: application.id, organizerId: organizers[0]!.id };
+    const { ports, calls } = provider({ during: async () => {
+      await f.db.communityPartnerOrganizer.update({ where: { id: scope.organizerId }, data: {
+        email: randomUUID() + "@example.invalid", name: "Redacted",
+        deliveryState: null, deliveryClaimedAt: null, inviteId: null,
+      } });
+    } });
+    const claimed = await claimQueuedOrganizer(scope);
+    if (!claimed) throw new Error("Missing delivery claim");
+    expect(await dispatchClaimedOrganizer(claimed, scope, "resume", f.owner.id, ports)).toBe("lost");
+    expect(calls.revoked).toHaveLength(1);
+    expect(await f.row(scope.organizerId)).toMatchObject({ deliveryState: null, inviteId: null, name: "Redacted" });
+    expect(await f.db.partnerOnboardingInvite.findMany({ where: { email } }))
+      .toEqual([expect.objectContaining({ status: "REVOKED" })]);
+  }, 120_000);
+});
