@@ -107,6 +107,11 @@ Single and bulk organizer updates display that same warning, including when the
 provider accepted the email but its delivery log could not be updated.
 Check provider delivery records before arranging any manual follow-up.
 
+For each accepted talk, check the send time of its original acceptance
+invitation. The speaker portal uses that invitation to calculate the seven-day
+response deadline. A later message does not extend the deadline or create a
+response link if the invitation was never sent.
+
 ## Build the schedule
 
 1. Open **Program → Schedule**.

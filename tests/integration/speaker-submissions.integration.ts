@@ -9,7 +9,7 @@ import { expect, it, vi } from 'vitest';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { loadSpeakerSubmissions } from '@/lib/speaker-submissions';
 import { loadSpeakerPortalTalks } from '@/lib/speaker-portal';
-import { respondToSpeakerInvitation } from '@/lib/speaker-response';
+import { loadSpeakerInvitation, respondToSpeakerInvitation } from '@/lib/speaker-response';
 
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
@@ -111,5 +111,42 @@ describeWithPostgres('speaker submission list (#864)', getDb => {
     await checkWithdrawals();
     expect((await loadSpeakerSubmissions({ ...actor, id: 'someone-else' })).rows).toEqual([]);
     expect(await loadSpeakerPortalTalks(actor)).toMatchObject([{ id: pending.id, canRespond: true }]);
+  });
+
+  it('keeps the portal deadline tied to the same acceptance notice as the speaker response route', async () => {
+    const { actor, db, createEvent, submit, email } = fixture();
+    const event = await createEvent('Deadline fixture');
+    const original = await submit(event.id, 'ACCEPTED');
+    const missing = await submit(event.id, 'ACCEPTED');
+    const recent = await submit(event.id, 'ACCEPTED');
+    const now = new Date();
+    const DAY = 86_400_000;
+    async function sent(talkId: string, id: string, daysAgo: number) {
+      const sentAt = new Date(now.getTime() - daysAgo * DAY);
+      return db.speakerComm.create({ data: {
+        id, cfpSubmissionId: talkId, eventId: event.id, recipientEmail: email,
+        recipientName: 'Ada', commType: 'CFP_ACCEPTED', subject: 'Test', body: 'Test',
+        status: 'SENT', sentAt, createdAt: sentAt,
+      } });
+    }
+    await sent(original.id, 'cfp-accepted-' + original.id, 8);
+    await sent(original.id, 'cfp-accepted-' + randomUUID(), 1);
+    await sent(missing.id, randomUUID(), 1);
+    await sent(recent.id, 'cfp-accepted-' + recent.id, 3);
+    const talks = await loadSpeakerPortalTalks(actor, now);
+    const response = await loadSpeakerInvitation(original.id, actor);
+    const pending = await loadSpeakerInvitation(recent.id, actor);
+    expect(response?.window.state).toBe('overdue');
+    expect(pending?.window.state).toBe('pending');
+    expect(await loadSpeakerInvitation(missing.id, actor)).toBeNull();
+    expect.soft(talks.find(t => t.id === original.id)).toMatchObject({
+      canRespond: false, invitation: response!.window,
+    });
+    expect.soft(talks.find(t => t.id === missing.id)).toMatchObject({
+      canRespond: false, invitation: { state: 'inactive' },
+    });
+    expect(talks.find(t => t.id === recent.id)).toMatchObject({
+      canRespond: true, invitation: pending!.window,
+    });
   });
 });
