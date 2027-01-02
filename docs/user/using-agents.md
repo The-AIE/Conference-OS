@@ -127,6 +127,16 @@ Example prompts:
 > "Show the pipeline for this event and dry-run moving Acme to PROPOSAL."  
 > "Add a follow-up task on that sponsor deal — dry-run first."
 
+## Daily staff brief
+
+Ask **“What needs attention today?”** with the event name and time zone.
+The `cos-admin-reports` skill can list overdue tasks in active projects and
+link to open and pending support cases. A task due today becomes overdue
+tomorrow in the event time zone. Snoozed cases stay out of the brief.
+Use the organizer support queue’s **SLA: Breached** filter to verify missed
+response deadlines. The brief marks incomplete or unavailable results and
+does not send messages or change records.
+
 ## Write receipts
 The seven tools `create_track`, `create_speaker`, `unlink_speaker_from_session`,
 `create_venue`, `update_venue`, `create_room`, and `update_room` return a `receipt`
