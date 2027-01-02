@@ -1,6 +1,8 @@
 ## Issue
 
-Closes #
+<!-- Use Closes #N only if this PR fully resolves the genuine owner-opened issue; otherwise use Refs #N. A private ticket alias is not sufficient. Before claiming work, verify the issue with node scripts/merge-intake-preflight.mjs --issue N; before requesting review, verify the actual PR with --pr N. If no qualifying issue exists, ask for one before spending CI/review capacity. This is an intake check, not merge approval. -->
+
+Refs #
 
 ## Change
 

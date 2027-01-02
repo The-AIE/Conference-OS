@@ -25,9 +25,20 @@ How to report, and which version is supported, is in
    the committed schema with `npx prisma migrate deploy` and start
    the app with `npm run dev` (port 3111). The same steps are in
    [`README.md`](./README.md).
-3. Put the change on a branch. Commit with `git commit -s` so the
-   commit carries your `Signed-off-by` trailer. The certificate that
-   trailer refers to is below and is not modified by this section.
+3. Before claiming work or creating a branch, identify the genuine in-scope
+   GitHub issue opened by the repository owner. From an up-to-date checkout,
+   use the read-only intake check with authorized `gh` read access:
+
+   ```bash
+   node scripts/merge-intake-preflight.mjs --issue N
+   ```
+
+   Replace `N` with the issue number. If the check fails, resolve the missing
+   or unreadable issue reference before spending CI/review capacity. This
+   preflight is advisory: it does not change merge policy or grant approval.
+   Then put the change on a branch and commit with `git commit -s` so the
+   commit carries your `Signed-off-by` trailer. The certificate that trailer
+   refers to is below and is not modified by this section.
 4. Before you open the pull request, run the checks the `lint` and
    `quality` jobs in `.github/workflows/ci.yml` run.
 
@@ -68,7 +79,17 @@ How to report, and which version is supported, is in
    that Vitest step. `npm run test` is the same suite without the
    reporter. The job then runs `npm run check:stale-test-dates` with
    `continue-on-error`, so a failure there does not fail the job.
-5. Open the pull request. Issues labeled for a first change are at
+5. Open the pull request with `Refs #N` for a partial change or `Closes #N`
+   only when it fully resolves the issue. Before requesting review, check
+   the actual PR (replace `N` with the PR number):
+
+   ```bash
+   node scripts/merge-intake-preflight.mjs --pr N
+   ```
+
+   This verifies only the owner-issue linkage, not branch freshness, DCO,
+   required checks or independent review. Those remain required. Issues
+   labeled for a first change are at
    <https://github.com/The-AIE/Conference-OS/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22>.
 
 ## Source file size
