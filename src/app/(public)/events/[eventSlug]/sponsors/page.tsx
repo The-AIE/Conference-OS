@@ -41,8 +41,20 @@ export default async function SponsorsPage({
     where: { slug: eventSlug },
     include: {
       sponsors: {
-        include: {
-          sponsor: true,
+        select: {
+          id: true,
+          paid: true,
+          pipelineStage: true,
+          logoUrl: true,
+          tierId: true,
+          sponsor: {
+            select: {
+              companyName: true,
+              logoUrl: true,
+              description: true,
+              website: true,
+            },
+          },
           tier: true,
           virtualBooth: { select: { isPublished: true } },
         },
