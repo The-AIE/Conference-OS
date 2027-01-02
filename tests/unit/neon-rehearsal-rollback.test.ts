@@ -44,7 +44,10 @@ import {
   hashWorkingTreeBlob,
   isEmptyRollbackScript,
   LEDGER_BLOB_OIDS_FILE,
+  LEDGER_BASELINE_SNAPSHOT_FILE,
+  LEDGER_PENDING_CHECKSUMS_FILE,
   LEDGER_TRUSTED_DIFF_FILE,
+  snapshotLedgerRows,
   listFilesystemMigrationNames,
   main,
   MIGRATION_FILE_RE,
@@ -69,6 +72,7 @@ import {
   sanitizeRollbackSql,
   schemaPrismaChanged,
   sqlForLedgerDelete,
+  sqlForLedgerDeleteIds,
 } from "../../scripts/neon-rehearsal-rollback.mjs";
 
 type WorkflowStep = {
@@ -282,9 +286,24 @@ function writeLedgerCapture(
     join(dir, "pending-pr-migrations.json"),
     JSON.stringify(pending),
   );
+  const applied = opts.applied ?? [];
+  writeFileSync(join(dir, "applied-baseline.json"), JSON.stringify(applied));
   writeFileSync(
-    join(dir, "applied-baseline.json"),
-    JSON.stringify(opts.applied ?? []),
+    join(dir, LEDGER_BASELINE_SNAPSHOT_FILE),
+    JSON.stringify(
+      snapshotLedgerRows(applied.map((name, index) => prismaMigrationRow(name, index))),
+    ),
+  );
+  writeFileSync(
+    join(dir, LEDGER_PENDING_CHECKSUMS_FILE),
+    JSON.stringify(
+      Object.fromEntries(
+        pending.map((name) => [
+          name,
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ]),
+      ),
+    ),
   );
   writeFileSync(
     join(dir, "schema-changed.json"),
@@ -349,8 +368,14 @@ function rehearsalQuery(opts: {
       if (opts.throwOn === "exists") throw new Error("connection reset");
       return { rows: exists ? [{ "?column?": 1 }] : [] };
     }
+    if (/^\s*(BEGIN|COMMIT|ROLLBACK)\s*;?\s*$/i.test(text)) {
+      return { rows: [] };
+    }
+    if (/LOCK TABLE\s+(?:public\.)?"_prisma_migrations"/i.test(text)) {
+      return { rows: [] };
+    }
     if (
-      /FROM\s+"_prisma_migrations"/i.test(text) &&
+      /FROM\s+(?:public\.)?"_prisma_migrations"/i.test(text) &&
       /migration_name/i.test(text)
     ) {
       if (opts.throwOn === "applied") {
@@ -2014,6 +2039,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         env,
         log: () => {},
         migrationsDir,
+        readGitBlob: () => Buffer.alloc(0),
       });
       expect(out.schemaChanged).toBe(true);
       expect(out.pending).toEqual(["20260819120000_add_foo"]);
@@ -2039,6 +2065,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         env,
         log: () => {},
         migrationsDir,
+        readGitBlob: () => Buffer.alloc(0),
       });
       expect(out.schemaChanged).toBe(false);
       expect(out.pending).toEqual([]);
@@ -2064,6 +2091,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         env,
         log: () => {},
         migrationsDir,
+        readGitBlob: () => Buffer.alloc(0),
       });
       expect(schemaPrismaChanged(PRE_APPLY_PRISMA, `${PRE_APPLY_PRISMA}\nmodel extra { id Int @id }\n`)).toBe(
         true,
@@ -2160,6 +2188,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         env,
         log: () => {},
         migrationsDir,
+        readGitBlob: () => Buffer.alloc(0),
       });
       expect(out.schemaChanged).toBe(false);
       expect(out.pending).toEqual(["20260819120000_add_foo"]);
@@ -3214,7 +3243,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         prismaMigrationRow("20260819120000_add_foo", 1),
       ];
       const query = async (sql: string) => {
-        if (/^\s*DELETE\s+FROM\s+"_prisma_migrations"/i.test(sql)) {
+        if (/^\s*DELETE\s+FROM\s+(?:public\.)?"_prisma_migrations"/i.test(sql)) {
           deleted = true;
           return { rows: [] };
         }
@@ -3234,6 +3263,9 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(sqlForLedgerDelete(["20260819120000_add_foo"])).toMatch(
         /DELETE FROM "_prisma_migrations"/,
       );
+      expect(
+        sqlForLedgerDeleteIds(["c0ffee00-0000-4000-8000-000000000001"]),
+      ).toMatch(/DELETE FROM public\."_prisma_migrations" WHERE id IN/);
     });
 
     it("assert-capture-nonempty accepts a full schema capture and a ledger snapshot", () => {
