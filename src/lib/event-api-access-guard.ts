@@ -54,9 +54,16 @@ export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = Object.fromEn
     'src/app/api/v1/events/[slug]/rooms/route.ts', 'src/app/api/v1/events/[slug]/route.ts', 'src/app/api/v1/events/[slug]/scholarships/route.ts',
     'src/app/api/v1/events/[slug]/stats/route.ts', 'src/app/api/v1/events/route.ts', ],
 }).flatMap(([reason, paths]) => paths.map((path) => [path, reason])));
+export function isListedEventApiException(
+  path: string,
+  exceptions: Record<string, string> = EVENT_API_ACCESS_EXCEPTIONS,
+): boolean {
+  if (Object.hasOwn(exceptions, path)) return true;
+  return false;
+}
 export function eventApiAccessViolations(sources: Record<string, string>, exceptions = EVENT_API_ACCESS_EXCEPTIONS, middleware = EVENT_API_MIDDLEWARE_ROUTES): string[] {
   return Object.keys(sources).filter((path) => { if (sourceHasMarker(sources[path], { text: 'requirePublicEventAccess', call: true }) ||
-    Object.hasOwn(exceptions, path) || Object.hasOwn(middleware, path)) return false; return true; });
+    isListedEventApiException(path, exceptions) || Object.hasOwn(middleware, path)) return false; return true; });
 }
 export function eventCapabilityAccessViolations(sources: Record<string, string>): string[] {
   return EVENT_CAPABILITY_ROUTES.filter(([, file, check]) => { if (sourceHasMarker(sources[file] ?? '', { text: check, call: true })) return false; return true; }).map(([, file]) => file);

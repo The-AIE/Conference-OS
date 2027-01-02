@@ -8,7 +8,7 @@ const mocks=vi.hoisted(()=>({findUnique:vi.fn(),registration:vi.fn(),staff:vi.fn
 vi.mock('@/lib/db',()=>({prisma:{event:{findUnique:mocks.findUnique,findFirst:mocks.banner},registration:{findFirst:mocks.registration},auditLog:{findFirst:async()=>null},...Object.fromEntries(['invitee','sponsorCompTicket','cfpReviewer','groupSeat','groupOrder','mediaRegistration','directoryConnectToken','embedConfig','promoterReport'].map((model)=>[model,{findUnique:mocks[model as keyof typeof mocks],findFirst:mocks[model as keyof typeof mocks]}]))}}));
 vi.mock('@/lib/event-member',()=>({getEventMemberAccess:mocks.staff}));vi.mock('next/navigation',()=>({redirect:(url:string)=>{throw new Error(url);},notFound:()=>{throw new Error('not found');}}));
 vi.mock('next/headers',()=>({headers:mocks.headers,cookies:async()=>({get:()=>undefined})}));import DemoPreviewPage from'@/app/(public)/demo-preview/page';import{resolvePublicEventAccess as resolveAccess}from'@/lib/public-event-access';
-import{EVENT_API_ACCESS_EXCEPTIONS,EVENT_API_MIDDLEWARE_ROUTES,eventApiAccessViolations as apiViolations,eventCapabilityAccessViolations as capabilityViolations}from'@/lib/event-api-access-guard';import middleware,{config,isProtectedRouteFallback}from'@/middleware';
+import{EVENT_API_ACCESS_EXCEPTIONS,EVENT_API_MIDDLEWARE_ROUTES,eventApiAccessViolations as apiViolations,eventCapabilityAccessViolations as capabilityViolations,isListedEventApiException}from'@/lib/event-api-access-guard';import middleware,{config,isProtectedRouteFallback}from'@/middleware';
 import{enforceEventAccess}from'@/lib/middleware/event-access';import{eventAccessCookieName as cookieName,evaluateEventAccessGate,issueEventAccessToken as issueUnlock,EVENT_CAPABILITY_ROUTES}from'@/lib/event-access';
 import{hashInviteClaimToken}from'@/lib/invite-lists';import{hashCompClaimToken}from'@/lib/sponsor-comp-tickets';
 import{issueCfpReviewerInviteToken,issueCfpReviewerSessionToken,CFP_REVIEWER_SESSION_COOKIE}from'@/lib/cfp-reviewer-invite';import{issueConfirmationToken}from'@/lib/confirmation-token';import{clientIpForEventAccess}from'@/lib/event-access-server';
@@ -180,6 +180,8 @@ fetch.mockClear();req.cookies.delete(name);expect((await speaker(req)).status).t
 });
 it('exempts the cron-secret mail capture sink from the private event gate',()=>{
 expect(EVENT_API_ACCESS_EXCEPTIONS['src/app/api/mail-capture/route.ts']).toMatch(/Cron secret/);
+expect(isListedEventApiException('src/app/api/mail-capture/route.ts')).toBe(true);
+expect(isListedEventApiException('src/app/api/mail-capture/extra/route.ts')).toBe(false);
 });
 it('keeps unsafe speaker slugs rejected while sharing sanitized cookie names',async()=>{
 expect(cookieName('unsafe.slug')).toBe('cos_evt_access_unsafe_slug');const fetch=mockCardFetch();
