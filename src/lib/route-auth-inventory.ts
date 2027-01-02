@@ -149,6 +149,7 @@ export const ROUTE_AUTH_INVENTORY: Record<string, RouteAuthGuardType> = {
   "src/app/api/integrations/meta/connect/route.ts": "clerk_admin",
   "src/app/api/integrations/meta/disconnect/route.ts": "clerk_admin",
   "src/app/api/invoices/[token]/pdf/route.ts": "capability_token",
+  "src/app/api/mail-capture/route.ts": "cron_secret",
   "src/app/api/mcp/route.ts": "api_key",
   "src/app/api/meetup/member-sync/route.ts": "cron_secret",
   "src/app/api/meetup/recordings-sync/route.ts": "cron_secret",

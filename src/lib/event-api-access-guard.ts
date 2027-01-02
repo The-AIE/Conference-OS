@@ -30,6 +30,7 @@ export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = Object.fromEn
     'src/app/api/integrations/linkedin/disconnect/route.ts', 'src/app/api/integrations/meta/connect/route.ts', 'src/app/api/integrations/meta/disconnect/route.ts',
   ],
   "Invoice capability authorizes this document.": ['src/app/api/invoices/[token]/pdf/route.ts'],
+  "Cron secret authorizes the non-production mail capture sink; no event records.": ['src/app/api/mail-capture/route.ts'],
   "MCP authenticates API key or identity and enforces operation permissions.": ['src/app/api/mcp/route.ts'],
   "Cron secret or admin authorization.": [ 'src/app/api/meetup/member-sync/route.ts', 'src/app/api/meetup/recordings-sync/route.ts', 'src/app/api/meetup/sync/route.ts', ],
   "Authenticated consent flow; no anonymous event content.": ['src/app/api/oauth/authorize/route.ts'],

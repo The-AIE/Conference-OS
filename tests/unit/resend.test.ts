@@ -42,8 +42,10 @@ import { isResendConfigured, resolveBroadcastFrom, sendEmail } from '@/lib/resen
 
 const originalApiKey = process.env.RESEND_API_KEY;
 const originalFromEmail = process.env.RESEND_FROM_EMAIL;
+const originalVercelEnv = process.env.VERCEL_ENV;
 
 beforeEach(() => {
+  process.env.VERCEL_ENV = 'production';
   process.env.RESEND_FROM_EMAIL = "Conference OS <support@example-mail.org>"; mocks.create.mockClear();
   mocks.send.mockReset();
   mocks.waitForResendSendSlot.mockReset();
@@ -55,6 +57,8 @@ afterEach(() => {
   else process.env.RESEND_API_KEY = originalApiKey;
   if (originalFromEmail === undefined) delete process.env.RESEND_FROM_EMAIL;
   else process.env.RESEND_FROM_EMAIL = originalFromEmail;
+  if (originalVercelEnv === undefined) delete process.env.VERCEL_ENV;
+  else process.env.VERCEL_ENV = originalVercelEnv;
 });
 
 describe('Resend email adapter', () => {

@@ -57,6 +57,8 @@ the production-secrets predicate holds.
 | **[Stripe](https://stripe.com)** | Ticket payments, checkout, refunds | stripe.com | No monthly fee | 2.9% + $0.30 per transaction |
 | **[Resend](https://resend.com)** | Transactional email delivery (confirmations, speaker comms) | resend.com | Yes — 3,000 emails/mo | Free → $20/mo |
 
+Outside production (`VERCEL_ENV` is not `production`), set `MAIL_CAPTURE_MODE=capture` or `MAIL_CAPTURE_TO` before any keyed send. Otherwise `sendEmail` fails closed and no message reaches a real recipient. See `.env.example`.
+
 ### Recommended (Core Features)
 
 | Service | Purpose | Sign Up | Free Tier? | Cost |
