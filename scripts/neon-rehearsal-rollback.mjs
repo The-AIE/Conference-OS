@@ -61,12 +61,14 @@
  *                             non-empty while nothing executed, or if that
  *                             delta does not cover captured pending;
  *                             evidence names that delta (post-apply − pre-apply)
- *   restore-ledger          — AFTER rollback: DELETE the attested pending
- *                             rows from `_prisma_migrations` and require
- *                             the live applied set equals the pre-apply
- *                             baseline. Reverse-diff SQL strips ledger
- *                             statements, so schema undo alone cannot
- *                             restore the ledger.
+ *   restore-ledger          — AFTER rollback: lock `_prisma_migrations`,
+ *                             verify the full baseline row fingerprints
+ *                             plus attested SQL checksums, DELETE only
+ *                             the verified new row identities, and
+ *                             require the restored ledger equals the
+ *                             pre-apply snapshot. Reverse-diff SQL
+ *                             strips ledger statements, so schema undo
+ *                             alone cannot restore the ledger.
  *
  * Rollback mechanism: `prisma migrate diff --from-config-datasource
  * --to-schema <captured pre-apply.prisma> --script`, then `prisma db
@@ -95,6 +97,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
@@ -160,6 +163,8 @@ export const LEDGER_BASELINE_SCHEMA_FILE = "baseline-schema.prisma";
 export const LEDGER_PR_SCHEMA_FILE = "pr-schema.prisma";
 export const LEDGER_TRUSTED_DIFF_FILE = "trusted-diff.raw";
 export const LEDGER_BLOB_OIDS_FILE = "trusted-blob-oids.json";
+export const LEDGER_BASELINE_SNAPSHOT_FILE = "ledger-baseline-snapshot.json";
+export const LEDGER_PENDING_CHECKSUMS_FILE = "pending-sql-checksums.json";
 export const SCHEMA_PRISMA_PATH = "prisma/schema.prisma";
 export const MIGRATIONS_PREFIX = "prisma/migrations/";
 export const MIGRATION_LOCK_PATH = "prisma/migrations/migration_lock.toml";
@@ -312,6 +317,27 @@ SELECT migration_name, finished_at, rolled_back_at, started_at, applied_steps_co
 FROM "_prisma_migrations"
 ORDER BY started_at ASC, migration_name ASC
 `.trim();
+
+/**
+ * Full `_prisma_migrations` projection for identity + fingerprint capture.
+ * Timestamps are selected as text so microseconds survive the JS Date
+ * conversion. `logs` is read only to hash; callers must never persist it.
+ */
+export const FULL_LEDGER_SQL = `
+SELECT id, migration_name, checksum,
+       started_at::text AS started_at,
+       finished_at::text AS finished_at,
+       rolled_back_at::text AS rolled_back_at,
+       applied_steps_count, logs
+FROM public."_prisma_migrations"
+ORDER BY id COLLATE "C"
+`.trim();
+
+export const LEDGER_LOCK_SQL =
+  'LOCK TABLE public."_prisma_migrations" IN SHARE ROW EXCLUSIVE MODE';
+
+const LEDGER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 const DEFAULT_MIGRATIONS_DIR = path.join(
   repositoryRoot,
@@ -1137,6 +1163,431 @@ export function sqlForLedgerDelete(pending) {
 }
 
 /**
+ * DELETE only the verified new ledger identities. Ids are restricted to
+ * LEDGER_ID_RE so interpolation cannot inject SQL.
+ * @param {unknown} ids
+ * @returns {string}
+ */
+export function sqlForLedgerDeleteIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return "";
+  for (const id of ids) {
+    if (typeof id !== "string" || !LEDGER_ID_RE.test(id)) {
+      throw new Error(
+        `refusing to delete malformed migration id ${JSON.stringify(id)} from _prisma_migrations`
+      );
+    }
+  }
+  const list = ids.map((id) => `'${id}'`).join(", ");
+  return `DELETE FROM public."_prisma_migrations" WHERE id IN (${list})`;
+}
+
+function sha256Hex(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function ledgerTimestampText(value, label) {
+  if (value == null) return null;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) {
+      throw new Error(`malformed _prisma_migrations.${label} — fail closed`);
+    }
+    return value.toISOString();
+  }
+  if (typeof value === "string" && value.trim()) return value;
+  throw new Error(`malformed _prisma_migrations.${label} — fail closed`);
+}
+
+/**
+ * Privacy-safe SHA-256 of every stored Prisma ledger column, including a
+ * hash of logs. The returned snapshot never contains raw logs.
+ * @param {unknown} row
+ */
+export function snapshotLedgerRow(row) {
+  if (!row || typeof row !== "object") {
+    throw new Error("malformed _prisma_migrations ledger row — fail closed");
+  }
+  const record = /** @type {Record<string, unknown>} */ (row);
+  const id = record.id;
+  const name = record.migration_name ?? record.name;
+  const checksum = record.checksum;
+  if (typeof id !== "string" || !LEDGER_ID_RE.test(id)) {
+    throw new Error(
+      `malformed _prisma_migrations.id ${JSON.stringify(id)} — fail closed`
+    );
+  }
+  if (typeof name !== "string" || !MIGRATION_NAME_RE.test(name)) {
+    throw new Error(
+      `malformed _prisma_migrations.migration_name ${JSON.stringify(name)} — fail closed`
+    );
+  }
+  if (typeof checksum !== "string" || !SHA256_HEX_RE.test(checksum)) {
+    throw new Error(
+      `malformed _prisma_migrations.checksum for ${JSON.stringify(name)} — fail closed`
+    );
+  }
+  const startedAt = ledgerTimestampText(
+    record.started_at ?? record.startedAt,
+    "started_at"
+  );
+  if (!startedAt) {
+    throw new Error("malformed _prisma_migrations.started_at — fail closed");
+  }
+  const finishedAt = ledgerTimestampText(
+    record.finished_at ?? record.finishedAt ?? null,
+    "finished_at"
+  );
+  const rolledBackAt = ledgerTimestampText(
+    record.rolled_back_at ?? record.rolledBackAt ?? null,
+    "rolled_back_at"
+  );
+  const steps = Number(record.applied_steps_count ?? record.steps);
+  if (!Number.isInteger(steps) || steps < 0) {
+    throw new Error(
+      `malformed _prisma_migrations.applied_steps_count for ${JSON.stringify(name)} — fail closed`
+    );
+  }
+  const logs = record.logs;
+  if (!(logs == null || typeof logs === "string")) {
+    throw new Error(
+      `malformed _prisma_migrations.logs for ${JSON.stringify(name)} — fail closed`
+    );
+  }
+  const fingerprint = sha256Hex(
+    JSON.stringify([
+      id,
+      name,
+      checksum,
+      startedAt,
+      finishedAt,
+      rolledBackAt,
+      steps,
+      logs ?? null,
+    ])
+  );
+  return {
+    id,
+    name,
+    checksum,
+    finished: finishedAt !== null,
+    rolledBack: rolledBackAt !== null,
+    steps,
+    fingerprint,
+  };
+}
+
+/**
+ * @param {unknown} rows
+ * @returns {Array<ReturnType<typeof snapshotLedgerRow>>}
+ */
+export function snapshotLedgerRows(rows) {
+  if (!Array.isArray(rows)) {
+    throw new Error(
+      "_prisma_migrations full-ledger query returned a non-array — fail closed"
+    );
+  }
+  const seen = new Set();
+  const snapshot = rows.map((row) => {
+    const item = snapshotLedgerRow(row);
+    if (seen.has(item.id)) {
+      throw new Error(
+        `duplicate _prisma_migrations.id ${JSON.stringify(item.id)} — fail closed`
+      );
+    }
+    seen.add(item.id);
+    return item;
+  });
+  snapshot.sort((left, right) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+  );
+  return snapshot;
+}
+
+function requireLedgerSnapshot(value, label) {
+  if (!Array.isArray(value)) {
+    throw new Error(`${label} is not an array — fail closed`);
+  }
+  const seen = new Set();
+  const snapshot = [];
+  for (const row of value) {
+    if (!row || typeof row !== "object") {
+      throw new Error(`${label} contains a malformed row — fail closed`);
+    }
+    const record = /** @type {Record<string, unknown>} */ (row);
+    if (typeof record.id !== "string" || !LEDGER_ID_RE.test(record.id)) {
+      throw new Error(`${label} contains a malformed id — fail closed`);
+    }
+    if (typeof record.name !== "string" || !MIGRATION_NAME_RE.test(record.name)) {
+      throw new Error(`${label} contains a malformed migration name — fail closed`);
+    }
+    if (typeof record.checksum !== "string" || !SHA256_HEX_RE.test(record.checksum)) {
+      throw new Error(`${label} contains a malformed checksum — fail closed`);
+    }
+    if (typeof record.fingerprint !== "string" || !SHA256_HEX_RE.test(record.fingerprint)) {
+      throw new Error(`${label} contains a malformed fingerprint — fail closed`);
+    }
+    if (typeof record.finished !== "boolean" || typeof record.rolledBack !== "boolean") {
+      throw new Error(`${label} contains a malformed completion flag — fail closed`);
+    }
+    if (!Number.isInteger(record.steps) || record.steps < 0) {
+      throw new Error(`${label} contains a malformed applied_steps_count — fail closed`);
+    }
+    if (seen.has(record.id)) {
+      throw new Error(`${label} contains a duplicate id — fail closed`);
+    }
+    seen.add(record.id);
+    snapshot.push({
+      id: record.id,
+      name: record.name,
+      checksum: record.checksum,
+      finished: record.finished,
+      rolledBack: record.rolledBack,
+      steps: record.steps,
+      fingerprint: record.fingerprint,
+    });
+  }
+  return snapshot;
+}
+
+function requirePendingChecksums(value, pending) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(
+      `${LEDGER_PENDING_CHECKSUMS_FILE} is not an object — fail closed`
+    );
+  }
+  const record = /** @type {Record<string, unknown>} */ (value);
+  const checksums = {};
+  for (const name of pending) {
+    const checksum = record[name];
+    if (typeof checksum !== "string" || !SHA256_HEX_RE.test(checksum)) {
+      throw new Error(
+        `${LEDGER_PENDING_CHECKSUMS_FILE} missing attested SQL checksum for ${JSON.stringify(name)} — fail closed`
+      );
+    }
+    checksums[name] = checksum;
+  }
+  for (const name of Object.keys(record)) {
+    if (!pending.includes(name)) {
+      throw new Error(
+        `${LEDGER_PENDING_CHECKSUMS_FILE} contains unattested migration ${JSON.stringify(name)} — fail closed`
+      );
+    }
+  }
+  return checksums;
+}
+
+function indexLedgerSnapshot(snapshot, label) {
+  const rows = requireLedgerSnapshot(snapshot, label);
+  const byId = new Map();
+  const active = new Set();
+  for (const row of rows) {
+    if (!row.rolledBack) {
+      if (!row.finished || row.steps < 1 || active.has(row.name)) {
+        throw new Error(
+          `${label} has an unresolved, zero-step, or duplicate active row for ${JSON.stringify(row.name)} — fail closed`
+        );
+      }
+      active.add(row.name);
+    }
+    byId.set(row.id, row);
+  }
+  return byId;
+}
+
+function assertPriorLedgerRowsEqual(prior, current) {
+  for (const [id, row] of prior) {
+    if (current.get(id)?.fingerprint !== row.fingerprint) {
+      throw new Error(
+        "preexisting ledger row removed or changed — fail closed"
+      );
+    }
+  }
+}
+
+/**
+ * After apply: every baseline identity is unchanged and each pending name
+ * has exactly one new completed row whose checksum matches attested SQL.
+ * @param {unknown} before
+ * @param {unknown} after
+ * @param {Record<string, string>} expectedChecksums
+ */
+export function assertAppliedFullLedger(before, after, expectedChecksums, pending) {
+  const previous = indexLedgerSnapshot(before, "baseline ledger snapshot");
+  const current = indexLedgerSnapshot(after, "live ledger snapshot");
+  assertPriorLedgerRowsEqual(previous, current);
+  const pendingNames = requireNameArray(pending, "attested pending set");
+  const expected = requirePendingChecksums(expectedChecksums, pendingNames);
+  const seen = new Set();
+  for (const [id, row] of current) {
+    if (previous.has(id)) continue;
+    if (
+      !row.finished ||
+      row.rolledBack ||
+      row.steps < 1 ||
+      seen.has(row.name) ||
+      expected[row.name] !== row.checksum
+    ) {
+      throw new Error(
+        "unexpected pending ledger row or checksum — fail closed"
+      );
+    }
+    seen.add(row.name);
+  }
+  if (seen.size !== Object.keys(expected).length) {
+    throw new Error("expected migration ledger rows missing — fail closed");
+  }
+  return [...current.values()]
+    .filter((row) => !previous.has(row.id))
+    .map((row) => row.id);
+}
+
+/**
+ * After restore: live identities and fingerprints equal the baseline snapshot.
+ * @param {unknown} before
+ * @param {unknown} after
+ */
+export function assertRestoredFullLedger(before, after) {
+  const previous = indexLedgerSnapshot(before, "baseline ledger snapshot");
+  const current = indexLedgerSnapshot(after, "restored ledger snapshot");
+  assertPriorLedgerRowsEqual(previous, current);
+  if (previous.size !== current.size) {
+    throw new Error("extra rows remain after ledger rollback — fail closed");
+  }
+}
+
+/**
+ * Read a git blob by OID. Used at attest time, when PR migration bytes live
+ * in git objects and the overlay working tree is not yet bound.
+ * @param {string} oid
+ * @param {{ cwd?: string, spawnImpl?: typeof spawnSync }} [opts]
+ * @returns {Buffer}
+ */
+export function readGitBlob(oid, opts = {}) {
+  if (typeof oid !== "string" || !GIT_OID_RE.test(oid) || oid === GIT_ZERO_OID) {
+    throw new Error(
+      `cannot read git blob for non-oid ${JSON.stringify(oid)} — fail closed`
+    );
+  }
+  const cwd = opts.cwd ?? process.cwd();
+  const spawnImpl = opts.spawnImpl ?? spawnSync;
+  const result = spawnImpl("git", ["cat-file", "blob", oid], {
+    cwd,
+    encoding: "buffer",
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  if (result.status !== 0) {
+    const err = Buffer.isBuffer(result.stderr)
+      ? result.stderr.toString("utf8").trim()
+      : String(result.stderr ?? result.stdout ?? "").trim();
+    throw new Error(
+      `git cat-file blob failed for ${oid}${err ? `: ${err}` : ""} — fail closed`
+    );
+  }
+  return Buffer.isBuffer(result.stdout)
+    ? result.stdout
+    : Buffer.from(result.stdout ?? "");
+}
+
+/**
+ * Bind each pending migration checksum to the attested blob bytes.
+ * @param {string[]} pending
+ * @param {Array<{ path: string, oid: string, kind: string, name?: string }>} blobOids
+ * @param {(oid: string) => Buffer | string} readBlob
+ */
+export function pendingChecksumsFromBlobOids(pending, blobOids, readBlob) {
+  const checksums = {};
+  for (const name of pending) {
+    const entry = blobOids.find(
+      (item) => item.kind === "migration" && item.name === name
+    );
+    if (!entry) {
+      throw new Error(
+        `pending migration ${JSON.stringify(name)} missing attested blob OID — fail closed`
+      );
+    }
+    const bytes = readBlob(entry.oid);
+    checksums[name] = sha256Hex(bytes);
+  }
+  return checksums;
+}
+
+/**
+ * @param {(sql: string) => Promise<{ rows: unknown[] }>} query
+ * @param {string} [databaseUrl]
+ */
+export async function readFullLedgerSnapshot(query, databaseUrl = "") {
+  const rows = await readFullLedgerRows(query, databaseUrl);
+  return snapshotLedgerRows(rows);
+}
+
+/**
+ * @param {(sql: string) => Promise<{ rows: unknown[] }>} query
+ * @param {string} [databaseUrl]
+ * @returns {Promise<unknown[]>}
+ */
+export async function readFullLedgerRows(query, databaseUrl = "") {
+  if (typeof query !== "function") {
+    throw new Error(
+      "cannot read the full migration ledger without a database query — fail closed"
+    );
+  }
+  let exists;
+  try {
+    exists = await query(PRISMA_MIGRATIONS_EXISTS_SQL);
+  } catch (error) {
+    throw new Error(
+      `_prisma_migrations existence probe failed — fail closed: ${safeErrorText(
+        error,
+        databaseUrl
+      )}`
+    );
+  }
+  if (!exists || !Array.isArray(exists.rows)) {
+    throw new Error(
+      "_prisma_migrations existence probe returned a malformed result — fail closed"
+    );
+  }
+  if (!exists.rows.length) {
+    throw new Error(
+      "_prisma_migrations table is missing from schema public — cannot attest the ledger (fail closed; (none) must mean none, never unknown)"
+    );
+  }
+  let result;
+  try {
+    result = await query(FULL_LEDGER_SQL);
+  } catch (error) {
+    throw new Error(
+      `_prisma_migrations full-ledger query failed — fail closed: ${safeErrorText(
+        error,
+        databaseUrl
+      )}`
+    );
+  }
+  if (!result || !Array.isArray(result.rows)) {
+    throw new Error(
+      "_prisma_migrations full-ledger query returned a malformed result — fail closed"
+    );
+  }
+  return result.rows;
+}
+
+async function withLedgerTransaction(query, work) {
+  await query("BEGIN");
+  try {
+    await query(LEDGER_LOCK_SQL);
+    const result = await work();
+    await query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await query("ROLLBACK");
+    } catch {
+      /* Preserve the original failure. */
+    }
+    throw error;
+  }
+}
+
+/**
  * Directory names under prisma/migrations that contain migration.sql.
  * @param {string} migrationsDir
  * @param {{ readdirSync: Function, readFileSync: Function }} [fsModule]
@@ -1884,6 +2335,34 @@ export function assertTrustedCaptureContents(dir, fsModule = fs, kind = "schema"
     }
     const blobOids = requireBlobOidArray(blobParsed, LEDGER_BLOB_OIDS_FILE);
     assertPendingCoveredByBlobOids(pendingParsed, blobOids);
+    const snapshotRaw = requireNonEmptyFile(
+      fsModule,
+      path.join(dir, LEDGER_BASELINE_SNAPSHOT_FILE),
+      LEDGER_BASELINE_SNAPSHOT_FILE
+    );
+    let snapshotParsed;
+    try {
+      snapshotParsed = JSON.parse(snapshotRaw);
+    } catch (error) {
+      throw new Error(
+        `${LEDGER_BASELINE_SNAPSHOT_FILE} is not JSON — fail closed (empty/forged capture): ${safeErrorText(error)}`
+      );
+    }
+    requireLedgerSnapshot(snapshotParsed, LEDGER_BASELINE_SNAPSHOT_FILE);
+    const checksumRaw = requireNonEmptyFile(
+      fsModule,
+      path.join(dir, LEDGER_PENDING_CHECKSUMS_FILE),
+      LEDGER_PENDING_CHECKSUMS_FILE
+    );
+    let checksumParsed;
+    try {
+      checksumParsed = JSON.parse(checksumRaw);
+    } catch (error) {
+      throw new Error(
+        `${LEDGER_PENDING_CHECKSUMS_FILE} is not JSON — fail closed (empty/forged capture): ${safeErrorText(error)}`
+      );
+    }
+    requirePendingChecksums(checksumParsed, pendingParsed);
     return { kind: "ledger", pending: pendingParsed, blobOids };
   }
 
@@ -2107,6 +2586,8 @@ export function readTrustedGitRawDiff(input, fsModule, dir) {
  *   log?: (msg: string) => void,
  *   migrationsDir?: string,
  *   gitRawDiff?: string,
+ *   cwd?: string,
+ *   readGitBlob?: (oid: string) => Buffer | string,
  * }} input
  */
 export async function runAttestPendingLedger(input) {
@@ -2160,18 +2641,37 @@ export async function runAttestPendingLedger(input) {
     throw error;
   }
 
+  const baselineSnapshot = await readFullLedgerSnapshot(
+    input.query,
+    env.DATABASE_URL ?? ""
+  );
+  const readBlob =
+    input.readGitBlob ??
+    ((oid) => readGitBlob(oid, { cwd: input.cwd ?? process.cwd() }));
+  let pendingChecksums;
+  try {
+    pendingChecksums = pendingChecksumsFromBlobOids(pending, blobOids, readBlob);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    emitError(log, message);
+    throw error;
+  }
+
   writeJson(fsModule, path.join(dir, LEDGER_PENDING_FILE), pending);
   writeJson(fsModule, path.join(dir, LEDGER_BASELINE_APPLIED_FILE), applied);
   writeJson(fsModule, path.join(dir, LEDGER_SCHEMA_CHANGED_FILE), schemaChanged);
   writeJson(fsModule, path.join(dir, LEDGER_BLOB_OIDS_FILE), blobOids);
+  writeJson(fsModule, path.join(dir, LEDGER_BASELINE_SNAPSHOT_FILE), baselineSnapshot);
+  writeJson(fsModule, path.join(dir, LEDGER_PENDING_CHECKSUMS_FILE), pendingChecksums);
   assertTrustedCaptureContents(dir, fsModule, "ledger");
 
   log(`NEON_REHEARSAL_LEDGER_SCHEMA_CHANGED=${schemaChanged}`);
   log(`NEON_REHEARSAL_LEDGER_PENDING=${pending.join(",") || "(none)"}`);
   log(`NEON_REHEARSAL_LEDGER_BASELINE_APPLIED=${applied.length}`);
+  log(`NEON_REHEARSAL_LEDGER_BASELINE_ROWS=${baselineSnapshot.length}`);
   log(`NEON_REHEARSAL_LEDGER_BLOB_OIDS=${blobOids.length}`);
   log("NEON_REHEARSAL_LEDGER_ATTEST_END");
-  return { pending, applied, schemaChanged, blobOids };
+  return { pending, applied, schemaChanged, blobOids, baselineSnapshot, pendingChecksums };
 }
 
 /**
@@ -2574,6 +3074,30 @@ export async function runAssertLedgerApplied(input) {
     emitError(log, message);
     throw error;
   }
+  const baselineSnapshot = requireLedgerSnapshot(
+    readJson(fsModule, path.join(dir, LEDGER_BASELINE_SNAPSHOT_FILE)),
+    LEDGER_BASELINE_SNAPSHOT_FILE
+  );
+  const pendingChecksums = requirePendingChecksums(
+    readJson(fsModule, path.join(dir, LEDGER_PENDING_CHECKSUMS_FILE)),
+    pending
+  );
+  const liveSnapshot = await readFullLedgerSnapshot(
+    input.query,
+    env.DATABASE_URL ?? ""
+  );
+  try {
+    assertAppliedFullLedger(
+      baselineSnapshot,
+      liveSnapshot,
+      pendingChecksums,
+      pending
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    emitError(log, message);
+    throw error;
+  }
   log(`NEON_REHEARSAL_LEDGER_APPLIED=${pending.join(",") || "(none)"}`);
   log("NEON_REHEARSAL_LEDGER_APPLIED_OK");
   log("NEON_REHEARSAL_LEDGER_APPLIED_END");
@@ -2614,13 +3138,45 @@ export async function runRestoreLedger(input) {
     readJson(fsModule, path.join(dir, LEDGER_BASELINE_APPLIED_FILE)),
     LEDGER_BASELINE_APPLIED_FILE
   );
-  const deleteSql = sqlForLedgerDelete(pending);
-  if (deleteSql) {
-    await input.query(deleteSql);
-    log(`NEON_REHEARSAL_LEDGER_RESTORE_DELETED=${pending.length}`);
-  } else {
-    log("NEON_REHEARSAL_LEDGER_RESTORE_DELETED=0");
+  const baselineSnapshot = requireLedgerSnapshot(
+    readJson(fsModule, path.join(dir, LEDGER_BASELINE_SNAPSHOT_FILE)),
+    LEDGER_BASELINE_SNAPSHOT_FILE
+  );
+  const pendingChecksums = requirePendingChecksums(
+    readJson(fsModule, path.join(dir, LEDGER_PENDING_CHECKSUMS_FILE)),
+    pending
+  );
+
+  let deleted = 0;
+  try {
+    deleted = await withLedgerTransaction(input.query, async () => {
+      const liveSnapshot = await readFullLedgerSnapshot(
+        input.query,
+        env.DATABASE_URL ?? ""
+      );
+      const newIds = assertAppliedFullLedger(
+        baselineSnapshot,
+        liveSnapshot,
+        pendingChecksums,
+        pending
+      );
+      const deleteSql = sqlForLedgerDeleteIds(newIds);
+      if (deleteSql) {
+        await input.query(deleteSql);
+      }
+      const restoredSnapshot = await readFullLedgerSnapshot(
+        input.query,
+        env.DATABASE_URL ?? ""
+      );
+      assertRestoredFullLedger(baselineSnapshot, restoredSnapshot);
+      return newIds.length;
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    emitError(log, message);
+    throw error;
   }
+  log(`NEON_REHEARSAL_LEDGER_RESTORE_DELETED=${deleted}`);
   const liveApplied = await readAppliedMigrationNames(
     input.query,
     env.DATABASE_URL ?? ""

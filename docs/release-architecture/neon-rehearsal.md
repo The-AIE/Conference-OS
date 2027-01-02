@@ -169,7 +169,8 @@ detect-prisma-paths ──prisma/** unchanged──► skip rehearsal (success)
                 ▼
         rollback: prisma migrate diff (live DB → captured pre-apply) --script
                   + prisma db execute + dump/catalog compare
-                  + restore _prisma_migrations to the pre-apply applied set
+                  + restore _prisma_migrations by deleting only the verified
+                    new row identities and requiring full baseline equality
                   PASS  if SQL was executed, COUNT>0, captured pending is
                         covered by the observed delta, and post-rollback =
                         pre-apply (dump + catalog)
@@ -223,8 +224,9 @@ described. The rehearsal does that on the same throwaway branch:
    object diff (`git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge -- prisma/migrations
    prisma/schema.prisma`), then bind overlaid bytes to the recorded PR blob OIDs,
    then unchanged `prisma migrate deploy` +
-   require each pending name recorded applied in `_prisma_migrations` +
-   zero-drift verify. A schema.prisma change with no added migration
+   require each pending name recorded applied in `_prisma_migrations`,
+   with baseline row fingerprints unchanged and each new row checksum
+   bound to the attested SQL blob, then zero-drift verify. A schema.prisma change with no added migration
    fails closed before deploy, as does editing or deleting an
    already-applied migration (filesystem-minus-live would miss both),
    as does a symlink/gitlink/executable at an allowlisted migration path
