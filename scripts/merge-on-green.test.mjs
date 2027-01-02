@@ -14,6 +14,7 @@ import {
   branchUpdateDecision,
   decideMerge,
   evaluateMergeReviewEvidence,
+  reviewEvidenceEndpoints,
   manifestMajorBumps,
   ownerLoginFromRequiredCheckWorkflow,
   REQUIRED_CHECK_NAMES,
@@ -1409,6 +1410,67 @@ test("state GitHub has not computed yet is a block, not an assumption", () => {
   ]) {
     assert.equal(decide({ pullRequest }).merge, false, JSON.stringify(pullRequest));
   }
+});
+
+test("an unstable head merges when the only unpassed runs were replaced by a later pass", () => {
+  // A superseded run stays cancelled forever and GitHub keeps reporting the
+  // pull request as unstable. The latest run of each check decides.
+  const superseded = {
+    name: "schema-migration-guard",
+    head_sha: HEAD_SHA,
+    status: "completed",
+    conclusion: "cancelled",
+    started_at: "2027-01-02T07:12:56Z",
+    app: { id: 15368 },
+  };
+  const rerun = {
+    ...superseded,
+    conclusion: "success",
+    started_at: "2027-01-02T07:14:19Z",
+  };
+  const decision = decide({
+    pullRequest: { mergeable_state: "unstable" },
+    checkRuns: greenChecks([superseded, rerun]),
+  });
+  assert.equal(decision.merge, true, decision.reason);
+});
+
+test("an unstable head is still refused, by name, when a check's latest run did not pass", () => {
+  for (const conclusion of ["cancelled", "failure", "timed_out"]) {
+    const decision = decide({
+      pullRequest: { mergeable_state: "unstable" },
+      checkRuns: greenChecks([
+        {
+          name: "schema-migration-guard",
+          head_sha: HEAD_SHA,
+          status: "completed",
+          conclusion,
+          started_at: "2027-01-02T07:12:56Z",
+          app: { id: 15368 },
+        },
+      ]),
+    });
+    assert.equal(decision.merge, false);
+    assert.match(decision.reason, /schema-migration-guard concluded/);
+  }
+  const pending = decide({
+    pullRequest: { mergeable_state: "unstable" },
+    statuses: greenStatuses([{ context: "vercel", state: "failure", sha: HEAD_SHA }]),
+  });
+  assert.equal(pending.merge, false);
+  assert.match(pending.reason, /commit status vercel is failure/);
+});
+
+test("the captain reads the same review sources as the status job", () => {
+  assert.deepEqual(reviewEvidenceEndpoints("The-AIE/conference-os", 968), {
+    comments: "repos/The-AIE/conference-os/issues/968/comments?per_page=100",
+    reviews: "repos/The-AIE/conference-os/pulls/968/reviews?per_page=100",
+    reviewComments: "repos/The-AIE/conference-os/pulls/968/comments?per_page=100",
+  });
+  // The evaluation must pass both on; naming the endpoints is not enough.
+  const source = readFileSync(new URL("./merge-on-green.mjs", import.meta.url), "utf8");
+  const call = source.slice(source.indexOf("return evaluateMergeReviewEvidence({"));
+  assert.match(call.slice(0, call.indexOf("});")), /\breviews,\s+reviewComments,/);
 });
 
 test("checks and statuses belonging to another head are ignored", () => {
