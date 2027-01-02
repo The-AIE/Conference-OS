@@ -12,6 +12,7 @@ import { format } from 'date-fns';
 import { CheckCircle, Calendar, MapPin, Ticket, Mail } from 'lucide-react';
 import RequestTransferLink from './request-transfer-link';
 import ContactVerification from './contact-verification';
+import { isAutomaticFreeConfirmationEligible } from '@/lib/registration-verify-server';
 import { isResendConfigured } from '@/lib/resend';
 import { isTwilioConfigured } from '@/lib/twilio';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
@@ -197,8 +198,7 @@ export default async function ConfirmationPage({
         </h1>
         <p className="mb-8 text-gray-600">
           We&apos;re confirming your payment. This usually takes a few seconds —
-          refresh this page shortly. A confirmation email will follow once
-          payment clears.
+          refresh this page shortly to check your registration status.
         </p>
         <Link
           href={`/events/${eventSlug}`}
@@ -440,6 +440,9 @@ export default async function ConfirmationPage({
             phone: registration.phone,
             smsConsent: registration.smsConsent === true,
             emailVerified: Boolean(registration.emailVerifiedAt),
+            confirmAfterVerification: isAutomaticFreeConfirmationEligible({
+              ...registration, tokenEventId: registration.eventId,
+            }),
             phoneVerified: Boolean(registration.phoneVerifiedAt),
             resendConfigured: isResendConfigured(),
             twilioConfigured: isTwilioConfigured(),
@@ -462,11 +465,8 @@ export default async function ConfirmationPage({
         {/* Show ticket delivery guidance and the refund policy to clarify the purchase terms. */}
         <div className="mt-12 text-center">
           <p className="text-gray-600">
-            A confirmation email has been sent to{' '}
-            <span className="font-medium text-gray-900">{registration.email}</span>
-          </p>
-          <p className="text-sm text-gray-500 mt-2">
-            Please check your email for your ticket details and event information.
+            Save your confirmation ID. If your ticket email doesn&apos;t arrive,
+            contact the event organizer with that ID.
           </p>
           <p className="mt-3 text-sm text-gray-500">
             Refunds and transfers are subject to our{' '}
