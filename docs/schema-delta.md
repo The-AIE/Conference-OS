@@ -1,5 +1,36 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Sponsor pass column guard (#878 follow-up, 2027-01-02)
+
+`20261224202400_sponsor_pass_assignee_878` is unchanged. Conference-OS
+nonproduction databases already recorded that migration and its checksum.
+A later ledger can already have nullable `SponsorCompTicket.lastSentAt`
+from `20261219120000_org_memberships_foundation`. The original single
+`ALTER TABLE` then fails with PostgreSQL 42701 and creates neither
+`assigneeName` nor `assigneeEmail`.
+
+`20270102020000_sponsor_pass_assignee_guard_878` adds those three nullable
+columns with `ADD COLUMN IF NOT EXISTS`. On the Conference-OS ledger the
+columns already exist, so the statements are no-ops. On a ledger that is
+missing any of the three columns, the guard creates only the missing ones.
+No row is backfilled. Existing pass IDs, tokens, status and inventory stay
+as they are.
+
+This follow-up does not rewrite the applied #878 file. A database that has
+not recorded #878 still executes that original SQL first.
+
+### Guard release checks
+
+- Keep `20261224202400_sponsor_pass_assignee_878` byte-identical to the
+  applied checksum `9abcc4649b4cb86e30b055839186b30480006a40bc59f3245fac8d8779f5d514`.
+- Apply `20270102020000_sponsor_pass_assignee_guard_878` after the current
+  ledger tip. Confirm the three columns exist and remain nullable.
+- Replay the guard on a disposable database where `lastSentAt` already
+  exists and the assignee columns do not. The guard must add the missing
+  columns and leave existing `lastSentAt` values unchanged.
+- Old code continues to ignore the nullable columns. Rollback is code
+  rollback with additive storage left in place.
+
 ## Sponsor deliverable revisions (#890, 2026-12-26)
 
 This change adds one empty table, `CrmDeliverableRevision`, and the
