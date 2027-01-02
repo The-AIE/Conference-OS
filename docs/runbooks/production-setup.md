@@ -151,7 +151,7 @@ webhook): **[email-deliverability.md](./email-deliverability.md)** (#97).
 2. Publish DMARC (`_dmarc` TXT, start with `p=none`) — see the runbook.
 3. Click **Verify** until Resend status is `verified`. Confirm a test message
    shows `spf=pass`, `dkim=pass`, `dmarc=pass` in headers.
-4. Create API key → `RESEND_API_KEY`.
+4. Create API key → `RESEND_API_KEY`. Preview and local installs also need `MAIL_CAPTURE_MODE=capture` or `MAIL_CAPTURE_TO`; without one of those, non-production sends fail closed.
 5. Create a webhook pointing at `https://<operator-production-domain>/api/webhooks/resend` for
    `email.bounced`, `email.complained`, and `email.suppressed`; copy the
    signing secret → `RESEND_WEBHOOK_SECRET`.

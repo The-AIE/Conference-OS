@@ -6,6 +6,11 @@ import { Resend } from 'resend';
 import { safeEmailFromName } from '@/lib/broadcasts';
 import { ERROR_CODES } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
+import {
+  isMailCaptureStoreEnabled,
+  recordCapturedMail,
+  resolveMailDeliveryPolicy,
+} from '@/lib/mail-capture';
 import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
 
 const log = createLogger('resend');
@@ -15,7 +20,12 @@ export function isResendConfigured(env: {
   [key: string]: string | undefined;
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
+  MAIL_CAPTURE_MODE?: string;
+  VERCEL_ENV?: string;
 } = process.env): boolean {
+  // Capture mode can accept a send without a provider key so preview and tests
+  // still exercise confirmation, ticket, speaker, and sponsor mail paths.
+  if (isMailCaptureStoreEnabled(env)) return true;
   return Boolean(env.RESEND_API_KEY?.trim()) && isUsableSender(env.RESEND_FROM_EMAIL ?? "");
 }
 
@@ -135,6 +145,56 @@ export async function sendEmail({
   /** Runs after the send-slot wait and before the provider request. False skips the send. */
   beforeProviderSend?: () => Promise<boolean>;
 }) {
+  const policy = resolveMailDeliveryPolicy();
+  if (policy.action === 'fail_closed') {
+    log.warn('Refusing outbound email because non-production capture is not configured');
+    return {
+      success: false as const,
+      skipped: true as const,
+      captured: false as const,
+      error: ERROR_CODES.ERR_EMAIL_001.message,
+      code: 'ERR_EMAIL_001' as const,
+    };
+  }
+
+  if (policy.action === 'capture') {
+    if (beforeProviderSend) {
+      let open = false;
+      try {
+        open = await beforeProviderSend();
+      } catch {
+        return {
+          success: false as const,
+          skipped: true as const,
+          error: ERROR_CODES.ERR_EMAIL_001.message,
+          code: 'ERR_EMAIL_001' as const,
+        };
+      }
+      if (!open) {
+        return {
+          success: false as const,
+          skipped: true as const,
+          closed: true as const,
+          error: ERROR_CODES.ERR_EMAIL_001.message,
+          code: 'ERR_EMAIL_001' as const,
+        };
+      }
+    }
+    const captured = recordCapturedMail({
+      mode: 'capture',
+      to,
+      cc,
+      deliveredTo: [],
+      subject,
+      html,
+      text,
+      from: from ?? resolveDefaultFrom(),
+      replyTo,
+      idempotencyKey,
+    });
+    return { success: true as const, captured: true as const, data: { id: captured.id } };
+  }
+
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const sender = from ?? resolveDefaultFrom();
   if (!apiKey || !isUsableSender(sender)) {
@@ -197,14 +257,15 @@ export async function sendEmail({
         };
       }
     }
+    const redirectTo = policy.action === 'redirect' ? policy.redirectTo : null;
     const result = await new Resend(apiKey).emails.send(
       {
         from: sender,
-        to,
+        to: redirectTo ?? to,
         subject,
         html,
         ...(text ? { text } : {}),
-        ...(normalizedCc && normalizedCc.length > 0 ? { cc: normalizedCc } : {}),
+        ...(!redirectTo && normalizedCc && normalizedCc.length > 0 ? { cc: normalizedCc } : {}),
         ...(normalizedReplyTo
           ? {
               replyTo: Array.isArray(normalizedReplyTo)
@@ -240,6 +301,20 @@ export async function sendEmail({
     if (!result.data?.id) {
       return { success: false as const, error: ERROR_CODES.ERR_EMAIL_002.message,
         code: 'ERR_EMAIL_002' as const, outcome: 'unknown' as const };
+    }
+    if (redirectTo) {
+      recordCapturedMail({
+        mode: 'redirect',
+        to,
+        cc: normalizedCc,
+        deliveredTo: [redirectTo],
+        subject,
+        html,
+        text,
+        from: sender,
+        replyTo: normalizedReplyTo,
+        idempotencyKey,
+      });
     }
     return { success: true as const, data: result.data };
   } catch {

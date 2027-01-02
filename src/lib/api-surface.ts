@@ -229,16 +229,8 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     source: "src/app/api/health/route.ts",
     audience: "public",
     operations: [
-      {
-        method: "GET",
-        summary: "Liveness probe (no DB)",
-        auth: "none",
-      },
-      {
-        method: "HEAD",
-        summary: "Liveness probe (no body)",
-        auth: "none",
-      },
+      { method: "GET", summary: "Liveness probe (no DB)", auth: "none" },
+      { method: "HEAD", summary: "Liveness probe (no body)", auth: "none" },
     ],
   },
   {
@@ -387,6 +379,15 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
         summary: "Download invoice PDF by opaque token",
         auth: "invoice_token",
       },
+    ],
+  },
+
+  {
+    path: "/api/mail-capture",
+    source: "src/app/api/mail-capture/route.ts",
+    audience: "platform",
+    operations: [
+      { method: "GET", summary: "Read the non-production captured-mail sink", auth: "cron_secret" },
     ],
   },
 

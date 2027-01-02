@@ -62,7 +62,7 @@ Those products should consume the same codes.
 
 | Code | Meaning | Common causes | Resolution |
 |------|---------|---------------|------------|
-| `ERR_EMAIL_001` | Resend not configured | `RESEND_API_KEY` missing | Email is optional — set key to enable delivery |
+| `ERR_EMAIL_001` | Resend not configured | `RESEND_API_KEY` missing, or non-production send with neither `MAIL_CAPTURE_MODE=capture` nor `MAIL_CAPTURE_TO` | Email is optional — set key to enable delivery. Outside production, configure the capture sink or the send fails closed |
 | `ERR_EMAIL_002` | Delivery failed | Resend rejection; domain not verified | Verify sending domain; inspect Resend dashboard |
 | `ERR_EMAIL_003` | Missing Svix signature headers | Non-Resend client hitting `/api/webhooks/resend` or inbound email | Only Resend/Svix should POST those URLs |
 | `ERR_EMAIL_004` | Invalid Svix signature | Wrong `RESEND_WEBHOOK_SECRET`; proxy mangled body | Rotate/sync the webhook secret with Resend |
