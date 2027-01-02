@@ -273,8 +273,8 @@ export async function requeueInterruptedClaims(eventId?: string, now: Date = new
   const staleBefore = new Date(now.getTime() - INTERRUPTED_CLAIM_MS);
   // Only claims that can be recovered are selected, oldest first, so claims waiting for a person
   // never crowd them out. An invitation bound under a claim is created strictly after it.
-  const recoverable = await prisma.$queryRaw<{ id: string }[]>`
-    SELECT o."id" FROM "CommunityPartnerOrganizer" o
+  const recoverable = await prisma.$queryRaw<{ id: string; inviteId: string | null }[]>`
+    SELECT o."id", o."inviteId" FROM "CommunityPartnerOrganizer" o
     JOIN "CommunityPartnerApplication" a ON a."id" = o."applicationId"
     LEFT JOIN "PartnerOnboardingInvite" i ON i."id" = o."inviteId"
     WHERE o."deliveryState" = 'SENDING'::"CommunityPartnerDeliveryState"
@@ -288,8 +288,12 @@ export async function requeueInterruptedClaims(eventId?: string, now: Date = new
   const stale = await prisma.communityPartnerOrganizer.findMany({
     where: { id: { in: recoverable.map(row => row.id) }, deliveryState: "SENDING" }, select: deliverySelect,
   });
+  const selected = new Map(recoverable.map(row => [row.id, row.inviteId]));
   let recovered = 0;
   for (const row of stale) {
+    // A slow worker may have bound its invitation since the selection. That claim is no longer
+    // recoverable: the provider may be about to act on it.
+    if (selected.get(row.id) !== row.inviteId) continue;
     const done = await prisma.communityPartnerOrganizer.updateMany({
       // The fence repeats the claim time and invitation that made this row recoverable.
       where: { ...deliveryFence(row), deliveryClaimedAt: { equals: row.deliveryClaimedAt, lt: staleBefore } },

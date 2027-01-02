@@ -329,6 +329,33 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     expect(calls.invitations).toEqual([old, retried]);
   }, 120_000);
 
+  it("does not recover a claim whose worker bound an invitation after recovery selected it", async () => {
+    const f = await fixture();
+    const link = await f.event();
+    const email = f.address();
+    const { organizers } = await f.approved(link, [email]);
+    const claimedAt = new Date(Date.now() - INTERRUPTED_CLAIM_MS - 60_000);
+    await f.db.communityPartnerOrganizer.update({ where: { id: organizers[0]!.id }, data: {
+      deliveryState: "SENDING", deliveryClaimedAt: claimedAt,
+    } });
+    // A slow worker binds its invitation in the gap between recovery's selection and its read.
+    const real = f.db.$queryRaw.bind(f.db) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(f.db, "$queryRaw").mockImplementationOnce((async (...args: unknown[]) => {
+      const selected = await real(...args);
+      const invite = await f.db.partnerOnboardingInvite.create({ data: {
+        sponsorId: f.sponsorId, eventSponsorId: link.id, email, issuedByUserId: f.owner.id, clerkKind: "INVITATION",
+        expiresAt: new Date(Date.now() + 3600000),
+      } });
+      await f.db.communityPartnerOrganizer.update({ where: { id: organizers[0]!.id }, data: { inviteId: invite.id } });
+      return selected;
+    }) as never);
+    expect(await requeueInterruptedClaims(link.eventId)).toBe(0);
+    spy.mockRestore();
+    const row = await f.row(organizers[0]!.id);
+    expect(row).toMatchObject({ deliveryState: "SENDING", deliveryClaimedAt: claimedAt });
+    expect(row.inviteId).not.toBeNull();
+  }, 120_000);
+
   it("issues one invitation when two applications name the same person for one partner", async () => {
     const f = await fixture();
     const link = await f.event();
