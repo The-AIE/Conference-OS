@@ -86,7 +86,7 @@ only in the MCP client config. Every tool call is audit-logged.
 | `cos-admin-sponsors` | Sponsors/tiers; sponsor writes when exposed |
 | `cos-admin-attendees` | Registration status; attendee writes when exposed |
 | `cos-admin-messaging` | Consent-safe broadcast plans; send only when exposed |
-| `cos-admin-reports` | Summarize available reads; exports when exposed |
+| `cos-admin-reports` | Daily brief for overdue tasks and support cases, plus other available reports |
 
 ## Capability discovery (do not hardcode tools)
 

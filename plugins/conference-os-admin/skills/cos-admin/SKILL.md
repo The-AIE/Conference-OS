@@ -50,7 +50,7 @@ if they already named the task).
 - **cos-admin-sponsors** — sponsor roster reads; sponsor writes when exposed.
 - **cos-admin-attendees** — registration status; attendee writes when exposed.
 - **cos-admin-messaging** — consent-safe broadcast plans; send only when exposed.
-- **cos-admin-reports** — summarize available reads; exports only when exposed.
+- **cos-admin-reports** — daily staff brief, overdue tasks, open and pending support cases, and available reports.
 
 ---
 
