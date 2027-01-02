@@ -100,6 +100,7 @@ npm run build                                         # next build, including th
 `npm run typecheck` and `npm run lint` also work on machines with enough
 memory. CI additionally runs drift checks you can run locally:
 `npm run gen:nav:check`, `npm run gen:reports:check`,
+`npm run gen:workflow-scripts:check`,
 `node scripts/check-doc-facts.mjs`, and `node scripts/check-bootstrap-docs.mjs`,
 then a seeded Playwright + axe suite and Lighthouse budgets
 (`npm run test:e2e`, `npm run test:lh`).

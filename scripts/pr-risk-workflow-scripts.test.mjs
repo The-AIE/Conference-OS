@@ -4,13 +4,24 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { classifyPullRequestRisk } from "./pr-risk-classifier.mjs";
+import {
+  WORKFLOW_DIRECTORY,
+  deriveWorkflowInvokedScripts,
+  formatInventory,
+  inventoryDrift,
+  readRepositoryFile,
+  repoRoot,
+  repositoryPackageScripts,
+  repositoryScriptFiles,
+  repositoryWorkflows,
+  workflowFileNames,
+} from "./gen-workflow-script-inventory.mjs";
 const WORKFLOW_INVOKED_SCRIPTS = JSON.parse(
   readFileSync(
     path.join(path.dirname(fileURLToPath(import.meta.url)), "pr-risk-workflow-scripts.json"),
@@ -18,156 +29,7 @@ const WORKFLOW_INVOKED_SCRIPTS = JSON.parse(
   )
 );
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const WORKFLOW_DIRECTORY = ".github/workflows";
-// A scripts/ path, also when a workflow reaches it through a checkout
-// subdirectory (trusted-verifiers/scripts/x.mjs names scripts/x.mjs).
-const SCRIPT_PATH =
-  /(?<![A-Za-z0-9_.-])(scripts\/[A-Za-z0-9_./-]+\.(?:mjs|cjs|js|ts|sh|py))/g;
-const RELATIVE_IMPORT =
-  /(?:from\s+|import\s*\(\s*|require\s*\(\s*|^\s*import\s+)["'](\.{1,2}\/[^"']+)["']/gm;
-const MODULE_FILE = /\.(?:mjs|cjs|js|ts)$/;
-const MODULE_SUFFIXES = ["", ".mjs", ".js", ".ts"];
 
-// Workflow globs such as scripts/*.test.mjs expand to every matching file.
-const SCRIPT_GLOB =
-  /(?<![A-Za-z0-9_.\-])(scripts\/[A-Za-z0-9_./*?-]*[*?][A-Za-z0-9_./*?-]*\.(?:mjs|cjs|js|ts|sh|py))/g;
-const NPM_RUN = /\bnpm\s+(?:run|run-script)\s+([\w:.-]+)/g;
-const NPM_SHORTHAND = /\bnpm\s+(test|start|restart|stop)(?![\w:.-])/g;
-const NPM_INSTALL = /\bnpm\s+(?:ci|install|i)(?![\w-])([^\n]*)/g;
-// A repository file outside scripts/ that a workflow runs directly or through an
-// npm script, such as prisma/seed.ts. It is walked for imports but never listed.
-const ENTRY_FILE_PATH =
-  /(?<![A-Za-z0-9_.\/-])(?:\.\/)?((?!scripts\/)[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.-]+)+\.(?:mjs|cjs|js|ts|mts|cts|sh|py))/g;
-// The tsconfig.json path alias "@/*" maps to "./src/*".
-const ALIAS_IMPORT =
-  /(?:from\s+|import\s*\(\s*|require\s*\(\s*|^\s*import\s+)["']@\/([^"']+)["']/gm;
-
-function globToRegExp(pattern) {
-  let out = "^";
-  for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern[i];
-    if (ch === "*") {
-      if (pattern[i + 1] === "*") {
-        out += ".*";
-        i += 1;
-      } else out += "[^/]*";
-    } else if (ch === "?") out += "[^/]";
-    else out += ch.replace(/[.+^$(){}|[\]\\]/g, "\\$&");
-  }
-  return new RegExp(out + "$");
-}
-
-// workflows maps a workflow file name to its text; read returns a repository
-// file's text, or null when the path is not a file; list returns every
-// repository file under scripts/; packageScripts is package.json "scripts".
-function deriveWorkflowInvokedScripts({ workflows, read, list = () => [], packageScripts = {} }) {
-  // Only scripts/ files are listed. Files outside scripts/ that a workflow runs,
-  // directly or through an npm script, are walked so the scripts/ files they
-  // import are listed too.
-  const found = new Set();
-  const walked = new Set();
-  const queue = [];
-  const add = (file) => {
-    if (walked.has(file)) return;
-    if (read(file) === null) return;
-    walked.add(file);
-    queue.push(file);
-    if (file.startsWith("scripts/")) found.add(file);
-  };
-  const resolveModule = (base) =>
-    MODULE_SUFFIXES.map((suffix) => base + suffix).find(
-      (candidate) => read(candidate) !== null
-    );
-  const addNamed = (text) => {
-    for (const match of text.matchAll(SCRIPT_PATH)) add(match[1]);
-    for (const match of text.matchAll(SCRIPT_GLOB)) {
-      const pattern = globToRegExp(match[1]);
-      for (const file of list()) if (pattern.test(file)) add(file);
-    }
-    for (const match of text.matchAll(ENTRY_FILE_PATH)) add(match[1]);
-  };
-  const seenCommands = new Set();
-  const runPackageScript = (name) => {
-    if (seenCommands.has(name)) return;
-    seenCommands.add(name);
-    for (const hook of ["pre" + name, name, "post" + name]) {
-      const command = packageScripts[hook];
-      if (typeof command !== "string") continue;
-      addNamed(command);
-      for (const match of command.matchAll(NPM_RUN)) runPackageScript(match[1]);
-    }
-  };
-  const addPackageCommands = (text) => {
-    for (const match of text.matchAll(NPM_RUN)) runPackageScript(match[1]);
-    for (const match of text.matchAll(NPM_SHORTHAND)) runPackageScript(match[1]);
-    for (const match of text.matchAll(NPM_INSTALL)) {
-      if (/--ignore-scripts\b/.test(match[1])) continue;
-      for (const hook of ["preinstall", "install", "postinstall", "prepare"]) {
-        const command = packageScripts[hook];
-        if (typeof command !== "string") continue;
-        addNamed(command);
-        for (const match of command.matchAll(NPM_RUN)) runPackageScript(match[1]);
-      }
-    }
-  };
-
-  for (const text of workflows.values()) {
-    addNamed(text);
-    addPackageCommands(text);
-  }
-  while (queue.length > 0) {
-    const file = queue.shift();
-    const text = read(file);
-    if (!MODULE_FILE.test(file)) {
-      addNamed(text);
-      addPackageCommands(text);
-      continue;
-    }
-    for (const match of text.matchAll(RELATIVE_IMPORT)) {
-      const resolved = resolveModule(
-        path.posix.normalize(path.posix.join(path.posix.dirname(file), match[1]))
-      );
-      if (resolved) add(resolved);
-    }
-    for (const match of text.matchAll(ALIAS_IMPORT)) {
-      const resolved = resolveModule(path.posix.normalize(path.posix.join("src", match[1])));
-      if (resolved) add(resolved);
-    }
-  }
-  return [...found].sort();
-}
-
-function readRepositoryFile(file) {
-  const absolute = path.join(repoRoot, file);
-  if (!existsSync(absolute) || !statSync(absolute).isFile()) return null;
-  return readFileSync(absolute, "utf8");
-}
-
-function repositoryScriptFiles() {
-  return execFileSync("git", ["ls-files", "scripts"], { cwd: repoRoot, encoding: "utf8" })
-    .split("\n")
-    .filter(Boolean);
-}
-
-function repositoryPackageScripts() {
-  return JSON.parse(readRepositoryFile("package.json") ?? "{}").scripts ?? {};
-}
-
-function workflowFileNames() {
-  return readdirSync(path.join(repoRoot, WORKFLOW_DIRECTORY))
-    .filter((name) => /\.ya?ml$/.test(name))
-    .sort();
-}
-
-function repositoryWorkflows() {
-  return new Map(
-    workflowFileNames().map((name) => [
-      name,
-      readRepositoryFile(`${WORKFLOW_DIRECTORY}/${name}`),
-    ])
-  );
-}
 
 test("the derivation follows workflow references, imports, and shell references", () => {
   const tree = new Map([
@@ -223,7 +85,7 @@ test("the workflow-invoked script list is what the workflow files derive", () =>
   assert.deepEqual(
     { missing, stale },
     { missing: [], stale: [] },
-    "scripts/pr-risk-workflow-scripts.json is out of step with the workflow files: add the missing entries and remove the stale ones"
+    "scripts/pr-risk-workflow-scripts.json is out of step with the workflow files: run `npm run gen:workflow-scripts`"
   );
   assert.deepEqual([...WORKFLOW_INVOKED_SCRIPTS], derived);
   assert.ok(derived.length > 0);
@@ -416,4 +278,15 @@ test("the inventory is static JSON data, not an executable module", () => {
   const classifier = readRepositoryFile("scripts/pr-risk-classifier.mjs");
   assert.doesNotMatch(classifier, /from\s+["']\.\/pr-risk-workflow-scripts/);
   assert.match(classifier, /JSON\.parse\(/);
+});
+
+test("the generator reports drift both ways and writes the list in the committed format", () => {
+  assert.deepEqual(
+    inventoryDrift(["scripts/a.mjs", "scripts/gone.mjs"], ["scripts/a.mjs", "scripts/new.test.mjs"]),
+    { missing: ["scripts/new.test.mjs"], stale: ["scripts/gone.mjs"] }
+  );
+  assert.equal(
+    formatInventory(WORKFLOW_INVOKED_SCRIPTS),
+    readRepositoryFile("scripts/pr-risk-workflow-scripts.json")
+  );
 });
