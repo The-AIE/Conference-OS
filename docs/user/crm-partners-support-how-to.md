@@ -242,10 +242,35 @@ Approving does all of this at once or none of it:
 - Links the member code you picked. The partner sees it in its portal. It
   does not appear on the public page unless you publish it separately.
 
-Approving sends no invitations and creates no accounts. Each organizer is
-recorded as waiting for an invitation, and nothing is sent to them by this
-step. Contact the organizers yourself until invitation sending is available
-for your event.
+Approving itself creates no accounts. Once the approval is saved, each
+organizer is sent a separate invitation to the partner portal. Sending
+happens shortly afterwards, in the background, and one organizer's invitation
+failing does not hold up the others. A person who already has an account gets
+a sign-in link by email; anyone else gets an invitation to create one.
+
+### Follow and retry organizer invitations
+
+Open the approved application. Each organizer shows one status:
+
+| Status | Meaning |
+|---|---|
+| Invitation waiting to be sent | Queued. It is sent within about 15 minutes. |
+| Sending invitation | Being sent now. |
+| Invitation sent | Sent and not yet accepted. It is valid for 24 hours. |
+| Invitation accepted | The organizer has signed in. |
+| Invitation failed | The sign-in service refused it and nothing was issued. You can retry. |
+| Invitation expired | It was not accepted within 24 hours. You can retry. |
+| Invitation revoked | It was withdrawn. It is not sent again from here. |
+| Already invited for this partner | Another application named the same person for the same partner, and that invitation stands. No second one is sent. |
+| Needs checking before it can be resent | The sign-in service did not answer, so it is not known whether an invitation went out. It is not resent automatically. Ask the organizer whether one arrived, or contact support. |
+
+Select **Retry invitation** beside a failed or expired invitation to send a
+new one. The old invitation stops working. A retry is refused, with nothing
+sent, when the same address was invited less than 15 minutes ago or three
+times in the last 24 hours. An accepted or revoked invitation is never sent
+again, and a retry never creates a second account, discount code, pass limit
+or seat. An invitation the same person holds for another event is not
+affected.
 
 An approval is refused, with nothing changed, when:
 

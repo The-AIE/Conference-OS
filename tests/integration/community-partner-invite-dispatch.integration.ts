@@ -33,8 +33,8 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import {
-  deliverApprovedOrganizers, dispatchClaimedOrganizer, requeueInterruptedClaims, retryOrganizerInvite,
-  INTERRUPTED_CLAIM_MS, type InviteDispatchPorts,
+  deliverApprovedOrganizers, dispatchClaimedOrganizer, listApplicationsAwaitingDelivery, listDeliveryProgress,
+  requeueInterruptedClaims, retryOrganizerInvite, INTERRUPTED_CLAIM_MS, type InviteDispatchPorts,
 } from "@/lib/community-partner-invite-dispatch";
 import { claimQueuedOrganizer } from "@/lib/community-partner-invites";
 
@@ -157,6 +157,13 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     expect(failed).toMatchObject({ deliveryState: "FAILED", deliveryClaimedAt: null });
     expect(failed.invite).toMatchObject({ status: "PENDING", clerkInvitationId: null, clerkSignInTokenId: null });
 
+    // The manager sees one entry per recipient: no address, no invitation id, and a retry only for the failure.
+    expect(await listDeliveryProgress(link.eventId, application.id)).toEqual([
+      { organizerId: organizers[0]!.id, status: "failed", canRetry: true },
+      { organizerId: organizers[1]!.id, status: "sent", canRetry: false },
+    ]);
+    expect(await listDeliveryProgress(randomUUID(), application.id)).toEqual([]);
+
     // A second worker pass finds nothing queued and sends nothing.
     expect(await deliverApprovedOrganizers(link.eventId, application.id, ports)).toMatchObject({ sent: 0, failed: 0 });
     expect(calls.invitations).toEqual([good]);
@@ -236,6 +243,8 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     ))).toBe("refused");
     expect(again.calls.invitations).toEqual([]);
     expect((await f.row(held.id)).deliveryState).toBe("SENDING");
+    expect((await listDeliveryProgress(link.eventId, application.id)).find(entry => entry.organizerId === held.id))
+      .toEqual({ organizerId: held.id, status: "attention", canRetry: false });
   }, 120_000);
 
   it("issues one invitation when two applications name the same person for one partner", async () => {
@@ -265,6 +274,11 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     const rows = await Promise.all([one, two].map(item => f.row(item.organizers[0]!.id)));
     expect(rows.map(item => item.deliveryState)).toEqual(["SENT", "SENT"]);
     expect(rows.filter(item => item.inviteId).length).toBe(1);
+    const statuses = [
+      ...await listDeliveryProgress(link.eventId, one.application.id),
+      ...await listDeliveryProgress(link.eventId, two.application.id),
+    ].map(entry => [entry.status, entry.canRetry]);
+    expect(statuses.sort()).toEqual([["covered", false], ["sent", false]]);
   }, 120_000);
 
   it("issues nothing when the shared limit refuses, and leaves the recipient queued", async () => {
@@ -275,6 +289,10 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     expect(await deliverApprovedOrganizers(link.eventId, application.id, ports)).toMatchObject({ throttled: 1, sent: 0 });
     expect(calls.invitations).toEqual([]);
     expect(await f.row(organizers[0]!.id)).toMatchObject({ deliveryState: "QUEUED", deliveryClaimedAt: null, inviteId: null });
+    // Still queued, so the sweep finds the application again.
+    expect((await listApplicationsAwaitingDelivery(500)).map(item => item.id)).toContain(application.id);
+    expect(await listDeliveryProgress(link.eventId, application.id))
+      .toEqual([{ organizerId: organizers[0]!.id, status: "waiting", canRetry: false }]);
     expect(await f.db.partnerOnboardingInvite.count({ where: { sponsorId: f.sponsorId } })).toBe(0);
   }, 120_000);
 

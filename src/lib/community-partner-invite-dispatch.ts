@@ -306,3 +306,49 @@ export async function retryOrganizerInvite(
   if (!claimed) return "refused";
   return dispatchClaimedOrganizer(claimed, scope, "retry", issuedByUserId, ports);
 }
+
+/** What a manager may see about one recipient. No address, invitation id or provider detail. */
+export type DeliveryProgress = {
+  organizerId: string;
+  status: "waiting" | "sending" | "sent" | "accepted" | "failed" | "expired" | "revoked" | "covered" | "attention";
+  canRetry: boolean;
+};
+
+/**
+ * Per-recipient progress of one approved application. The caller has already authorized the
+ * manager for this event. A retry offered here is still subject to the issue limits.
+ */
+export async function listDeliveryProgress(eventId: string, applicationId: string): Promise<DeliveryProgress[]> {
+  const rows = await prisma.communityPartnerOrganizer.findMany({
+    where: { applicationId, application: { eventId, status: "APPROVED" } },
+    select: deliverySelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const now = new Date();
+  const staleBefore = new Date(now.getTime() - INTERRUPTED_CLAIM_MS);
+  const progress: DeliveryProgress[] = [];
+  for (const row of rows) {
+    if (!row.deliveryState) continue;
+    const plan = deliveryPlan(row, { eventId, applicationId, organizerId: row.id }, now, staleBefore);
+    let status: DeliveryProgress["status"] = "attention";
+    if (plan === "resume") status = "waiting";
+    else if (plan === "busy") status = "sending";
+    else if (plan === "sent") status = "sent";
+    else if (plan === "redeemed") status = "accepted";
+    else if (plan === "revoked") status = "revoked";
+    else if (plan === "retry") status = row.deliveryState === "FAILED" ? "failed" : "expired";
+    else if (plan === "reconcile" && row.deliveryState === "SENT" && !row.invite && row.application.eventSponsor) {
+      // Settled without an invitation of its own: the person already holds one for this partner.
+      const link = row.application.eventSponsor;
+      const held = await prisma.partnerOnboardingInvite.findFirst({
+        where: {
+          email: row.email, sponsorId: link.sponsorId, eventSponsorId: link.id,
+          OR: [{ status: "REDEEMED" }, { status: "PENDING", revokedAt: null, expiresAt: { gt: now } }],
+        },
+        select: { id: true },
+      });
+      if (held) status = "covered";
+    }
+    progress.push({ organizerId: row.id, status, canRetry: plan === "retry" });
+  }
+  return progress;
+}
