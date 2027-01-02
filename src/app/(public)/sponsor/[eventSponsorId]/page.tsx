@@ -12,6 +12,7 @@ import { buildSignInUrl } from "@/lib/auth-redirect";
 import { sponsorReportAvailable } from "@/lib/sponsor-report-access";
 import { sponsorAccessForUser } from "@/lib/sponsor-access";
 import { prisma } from "@/lib/db";
+import { readEventSponsorOrLegacy } from "@/lib/event-sponsor-rollout-read";
 import {
   computeCompAllotmentUsage,
   getEffectiveBenefitsForEventSponsor,
@@ -109,15 +110,12 @@ export default async function SponsorshipDetailPage({
     : null;
   if (user && user.role !== "admin" && !grant) redirect("/sponsor");
 
-  const es = await prisma.eventSponsor.findUnique({
-    where: grant ?? { id: eventSponsorId },
-    select: {
+  const dashboardSelect = {
       id: true,
       eventId: true,
       sponsorId: true,
       deliverables: grant ? sponsorDeliverablesSelect(grant) : false,
       customBenefits: true,
-      publishCodeOnPartnerPage: true,
       pipelineStage: true,
       logoUrl: true,
       paid: true,
@@ -203,8 +201,21 @@ export default async function SponsorshipDetailPage({
           },
         },
       },
+  } as const;
+  const es = await readEventSponsorOrLegacy(
+    () =>
+      prisma.eventSponsor.findUnique({
+        where: grant ?? { id: eventSponsorId },
+        select: { ...dashboardSelect, publishCodeOnPartnerPage: true },
+      }),
+    async () => {
+      const row = await prisma.eventSponsor.findUnique({
+        where: grant ?? { id: eventSponsorId },
+        select: dashboardSelect,
+      });
+      return row ? { ...row, publishCodeOnPartnerPage: false } : null;
     },
-  });
+  );
 
   if (!es) notFound();
 
