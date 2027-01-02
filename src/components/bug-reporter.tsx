@@ -340,7 +340,7 @@ function BugReportForm({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="pointer-events-auto w-[min(100vw-1.5rem,24rem)] rounded-xl border border-gray-600 bg-gray-900 shadow-2xl"
+      className="pointer-events-auto fixed bottom-3 right-3 z-[60] max-h-[calc(100dvh-1.5rem)] w-[min(100vw-1.5rem,24rem)] overflow-y-auto rounded-xl border border-gray-600 bg-gray-900 shadow-2xl"
     >
       <div className="flex items-start justify-between gap-3 border-b border-gray-700 px-4 py-3">
         <div>
@@ -699,7 +699,9 @@ export function BugReporterInner({ auth }: { auth: AuthPrefill }) {
   );
 
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex flex-col items-end gap-3 sm:bottom-6 sm:right-6">
+    // Reserve space after page controls, including clearance for the public
+    // countdown bar when it is the preceding sibling. Only the dialog floats.
+    <div className="pointer-events-none flex shrink-0 justify-end p-4 [[role=complementary]+&]:pb-24">
       <BugReportForm
         key={generation}
         auth={auth}

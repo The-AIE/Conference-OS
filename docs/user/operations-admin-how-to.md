@@ -687,6 +687,9 @@ prompts.
 
 ## Triage submitted bug reports
 
+Scroll past the page controls to **Report a bug / feedback**. Press Enter
+to open the form or Escape to close it and return focus to the button.
+
 Signed-out visitors can submit a bug or a feedback note from the public site.
 Those rows have no Clerk id. Name and email are optional and are collected
 only so an organizer can follow up. Screenshot attachments stay limited to
