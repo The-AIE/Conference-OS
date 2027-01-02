@@ -18,6 +18,7 @@ const mocks = {
   auth: vi.fn(),
   currentUser: vi.fn(),
   getUserList: vi.fn(),
+  getUser: vi.fn(),
   captureException: vi.fn(),
 };
 
@@ -25,7 +26,7 @@ vi.mock("@clerk/nextjs/server", () => ({
   auth: mocks.auth,
   currentUser: mocks.currentUser,
   clerkClient: async () => ({
-    users: { getUserList: mocks.getUserList },
+    users: { getUserList: mocks.getUserList, getUser: mocks.getUser },
   }),
 }));
 
@@ -44,6 +45,7 @@ describe("clerk identity fail-closed on auth() throw (#1964)", () => {
     mocks.auth.mockReset();
     mocks.currentUser.mockReset();
     mocks.getUserList.mockReset();
+    mocks.getUser.mockReset();
     mocks.captureException.mockReset();
     mocks.captureException.mockResolvedValue(undefined);
     // Must not contain the substring "placeholder" — isClerkIdentityConfigured
@@ -214,4 +216,67 @@ describe("clerk identity fail-closed on auth() throw (#1964)", () => {
       stage: "resolveActor.profile",
     });
   });
+
+  it("fresh resolution bypasses a memoized profile and uses only the confirmed subject", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_1" });
+    const admin = { id: "user_1", publicMetadata: { role: "admin" } };
+    mocks.currentUser.mockResolvedValue(admin);
+    mocks.getUser.mockResolvedValue({ id: "user_1", publicMetadata: { role: "attendee" } });
+    const { clerkIdentityProvider } = await freshProvider();
+    await expect(clerkIdentityProvider.resolveActor()).resolves.toMatchObject({
+      status: "ok", actor: { role: "admin" },
+    });
+    await expect(clerkIdentityProvider.resolveFreshActor!()).resolves.toMatchObject({
+      status: "ok", subject: "user_1", actor: { id: "user_1", role: "attendee" },
+    });
+    expect(mocks.currentUser).toHaveBeenCalledTimes(1);
+    expect(mocks.getUser).toHaveBeenCalledExactlyOnceWith("user_1");
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
+  it("fresh resolution uses current primary verification rather than cached email or an alternate", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_1" });
+    mocks.currentUser.mockResolvedValue({
+      id: "user_1", primaryEmailAddressId: "old",
+      emailAddresses: [{ id: "old", emailAddress: "old@example.invalid", verification: { status: "verified" } }],
+    });
+    mocks.getUser.mockResolvedValue({
+      id: "user_1", primaryEmailAddressId: "old",
+      emailAddresses: [
+        { id: "old", emailAddress: "old@example.invalid", verification: { status: "unverified" } },
+        { id: "other", emailAddress: "other@example.invalid", verification: { status: "verified" } },
+      ],
+    });
+    const { clerkIdentityProvider } = await freshProvider();
+    await expect(clerkIdentityProvider.resolveActor()).resolves.toMatchObject({
+      actor: { email: "old@example.invalid" },
+    });
+    await expect(clerkIdentityProvider.resolveFreshActor!()).resolves.toMatchObject({
+      status: "ok", subject: "user_1", actor: { email: undefined, verifiedEmails: ["other@example.invalid"] },
+    });
+    expect(mocks.currentUser).toHaveBeenCalledTimes(1);
+    expect(mocks.getUser).toHaveBeenCalledExactlyOnceWith("user_1");
+  });
+
+  it("fresh resolution never falls back to an earlier profile on provider failure", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_1" });
+    mocks.currentUser.mockResolvedValue({ id: "user_1", publicMetadata: { role: "admin" } });
+    mocks.getUser.mockRejectedValue(new Error("synthetic provider failure"));
+    const { clerkIdentityProvider } = await freshProvider();
+    await expect(clerkIdentityProvider.resolveFreshActor!()).resolves.toEqual({ status: "transient_error" });
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
+  it("fresh resolution refuses a mismatched profile and anonymous session", async () => {
+    mocks.auth.mockResolvedValueOnce({ userId: "user_1" }).mockResolvedValueOnce({ userId: null });
+    mocks.getUser.mockResolvedValue({ id: "user_2", publicMetadata: { role: "admin" } });
+    const { clerkIdentityProvider } = await freshProvider();
+    await expect(clerkIdentityProvider.resolveFreshActor!()).resolves.toEqual({ status: "transient_error" });
+    await expect(clerkIdentityProvider.resolveFreshActor!()).resolves.toEqual({ status: "unauthenticated" });
+    expect(mocks.getUser).toHaveBeenCalledExactlyOnceWith("user_1");
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
 });

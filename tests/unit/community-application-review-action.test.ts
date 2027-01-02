@@ -10,6 +10,13 @@ const m = vi.hoisted(() => ({
   access: vi.fn(), findEvent: vi.fn(), decline: vi.fn(), approve: vi.fn(), revalidate: vi.fn(), logError: vi.fn(),
   order: [] as string[],
   groupBy: vi.fn(), findMany: vi.fn(),
+  requestDelivery: vi.fn(), retry: vi.fn(),
+}));
+vi.mock("@/inngest/community-partner-invite-delivery", () => ({
+  requestCommunityPartnerDelivery: (...args: unknown[]) => { m.order.push("deliver"); return m.requestDelivery(...args); },
+}));
+vi.mock("@/lib/community-partner-invites/dispatch", () => ({
+  retryOrganizerInvite: (...args: unknown[]) => { m.order.push("retry"); return m.retry(...args); },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: m.revalidate }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -120,8 +127,10 @@ describe("declineCommunityApplicationAction", () => {
     expect(JSON.stringify(m.logError.mock.calls)).not.toContain("example.test");
   });
 
-  it("exposes exactly the decline and approve actions, and keeps approval out of the review module", () => {
-    expect(Object.keys(actions).sort()).toEqual(["approveCommunityApplicationAction", "declineCommunityApplicationAction"]);
+  it("exposes exactly the decline, approve and retry actions, and keeps approval out of the review module", () => {
+    expect(Object.keys(actions).sort()).toEqual([
+      "approveCommunityApplicationAction", "declineCommunityApplicationAction", "retryCommunityInviteAction",
+    ]);
     expect(Object.keys(review).filter(name => /approv/i.test(name))).toEqual([]);
   });
 });
@@ -134,7 +143,7 @@ describe("approveCommunityApplicationAction", () => {
     m.approve.mockResolvedValue({ ok: true, application: { id: "app-1" }, eventSponsorId: "es-1", createdPartner: true });
     expect(await approve({ match: "new", quota: 5, discountCodeId: "code-1" }))
       .toEqual({ success: true, status: "APPROVED", createdPartner: true });
-    expect(m.order).toEqual(["authorize", "event", "approve"]);
+    expect(m.order).toEqual(["authorize", "event", "approve", "deliver"]);
     expect(m.access).toHaveBeenCalledWith("event-1", "event:manage", { linkIdentity: false });
     expect(m.approve).toHaveBeenCalledWith({
       eventId: "event-1", applicationId: "app-1", match: { kind: "new", quota: 5 }, discountCodeId: "code-1",
@@ -265,6 +274,26 @@ describe("CommunityApplicationsClient", () => {
     }));
   const button = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0];
 
+  it("shows each invited organizer's progress and offers a retry only where one is allowed (#891)", () => {
+    const approved = { ...row, status: "APPROVED" as const, reviewedAt: "2026-01-02T00:00:00.000Z" };
+    const delivery = [
+      { organizerId: "o1", status: "sent" as const, canRetry: false },
+      { organizerId: "o2", status: "failed" as const, canRetry: true },
+      { organizerId: "o3", status: "attention" as const, canRetry: false },
+    ];
+    const html = render({ selected: approved, applications: [approved], delivery });
+    expect(html).toContain("Invitation sent");
+    expect(html).toContain("Invitation failed");
+    expect(html).toContain("Needs checking before it can be resent");
+    expect(html.match(/Retry invitation/g)).toHaveLength(1);
+    // A read-only viewer sees progress and no retry.
+    const readOnly = render({ selected: approved, applications: [approved], delivery, canDecide: false });
+    expect(readOnly).toContain("Invitation failed");
+    expect(readOnly).not.toContain("Retry invitation");
+    // No progress is shown before approval.
+    expect(render()).not.toContain("Invitation");
+  });
+
   it("shows every proposed organizer and offers both decisions on a pending application", () => {
     const html = render();
     for (const organizer of row.organizers) {
@@ -275,7 +304,8 @@ describe("CommunityApplicationsClient", () => {
     expect(button(html, "Decline")).not.toContain('disabled=""');
     // The approval choices stay closed until Approve is pressed.
     expect(html).not.toContain("Confirm approval");
-    expect(html).toContain("Approving sends no invitations.");
+    expect(html).toContain("Approving starts invitation delivery to eligible organizers once the decision is saved. Progress is on the application.");
+    expect(html).not.toContain("sends no invitations");
     expect(html).not.toContain('href="javascript:');
   });
 
@@ -291,5 +321,77 @@ describe("CommunityApplicationsClient", () => {
     const html = render({ visible: false, applications: [], selected: null });
     expect(html).toContain("visible only to organizers who manage this event");
     expect(html).not.toContain("River Guild");
+  });
+});
+
+describe("invitation delivery after approval (#891)", () => {
+  const approve = () =>
+    actions.approveCommunityApplicationAction("summit", "event-1", "app-1", { match: "new", quota: 5 });
+
+  it("requests delivery only after the approval has committed, and never for a refused approval", async () => {
+    m.approve.mockResolvedValue({ ok: true, application: { id: "app-1" }, eventSponsorId: "es-1", createdPartner: true });
+    m.requestDelivery.mockResolvedValue(true);
+    expect(await approve()).toMatchObject({ success: true, status: "APPROVED" });
+    expect(m.order.slice(-2)).toEqual(["approve", "deliver"]);
+    expect(m.requestDelivery).toHaveBeenCalledWith("event-1", "app-1");
+
+    m.requestDelivery.mockClear();
+    m.approve.mockResolvedValue({ ok: false, reason: "name_taken" });
+    expect(await approve()).toMatchObject({ success: false });
+    m.approve.mockResolvedValue({ ok: false, reason: "already_decided", status: "APPROVED" });
+    expect(await approve()).toMatchObject({ success: false });
+    expect(m.requestDelivery).not.toHaveBeenCalled();
+  });
+
+  it("still reports the approval when the delivery request is not accepted", async () => {
+    m.approve.mockResolvedValue({ ok: true, application: { id: "app-1" }, eventSponsorId: "es-1", createdPartner: false });
+    m.requestDelivery.mockResolvedValue(false);
+    expect(await approve()).toEqual({ success: true, status: "APPROVED", createdPartner: false });
+  });
+});
+
+describe("retryCommunityInviteAction (#891)", () => {
+  const retry = (organizerId: unknown = "org-1") =>
+    actions.retryCommunityInviteAction("summit", "event-1", "app-1", organizerId as string);
+
+  it("authorizes event management first and passes only server-checked ids and the signed-in actor", async () => {
+    m.retry.mockResolvedValue("sent");
+    expect(await retry()).toEqual({ success: true, message: "A new invitation was sent." });
+    expect(m.order[0]).toBe("authorize");
+    expect(m.access).toHaveBeenCalledWith("event-1", "event:manage", { linkIdentity: false });
+    expect(m.retry).toHaveBeenCalledWith({ eventId: "event-1", applicationId: "app-1", organizerId: "org-1" }, "user-1");
+  });
+
+  it("refuses without calling the retry for a caller who may not manage, a wrong event, demo mode or a bad id", async () => {
+    m.access.mockResolvedValueOnce(null);
+    expect(await retry()).toEqual({ success: false, error: "Not authorized for this event" });
+    m.findEvent.mockResolvedValueOnce({ id: "other-event" });
+    expect(await retry()).toEqual({ success: false, error: "Application not found" });
+    m.findEvent.mockResolvedValueOnce({ id: "event-1", demoMode: true });
+    expect(await retry()).toEqual({ success: false, error: "Changes are not saved in Demo Mode." });
+    expect(await retry(42)).toEqual({ success: false, error: "Application not found" });
+    expect(m.retry).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["covered", true, /already holds an invitation/],
+    ["refused", false, /cannot be retried right now/],
+    ["throttled", false, /Nothing was sent/],
+    ["failed", false, /Nothing was issued/],
+    ["unknown", false, /will not be resent automatically/],
+    ["lost", false, /Nothing was recorded/],
+  ])("reports a %s outcome in plain words", async (outcome, success, text) => {
+    m.retry.mockResolvedValue(outcome);
+    const result = await retry();
+    expect(result.success).toBe(success);
+    expect(result.success ? result.message : result.error).toMatch(text);
+  });
+
+  it("says the result is unknown when the retry throws, and logs no recipient detail", async () => {
+    m.retry.mockRejectedValue(new Error("organizer@example.test"));
+    expect(await retry()).toEqual({
+      success: false, error: "Could not retry the invitation. Check the status shown here before you try again.",
+    });
+    expect(JSON.stringify(m.logError.mock.calls)).not.toContain("example.test");
   });
 });

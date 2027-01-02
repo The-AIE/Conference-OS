@@ -46,6 +46,10 @@ import { speakerInvitationReminderCron } from "./speaker-invitation-reminders";
 import { dataSubjectRequestWatchdog } from "./data-subject-request-watchdog";
 import { badgeScanOptOutRetry } from "./badge-scan-opt-out-retry";
 import {
+  communityPartnerInviteDelivery,
+  communityPartnerInviteSweep,
+} from "./community-partner-invite-delivery";
+import {
   broadcastChunkDelivery,
   broadcastDelivery,
   broadcastStuckSendingCron,
@@ -124,4 +128,7 @@ export const functions = [
   broadcastStuckSendingCron,
   // #329 durable retry for a badge-scan opt-out lost at registration
   badgeScanOptOutRetry,
+  // #891 invitations for approved community partner organizers
+  communityPartnerInviteDelivery,
+  communityPartnerInviteSweep,
 ];

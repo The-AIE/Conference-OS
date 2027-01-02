@@ -10,6 +10,7 @@ import {
   safeApplicationWebsite,
   type ApplicationForReview,
 } from '@/lib/community-partner-application-review';
+import { listDeliveryProgress } from '@/lib/community-partner-invites/dispatch';
 import { listCommunityPartners } from '@/lib/community-partners';
 import { prisma } from '@/lib/db';
 import { requireEventScopedPageAccess } from '@/lib/event-member';
@@ -69,6 +70,11 @@ export default async function CommunityApplicationsPage({ params, searchParams }
     ? await Promise.all([listCommunityPartners(event.id), listLinkableDiscountCodes(event.id)])
     : [[], []];
 
+  // Invitation progress is shown only for an approved application a manager has open.
+  const delivery = listed.ok && selected?.status === 'APPROVED'
+    ? await listDeliveryProgress(event.id, selected.id)
+    : [];
+
   return (
     <CommunityApplicationsClient
       eventId={event.id}
@@ -89,6 +95,7 @@ export default async function CommunityApplicationsPage({ params, searchParams }
       pageCount={listed.ok ? listed.pageCount : 1}
       selected={selected}
       selectedMissing={selectedMissing}
+      delivery={delivery}
     />
   );
 }

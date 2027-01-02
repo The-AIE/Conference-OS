@@ -130,7 +130,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * Retry identity through list-by-id on the second attempt. Repeating currentUser() could replay
  * Next.js request memoization's cached rejection.
  */
-async function resolveClerkIdentity(): Promise<IdentityResolution> {
+async function resolveClerkIdentity(fresh = false): Promise<IdentityResolution> {
   if (!isClerkIdentityConfigured()) return { status: "unconfigured" };
 
   const { auth, currentUser } = await import("@clerk/nextjs/server");
@@ -142,6 +142,21 @@ async function resolveClerkIdentity(): Promise<IdentityResolution> {
     return { status: "transient_error" };
   }
   if (!userId) return { status: "unauthenticated" };
+
+  if (fresh) {
+    // currentUser() is request-memoized. Use the direct provider lookup;
+    // if it fails, never fall back to the earlier cached profile.
+    try {
+      const { clerkClient } = await import("@clerk/nextjs/server");
+      const client = await clerkClient();
+      const user = await withTimeout(client.users.getUser(userId), CLERK_ATTEMPT_TIMEOUT_MS);
+      if (!user || user.id !== userId) return { status: "transient_error" };
+      return { status: "ok", subject: userId, actor: mapClerkUserToActor(user) };
+    } catch (error) {
+      reportClerkIdentityFailure(error, "resolveFreshActor.profile");
+      return { status: "transient_error" };
+    }
+  }
 
   try {
     const user = await withTimeout(currentUser(), CLERK_ATTEMPT_TIMEOUT_MS);
@@ -247,7 +262,8 @@ export async function findVerifiedEmailsForUser(userId: string): Promise<string[
 export const clerkIdentityProvider: IdentityProvider = {
   name: "clerk",
   isConfigured: () => isClerkIdentityConfigured(),
-  resolveActor: resolveClerkIdentity,
+  resolveActor: () => resolveClerkIdentity(),
+  resolveFreshActor: () => resolveClerkIdentity(true),
   async resolveRequestActor(request) {
     if (!isClerkIdentityConfigured()) return { status: "unconfigured" };
     try {

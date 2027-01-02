@@ -8,7 +8,10 @@ import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ApplicationStatus, ApplicationStatusFilter } from '@/lib/community-partner-application-review';
-import { approveCommunityApplicationAction, declineCommunityApplicationAction } from './actions';
+import type { DeliveryProgress } from '@/lib/community-partner-invites/dispatch';
+import {
+  approveCommunityApplicationAction, declineCommunityApplicationAction, retryCommunityInviteAction,
+} from './actions';
 
 export type ApplicationRow = {
   id: string;
@@ -37,6 +40,18 @@ const STATUS_CLASS: Record<ApplicationStatus, string> = {
   DECLINED: 'border-slate-600 bg-slate-800 text-slate-300',
 };
 
+const DELIVERY_LABEL: Record<DeliveryProgress['status'], string> = {
+  waiting: 'Invitation waiting to be sent',
+  sending: 'Sending invitation',
+  sent: 'Invitation sent',
+  accepted: 'Invitation accepted',
+  failed: 'Invitation failed',
+  expired: 'Invitation expired',
+  revoked: 'Invitation revoked',
+  covered: 'Already invited for this partner',
+  attention: 'Needs checking before it can be resent',
+};
+
 function formatDate(iso: string) {
   return new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC';
 }
@@ -59,6 +74,8 @@ export default function CommunityApplicationsClient(props: {
   partners?: { eventSponsorId: string; name: string }[];
   /** Member discount codes of this event. `linkedTo` names the partner that already holds one. */
   codes?: { id: string; code: string; linkedTo: string | null }[];
+  /** Invitation progress for the open approved application, one entry per invited organizer. */
+  delivery?: DeliveryProgress[];
 }) {
   const { eventId, eventSlug, status, applications, counts, selected } = props;
   const router = useRouter();
@@ -108,6 +125,23 @@ export default function CommunityApplicationsClient(props: {
   };
   const total = counts.PENDING + counts.APPROVED + counts.DECLINED;
 
+  const delivery = new Map((props.delivery ?? []).map(entry => [entry.organizerId, entry]));
+  const retryInvite = (application: ApplicationRow, organizer: { id: string; name: string }) => {
+    setMessage(null);
+    setError(null);
+    startTransition(async () => {
+      try {
+        const result = await retryCommunityInviteAction(eventSlug, eventId, application.id, organizer.id);
+        if (result.success) setMessage(`${organizer.name}: ${result.message}`);
+        else setError(`${organizer.name}: ${result.error}`);
+      } catch {
+        setError(`${organizer.name}: The request did not finish, so the result is unknown. ` +
+          'Check the status shown here before you try again.');
+      }
+      router.refresh();
+    });
+  };
+
   const decline = (application: ApplicationRow) => {
     setMessage(null);
     setError(null);
@@ -145,8 +179,8 @@ export default function CommunityApplicationsClient(props: {
       if (result.success) {
         setApprovingId(current => (current === application.id ? null : current));
         setMessage(result.createdPartner
-          ? `Approved ${application.groupName}. A new partner was created. No invitations have been sent yet.`
-          : `Approved ${application.groupName} and attached it to the partner you chose. No invitations have been sent yet.`);
+          ? `Approved ${application.groupName}. A new partner was created. Each organizer's invitation is now being sent; open the application to see progress.`
+          : `Approved ${application.groupName} and attached it to the partner you chose. Each organizer's invitation is now being sent; open the application to see progress.`);
       } else {
         setError(`${application.groupName}: ${result.error}`);
       }
@@ -160,8 +194,8 @@ export default function CommunityApplicationsClient(props: {
         <h1 className="text-2xl font-bold text-white">Partner applications</h1>
         <p className="mt-1 text-sm text-slate-400">
           Community groups that applied to partner with {props.eventName}. Approving creates one partner, or
-          attaches the group to a partner you choose. Declining creates no partner. Neither sends anything to the
-          applicants.
+          attaches the group to a partner you choose, and then starts invitation delivery to eligible organizers.
+          Progress is on the application. Declining creates no partner and sends nothing to the applicants.
         </p>
       </div>
 
@@ -248,6 +282,23 @@ export default function CommunityApplicationsClient(props: {
                         {selected.organizers.map(organizer => (
                           <li key={organizer.id}>
                             {organizer.name} <span className="break-all text-slate-400">({organizer.email})</span>
+                            {delivery.get(organizer.id) ? (
+                              <span className="ml-2 inline-flex flex-wrap items-center gap-2">
+                                <span className="rounded border border-slate-600 px-1.5 py-0.5 text-xs text-slate-200">
+                                  {DELIVERY_LABEL[delivery.get(organizer.id)!.status]}
+                                </span>
+                                {delivery.get(organizer.id)!.canRetry && props.canDecide ? (
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() => retryInvite(selected, organizer)}
+                                    className="rounded border border-slate-500 px-2 py-0.5 text-xs text-slate-100 hover:bg-slate-800 disabled:opacity-50"
+                                  >
+                                    Retry invitation
+                                  </button>
+                                ) : null}
+                              </span>
+                            ) : null}
                           </li>
                         ))}
                       </ul>
@@ -415,7 +466,7 @@ export default function CommunityApplicationsClient(props: {
                 </form>
               ) : null}
               <p className="mt-2 text-xs text-slate-400">
-                A decision cannot be undone here. Approving sends no invitations.
+                A decision cannot be undone here. Approving starts invitation delivery to eligible organizers once the decision is saved. Progress is on the application.
               </p>
             </section>
           ) : null}

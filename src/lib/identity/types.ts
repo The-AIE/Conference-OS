@@ -54,6 +54,8 @@ export interface IdentityProvider {
   readonly name: string;
   isConfigured(): boolean;
   resolveActor(): Promise<IdentityResolution>;
+  /** Bypass request-memoized profile reads at sensitive post-lock write boundaries. */
+  resolveFreshActor?(): Promise<IdentityResolution>;
   /** Authenticate the actual middleware request, outside the App Router headers context. */
   resolveRequestActor?(request: Request): Promise<IdentityResolution>;
   /**
