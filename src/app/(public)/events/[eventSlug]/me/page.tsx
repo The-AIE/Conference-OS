@@ -63,6 +63,7 @@ export default async function AttendeeHomePage({
       slug: true,
       startDate: true,
       endDate: true,
+      timezone: true,
       features: true,
       venue: { select: { name: true, city: true, state: true } },
     },
@@ -217,6 +218,7 @@ export default async function AttendeeHomePage({
       slug: event.slug,
       startDate: event.startDate,
       endDate: event.endDate,
+      timezone: event.timezone,
       venue: event.venue,
     },
     registration: {

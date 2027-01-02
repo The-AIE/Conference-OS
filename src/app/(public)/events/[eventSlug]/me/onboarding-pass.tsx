@@ -4,7 +4,7 @@
  */
 
 import Link from 'next/link';
-import { format } from 'date-fns';
+import { formatEventDateInTimeZone } from '@/lib/ticket-refund-deadline';
 import {
   Calendar,
   CheckCircle2,
@@ -20,10 +20,11 @@ export function OnboardingPassCard({
 }: {
   pass: OnboardingPassSummary;
 }) {
-  const startLabel = format(new Date(pass.startDate), 'MMMM d, yyyy');
-  const endLabel = format(new Date(pass.endDate), 'MMMM d, yyyy');
-  const dateRange =
-    startLabel === endLabel ? startLabel : `${startLabel} – ${endLabel}`;
+  const startLabel = formatEventDateInTimeZone(pass.startDate, pass.timezone);
+  const endLabel = formatEventDateInTimeZone(pass.endDate, pass.timezone);
+  const dateRange = !startLabel || !endLabel
+    ? 'Check with the organizer for event dates.'
+    : startLabel === endLabel ? startLabel : `${startLabel} – ${endLabel}`;
   const venueLine = [pass.venueName, pass.venueCity, pass.venueState]
     .filter(Boolean)
     .join(', ');

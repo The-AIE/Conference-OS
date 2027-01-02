@@ -294,6 +294,7 @@ describe('withRegistrationHrefs / pass summary', () => {
         slug: 'example-conf-2026',
         startDate: new Date('2026-10-01T14:00:00Z'),
         endDate: new Date('2026-10-02T22:00:00Z'),
+        timezone: 'America/New_York',
         venue: { name: 'Example Hall', city: 'Example City', state: 'EX' },
       },
       registration: {
@@ -310,6 +311,7 @@ describe('withRegistrationHrefs / pass summary', () => {
     });
 
     expect(pass.attendeeName).toBe('Ada Lovelace');
+    expect(pass.timezone).toBe('America/New_York');
     expect(pass.ticketTypeName).toBe('General Admission');
     expect(pass.emailVerified).toBe(true);
     expect(pass.phoneVerified).toBe(false);

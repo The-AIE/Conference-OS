@@ -52,7 +52,10 @@ validation has not completed.
 5. Complete the provider flow only in the approved mode.
 6. Verify the confirmation page, registration state, email delivery evidence,
    and QR code or transfer controls expected for that event.
-7. Remove or clearly label the test registration according to operator policy.
+7. Sign in as the test attendee and open **Your pass** on the event home.
+   Confirm that the dates match the event’s local calendar, especially when
+   the program ends after midnight UTC.
+8. Remove or clearly label the test registration according to operator policy.
 
 ![ConferenceOS registration unavailable state](../../public/help/images/1.0/attendee-registration.jpg)
 

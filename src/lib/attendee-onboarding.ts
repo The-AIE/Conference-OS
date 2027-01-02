@@ -260,6 +260,7 @@ export type OnboardingPassSummary = {
   status: string;
   startDate: Date | string;
   endDate: Date | string;
+  timezone: string;
   venueName: string | null;
   venueCity: string | null;
   venueState: string | null;
@@ -274,6 +275,7 @@ export function buildOnboardingPassSummary(input: {
     slug: string;
     startDate: Date | string;
     endDate: Date | string;
+    timezone: string;
     venue?: {
       name: string;
       city: string;
@@ -304,6 +306,7 @@ export function buildOnboardingPassSummary(input: {
     status: r.status,
     startDate: e.startDate,
     endDate: e.endDate,
+    timezone: e.timezone,
     venueName: e.venue?.name ?? null,
     venueCity: e.venue?.city ?? null,
     venueState: e.venue?.state ?? null,
