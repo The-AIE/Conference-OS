@@ -9,6 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { uniqueSponsorPaths } from '@/lib/sponsor-public-path';
 
 const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
@@ -104,7 +105,7 @@ describe('missing-column classification', () => {
 });
 
 describe('cached profile-column probe', () => {
-  it('reports the named columns absent and caches the information_schema check', async () => {
+  it('reports the named columns absent and backs off before probing again', async () => {
     mocks.queryRaw.mockResolvedValue([{ column_name: 'publicSlug' }]);
 
     await expect(eventSponsorProfileColumnsReady()).resolves.toBe(false);
@@ -193,7 +194,7 @@ describe('legacy public sponsor route', () => {
 });
 
 describe('publicSlug route when profile columns exist', () => {
-  it('prefers a unique publicSlug before the legacy id or name slug', async () => {
+  it('uses a unique publicSlug only after the legacy id and name slug miss', async () => {
     mocks.queryRaw
       .mockResolvedValueOnce(
         EVENT_SPONSOR_PROFILE_COLUMNS.map((column_name) => ({ column_name })),
@@ -205,6 +206,66 @@ describe('publicSlug route when profile columns exist', () => {
     expect(mocks.eventSponsorFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: ES_ID } }),
     );
+  });
+});
+
+describe('profile rollout preserves existing generated links', () => {
+  const OTHER_ID = 'csponsorrollout0000000002';
+
+  function setupVisibleRows(companyName: string, collidingSegment: string) {
+    const a = detail();
+    const b = detail({
+      id: OTHER_ID,
+      sponsor: { ...detail().sponsor, companyName },
+    });
+    mocks.queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+      strings.join('').includes('information_schema')
+        ? EVENT_SPONSOR_PROFILE_COLUMNS.map((column_name) => ({ column_name }))
+        : [{ id: OTHER_ID }],
+    );
+    mocks.eventSponsorFindUnique.mockImplementation(async ({ where }) =>
+      where.id === ES_ID ? a : where.id === OTHER_ID ? b : null,
+    );
+    mocks.eventSponsorFindMany.mockResolvedValue([a, b]);
+    const url = uniqueSponsorPaths(
+      EVENT.slug,
+      [a, b].map((row) => ({
+        id: String(row.id),
+        companyName: String(
+          (row.sponsor as { companyName: string }).companyName,
+        ),
+      })),
+    ).get(ES_ID);
+    expect(url?.split('/').at(-1)).toBe(collidingSegment);
+  }
+
+  it('does not let a visible profile slug override an existing unique generated name path', async () => {
+    setupVisibleRows('Southwind', 'northwind');
+    const row = await resolvePublicEventSponsor(EVENT.slug, 'northwind');
+    expect(row?.id).toBe(ES_ID);
+  });
+
+  it('does not let a visible profile slug override the generated stable id fallback', async () => {
+    setupVisibleRows('Northwind', ES_ID);
+    const row = await resolvePublicEventSponsor(EVENT.slug, ES_ID);
+    expect(row?.id).toBe(ES_ID);
+  });
+
+  it('rechecks a successful negative catalog probe after a schema change, without restarting', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-02T00:00:00Z'));
+    mocks.queryRaw.mockResolvedValueOnce([{ column_name: 'publicSlug' }]);
+    await expect(eventSponsorProfileColumnsReady()).resolves.toBe(false);
+
+    mocks.queryRaw
+      .mockResolvedValueOnce(
+        EVENT_SPONSOR_PROFILE_COLUMNS.map((column_name) => ({ column_name })),
+      )
+      .mockResolvedValueOnce([{ id: ES_ID }]);
+    await vi.advanceTimersByTimeAsync(EVENT_SPONSOR_PROFILE_PROBE_RETRY_MS);
+    mocks.eventSponsorFindMany.mockResolvedValue([detail()]);
+    const row = await resolvePublicEventSponsor(EVENT.slug, 'northwind-labs');
+    expect(row?.id).toBe(ES_ID);
   });
 });
 

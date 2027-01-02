@@ -119,10 +119,10 @@ type LegacyPublicEventSponsorDetail = Prisma.EventSponsorGetPayload<{
   select: typeof LEGACY_PUBLIC_EVENT_SPONSOR_DETAIL_SELECT;
 }>;
 
-/** Successful probe results stay cached. Failed probes retry after this delay. */
+/** Ready probes stay cached. Absence and failures retry after this delay. */
 export const EVENT_SPONSOR_PROFILE_PROBE_RETRY_MS = 5_000;
 
-let profileColumnsCache: boolean | null = null;
+let profileColumnsCache: true | null = null;
 let profileColumnsProbe: Promise<boolean> | null = null;
 let profileColumnsProbeFailedAt = 0;
 
@@ -191,14 +191,14 @@ async function probeProfileColumns(): Promise<boolean | null> {
 }
 
 /**
- * True only when every named profile column is present. Successful results
- * are cached for the process. A failed probe uses legacy reads for this
- * request and retries after a short backoff instead of looking like missing
- * columns for the rest of the process lifetime.
+ * True only when every named profile column is present. A successful ready
+ * result is cached for the process. A failed probe or a successful absence
+ * uses legacy reads and retries after a short backoff, so a later migration
+ * can become visible without restarting the process.
  */
 export function eventSponsorProfileColumnsReady(): Promise<boolean> {
-  if (profileColumnsCache !== null) {
-    return Promise.resolve(profileColumnsCache);
+  if (profileColumnsCache === true) {
+    return Promise.resolve(true);
   }
   if (profileColumnsProbe) return profileColumnsProbe;
   if (
@@ -209,13 +209,14 @@ export function eventSponsorProfileColumnsReady(): Promise<boolean> {
   }
   profileColumnsProbe = probeProfileColumns()
     .then((ready) => {
-      if (ready === null) {
-        profileColumnsProbeFailedAt = Date.now();
-        return false;
+      if (ready === true) {
+        profileColumnsCache = true;
+        profileColumnsProbeFailedAt = 0;
+        return true;
       }
-      profileColumnsCache = ready;
-      profileColumnsProbeFailedAt = 0;
-      return ready;
+      profileColumnsCache = null;
+      profileColumnsProbeFailedAt = Date.now();
+      return false;
     })
     .finally(() => {
       profileColumnsProbe = null;
@@ -308,29 +309,15 @@ function visibleOnEvent(
 /**
  * Resolve a public sponsor or partner URL segment.
  *
- * When profile columns exist, a unique `publicSlug` wins. Otherwise, and on
- * any missing-column error, use the legacy CUID id and then a unique
- * company-name slug.
+ * Keep the generated-link contract: a CUID-shaped segment is an id first,
+ * then a unique company-name slug. A unique `publicSlug` is used only when
+ * those legacy paths do not already name a sponsor.
  */
 export async function resolvePublicEventSponsor(
   eventSlug: string,
   segment: string,
 ): Promise<PublicEventSponsorDetail | null> {
   const profileReady = await eventSponsorProfileColumnsReady();
-
-  if (profileReady) {
-    const event = await prisma.event.findUnique({
-      where: { slug: eventSlug },
-      select: { id: true },
-    });
-    if (event) {
-      const slugId = await findIdByPublicSlug(event.id, segment);
-      if (slugId) {
-        const bySlug = visibleOnEvent(await findDetailById(slugId), eventSlug);
-        if (bySlug) return bySlug;
-      }
-    }
-  }
 
   if (looksLikeCuid(segment)) {
     const byId = visibleOnEvent(await findDetailById(segment), eventSlug);
@@ -347,7 +334,16 @@ export async function resolvePublicEventSponsor(
     (row) =>
       slugify(row.sponsor.companyName) === segment && isPublicEventSponsor(row),
   );
-  return matches.length === 1 ? matches[0]! : null;
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) return null;
+
+  if (profileReady) {
+    const slugId = await findIdByPublicSlug(event.id, segment);
+    if (slugId) {
+      return visibleOnEvent(await findDetailById(slugId), eventSlug);
+    }
+  }
+  return null;
 }
 
 /**
