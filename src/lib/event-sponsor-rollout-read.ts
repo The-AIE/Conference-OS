@@ -9,7 +9,7 @@
  * Production may still lack later profile columns (`publicSlug`, `profileDraft`,
  * `profileStatus`, `profileVersion`) and other post-release EventSponsor fields.
  * Prisma `include` selects every scalar, so a missing column becomes HTTP 500.
- * Probe `information_schema` once, fall back to the legacy id/slug route, and
+ * Probe `information_schema`, cache a successful result, fall back to the legacy id/slug route, and
  * omit draft/status features until the migration is applied. Remove this
  * module after those columns exist in every served database.
  */
@@ -119,10 +119,17 @@ type LegacyPublicEventSponsorDetail = Prisma.EventSponsorGetPayload<{
   select: typeof LEGACY_PUBLIC_EVENT_SPONSOR_DETAIL_SELECT;
 }>;
 
-let profileColumnsCache: Promise<boolean> | null = null;
+/** Successful probe results stay cached. Failed probes retry after this delay. */
+export const EVENT_SPONSOR_PROFILE_PROBE_RETRY_MS = 5_000;
+
+let profileColumnsCache: boolean | null = null;
+let profileColumnsProbe: Promise<boolean> | null = null;
+let profileColumnsProbeFailedAt = 0;
 
 export function resetEventSponsorProfileColumnCache(): void {
   profileColumnsCache = null;
+  profileColumnsProbe = null;
+  profileColumnsProbeFailedAt = 0;
 }
 
 function databaseErrorCodes(error: unknown): string[] {
@@ -159,7 +166,7 @@ export function isSchemaDriftError(error: unknown): boolean {
   return isMissingColumnError(error) || isMissingTableError(error);
 }
 
-async function probeProfileColumns(): Promise<boolean> {
+async function probeProfileColumns(): Promise<boolean | null> {
   try {
     const rows = await prisma.$queryRaw<Array<{ column_name: string }>>`
       SELECT column_name
@@ -179,19 +186,41 @@ async function probeProfileColumns(): Promise<boolean> {
     log.warn('EventSponsor profile column probe failed; using legacy reads', {
       code: databaseErrorCode(error) || 'unknown',
     });
-    return false;
+    return null;
   }
 }
 
 /**
- * True only when every named profile column is present. Cached for the
- * process so public pages do not hit information_schema on every request.
+ * True only when every named profile column is present. Successful results
+ * are cached for the process. A failed probe uses legacy reads for this
+ * request and retries after a short backoff instead of looking like missing
+ * columns for the rest of the process lifetime.
  */
 export function eventSponsorProfileColumnsReady(): Promise<boolean> {
-  if (!profileColumnsCache) {
-    profileColumnsCache = probeProfileColumns();
+  if (profileColumnsCache !== null) {
+    return Promise.resolve(profileColumnsCache);
   }
-  return profileColumnsCache;
+  if (profileColumnsProbe) return profileColumnsProbe;
+  if (
+    profileColumnsProbeFailedAt > 0 &&
+    Date.now() - profileColumnsProbeFailedAt < EVENT_SPONSOR_PROFILE_PROBE_RETRY_MS
+  ) {
+    return Promise.resolve(false);
+  }
+  profileColumnsProbe = probeProfileColumns()
+    .then((ready) => {
+      if (ready === null) {
+        profileColumnsProbeFailedAt = Date.now();
+        return false;
+      }
+      profileColumnsCache = ready;
+      profileColumnsProbeFailedAt = 0;
+      return ready;
+    })
+    .finally(() => {
+      profileColumnsProbe = null;
+    });
+  return profileColumnsProbe;
 }
 
 function withLegacyPublishFlag(

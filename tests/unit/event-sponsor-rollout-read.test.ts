@@ -8,7 +8,7 @@
  * back to the legacy id/slug route instead of throwing.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
@@ -30,6 +30,7 @@ vi.mock('@/lib/db', () => ({
 
 import {
   EVENT_SPONSOR_PROFILE_COLUMNS,
+  EVENT_SPONSOR_PROFILE_PROBE_RETRY_MS,
   eventSponsorProfileColumnsReady,
   isMissingColumnError,
   isSchemaDriftError,
@@ -87,6 +88,10 @@ beforeEach(() => {
   mocks.eventSponsorFindMany.mockResolvedValue([detail()]);
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('missing-column classification', () => {
   it('treats Prisma P2022 and PostgreSQL 42703 as missing columns', () => {
     expect(isMissingColumnError({ code: 'P2022' })).toBe(true);
@@ -123,6 +128,23 @@ describe('cached profile-column probe', () => {
   it('treats a failed probe as missing columns', async () => {
     mocks.queryRaw.mockRejectedValue({ code: 'P2022' });
     await expect(eventSponsorProfileColumnsReady()).resolves.toBe(false);
+  });
+
+  it('retries a failed probe after backoff instead of caching the outage', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-02T00:00:00Z'));
+    mocks.queryRaw.mockRejectedValueOnce({ code: 'P1001' });
+
+    await expect(eventSponsorProfileColumnsReady()).resolves.toBe(false);
+    await expect(eventSponsorProfileColumnsReady()).resolves.toBe(false);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+
+    mocks.queryRaw.mockResolvedValue(
+      EVENT_SPONSOR_PROFILE_COLUMNS.map((column_name) => ({ column_name })),
+    );
+    await vi.advanceTimersByTimeAsync(EVENT_SPONSOR_PROFILE_PROBE_RETRY_MS);
+    await expect(eventSponsorProfileColumnsReady()).resolves.toBe(true);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
   });
 });
 
