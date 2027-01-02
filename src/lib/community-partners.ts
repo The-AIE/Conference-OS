@@ -9,6 +9,7 @@
  */
 
 import { revokeSponsorContactInvites, withSponsorContactTransaction } from '@/lib/sponsor-contact-revocation';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
@@ -51,22 +52,23 @@ export type CommunityPartnerRow = {
   discountCodeId: string | null;
 };
 
-async function ensureCommunityPartnerTier(eventId: string) {
-  const existing = await prisma.sponsorTier.findFirst({
+async function ensureCommunityPartnerTier(tx: Prisma.TransactionClient, eventId: string) {
+  const existing = await tx.sponsorTier.findFirst({
     where: {
       eventId,
       price: 0,
+      kind: 'LEVEL',
       name: { equals: COMMUNITY_PARTNER_TIER_NAME, mode: 'insensitive' },
     },
   });
   if (existing) return existing;
 
-  const maxOrder = await prisma.sponsorTier.aggregate({
+  const maxOrder = await tx.sponsorTier.aggregate({
     where: { eventId },
     _max: { displayOrder: true },
   });
 
-  return prisma.sponsorTier.create({
+  return tx.sponsorTier.create({
     data: {
       eventId,
       name: COMMUNITY_PARTNER_TIER_NAME,
@@ -306,98 +308,106 @@ function rejectDuplicatePartnerName(existing: { notes: string | null } | null) {
   throw new Error('An affiliate organization with this name already exists.');
 }
 
-export async function createCommunityPartner(
+/**
+ * Create the new partner inside the caller's existing serializable transaction.
+ * Approval must be claimed and authorized before calling; this never opens
+ * or commits a transaction and has no provider effects. Explicit matches of
+ * existing partners use a separate path: this function never merges by name.
+ */
+export async function createCommunityPartnerInTransaction(
+  tx: Prisma.TransactionClient,
   eventId: string,
   input: CommunityPartnerParsedInput & { logoUrl: string | null }
-): Promise<{ id: string }> {
+): Promise<{ id: string; eventSponsorId: string; sponsorId: string }> {
   const name = input.name.trim();
   rejectDuplicatePartnerName(
-    await prisma.affiliateOrganization.findFirst({
+    await tx.affiliateOrganization.findFirst({
       where: { eventId, name },
     }),
   );
-  const tier = await ensureCommunityPartnerTier(eventId);
+  const tier = await ensureCommunityPartnerTier(tx, eventId);
   const contactName = input.contactName?.trim() || name;
   const contactEmail =
     input.contactEmail?.trim() || syntheticPartnerContactEmail(name, eventId);
 
-  return prisma.$transaction(async (tx) => {
-    rejectDuplicatePartnerName(
-      await tx.affiliateOrganization.findFirst({
-        where: { eventId, name },
-      }),
-    );
-
-    const org = await tx.affiliateOrganization.create({
-      data: {
-        eventId,
-        name,
-        contactName,
-        contactEmail,
-        quota: input.quota,
-        notes: encodeCommunityPartnerNotes({ freeText: input.notes }),
-      },
-    });
-
-    const sponsor = await tx.sponsor.create({
-      data: {
-        companyName: name,
-        website: input.website ?? null,
-        logoUrl: input.logoUrl ?? null,
-        contactName,
-        contactEmail,
-      },
-    });
-
-    const eventSponsor = await tx.eventSponsor.create({
-      data: {
-        eventId,
-        sponsorId: sponsor.id,
-        tierId: tier.id,
-        logoUrl: input.logoUrl ?? null,
-        paid: true, // free tier — no payment owed
-        notes: encodeCommunityPartnerNotes({
-          affiliateOrgId: org.id,
-          freeText: input.notes,
-        }),
-      },
-    });
-
-    await tx.affiliateOrganization.update({
-      where: { id: org.id },
-      data: {
-        notes: encodeCommunityPartnerNotes({
-          affiliateOrgId: org.id,
-          eventSponsorId: eventSponsor.id,
-          freeText: input.notes,
-        }),
-      },
-    });
-
-    await tx.eventSponsor.update({
-      where: { id: eventSponsor.id },
-      data: {
-        notes: encodeCommunityPartnerNotes({
-          affiliateOrgId: org.id,
-          eventSponsorId: eventSponsor.id,
-          freeText: input.notes,
-        }),
-      },
-    });
-
-    await ensurePrimaryFromEmbedded(
-      { kind: 'partner', id: org.id },
-      { name: contactName, email: contactEmail },
-      tx
-    );
-    await ensurePrimaryFromEmbedded(
-      { kind: 'sponsor', id: sponsor.id },
-      { name: contactName, email: contactEmail },
-      tx
-    );
-
-    return { id: org.id };
+  const org = await tx.affiliateOrganization.create({
+    data: {
+      eventId,
+      name,
+      contactName,
+      contactEmail,
+      quota: input.quota,
+      notes: encodeCommunityPartnerNotes({ freeText: input.notes }),
+    },
   });
+
+  const sponsor = await tx.sponsor.create({
+    data: {
+      companyName: name,
+      website: input.website ?? null,
+      logoUrl: input.logoUrl ?? null,
+      contactName,
+      contactEmail,
+    },
+  });
+
+  const eventSponsor = await tx.eventSponsor.create({
+    data: {
+      eventId,
+      sponsorId: sponsor.id,
+      tierId: tier.id,
+      affiliateOrganizationId: org.id,
+      logoUrl: input.logoUrl ?? null,
+      paid: true, // free tier — no payment owed
+      notes: encodeCommunityPartnerNotes({
+        affiliateOrgId: org.id,
+        freeText: input.notes,
+      }),
+    },
+  });
+
+  await tx.affiliateOrganization.update({
+    where: { id: org.id },
+    data: {
+      notes: encodeCommunityPartnerNotes({
+        affiliateOrgId: org.id,
+        eventSponsorId: eventSponsor.id,
+        freeText: input.notes,
+      }),
+    },
+  });
+
+  await tx.eventSponsor.update({
+    where: { id: eventSponsor.id },
+    data: {
+      notes: encodeCommunityPartnerNotes({
+        affiliateOrgId: org.id,
+        eventSponsorId: eventSponsor.id,
+        freeText: input.notes,
+      }),
+    },
+  });
+
+  await ensurePrimaryFromEmbedded(
+    { kind: 'partner', id: org.id },
+    { name: contactName, email: contactEmail },
+    tx
+  );
+  await ensurePrimaryFromEmbedded(
+    { kind: 'sponsor', id: sponsor.id },
+    { name: contactName, email: contactEmail },
+    tx
+  );
+
+  return { id: org.id, eventSponsorId: eventSponsor.id, sponsorId: sponsor.id };
+}
+
+export async function createCommunityPartner(
+  eventId: string,
+  input: CommunityPartnerParsedInput & { logoUrl: string | null }
+): Promise<{ id: string }> {
+  const { id } = await prisma.$transaction(tx => createCommunityPartnerInTransaction(tx, eventId, input));
+  return { id };
 }
 
 export async function updateCommunityPartner(
