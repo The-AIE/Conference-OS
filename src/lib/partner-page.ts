@@ -15,7 +15,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { readCommunityPartnerLink } from '@/lib/community-partner-link';
 import { isCommunityPartnerTier } from '@/lib/community-partners-core';
-import { partnerPageContent, type PartnerPageContent } from '@/lib/partner-page-content';
+import { PAGE_TEXT_DISALLOWED, partnerPageContent, type PartnerPageContent } from '@/lib/partner-page-content';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import { looksLikeCuid, uniquePartnerPaths } from '@/lib/sponsor-public-path';
 import { slugify } from '@/lib/slug';
@@ -201,6 +201,67 @@ async function createPage(
     }
     throw error;
   }
+}
+
+/** The page content schema's limit for `name`. */
+const PAGE_NAME_MAX = 120;
+const DRAFT_PAGE_NAME_PLACEHOLDER = 'Community partner';
+
+/**
+ * The part of a partner name a page name can hold: whole characters only, never
+ * half of a surrogate pair, without the characters page text refuses, and no
+ * longer than the page-name limit.
+ */
+export function draftPageName(companyName: string): string {
+  let name = '';
+  for (const character of companyName.trim()) {
+    if (PAGE_TEXT_DISALLOWED.test(character)) continue;
+    // Space left in front once a refused character is gone must not use up the limit.
+    if (name === '' && character.trim() === '') continue;
+    if (name.length + character.length > PAGE_NAME_MAX) break;
+    name += character;
+  }
+  return name.trim();
+}
+
+/**
+ * Give an approved partner its page record inside the caller's serializable
+ * approval transaction (#888). An existing record is returned untouched: its
+ * draft, published content, status and paths are never rewritten here. The
+ * caller has already authorized the organizer; this does no access check and
+ * publishes nothing.
+ */
+export async function ensurePartnerPageInTransaction(
+  tx: Tx, actorId: string, eventId: string, eventSponsorId: string,
+): Promise<{ ok: true; pageId: string; created: boolean } | { ok: false; reason: 'not_found' | 'conflict' }> {
+  const sponsor = await tx.eventSponsor.findFirst({
+    where: { id: eventSponsorId, eventId },
+    select: {
+      id: true, eventId: true, event: { select: { slug: true } }, partnerPage: { select: { id: true } },
+      sponsor: { select: { companyName: true, website: true } },
+    },
+  });
+  if (!sponsor) return { ok: false, reason: 'not_found' };
+  if (sponsor.partnerPage) return { ok: true, pageId: sponsor.partnerPage.id, created: false };
+  // The first draft starts from what the organizer already holds. A website the
+  // page rules would refuse is left out rather than blocking the approval.
+  // A group name may be longer than a page name, or hold characters a page name
+  // may not. The draft starts with the part that fits; the partner's own name is
+  // unchanged and the editor can reword it.
+  // A name with nothing a page name can hold still gets a draft, under a plain
+  // placeholder, so a valid application is never refused over its first page name.
+  const fitted = draftPageName(sponsor.sponsor.companyName);
+  const blank = {
+    name: partnerPageContent.shape.name.safeParse(fitted).success ? fitted : DRAFT_PAGE_NAME_PLACEHOLDER,
+    logoUrl: null, description: null, socialLinks: [], callToAction: null,
+  };
+  const draft = partnerPageContent.safeParse({ ...blank, website: sponsor.sponsor.website ?? null });
+  const fallback = draft.success ? draft : partnerPageContent.safeParse({ ...blank, website: null });
+  if (!fallback.success) return { ok: false, reason: 'conflict' };
+  const created = await createPage(tx, actorId, sponsor, fallback.data);
+  if (!created.ok) return { ok: false, reason: 'conflict' };
+  await audit(tx, actorId, created.pageId, 'PARTNER_PAGE_CREATED_ON_APPROVAL', { revision: created.revision });
+  return { ok: true, pageId: created.pageId, created: true };
 }
 
 async function audit(
