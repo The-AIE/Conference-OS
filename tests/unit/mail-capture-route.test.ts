@@ -70,3 +70,15 @@ it('hides the capture sink in production unless capture mode is explicit', async
   );
   expect(response.status).toBe(404);
 });
+
+it('hides the capture sink on self-hosted production unless capture mode is explicit', async () => {
+  vi.stubEnv('VERCEL_ENV', '');
+  vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'production');
+  vi.stubEnv('MAIL_CAPTURE_MODE', '');
+  const response = await GET(
+    new Request('http://localhost/api/mail-capture', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+  );
+  expect(response.status).toBe(404);
+});

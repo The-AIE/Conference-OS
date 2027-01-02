@@ -52,11 +52,25 @@ afterEach(() => {
 });
 
 describe('non-production mail capture policy', () => {
-  it('requires capture whenever VERCEL_ENV is not production', () => {
+  it('requires capture whenever the runtime is not production', () => {
     expect(resolveMailDeliveryPolicy({ VERCEL_ENV: 'preview' })).toEqual({ action: 'fail_closed' });
     expect(resolveMailDeliveryPolicy({ VERCEL_ENV: 'development' })).toEqual({ action: 'fail_closed' });
     expect(resolveMailDeliveryPolicy({})).toEqual({ action: 'fail_closed' });
     expect(resolveMailDeliveryPolicy({ VERCEL_ENV: 'production' })).toEqual({ action: 'send' });
+  });
+
+  it('delivers on self-hosted production markers that never set VERCEL_ENV', () => {
+    expect(resolveMailDeliveryPolicy({ NEXT_PUBLIC_APP_ENV: 'production' })).toEqual({ action: 'send' });
+    expect(resolveMailDeliveryPolicy({ NODE_ENV: 'production' })).toEqual({ action: 'send' });
+  });
+
+  it('still requires capture on Vercel preview even when NODE_ENV is production', () => {
+    expect(
+      resolveMailDeliveryPolicy({ NODE_ENV: 'production', VERCEL_ENV: 'preview' })
+    ).toEqual({ action: 'fail_closed' });
+    expect(
+      resolveMailDeliveryPolicy({ NODE_ENV: 'production', VERCEL_ENV: 'development' })
+    ).toEqual({ action: 'fail_closed' });
   });
 
   it('honors explicit MAIL_CAPTURE_MODE=capture even in production', () => {
@@ -108,6 +122,8 @@ describe('readiness follows the same policy as default-sender delivery', () => {
     ['valid redirect', { MAIL_CAPTURE_TO: 'sink@example-mail.org' }, true],
     ['redirect without key', { MAIL_CAPTURE_TO: 'sink@example-mail.org', RESEND_API_KEY: '' }, false],
     ['production delivery', { VERCEL_ENV: 'production' }, true],
+    ['self-hosted app env production', { VERCEL_ENV: undefined, NEXT_PUBLIC_APP_ENV: 'production' }, true],
+    ['self-hosted node production', { VERCEL_ENV: undefined, NODE_ENV: 'production' }, true],
     ['production no sender', { VERCEL_ENV: 'production', RESEND_FROM_EMAIL: '' }, false],
   ] as const)('%s', async (_label, overrides, expected) => {
     stubNonProduction(overrides);
@@ -253,6 +269,24 @@ describe('non-production sendEmail sink', () => {
 
   it('still delivers to the original recipient in production', async () => {
     vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('MAIL_CAPTURE_MODE', '');
+    vi.stubEnv('MAIL_CAPTURE_TO', '');
+    vi.stubEnv('RESEND_API_KEY', 'test-key');
+    vi.stubEnv('RESEND_FROM_EMAIL', FROM);
+    await expect(
+      sendEmail({ to: REAL_RECIPIENT, subject: 'Registration confirmed', html: '<p>Hi</p>' })
+    ).resolves.toEqual({ success: true, data: { id: 'provider-1' } });
+    expect(delivery.send).toHaveBeenCalledWith(
+      expect.objectContaining({ to: REAL_RECIPIENT }),
+      { idempotencyKey: undefined }
+    );
+    expect(listCapturedMail()).toEqual([]);
+  });
+
+  it('delivers to the original recipient on self-hosted production', async () => {
+    vi.stubEnv('VERCEL_ENV', '');
+    vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'production');
+    vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('MAIL_CAPTURE_MODE', '');
     vi.stubEnv('MAIL_CAPTURE_TO', '');
     vi.stubEnv('RESEND_API_KEY', 'test-key');

@@ -4,13 +4,16 @@
  */
 
 /**
- * Non-production mail sink. Outside VERCEL_ENV=production, or whenever
+ * Non-production mail sink. Outside a production runtime, or whenever
  * MAIL_CAPTURE_MODE=capture, outbound mail must not reach a real recipient.
+ * Production uses the same markers as other runtime guards: VERCEL_ENV,
+ * NEXT_PUBLIC_APP_ENV, or NODE_ENV outside Vercel preview/development.
  * Capture stores the message in process memory; redirect rewrites delivery to
  * MAIL_CAPTURE_TO. If neither is configured, delivery fails closed.
  */
 
 import { createLogger, redactEmail } from '@/lib/logger';
+import { isProductionSecretsEnvironment } from '@/lib/secrets-encryption-key-guard';
 
 const log = createLogger('mail-capture');
 
@@ -25,6 +28,8 @@ const MAILBOX_PATTERN =
 export type MailCaptureEnv = {
   [key: string]: string | undefined;
   VERCEL_ENV?: string;
+  NEXT_PUBLIC_APP_ENV?: string;
+  NODE_ENV?: string;
   MAIL_CAPTURE_MODE?: string;
   MAIL_CAPTURE_TO?: string;
 };
@@ -60,9 +65,12 @@ function envToken(value: string | undefined): string {
   return envValue(value).toLowerCase();
 }
 
-/** Production delivery is allowed only when VERCEL_ENV is production. */
+/**
+ * Production delivery follows the same markers as other production runtime
+ * guards, including self-hosted installs that never set VERCEL_ENV.
+ */
 export function isProductionMailEnvironment(env: MailCaptureEnv = process.env): boolean {
-  return envToken(env.VERCEL_ENV) === 'production';
+  return isProductionSecretsEnvironment(env);
 }
 
 export function isMailCaptureModeEnabled(env: MailCaptureEnv = process.env): boolean {

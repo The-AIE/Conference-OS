@@ -22,6 +22,8 @@ export function isResendConfigured(env: {
   MAIL_CAPTURE_MODE?: string;
   MAIL_CAPTURE_TO?: string;
   VERCEL_ENV?: string;
+  NEXT_PUBLIC_APP_ENV?: string;
+  NODE_ENV?: string;
 } = process.env): boolean {
   // Readiness must match the same policy sendEmail applies. Capture can
   // accept a send without a provider key. Fail-closed environments are not
