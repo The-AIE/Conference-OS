@@ -29,6 +29,7 @@ import {
 import { mcpSyntheticCheck } from "./mcp-synthetic-check";
 import { meetupMemberDailySync } from "./meetup-member-sync";
 import {
+  invoiceRefundRetries,
   pendingRefundDailyReconcile,
   pendingRefundReconcile,
 } from "./pending-refund-reconciliation";
@@ -99,6 +100,8 @@ export const functions = [
   // Reconcile refunds through the durable pending-refund sweep.
   pendingRefundReconcile,
   pendingRefundDailyReconcile,
+  // Retry failed capture-owned refunds only when the due-date hold flag is exactly true.
+  invoiceRefundRetries,
   outboundLinkCheckWeekly,
   notFoundSpikeHourly,
   // Probe authenticated MCP tools/list to detect API outages.

@@ -49,8 +49,10 @@ vi.mock('@/lib/db', () => ({
       findUnique: mocks.pendingRefundFindUnique,
       updateMany: mocks.pendingRefundUpdateMany,
     },
+    auditLog: { findUnique: async () => null },
     domainEvent: {
       findUnique: mocks.domainEventFindUnique,
+      findMany: async () => [],
       update: mocks.domainEventUpdate,
       createMany: mocks.domainEventCreateMany,
       create: mocks.domainEventCreate,
@@ -273,8 +275,10 @@ function createInventoryMemory(seed: {
         findUnique: mocks.pendingRefundFindUnique,
         updateMany: mocks.pendingRefundUpdateMany,
       },
+      auditLog: { findUnique: async () => null },
       domainEvent: {
         findUnique: mocks.domainEventFindUnique,
+        findMany: async () => [],
         update: mocks.domainEventUpdate,
         createMany: mocks.domainEventCreateMany,
         create: mocks.domainEventCreate,
@@ -414,8 +418,10 @@ beforeEach(() => {
           findUnique: mocks.pendingRefundFindUnique,
           updateMany: mocks.pendingRefundUpdateMany,
         },
+        auditLog: { findUnique: async () => null },
         domainEvent: {
           findUnique: mocks.domainEventFindUnique,
+          findMany: async () => [],
           update: mocks.domainEventUpdate,
           createMany: mocks.domainEventCreateMany,
           create: mocks.domainEventCreate,
@@ -2634,8 +2640,10 @@ function createContendedIdentityMemory(seed: { registrations?: MemoryRow[]; grou
         findUnique: mocks.pendingRefundFindUnique,
         updateMany: mocks.pendingRefundUpdateMany,
       },
+      auditLog: { findUnique: async () => null },
       domainEvent: {
         findUnique: mocks.domainEventFindUnique,
+        findMany: async () => [],
         update: mocks.domainEventUpdate,
         createMany: mocks.domainEventCreateMany,
         create: mocks.domainEventCreate,

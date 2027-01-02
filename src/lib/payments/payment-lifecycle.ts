@@ -184,6 +184,10 @@ async function applyBatch(input: Input, store: InvoiceRefundStore, reader: Reade
       const rawInvoice = (rawCharge as { invoice?: unknown }).invoice;
       const invoiceId = stripeObjectId(rawInvoice, "in");
       if (rawInvoice != null && !invoiceId) problem("refund_identity_invalid");
+      // Store a terminal delivery before any early return. A retry insert that has not landed yet must not become PENDING over this outcome.
+      if (refund.status === "succeeded" || refund.status === "failed" || refund.status === "canceled") {
+        await store.noteEarlyTerminal?.(refund);
+      }
       const found = await store.findCapture({ paymentId: paymentId ?? chargePayment, chargeId, refundId, invoiceId });
       candidates = found.candidateRegistrationIds;
       if (found.tracked && !found.capture) {
