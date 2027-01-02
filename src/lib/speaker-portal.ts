@@ -179,10 +179,9 @@ export async function loadSpeakerPortalTalks(
         },
       },
       commsLog: {
-        where: { commType: "CFP_ACCEPTED" },
-        orderBy: { createdAt: "desc" },
-        take: 1,
+        where: { commType: "CFP_ACCEPTED", id: { startsWith: "cfp-accepted-" } },
         select: {
+          id: true,
           sentAt: true,
           status: true,
           recipientEmail: true,
@@ -211,7 +210,11 @@ export async function loadSpeakerPortalTalks(
       );
       const window = invitationForTalk(
         submission,
-        submission.commsLog[0] ?? null,
+        // Use the same notice as the response page and reminder scan. A later
+        // communication cannot reopen the seven-day window for this talk.
+        submission.commsLog.find(
+          (notice) => notice.id === `cfp-accepted-${submission.id}`,
+        ) ?? null,
         now,
       );
       const eventStarted = !(submission.event.startDate > now);

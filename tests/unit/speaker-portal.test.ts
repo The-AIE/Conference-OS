@@ -32,6 +32,7 @@ type TalkRow = {
     slidesUrl: string | null;
   } | null;
   commsLog: Array<{
+    id: string;
     sentAt: Date | null;
     status: string;
     recipientEmail: string;
@@ -106,6 +107,7 @@ function talk(overrides: Partial<TalkRow> & Pick<TalkRow, 'id'>): TalkRow {
     session: null,
     commsLog: [
       {
+        id: `cfp-accepted-${overrides.id}`,
         sentAt: SENT,
         status: 'SENT',
         recipientEmail: 'ada@example.com',
@@ -178,6 +180,7 @@ describe('speaker portal talks (#818)', () => {
         },
         commsLog: [
           {
+            id: 'cfp-accepted-talk-b',
             sentAt: SENT,
             status: 'SENT',
             recipientEmail: 'ada@example.com',
@@ -262,6 +265,7 @@ describe('speaker portal talks (#818)', () => {
         id: 'expired',
         commsLog: [
           {
+            id: 'cfp-accepted-expired',
             sentAt: EXPIRED,
             status: 'SENT',
             recipientEmail: 'ada@example.com',
@@ -350,6 +354,7 @@ describe('speaker portal talks (#818)', () => {
         email: 'invite@example.com',
         commsLog: [
           {
+            id: 'cfp-accepted-owned-unverified',
             sentAt: SENT,
             status: 'SENT',
             recipientEmail: 'invite@example.com',
