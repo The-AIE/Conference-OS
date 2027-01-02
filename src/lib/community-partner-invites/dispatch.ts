@@ -7,8 +7,8 @@ import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import {
   deliveryFence, deliveryPlan, deliverySelect, type DeliveryScope,
-} from "@/lib/community-partner-invite-plan";
-import { claimOrganizerRetry, claimQueuedOrganizer } from "@/lib/community-partner-invites";
+} from "@/lib/community-partner-invites/plan";
+import { claimOrganizerRetry, claimQueuedOrganizer } from "@/lib/community-partner-invites/claim";
 import {
   decideIssueThrottle, expiresAtFrom, invitationPublicMetadata, redeemPathForInvite,
   PARTNER_ONBOARDING_MAX_ISSUES_PER_EMAIL_24H, PARTNER_ONBOARDING_TTL_MS,

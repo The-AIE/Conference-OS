@@ -35,8 +35,8 @@ vi.mock("@/lib/auth", () => ({
 import {
   deliverApprovedOrganizers, dispatchClaimedOrganizer, listApplicationsAwaitingDelivery, listDeliveryProgress,
   requeueInterruptedClaims, retryOrganizerInvite, INTERRUPTED_CLAIM_MS, type InviteDispatchPorts,
-} from "@/lib/community-partner-invite-dispatch";
-import { claimQueuedOrganizer } from "@/lib/community-partner-invites";
+} from "@/lib/community-partner-invites/dispatch";
+import { claimQueuedOrganizer } from "@/lib/community-partner-invites/claim";
 
 const refusal = () => Object.assign(new Error("refused"), { status: 422 });
 

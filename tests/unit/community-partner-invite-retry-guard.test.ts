@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EventMemberAccess } from "@/lib/event-member";
 import { resolveFreshCurrentIdentity } from "@/lib/identity/fresh";
-import { claimOrganizerRetry, claimQueuedOrganizer } from "@/lib/community-partner-invites";
+import { claimOrganizerRetry, claimQueuedOrganizer } from "@/lib/community-partner-invites/claim";
 
 const h = vi.hoisted(() => ({
   authorize: vi.fn(),
@@ -26,7 +26,7 @@ vi.mock("@/lib/event-member", () => ({
 }));
 vi.mock("@/lib/identity/fresh", () => ({ resolveFreshCurrentIdentity: vi.fn() }));
 vi.mock("@/lib/prisma-retry", () => ({ withSerializableRetry: h.transaction }));
-vi.mock("@/lib/community-partner-invite-plan", () => ({
+vi.mock("@/lib/community-partner-invites/plan", () => ({
   deliveryFence: (row: {id: string}) => ({ id: row.id }),
   deliveryPlan: h.plan,
   deliverySelect: {},

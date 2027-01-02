@@ -7,7 +7,7 @@ import { eventMemberAllows, getEventMemberAccess, requireEventMemberAction, type
 import { resolveFreshCurrentIdentity } from "@/lib/identity/fresh";
 import {
   deliveryFence, deliveryPlan, deliverySelect, type DeliveryScope,
-} from "@/lib/community-partner-invite-plan";
+} from "@/lib/community-partner-invites/plan";
 import {
   decideIssueThrottle, isPartnerOnboardingWizardEnabled,
   PARTNER_ONBOARDING_MAX_ISSUES_PER_EMAIL_24H, PARTNER_ONBOARDING_TTL_MS,

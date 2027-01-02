@@ -15,7 +15,7 @@ const m = vi.hoisted(() => ({
 vi.mock("@/inngest/community-partner-invite-delivery", () => ({
   requestCommunityPartnerDelivery: (...args: unknown[]) => { m.order.push("deliver"); return m.requestDelivery(...args); },
 }));
-vi.mock("@/lib/community-partner-invite-dispatch", () => ({
+vi.mock("@/lib/community-partner-invites/dispatch", () => ({
   retryOrganizerInvite: (...args: unknown[]) => { m.order.push("retry"); return m.retry(...args); },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: m.revalidate }));
@@ -304,7 +304,8 @@ describe("CommunityApplicationsClient", () => {
     expect(button(html, "Decline")).not.toContain('disabled=""');
     // The approval choices stay closed until Approve is pressed.
     expect(html).not.toContain("Confirm approval");
-    expect(html).toContain("Approving sends no invitations.");
+    expect(html).toContain("Approving sends each proposed organizer an invitation once the decision is saved.");
+    expect(html).not.toContain("sends no invitations");
     expect(html).not.toContain('href="javascript:');
   });
 

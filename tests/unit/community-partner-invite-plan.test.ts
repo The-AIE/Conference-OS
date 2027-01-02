@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { expect, it } from "vitest";
-import { deliveryFence, deliveryPlan } from "@/lib/community-partner-invite-plan";
+import { deliveryFence, deliveryPlan } from "@/lib/community-partner-invites/plan";
 
 const now = new Date("2026-12-26T12:00:00Z");
 const old = new Date("2026-12-26T10:00:00Z");

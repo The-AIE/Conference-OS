@@ -7,7 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import { declineApplication, type ApplicationStatus } from '@/lib/community-partner-application-review';
 import { approveApplication, type ApprovalMatch, type ApproveFailure } from '@/lib/community-partner-provision';
-import { retryOrganizerInvite, type DispatchOutcome } from '@/lib/community-partner-invite-dispatch';
+import { retryOrganizerInvite, type DispatchOutcome } from '@/lib/community-partner-invites/dispatch';
 import { prisma } from '@/lib/db';
 import { requireEventMemberAction } from '@/lib/event-member';
 import { createLogger } from '@/lib/logger';

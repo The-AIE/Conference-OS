@@ -39,8 +39,8 @@ vi.mock("@/lib/auth", () => ({
   redirectToDemoPreviewInterstitial: () => { throw new Error("unexpected redirect"); },
 }));
 
-import { claimOrganizerRetry, claimQueuedOrganizer } from "@/lib/community-partner-invites";
-import { deliveryFence } from "@/lib/community-partner-invite-plan";
+import { claimOrganizerRetry, claimQueuedOrganizer } from "@/lib/community-partner-invites/claim";
+import { deliveryFence } from "@/lib/community-partner-invites/plan";
 
 describeWithPostgres("partner organizer claims (#891)", getDb => {
   it("races two retries, leaves a sibling pending and fences the winner after erasure", async () => {

@@ -17,7 +17,7 @@
 import { inngest } from "@/inngest/client";
 import {
   deliverApprovedOrganizers, listApplicationsAwaitingDelivery,
-} from "@/lib/community-partner-invite-dispatch";
+} from "@/lib/community-partner-invites/dispatch";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("community-partner-invite-delivery");

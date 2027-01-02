@@ -10,7 +10,7 @@ import {
   safeApplicationWebsite,
   type ApplicationForReview,
 } from '@/lib/community-partner-application-review';
-import { listDeliveryProgress } from '@/lib/community-partner-invite-dispatch';
+import { listDeliveryProgress } from '@/lib/community-partner-invites/dispatch';
 import { listCommunityPartners } from '@/lib/community-partners';
 import { prisma } from '@/lib/db';
 import { requireEventScopedPageAccess } from '@/lib/event-member';

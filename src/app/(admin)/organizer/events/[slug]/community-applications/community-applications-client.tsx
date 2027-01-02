@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ApplicationStatus, ApplicationStatusFilter } from '@/lib/community-partner-application-review';
-import type { DeliveryProgress } from '@/lib/community-partner-invite-dispatch';
+import type { DeliveryProgress } from '@/lib/community-partner-invites/dispatch';
 import {
   approveCommunityApplicationAction, declineCommunityApplicationAction, retryCommunityInviteAction,
 } from './actions';
@@ -194,8 +194,8 @@ export default function CommunityApplicationsClient(props: {
         <h1 className="text-2xl font-bold text-white">Partner applications</h1>
         <p className="mt-1 text-sm text-slate-400">
           Community groups that applied to partner with {props.eventName}. Approving creates one partner, or
-          attaches the group to a partner you choose. Declining creates no partner. Neither sends anything to the
-          applicants.
+          attaches the group to a partner you choose, and then sends each proposed organizer an invitation to the
+          partner portal. Declining creates no partner and sends nothing to the applicants.
         </p>
       </div>
 
@@ -466,7 +466,7 @@ export default function CommunityApplicationsClient(props: {
                 </form>
               ) : null}
               <p className="mt-2 text-xs text-slate-400">
-                A decision cannot be undone here. Approving sends no invitations.
+                A decision cannot be undone here. Approving sends each proposed organizer an invitation once the decision is saved.
               </p>
             </section>
           ) : null}
