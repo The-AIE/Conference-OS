@@ -16,7 +16,7 @@
  */
 import { inngest } from "@/inngest/client";
 import {
-  deliverApprovedOrganizers, listApplicationsAwaitingDelivery,
+  deliverApprovedOrganizers, listApplicationsAwaitingDelivery, requeueInterruptedClaims,
 } from "@/lib/community-partner-invites/dispatch";
 import { createLogger } from "@/lib/logger";
 
@@ -57,6 +57,8 @@ export async function runCommunityPartnerDelivery(data: unknown) {
 }
 
 export async function runCommunityPartnerSweep() {
+  // Interrupted claims of every event go back to the queue first, so their applications are selected below.
+  await requeueInterruptedClaims();
   const waiting = await listApplicationsAwaitingDelivery();
   let sent = 0;
   for (const application of waiting) {

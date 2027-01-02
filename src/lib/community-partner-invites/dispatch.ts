@@ -269,23 +269,30 @@ export async function dispatchClaimedOrganizer(
  * failed so it can be retried. A claim that bound its own invitation is left alone: the provider
  * may have acted and a person has to check it.
  */
-export async function requeueInterruptedClaims(eventId: string, now: Date = new Date()) {
+export async function requeueInterruptedClaims(eventId?: string, now: Date = new Date(), take = 200) {
+  const staleBefore = new Date(now.getTime() - INTERRUPTED_CLAIM_MS);
+  // Only claims that can be recovered are selected, oldest first, so claims waiting for a person
+  // never crowd them out. An invitation bound under a claim is created strictly after it.
+  const recoverable = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT o."id" FROM "CommunityPartnerOrganizer" o
+    JOIN "CommunityPartnerApplication" a ON a."id" = o."applicationId"
+    LEFT JOIN "PartnerOnboardingInvite" i ON i."id" = o."inviteId"
+    WHERE o."deliveryState" = 'SENDING'::"CommunityPartnerDeliveryState"
+      AND o."deliveryClaimedAt" < ${staleBefore}
+      AND a."status" = 'APPROVED'::"CommunityPartnerApplicationStatus"
+      AND (${eventId ?? null}::text IS NULL OR a."eventId" = ${eventId ?? null})
+      AND (o."inviteId" IS NULL OR i."createdAt" <= o."deliveryClaimedAt")
+    ORDER BY o."deliveryClaimedAt" ASC, o."id" ASC
+    LIMIT ${take}`;
+  if (recoverable.length === 0) return 0;
   const stale = await prisma.communityPartnerOrganizer.findMany({
-    where: {
-      deliveryState: "SENDING",
-      deliveryClaimedAt: { lt: new Date(now.getTime() - INTERRUPTED_CLAIM_MS) },
-      application: { eventId, status: "APPROVED" },
-    },
-    select: deliverySelect,
+    where: { id: { in: recoverable.map(row => row.id) }, deliveryState: "SENDING" }, select: deliverySelect,
   });
   let recovered = 0;
   for (const row of stale) {
-    const invite = row.inviteId
-      ? await prisma.partnerOnboardingInvite.findUnique({ where: { id: row.inviteId }, select: { createdAt: true } })
-      : null;
-    if (row.inviteId && (!invite || !row.deliveryClaimedAt || invite.createdAt > row.deliveryClaimedAt)) continue;
     const done = await prisma.communityPartnerOrganizer.updateMany({
-      where: deliveryFence(row),
+      // The fence repeats the claim time and invitation that made this row recoverable.
+      where: { ...deliveryFence(row), deliveryClaimedAt: { equals: row.deliveryClaimedAt, lt: staleBefore } },
       data: { deliveryState: row.inviteId ? "FAILED" : "QUEUED", deliveryClaimedAt: null },
     });
     recovered += done.count;
@@ -328,17 +335,12 @@ export async function deliverApprovedOrganizers(
   return tally;
 }
 
-/** Applications that still hold recipients to send or recover, oldest decision first. */
-export async function listApplicationsAwaitingDelivery(take = 50, now: Date = new Date()) {
+/** Applications that still hold queued recipients, oldest decision first. */
+export async function listApplicationsAwaitingDelivery(take = 50) {
   return prisma.communityPartnerApplication.findMany({
-    where: {
-      status: "APPROVED", event: { demoMode: false },
-      // Queued recipients, and claims old enough to have been interrupted, which delivery recovers first.
-      organizers: { some: { OR: [
-        { deliveryState: "QUEUED" },
-        { deliveryState: "SENDING", deliveryClaimedAt: { lt: new Date(now.getTime() - INTERRUPTED_CLAIM_MS) } },
-      ] } },
-    },
+    // Queued recipients only. The sweep recovers interrupted claims into the queue first, and a
+    // claim waiting for a person never holds a place in this batch.
+    where: { status: "APPROVED", event: { demoMode: false }, organizers: { some: { deliveryState: "QUEUED" } } },
     select: { id: true, eventId: true }, orderBy: [{ reviewedAt: "asc" }, { id: "asc" }], take,
   });
 }

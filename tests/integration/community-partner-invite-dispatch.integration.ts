@@ -292,6 +292,11 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     await deliverApprovedOrganizers(link.eventId, first.application.id, provider({ refuse: [retried] }).ports);
     await f.age(retried, link.id);
     const long = new Date(Date.now() - INTERRUPTED_CLAIM_MS - 60_000);
+    // A third recipient got no answer from the provider. Its claim holds a bound invitation.
+    const third = await f.approved(link, [f.address()]);
+    await deliverApprovedOrganizers(link.eventId, third.application.id, provider({ silent: [third.organizers[0]!.email] }).ports);
+    await f.db.communityPartnerOrganizer.update({ where: { id: third.organizers[0]!.id }, data: { deliveryClaimedAt: long } });
+
     // A manager's retry claimed the failed recipient and the worker died before it bound a new invitation.
     await f.db.communityPartnerOrganizer.update({ where: { id: first.organizers[0]!.id }, data: {
       deliveryState: "SENDING", deliveryClaimedAt: long,
@@ -301,8 +306,14 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     await f.db.communityPartnerOrganizer.update({ where: { id: second.organizers[0]!.id }, data: {
       deliveryState: "SENDING", deliveryClaimedAt: new Date(Date.now() - 3 * 24 * 3600000),
     } });
-    const waiting = (await listApplicationsAwaitingDelivery(500)).map(item => item.id);
-    expect(waiting).toEqual(expect.arrayContaining([first.application.id, second.application.id]));
+    // The sweep's first step recovers what can be recovered, across events, and only that.
+    expect((await listApplicationsAwaitingDelivery(5000)).map(item => item.id)).not.toContain(second.application.id);
+    expect(await requeueInterruptedClaims()).toBeGreaterThanOrEqual(2);
+    const waiting = (await listApplicationsAwaitingDelivery(5000)).map(item => item.id);
+    expect(waiting).toContain(second.application.id);
+    // A claim waiting for a person holds no place in the sweep's batch and is not recovered.
+    expect(waiting).not.toContain(third.application.id);
+    expect(await f.row(third.organizers[0]!.id)).toMatchObject({ deliveryState: "SENDING" });
 
     const { ports, calls } = provider();
     expect(await deliverApprovedOrganizers(link.eventId, second.application.id, ports)).toMatchObject({ sent: 1 });
