@@ -51,6 +51,8 @@
     "auth:boundary:check": "node scripts/clerk-import-boundary.mjs",
     "gen:reports": "node scripts/gen-report-registry.mjs",
     "gen:reports:check": "node scripts/gen-report-registry.mjs --check",
+    "gen:workflow-scripts": "node scripts/gen-workflow-script-inventory.mjs",
+    "gen:workflow-scripts:check": "node scripts/gen-workflow-script-inventory.mjs --check",
     "purge:demo": "tsx scripts/purge-demo-data.ts",
     "list:seeded": "tsx scripts/list-seeded.ts",
     "purge:seeded-events": "tsx scripts/purge-seeded-events.ts",

@@ -64,6 +64,20 @@ export const REQUIRED_CHECK_WORKFLOW_PATH = new URL(
   import.meta.url
 );
 
+const MERGEABLE_STATES = new Set(["clean", "unstable"]);
+
+// Every source the shared evaluator reads. The status job reads pull-request
+// reviews and inline review comments; the captain has to read them too, or a
+// review provider's approval is invisible here and the captain reports
+// "awaiting evidence" on a head whose status is green.
+export function reviewEvidenceEndpoints(repo, pullNumber) {
+  return {
+    comments: `repos/${repo}/issues/${pullNumber}/comments?per_page=100`,
+    reviews: `repos/${repo}/pulls/${pullNumber}/reviews?per_page=100`,
+    reviewComments: `repos/${repo}/pulls/${pullNumber}/comments?per_page=100`,
+  };
+}
+
 export function evaluateMergeReviewEvidence(args) {
   const checks = Array.isArray(args.checks) ? args.checks : [];
   const evidence = evaluateReviewEvidence({
@@ -697,7 +711,12 @@ export function decideMerge({
   if (pullRequest?.mergeable !== true) {
     return block(`mergeable is ${JSON.stringify(pullRequest?.mergeable)}`);
   }
-  if (normalize(pullRequest?.mergeable_state) !== "clean") {
+  // GitHub reports "unstable" when a pull request can merge but some check on
+  // the head did not pass. That includes a cancelled run a later run of the
+  // same check replaced, which never clears. The checks and statuses on the
+  // head are judged below, latest run per check, so "unstable" is not a block
+  // by itself: a real failure is still refused there, by name.
+  if (!MERGEABLE_STATES.has(normalize(pullRequest?.mergeable_state))) {
     return block(`mergeable_state is ${pullRequest?.mergeable_state}`);
   }
 
@@ -915,28 +934,32 @@ async function compareResult(repo, baseSha, headSha) {
   };
 }
 
-async function evaluatePullRequestEvidence({
-  repo,
-  pullNumber,
-  headSha,
-  pullRequest,
-  classification,
-  checkRuns,
-}) {
+// `io` is the GitHub read seam: tests supply fixtures per endpoint so the
+// verdict can be shown to depend on each source the captain fetches.
+export async function evaluatePullRequestEvidence(
+  { repo, pullNumber, headSha, pullRequest, classification, checkRuns },
+  io = { ghJson, ghPaginated }
+) {
+  const { ghJson, ghPaginated } = io;
   const trustConfigPath = fileURLToPath(
     new URL("../.github/review-evidence-trust.json", import.meta.url)
   );
   const requiredCheckWorkflowPath = fileURLToPath(REQUIRED_CHECK_WORKFLOW_PATH);
   try {
+    const endpoints = reviewEvidenceEndpoints(repo, pullNumber);
     const [
       trustConfig,
       comments,
+      reviews,
+      reviewComments,
       headCommit,
       requiredCheckWorkflow,
       pullRequestCommits,
     ] = await Promise.all([
       readFile(trustConfigPath, "utf8").then(JSON.parse),
-      ghPaginated(`repos/${repo}/issues/${pullNumber}/comments?per_page=100`),
+      ghPaginated(endpoints.comments),
+      ghPaginated(endpoints.reviews),
+      ghPaginated(endpoints.reviewComments),
       ghJson(`repos/${repo}/commits/${headSha}`),
       readFile(requiredCheckWorkflowPath, "utf8"),
       ghPaginated(`repos/${repo}/pulls/${pullNumber}/commits?per_page=100`).catch(
@@ -1016,6 +1039,8 @@ async function evaluatePullRequestEvidence({
       classification,
       checks,
       comments,
+      reviews,
+      reviewComments,
       ownerLogin,
       trustConfig,
       headCommitActors,

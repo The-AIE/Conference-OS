@@ -132,6 +132,7 @@ schema changes go one at a time.
 | Stuck on | After | Do this |
 | --- | --- | --- |
 | A review that has not arrived | 30 minutes | Ask another trusted reviewer that did not write the change |
+| A green pull request with no independent review of its head | 2 hours | The hourly `Independent review overdue` workflow opens one issue listing them and closes it when none wait. Start the reviewer that is offline |
 | A failing check | Right away | Find the cause and fix it. One rerun at most. If `main` is red too, fix `main` first |
 | A change waiting on another change | Right away | Start the next unblocked issue in its own worktree |
 | A question only the owner can answer | Right away | Ask it once as a single yes or no, then work on something else |

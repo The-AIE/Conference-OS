@@ -1,0 +1,37 @@
+name: Independent review overdue
+
+# Reports pull requests that are green and still waiting on an independent
+# review. It reads pull requests and keeps one report issue. It never reviews,
+# approves, labels or merges, and it is not a required check.
+
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  issues: write
+
+concurrency:
+  group: independent-review-overdue
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.repository == 'The-AIE/conference-os'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Report green pull requests with no independent review
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/independent-review-overdue.mjs --post

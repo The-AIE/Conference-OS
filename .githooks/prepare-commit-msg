@@ -18,6 +18,15 @@ if [[ -z "$msg_file" || ! -f "$msg_file" ]]; then
   exit 0
 fi
 
+# `git merge -m` hands over a message with no final newline. interpret-trailers
+# then writes the first trailer onto the line after the subject, in the subject's
+# paragraph, and starts a second paragraph for the next one. Only the last
+# paragraph is the trailer block, so the sign-off is lost to the DCO check, and
+# a pushed merge commit cannot be amended without a force-push.
+if [[ -s "$msg_file" && -n "$(tail -c1 "$msg_file")" ]]; then
+  printf '\n' >> "$msg_file"
+fi
+
 # ------------------------------------------------------------ Signed-off-by
 
 if ! grep -qiE '^Signed-off-by:[[:space:]]+' "$msg_file" 2>/dev/null; then

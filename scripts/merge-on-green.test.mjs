@@ -14,6 +14,8 @@ import {
   branchUpdateDecision,
   decideMerge,
   evaluateMergeReviewEvidence,
+  evaluatePullRequestEvidence,
+  reviewEvidenceEndpoints,
   manifestMajorBumps,
   ownerLoginFromRequiredCheckWorkflow,
   REQUIRED_CHECK_NAMES,
@@ -1410,6 +1412,133 @@ test("state GitHub has not computed yet is a block, not an assumption", () => {
     assert.equal(decide({ pullRequest }).merge, false, JSON.stringify(pullRequest));
   }
 });
+
+test("an unstable head merges when the only unpassed runs were replaced by a later pass", () => {
+  // A superseded run stays cancelled forever and GitHub keeps reporting the
+  // pull request as unstable. The latest run of each check decides.
+  const superseded = {
+    name: "schema-migration-guard",
+    head_sha: HEAD_SHA,
+    status: "completed",
+    conclusion: "cancelled",
+    started_at: "2027-01-02T07:12:56Z",
+    app: { id: 15368 },
+  };
+  const rerun = {
+    ...superseded,
+    conclusion: "success",
+    started_at: "2027-01-02T07:14:19Z",
+  };
+  const decision = decide({
+    pullRequest: { mergeable_state: "unstable" },
+    checkRuns: greenChecks([superseded, rerun]),
+  });
+  assert.equal(decision.merge, true, decision.reason);
+});
+
+test("an unstable head is still refused, by name, when a check's latest run did not pass", () => {
+  for (const conclusion of ["cancelled", "failure", "timed_out"]) {
+    const decision = decide({
+      pullRequest: { mergeable_state: "unstable" },
+      checkRuns: greenChecks([
+        {
+          name: "schema-migration-guard",
+          head_sha: HEAD_SHA,
+          status: "completed",
+          conclusion,
+          started_at: "2027-01-02T07:12:56Z",
+          app: { id: 15368 },
+        },
+      ]),
+    });
+    assert.equal(decision.merge, false);
+    assert.match(decision.reason, /schema-migration-guard concluded/);
+  }
+  const pending = decide({
+    pullRequest: { mergeable_state: "unstable" },
+    statuses: greenStatuses([{ context: "vercel", state: "failure", sha: HEAD_SHA }]),
+  });
+  assert.equal(pending.merge, false);
+  assert.match(pending.reason, /commit status vercel is failure/);
+});
+
+test("the captain reads the same review sources as the status job", () => {
+  assert.deepEqual(reviewEvidenceEndpoints("The-AIE/conference-os", 968), {
+    comments: "repos/The-AIE/conference-os/issues/968/comments?per_page=100",
+    reviews: "repos/The-AIE/conference-os/pulls/968/reviews?per_page=100",
+    reviewComments: "repos/The-AIE/conference-os/pulls/968/comments?per_page=100",
+  });
+});
+
+// The captain's own fetch-and-evaluate path, with GitHub replaced by fixtures
+// keyed on the endpoint, so a source that is not fetched or not forwarded
+// changes the verdict.
+async function captainEvidence({ reviews = [], reviewComments = [] } = {}) {
+  const endpoints = reviewEvidenceEndpoints(REPOSITORY, 1234);
+  const lists = {
+    [endpoints.comments]: [independentComment()],
+    [endpoints.reviews]: reviews,
+    [endpoints.reviewComments]: reviewComments,
+    [`repos/${REPOSITORY}/pulls/1234/commits?per_page=100`]: [
+      { sha: HEAD_SHA, commit: { message: "feat: x\n\nAgent-Vendor: claude" } },
+    ],
+  };
+  return evaluatePullRequestEvidence(
+    {
+      repo: REPOSITORY,
+      pullNumber: 1234,
+      headSha: HEAD_SHA,
+      pullRequest: routinePullRequest(),
+      classification: routineClassification(),
+      checkRuns: greenChecks(),
+    },
+    {
+      ghPaginated: async (path) => {
+        assert.ok(path in lists, `unexpected list read: ${path}`);
+        return lists[path];
+      },
+      ghJson: async (path) => {
+        assert.equal(path, `repos/${REPOSITORY}/commits/${HEAD_SHA}`);
+        return {
+          author: { login: "cos-agent-lanes[bot]" },
+          committer: { login: "cos-agent-lanes[bot]" },
+        };
+      },
+    }
+  );
+}
+
+test("the captain's verdict depends on pull-request reviews and inline review comments", async () => {
+  const baseline = await captainEvidence();
+  assert.equal(baseline.pass, true, baseline.reason);
+  assert.equal(baseline.independentReview.pass, true);
+
+  // Only a pull-request review says no.
+  const rejectedByReview = await captainEvidence({
+    reviews: [
+      { id: 701, user: { login: "coderabbitai[bot]", type: "Bot" }, state: "CHANGES_REQUESTED", commit_id: HEAD_SHA },
+    ],
+  });
+  assert.equal(rejectedByReview.pass, false);
+  assert.equal(rejectedByReview.evidenceType, "trusted-rejection");
+  assert.equal(rejectedByReview.evidenceId, "701");
+
+  // Only an inline review comment says no.
+  const rejectedInline = await captainEvidence({
+    reviewComments: [
+      {
+        id: 702,
+        user: { login: "devin-ai-integration[bot]", type: "Bot" },
+        performed_via_github_app: { id: 811515, slug: "devin-ai-integration" },
+        commit_id: HEAD_SHA,
+      },
+    ],
+  });
+  assert.equal(rejectedInline.pass, false);
+  assert.equal(rejectedInline.evidenceType, "trusted-rejection");
+  assert.equal(rejectedInline.evidenceId, "702");
+});
+
 
 test("checks and statuses belonging to another head are ignored", () => {
   const otherHead = "c".repeat(40);
