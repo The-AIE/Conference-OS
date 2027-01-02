@@ -130,7 +130,7 @@
     "esbuild": "0.28.2",
     "eslint": "^9",
     "eslint-config-next": "^16.5.3",
-    "fallow": "^3.59.0",
+    "fallow": "^4.0.1",
     "js-yaml": "^5.2.2",
     "jsdom": "^31.3.0",
     "lint-staged": "^17.7.1",
