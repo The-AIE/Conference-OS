@@ -10,8 +10,10 @@ import {
   safeApplicationWebsite,
   type ApplicationForReview,
 } from '@/lib/community-partner-application-review';
+import { listCommunityPartners } from '@/lib/community-partners';
 import { prisma } from '@/lib/db';
 import { requireEventScopedPageAccess } from '@/lib/event-member';
+import { listLinkableDiscountCodes } from '@/lib/partner-discount-code-server';
 import CommunityApplicationsClient, { type ApplicationRow } from './community-applications-client';
 
 interface PageProps {
@@ -60,6 +62,13 @@ export default async function CommunityApplicationsPage({ params, searchParams }
     else selectedMissing = true;
   }
 
+  // The choices for an approval are loaded only for a manager who has a pending application open.
+  const canDecide = listed.ok && !access.readOnly && event.demoMode !== true;
+  const deciding = canDecide && selected?.status === 'PENDING';
+  const [partners, codes] = deciding
+    ? await Promise.all([listCommunityPartners(event.id), listLinkableDiscountCodes(event.id)])
+    : [[], []];
+
   return (
     <CommunityApplicationsClient
       eventId={event.id}
@@ -67,7 +76,12 @@ export default async function CommunityApplicationsPage({ params, searchParams }
       eventName={event.name}
       status={status}
       visible={listed.ok}
-      canDecide={listed.ok && !access.readOnly && event.demoMode !== true}
+      canDecide={canDecide}
+      partners={partners.map(partner => ({ eventSponsorId: partner.eventSponsorId, name: partner.name }))}
+      codes={codes.map(code => ({
+        id: code.id, code: code.code,
+        linkedTo: partners.find(partner => partner.discountCodeId === code.id)?.name ?? null,
+      }))}
       demoMode={event.demoMode === true}
       applications={listed.ok ? listed.applications.map(toRow) : []}
       counts={listed.ok ? listed.counts : { PENDING: 0, APPROVED: 0, DECLINED: 0 }}

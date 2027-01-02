@@ -13,47 +13,64 @@ import { getCompTicketUsage } from "@/lib/services/sponsorship-read";
 
 export class EventSponsorCustomBenefitsNotFoundError extends Error {}
 
-type CustomBenefitsMutation<T> = {
-  customBenefits: Record<string, unknown> | null;
-  result: T;
-};
+type CustomBenefitsMutation<T> =
+  | { customBenefits: Record<string, unknown> | null; result: T }
+  | { unchanged: true; result: T };
+
+type CustomBenefitsMutator<T> = (input: {
+  current: unknown;
+  eventSponsor: {
+    id: string;
+    notes: string | null;
+    tier: { name: string; price: number; kind: string; eventId: string | null };
+  };
+  tx: Prisma.TransactionClient;
+}) => Promise<CustomBenefitsMutation<T>>;
 
 /** Serialize every read-merge-write of EventSponsor.customBenefits. */
 export async function updateEventSponsorCustomBenefits<T>(
   eventId: string,
   eventSponsorId: string,
-  mutate: (input: {
-    current: unknown;
-    eventSponsor: {
-      id: string;
-      notes: string | null;
-      tier: { name: string; price: number; kind: string };
-    };
-    tx: Prisma.TransactionClient;
-  }) => Promise<CustomBenefitsMutation<T>>,
+  mutate: CustomBenefitsMutator<T>,
   options?: Pick<SerializableRetryOptions, "exhaustion">,
 ): Promise<T> {
-  return withSerializableRetry(async (tx) => {
-    const eventSponsor = await tx.eventSponsor.findFirst({
-      where: { id: eventSponsorId, eventId },
-      select: {
-        id: true,
-        customBenefits: true,
-        notes: true,
-        tier: { select: { name: true, price: true, kind: true } },
-      },
-    });
-    if (!eventSponsor) {
-      throw new EventSponsorCustomBenefitsNotFoundError(
-        "Sponsorship not found for this event.",
-      );
-    }
+  return withSerializableRetry(
+    (tx) => updateEventSponsorCustomBenefitsInTransaction(tx, eventId, eventSponsorId, mutate),
+    options,
+  );
+}
 
-    const mutation = await mutate({
-      current: eventSponsor.customBenefits,
-      eventSponsor,
-      tx,
-    });
+/**
+ * Use only inside an already authorized, caller-owned Serializable transaction.
+ * Domain failures must abort the enclosing operation. Do not retry here.
+ */
+export async function updateEventSponsorCustomBenefitsInTransaction<T>(
+  tx: Prisma.TransactionClient,
+  eventId: string,
+  eventSponsorId: string,
+  mutate: CustomBenefitsMutator<T>,
+): Promise<T> {
+  const eventSponsor = await tx.eventSponsor.findFirst({
+    where: { id: eventSponsorId, eventId },
+    select: {
+      id: true,
+      customBenefits: true,
+      notes: true,
+      tier: { select: { name: true, price: true, kind: true, eventId: true } },
+    },
+  });
+  if (!eventSponsor) {
+    throw new EventSponsorCustomBenefitsNotFoundError(
+      "Sponsorship not found for this event.",
+    );
+  }
+
+  const mutation = await mutate({
+    current: eventSponsor.customBenefits,
+    eventSponsor,
+    tx,
+  });
+  if ("customBenefits" in mutation) {
     await tx.eventSponsor.update({
       where: { id: eventSponsor.id },
       data: {
@@ -63,8 +80,8 @@ export async function updateEventSponsorCustomBenefits<T>(
             : (mutation.customBenefits as Prisma.InputJsonValue),
       },
     });
-    return mutation.result;
-  }, options);
+  }
+  return mutation.result;
 }
 
 /** Set or clear the organizer's comp-ticket override without losing other keys. */

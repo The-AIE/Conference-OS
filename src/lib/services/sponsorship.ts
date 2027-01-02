@@ -523,12 +523,12 @@ export async function getEffectiveBenefitsForEventSponsor(
   requireEventId(eventId);
   const es = await prisma.eventSponsor.findFirst({
     where: { id: eventSponsorId, eventId },
-    include: {
-      tier: {
-        include: {
-          benefitItems: { orderBy: { displayOrder: "asc" } },
-        },
-      },
+    // Explicit scalars: Prisma `include` requests every EventSponsor column,
+    // including later fields a rollout database may still lack.
+    select: {
+      id: true,
+      eventId: true,
+      tier: { select: { benefitItems: { orderBy: { displayOrder: "asc" } } } },
       addOns: { select: { addOnId: true } },
     },
   });

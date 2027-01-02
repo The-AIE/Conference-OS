@@ -4,7 +4,6 @@
  */
 import { cache, type ReactNode } from "react";
 import type { Metadata } from "next";
-import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
@@ -24,10 +23,11 @@ import {
 } from "@/lib/public-sponsor-booth";
 import { publicWebsiteUrl } from "@/lib/placeholder-contact";
 import { eventPageTitle } from "@/lib/page-title";
-import { looksLikeCuid } from "@/lib/sponsor-public-path";
-import { isPublicEventSponsor } from "@/lib/public-sponsors";
-import { slugify } from "@/lib/slug";
 import { partnerKindForTier } from "@/lib/community-partners-core";
+import {
+  resolvePublicEventSponsor,
+  type PublicEventSponsorDetail,
+} from "@/lib/event-sponsor-rollout-read";
 import { loadPartnerDiscountCodeView } from "@/lib/partner-discount-code-server";
 import {
   isPartnerDiscountCodePublished,
@@ -40,96 +40,9 @@ import {
 } from "@/lib/external-ticket";
 /* eslint-disable @next/next/no-img-element */
 
-const PUBLIC_EVENT_SELECT = {
-  name: true,
-  slug: true,
-  seedBatch: true,
-  demoMode: true,
-  status: true,
-  endDate: true,
-  externalTicketUrl: true,
-} as const;
+const resolveEventSponsor = cache(resolvePublicEventSponsor);
 
-const resolveEventSponsor = cache(async function resolveEventSponsor(
-  eventSlug: string,
-  segment: string,
-) {
-  if (looksLikeCuid(segment)) {
-    const byId = await prisma.eventSponsor.findUnique({
-      where: { id: segment },
-      include: {
-        event: { select: PUBLIC_EVENT_SELECT },
-        sponsor: {
-          select: {
-            companyName: true,
-            website: true,
-            logoUrl: true,
-            description: true,
-            linkedinUrl: true,
-            xHandle: true,
-          },
-        },
-        tier: { select: { name: true, kind: true, price: true } },
-        virtualBooth: {
-          include: {
-            offers: { orderBy: { displayOrder: "asc" } },
-            assets: { orderBy: { displayOrder: "asc" } },
-          },
-        },
-      },
-    });
-    // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
-    if (
-      byId &&
-      byId.event.slug === eventSlug &&
-      isPublicEventSponsor(byId)
-    ) {
-      return byId;
-    }
-  }
-
-  // Prefer slugified company name (no schema slug column).
-  const event = await prisma.event.findUnique({
-    where: { slug: eventSlug },
-    select: { id: true },
-  });
-  if (!event) return null;
-
-  const candidates = await prisma.eventSponsor.findMany({
-    where: { eventId: event.id },
-    include: {
-      event: { select: PUBLIC_EVENT_SELECT },
-      sponsor: {
-        select: {
-          companyName: true,
-          website: true,
-          logoUrl: true,
-          description: true,
-          linkedinUrl: true,
-          xHandle: true,
-        },
-      },
-      tier: { select: { name: true, kind: true, price: true } },
-      virtualBooth: {
-        include: {
-          offers: { orderBy: { displayOrder: "asc" } },
-          assets: { orderBy: { displayOrder: "asc" } },
-        },
-      },
-    },
-  });
-
-  // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
-  // A slug shared by two public sponsors names neither, so it never opens the wrong one.
-  const matches = candidates.filter(
-    (es) => slugify(es.sponsor.companyName) === segment && isPublicEventSponsor(es)
-  );
-  return matches.length === 1 ? matches[0] : null;
-});
-
-type ResolvedEventSponsor = NonNullable<
-  Awaited<ReturnType<typeof resolveEventSponsor>>
->;
+type ResolvedEventSponsor = PublicEventSponsorDetail;
 
 /**
  * Community and media partners get the sponsor booth page plus a Register
