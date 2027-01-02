@@ -172,7 +172,7 @@ function TaskCard({
             />
             {PROJECT_TASK_PRIORITY_LABELS[task.priority]}
             {task.dueAt && (
-              <span>· due {new Date(task.dueAt).toLocaleDateString()}</span>
+              <span>· due {formatUtcCalendarDate(task.dueAt)}</span>
             )}
             {assignee && (
               <span className="flex items-center gap-1 truncate">

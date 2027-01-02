@@ -86,6 +86,8 @@ tasks, and ownership beyond a single CRM follow-up.
 6. Close the project only after its outcome, not merely its task count, is
    verified.
 
+Task due dates stay on the calendar day you entered in both Board and List views, even when teammates work in different time zones.
+
 Project assignment does not automatically grant site-admin, finance, support,
 or check-in permissions. Manage access through the supported membership model.
 
