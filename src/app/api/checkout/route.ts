@@ -5,6 +5,7 @@
 import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import type Stripe from 'stripe';
 import { z } from 'zod';
 import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
@@ -210,7 +211,7 @@ export async function GET(request: NextRequest) {
     // after a failed attempt) is recovered below with a single retry.
     const stableIdempotencyKey = `conference-os-registration-${registration.id}`;
     const sessionParams = {
-      payment_method_types: ['card'],
+      allowed_payment_method_types: ['card'],
       mode: 'payment',
       customer_email: registration.email,
       // Enable Stripe Tax calculation; each organizer must register the applicable jurisdictions before
@@ -249,7 +250,7 @@ export async function GET(request: NextRequest) {
         transferCount: registration.transferCount,
       }),
       cancel_url: `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot stays held until the checkout timer expires.')}`,
-    };
+    } satisfies Stripe.Checkout.SessionCreateParams;
     let session;
     try {
       session = await stripe.checkout.sessions.create(sessionParams, {

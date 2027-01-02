@@ -378,8 +378,10 @@ describe('Stripe checkout inventory handoff', () => {
     expect(response.headers.get('location')).toBe(
       'https://checkout.stripe.test/session-1'
     );
+    expect(mocks.sessionCreate.mock.calls[0][0]).not.toHaveProperty('payment_method_types');
     expect(mocks.sessionCreate).toHaveBeenCalledWith(
       expect.objectContaining({
+        allowed_payment_method_types: ['card'],
         automatic_tax: { enabled: true },
         metadata: {
           registrationId: 'registration-1',
