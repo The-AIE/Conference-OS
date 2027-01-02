@@ -424,6 +424,15 @@ describeWithPostgres("partner organizer invitation delivery (#891)", getDb => {
     });
     expect(await deliverApprovedOrganizers(link.eventId, two.application.id, ports)).toMatchObject({ sent: 1, covered: 0 });
     expect(calls.mails).toEqual([shared]);
+    // The undelivered link is withdrawn, in the database and at the provider, so one invitation stands.
+    expect(await f.db.partnerOnboardingInvite.findUniqueOrThrow({ where: { id: stored.id } }))
+      .toMatchObject({ status: "REVOKED" });
+    expect(calls.revoked).toEqual([stored.clerkSignInTokenId]);
+    expect(await f.db.partnerOnboardingInvite.count({
+      where: { email: shared, eventSponsorId: link.id, status: "PENDING", revokedAt: null, expiresAt: { gt: new Date() } },
+    })).toBe(1);
+    expect(await listDeliveryProgress(link.eventId, one.application.id))
+      .toEqual([{ organizerId: oneScope.organizerId, status: "revoked", canRetry: false }]);
 
     // A delivered sign-in link still covers a third application: its recipient row is sent.
     const three = await f.approved(link, [shared]);

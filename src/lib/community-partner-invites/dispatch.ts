@@ -163,6 +163,23 @@ export async function dispatchClaimedOrganizer(
         return { kind: "throttled" as const };
       }
 
+      // A failed recipient of another application can still hold a sign-in token whose email and
+      // withdrawal both failed. It covers nobody, and it must not stand beside the one issued now.
+      const undelivered = await tx.partnerOnboardingInvite.findMany({
+        where: {
+          email, sponsorId: link.sponsorId, eventSponsorId: link.id, ...others,
+          status: "PENDING", revokedAt: null, clerkSignInTokenId: { not: null },
+          communityPartnerOrganizer: { deliveryState: "FAILED" },
+        },
+        select: { id: true, clerkSignInTokenId: true },
+      });
+      if (undelivered.length > 0) {
+        await tx.partnerOnboardingInvite.updateMany({
+          where: { id: { in: undelivered.map(stale => stale.id) }, status: "PENDING" },
+          data: { status: "REVOKED", revokedAt: now },
+        });
+      }
+
       const invite = await tx.partnerOnboardingInvite.create({
         data: {
           sponsorId: link.sponsorId, eventSponsorId: link.id, email, clerkKind,
@@ -190,6 +207,7 @@ export async function dispatchClaimedOrganizer(
         previous: previous ? {
           clerkInvitationId: previous.clerkInvitationId, clerkSignInTokenId: previous.clerkSignInTokenId,
         } : null,
+        undeliveredTokens: undelivered.map(stale => stale.clerkSignInTokenId!),
         row: await tx.communityPartnerOrganizer.findUniqueOrThrow({ where: { id: row.id }, select: deliverySelect }),
       };
     }, { classifier: "driver" });
@@ -205,6 +223,10 @@ export async function dispatchClaimedOrganizer(
   }
   if (bound.previous?.clerkSignInTokenId) {
     await ports.clerk.revokeSignInToken(bound.previous.clerkSignInTokenId).catch(() => undefined);
+  }
+
+  for (const tokenId of bound.undeliveredTokens) {
+    await ports.clerk.revokeSignInToken(tokenId).catch(() => undefined);
   }
 
   const sponsorship = await prisma.eventSponsor.findUnique({
