@@ -29,7 +29,7 @@ export async function generateMetadata({ params }: Props) {
   const closeDate = normalizeOptionalDate(event.cfpCloseDate);
   const description = presentation.featureOff ? undefined
     : presentation.copy.state === 'open'
-      ? `Speak at ${event.name}. ${closeDate ? `Submit a proposal by ${formatCfpCloseDate(closeDate)}.` : 'Submissions are open.'}`
+      ? `Speak at ${event.name}. ${closeDate ? `Submit a proposal by ${formatCfpCloseDate(closeDate, event.timezone)}.` : 'Submissions are open.'}`
       : presentation.copy.showInterestList
         ? `Speak at ${event.name}. Get notified when the CFP opens.`
         : `Speak at ${event.name}. The call for proposals is closed.`;
@@ -47,6 +47,7 @@ export default async function SpeakPage({ params }: Props) {
       status: true,
       cfpOpen: true,
       cfpCloseDate: true,
+      timezone: true,
       endDate: true,
       eventType: true,
       tracks: {

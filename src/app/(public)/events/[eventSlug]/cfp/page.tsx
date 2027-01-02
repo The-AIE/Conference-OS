@@ -33,7 +33,7 @@ export async function generateMetadata({ params }: CfpPageProps) {
   const closeDate = normalizeOptionalDate(event.cfpCloseDate);
   const description = presentation.featureOff ? undefined
     : presentation.copy.state === 'open'
-      ? `Submit a talk proposal for ${event.name}${closeDate ? ` by ${formatCfpCloseDate(closeDate)}` : ''}.`
+      ? `Submit a talk proposal for ${event.name}${closeDate ? ` by ${formatCfpCloseDate(closeDate, event.timezone)}` : ''}.`
       : presentation.copy.state === 'not-open-yet'
         ? `The call for proposals for ${event.name} hasn't opened yet.`
         : `The call for proposals for ${event.name} is closed.`;
@@ -57,6 +57,7 @@ export default async function CfpPage({ params }: CfpPageProps) {
       eventType: true,
       cfpOpen: true,
       cfpCloseDate: true,
+      timezone: true,
       status: true,
       endDate: true,
       tracks: {
@@ -72,6 +73,7 @@ export default async function CfpPage({ params }: CfpPageProps) {
     showCfp: getEventTypeCapabilities(event.eventType).showCfp,
     cfpOpen: event.cfpOpen,
     cfpCloseDate: event.cfpCloseDate,
+    timezone: event.timezone,
     status: event.status,
     endDate: event.endDate,
     now: new Date(),

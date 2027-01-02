@@ -171,9 +171,9 @@ describe.each(surfaces)('%s: real rendered CFP presentation', (surface, Page) =>
       }
       vi.setSystemTime(NOW);
       for (const [patch, state, body] of [
-        [{ cfpCloseDate: PAST }, 'closed', 'The call for proposals closed on 1 February 2025.'],
-        [{ cfpCloseDate: CLOSE }, 'open', 'The call for proposals is open. It closes on 1 February 2027.'],
-        [{ cfpCloseDate: new Date('2027-03-01T00:00:00Z') }, 'open', 'The call for proposals is open. It closes on 1 March 2027.'],
+        [{ cfpCloseDate: PAST }, 'closed', 'The call for proposals closed on 31 January 2025.'],
+        [{ cfpCloseDate: CLOSE }, 'open', 'The call for proposals is open. It closes on 31 January 2027.'],
+        [{ cfpCloseDate: new Date('2027-03-01T00:00:00Z') }, 'open', 'The call for proposals is open. It closes on 28 February 2027.'],
         [{ cfpOpen: false }, 'not-open-yet', "The call for proposals hasn't opened yet."],
       ] as const) {
         first = { ...first, ...patch };
@@ -204,7 +204,7 @@ describe('real exported metadata', () => {
     ['Speakers', '/speakers', speakersMetadata],
   ] as const;
   const rows = [
-    [{}, 'Submit a talk proposal for Example Conf by 1 February 2027.', 'Speak at Example Conf. Submit a proposal by 1 February 2027.'],
+    [{}, 'Submit a talk proposal for Example Conf by 31 January 2027.', 'Speak at Example Conf. Submit a proposal by 31 January 2027.'],
     [{ cfpCloseDate: null }, 'Submit a talk proposal for Example Conf.', 'Speak at Example Conf. Submissions are open.'],
     [{ cfpCloseDate: new Date('invalid') }, 'Submit a talk proposal for Example Conf.', 'Speak at Example Conf. Submissions are open.'],
     [{ cfpOpen: false }, "The call for proposals for Example Conf hasn't opened yet.", 'Speak at Example Conf. Get notified when the CFP opens.'],

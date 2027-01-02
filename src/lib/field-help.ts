@@ -74,7 +74,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-program',
   },
   'event-settings.cfpCloseDate': {
-    hint: 'Last day you accept proposals. Show this date on the CFP page so speakers plan ahead.',
+    hint: 'Last day you accept proposals, through 11:59 PM in the event timezone. The CFP page shows this date.',
     learnMoreKey: 'event-program',
   },
   'event-settings.scholarshipOpen': {
