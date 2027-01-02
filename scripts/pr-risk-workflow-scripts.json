@@ -122,6 +122,8 @@
   "scripts/markdown-anchor-contracts.mjs",
   "scripts/merge-cadence-report.mjs",
   "scripts/merge-cadence-report.test.mjs",
+  "scripts/merge-intake-preflight.mjs",
+  "scripts/merge-intake-preflight.test.mjs",
   "scripts/merge-on-green.mjs",
   "scripts/merge-on-green.test.mjs",
   "scripts/migrate-deploy-policy.mjs",
