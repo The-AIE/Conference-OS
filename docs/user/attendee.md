@@ -83,6 +83,10 @@ Unpaid invoice and group orders reserve seats for up to 60 minutes. The invoice 
 
 ## Verify contact details
 
+Open the verification email link once and wait for **Email verified**. Use
+**Back to confirmation** if offered. If you reopen a used link, check your
+status on the confirmation page before requesting another email.
+
 Open your signed confirmation link to check verification status, resend an email
 or SMS, or submit a phone code. A registration ID alone does not authorize these
 actions. This works while signed out even if you registered with an account.
