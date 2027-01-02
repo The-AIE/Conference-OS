@@ -122,6 +122,9 @@ describe('speakerSlides UploadThing route', () => {
       updatedAt: '2027-01-02T12:00:00.001Z',
     });
     expect(mocks.persistSpeakerSlidesUpload).toHaveBeenCalledWith({
+      actor: {
+        id: SPEAKER.id, email: SPEAKER.email, verifiedEmails: SPEAKER.verifiedEmails,
+      },
       submissionId: 'talk-1',
       sessionId: 'session-1',
       providerUrl: 'https://utfs.io/f/ut_slides_ok',

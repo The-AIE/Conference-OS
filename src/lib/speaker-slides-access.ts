@@ -9,6 +9,7 @@ import { requireEventMemberAction } from '@/lib/event-member';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import {
   loadSpeakerSessionEditor,
+  speakerMayWriteTalkInTx,
   speakerSessionEditBlockReason,
 } from '@/lib/speaker-session-edit';
 import type { SpeakerPortalActor } from '@/lib/speaker-portal';
@@ -50,6 +51,7 @@ export async function authorizeSpeakerSlidesUpload(
 }
 
 export async function persistSpeakerSlidesUpload(input: {
+  actor: SpeakerPortalActor;
   submissionId: string;
   sessionId: string;
   providerUrl: string;
@@ -60,6 +62,9 @@ export async function persistSpeakerSlidesUpload(input: {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Session" WHERE id = ${input.sessionId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "CfpSubmission" WHERE id = ${input.submissionId} FOR UPDATE`;
+    if (!await speakerMayWriteTalkInTx(tx, input.actor, input.submissionId, input.sessionId)) {
+      return null;
+    }
     const row = await tx.cfpSubmission.findUnique({
       where: { id: input.submissionId },
       select: { sessionId: true, updatedAt: true },

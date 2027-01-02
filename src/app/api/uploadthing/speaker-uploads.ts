@@ -170,6 +170,7 @@ export const speakerSlides = f(SPEAKER_SLIDES_UPLOADTHING_ROUTES)
       return rejectUploadedFile(file.key, { ok: false as const, error: sniffed.error });
     }
     const saved = await persistSpeakerSlidesUpload({
+      actor,
       submissionId: metadata.submissionId,
       sessionId: metadata.sessionId,
       providerUrl: url,

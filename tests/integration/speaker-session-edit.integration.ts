@@ -148,6 +148,7 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
     const { db, session, submission } = await fixture('CONFIRMED');
     const providerUrl = 'https://utfs.io/f/speaker-slides-deck';
     const saved = await persistSpeakerSlidesUpload({
+      actor: { id: 'speaker', email: undefined, verifiedEmails: [] },
       submissionId: submission.id, sessionId: session.id, providerUrl,
       expectedUpdatedAt: submission.updatedAt.toISOString(),
       expectedSessionSlidesUrl: session.slidesUrl,
@@ -171,6 +172,7 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
       data: { slidesUrl: 'https://cdn.example/organizer-deck.pdf' },
     });
     expect(await persistSpeakerSlidesUpload({
+      actor: { id: 'other-speaker', email: undefined, verifiedEmails: [] },
       submissionId: other.submission.id,
       sessionId: other.session.id,
       providerUrl: 'https://utfs.io/f/speaker-slides-late',
@@ -179,6 +181,28 @@ describeWithPostgres('speaker session edits after CFP cutoff', getDb => {
     })).toBeNull();
     expect(await other.db.session.findUniqueOrThrow({ where: { id: other.session.id } }))
       .toMatchObject({ slidesUrl: 'https://cdn.example/organizer-deck.pdf' });
+  });
+
+  it('refuses a slides write after the co-presenter link is removed', async () => {
+    const { db, session, submission } = await fixture('CONFIRMED');
+    await db.sessionSpeaker.create({ data: {
+      sessionId: session.id, name: 'Grace Hopper', clerkUserId: 'copresenter', displayOrder: 1,
+    } });
+    await db.sessionSpeaker.deleteMany({
+      where: { sessionId: session.id, clerkUserId: 'copresenter' },
+    });
+    expect(await persistSpeakerSlidesUpload({
+      actor: { id: 'copresenter', email: undefined, verifiedEmails: [] },
+      submissionId: submission.id,
+      sessionId: session.id,
+      providerUrl: 'https://utfs.io/f/speaker-slides-revoked',
+      expectedUpdatedAt: submission.updatedAt.toISOString(),
+      expectedSessionSlidesUrl: session.slidesUrl,
+    })).toBeNull();
+    expect(await db.session.findUniqueOrThrow({ where: { id: session.id } }))
+      .toMatchObject({ slidesUrl: null });
+    expect(await db.cfpSubmission.findUniqueOrThrow({ where: { id: submission.id } }))
+      .toMatchObject({ slidesUrl: null });
   });
 
   it('keeps pre-cutoff proposal editing unchanged and refuses session edits while the CFP is open', async () => {

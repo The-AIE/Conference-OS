@@ -4,7 +4,7 @@
  */
 
 import 'server-only';
-import type { Event } from '@prisma/client';
+import type { Event, Prisma } from '@prisma/client';
 import { resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
@@ -110,6 +110,20 @@ function linkedOnSession(session: SessionAccess | null, actorId: string) {
   if (!session) return false;
   if (session.speakerClerkUserId === actorId) return true;
   return session.speakers.some((speaker) => speaker.clerkUserId === actorId);
+}
+
+export async function speakerMayWriteTalkInTx(
+  tx: Prisma.TransactionClient,
+  actor: SpeakerPortalActor,
+  submissionId: string,
+  sessionId: string,
+) {
+  const row = await tx.cfpSubmission.findUnique({
+    where: { id: submissionId },
+    select: talkSelect,
+  });
+  if (!row || row.sessionId !== sessionId || !actorMayEditTalk(row, actor)) return false;
+  return speakerSessionEditBlockReason(row.status, row.event, new Date()) === null;
 }
 
 function actorMayEditTalk(talk: TalkAccess, actor: SpeakerPortalActor) {
